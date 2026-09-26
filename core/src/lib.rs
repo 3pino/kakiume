@@ -1,5 +1,6 @@
 mod config;
 mod conversion;
+mod segmenter;
 pub use conversion::Dictionary;
 
 use config::{punctuation, Chord, Command, Context, RomajiRule, Settings, ALL_MODS};

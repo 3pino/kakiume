@@ -70,16 +70,18 @@ appearance = {
 - `dictionaries` と `appearance` は **`settings.lua` の直下**に指定する。`romaji.lua` に書いても反映されない。色は `#RRGGBB`。省略時はOS標準色を使い、OS／入力先アプリが指定を無視する場合がある。fcitx5アダプターは未実装。
 
 
-### IPADIC辞書の事前コンパイル
+### 辞書の事前コンパイル
 
-Mozc OSSの `src/data/dictionary_oss/`（`dictionary00.txt`～`dictionary09.txt`、`id.def`、`connection_single_column.txt`）を入手した場合は、**同じ版のファイルを揃えて**次でコンパイルできる。追加辞書／学習／Mozc特有の境界・n-gram補正はまだ未実装。Mozc OSSはGoogle日本語入力の非公開辞書とは異なり、語彙の多くはIPADIC由来。辞書と接続行列の組み合わせで使用する。
+Mozc OSSの `src/data/dictionary_oss/`（`dictionary00.txt`～`dictionary09.txt`、`id.def`、`connection_single_column.txt`）を入手した場合は、**同じ版のファイルを揃えて**コンパイルできる。Mozc OSSはGoogle日本語入力の非公開辞書とは異なり、語彙の多くはIPADIC由来。追加辞書・学習・n-gramはまだ未実装。
 
 ```sh
 cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- compile-mozc /path/to/mozc/src/data/dictionary_oss ~/.kakiume/mozc.kdict
+# 境界モデルがある場合は辞書と同じ id.def 由来の segmenter.dat を間に指定する:
+cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- compile-mozc /path/to/mozc/src/data/dictionary_oss /path/to/segmenter.dat ~/.kakiume/mozc.kdict
 cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- query ~/.kakiume/mozc.kdict きょうはいいてんきですね
 ```
 
-`settings.lua` の `dictionaries` を `{{format="kakiume-binary", path="mozc.kdict"}}` に変更してアプリを再起動する。Windowsでは `build/windows-x64/kakiume-dict.exe compile-mozc <Mozc dictionary_ossフォルダー> <出力.kdict>` が同じバイナリを生成できる。ライセンス表記を確認し、生成ファイルと共に管理すること。
+`segmenter.dat` は [JapaneseKeyboard](https://github.com/KazumaProject/JapaneseKeyboard) がMozcの `boundary.def` / `segmenter.def` と `id.def` から生成している MSGM v1形式。**辞書の `id.def` と生成元の `id.def` が一致することを確認する**（サイズだけでは判別できない）。同梱すると境界フラグに応じて単語の接頭・接尾ペナルティを加える。全文変換なので境界をハードに制限する文節編集・A*探索はまだない。既存の辞書（v1/v2）も読み込める。`settings.lua` の `dictionaries` を `{{format="kakiume-binary", path="mozc.kdict"}}` に変更してアプリを再起動する。Windowsでも `build/windows-x64/kakiume-dict.exe compile-mozc <Mozc辞書フォルダー> [segmenter.dat] <出力.kdict>` が使える。元データと参照実装のライセンス表記を確認し、生成ファイルと共に管理すること。
 
 従来のIPADICを使う場合、元データがEUC-JPなら**各CSVのみ** UTF-8へ変換し、`matrix.def` はそのままコピーする。Linuxの例（ライセンス条件を確認して入手したIPADICのディレクトリを `$src` に指定）:
 

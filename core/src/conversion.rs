@@ -1,5 +1,6 @@
 //! MeCab IPADIC CSV + matrix.def reader and reading-based Viterbi search.
 //! The index is shared between input contexts; no platform APIs are used here.
+use crate::segmenter::Segmenter;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -23,6 +24,7 @@ enum Model {
 #[derive(Debug, Default)]
 pub struct Dictionary {
     model: Model,
+    segmenter: Option<Segmenter>,
     words: HashMap<String, Vec<Word>>,
     matrix: Vec<i16>,
     left_count: usize,
@@ -86,6 +88,16 @@ fn hiragana(reading: &str) -> String {
 impl Dictionary {
     /// Mozc OSS sources: dictionary00..09.txt + connection_single_column.txt + id.def.
     /// IDs and costs belong to the same Mozc model; never combine them with IPADIC IDs.
+    pub fn load_mozc_oss_with_segmenter(dir: &Path, segmenter: &Path) -> Result<Self, String> {
+        let mut dictionary = Self::load_mozc_oss(dir)?;
+        let raw = fs::read(segmenter).map_err(|e| format!("{}: {e}", segmenter.display()))?;
+        dictionary.segmenter = Some(
+            Segmenter::parse(raw, dictionary.left_count)
+                .map_err(|e| format!("{}: {e}", segmenter.display()))?,
+        );
+        Ok(dictionary)
+    }
+
     pub fn load_mozc_oss(dir: &Path) -> Result<Self, String> {
         let ids = fs::read_to_string(dir.join("id.def"))
             .map_err(|e| format!("{}: {e}", dir.join("id.def").display()))?;
@@ -135,6 +147,7 @@ impl Dictionary {
         }
         let mut dictionary = Self {
             model: Model::Mozc,
+            segmenter: None,
             words: HashMap::new(),
             matrix,
             left_count: size,
@@ -243,6 +256,7 @@ impl Dictionary {
         }
         let mut dictionary = Self {
             model: Model::Ipadic,
+            segmenter: None,
             words: HashMap::new(),
             matrix,
             left_count,
@@ -348,12 +362,20 @@ impl Dictionary {
                     for old in &previous {
                         let mut text = old.text.clone();
                         text.push_str(&word.surface);
+                        let mut cost = old.cost
+                            + i64::from(word.cost)
+                            + i64::from(self.matrix[old.right * self.left_count + word.left]);
+                        if let Some(segmenter) = &self.segmenter {
+                            if old.right == 0 {
+                                cost += segmenter.prefix(word.left);
+                            } else if segmenter.boundary(old.right, word.left) {
+                                cost += segmenter.suffix(old.right) + segmenter.prefix(word.left);
+                            }
+                        }
                         next.push(Path {
                             text,
                             right: word.right,
-                            cost: old.cost
-                                + i64::from(word.cost)
-                                + i64::from(self.matrix[old.right * self.left_count + word.left]),
+                            cost,
                         });
                     }
                 }
@@ -385,7 +407,11 @@ impl Dictionary {
         }
         let mut complete = paths.remove(&reading.len()).unwrap_or_default();
         // The BOS context is ID 0; include the transition into EOS (left ID 0).
-        complete.sort_by_key(|p| p.cost + i64::from(self.matrix[p.right * self.left_count]));
+        complete.sort_by_key(|p| {
+            p.cost
+                + i64::from(self.matrix[p.right * self.left_count])
+                + self.segmenter.as_ref().map_or(0, |s| s.suffix(p.right))
+        });
         let mut result = Vec::new();
         let mut unique = HashSet::new();
         for path in complete {
@@ -403,11 +429,12 @@ impl Dictionary {
     }
 }
 
-// Portable, versioned format: magic, version, dimensions, word count, matrix (LE i16),
-// sorted reading groups (length-prefixed UTF-8), then (left, right, cost, surface).
+// Portable, versioned format: magic, version, model, dimensions, word count,
+// matrix (LE i16), sorted UTF-8 reading groups, then (left, right, cost, surface).
+// v3 appends an optional Mozc segmenter; v1/v2 remain readable.
 // Never deserialize native Rust layouts or trust sizes from the file.
 const MAGIC: &[u8; 8] = b"KAKIDIC\0";
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 const MAX_FILE: u64 = 256 * 1024 * 1024;
 const MAX_WORDS: u32 = 2_000_000;
 
@@ -478,7 +505,7 @@ impl Dictionary {
         let mut bytes = Vec::new();
         bytes.extend_from_slice(MAGIC);
         for value in [
-            VERSION,
+            if self.segmenter.is_some() { VERSION } else { 2 },
             match self.model {
                 Model::Ipadic => 0,
                 Model::Mozc => 1,
@@ -504,6 +531,11 @@ impl Dictionary {
                 bytes.extend_from_slice(&word.cost.to_le_bytes());
                 put_text(&mut bytes, &word.surface)?;
             }
+        }
+        if let Some(segmenter) = &self.segmenter {
+            let raw = segmenter.raw();
+            bytes.extend_from_slice(&(raw.len() as u32).to_le_bytes());
+            bytes.extend_from_slice(raw);
         }
         if bytes.len() as u64 > MAX_FILE {
             return Err("compiled dictionary too large".into());
@@ -535,7 +567,7 @@ impl Dictionary {
         let version = r.u32()?;
         let model = match version {
             1 => Model::Ipadic, // Existing IPADIC .kdict files remain usable.
-            VERSION => match r.u32()? {
+            2 | VERSION => match r.u32()? {
                 0 => Model::Ipadic,
                 1 => Model::Mozc,
                 _ => return Err("unsupported dictionary model".into()),
@@ -565,6 +597,7 @@ impl Dictionary {
         }
         let mut dictionary = Self {
             model,
+            segmenter: None,
             words: HashMap::new(),
             matrix,
             left_count,
@@ -598,7 +631,18 @@ impl Dictionary {
                 return Err("duplicate dictionary reading".into());
             }
         }
-        if remaining != 0 || r.offset != source.len() {
+        if remaining != 0 {
+            return Err("invalid dictionary word count".into());
+        }
+        if version == VERSION {
+            if model != Model::Mozc {
+                return Err("segmenter requires Mozc model".into());
+            }
+            let size = r.u32()? as usize;
+            let raw = r.take(size)?.to_vec();
+            dictionary.segmenter = Some(Segmenter::parse(raw, left_count)?);
+        }
+        if r.offset != source.len() {
             return Err("invalid dictionary size".into());
         }
         Ok(dictionary)
@@ -627,7 +671,7 @@ mod tests {
         for index in 1..10 {
             fs::write(dir.join(format!("dictionary{index:02}.txt")), "").unwrap();
         }
-        let dic = Dictionary::load_mozc_oss(&dir).unwrap();
+        let mut dic = Dictionary::load_mozc_oss(&dir).unwrap();
         assert_eq!(dic.candidates("かんじ", 9), vec!["漢字", "感じ", "かんじ"]);
         assert_eq!(dic.candidates("きょう", 9)[0], "京"); // EOS 0 vs 30 reverses raw word cost.
         let output = dir.join("mozc.kdict");
@@ -638,6 +682,23 @@ mod tests {
                 .candidates("かんじ", 9),
             dic.candidates("かんじ", 9)
         );
+        let mut data = b"MSGM".to_vec();
+        for value in [1u32, 2, 2, 3, 3, 1, 6] {
+            data.extend_from_slice(&value.to_le_bytes());
+        }
+        for value in [0u16, 1, 0, 0, 1, 0] {
+            data.extend_from_slice(&value.to_le_bytes());
+        }
+        data.push(0b0000_1000); // right ID 1 / left ID 1 is a boundary.
+        for value in [0u16, 0, 100, 200, 0, 0] {
+            data.extend_from_slice(&value.to_le_bytes());
+        }
+        dic.segmenter = Some(Segmenter::parse(data, 3).unwrap());
+        dic.write_compiled(&output).unwrap(); // v3 stores segmenter data.
+        let loaded = Dictionary::load_compiled(&output).unwrap();
+        assert_eq!(loaded.candidates("かんじ", 9), dic.candidates("かんじ", 9));
+        let bytes = fs::read(&output).unwrap();
+        assert!(Dictionary::decode(&bytes[..bytes.len() - 1]).is_err());
         fs::write(
             dir.join("connection_single_column.txt"),
             "3\n0\n5\n5\n30\n0\n0\n0\n0\n",

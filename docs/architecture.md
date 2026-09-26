@@ -67,4 +67,4 @@ c++ -std=c++17 -Iinclude tests/ffi_smoke.cpp core/target/debug/libkakiume_core.s
 /tmp/kakiume-ffi-smoke
 ```
 
-Windows TSF の試作アダプターを `adapters/windows/` に追加した。コアは MeCab IPADIC のUTF-8 CSVと接続行列から全文候補を生成し、キー操作は (keyname, context, command) 三つ組で設定可能。Windows アダプターに候補ポップアップとTSF表示属性を追加したが、**GUI動作は未検証**。Windows ホストでのビルド・C++ からの FFI スモークテスト、TSF 登録と実機でのひらがな入力は確認済み。手順は `docs/windows.md` を参照。fcitx5 アダプター、文節編集や学習は未実装。IPADIC CSVまたはMozc OSSテキスト辞書＋接続行列から作るバージョン付きポータブル辞書のCLIを追加し、両OSのコアから読み込める。Mozc/ IPADICの品詞IDとコストは混ぜず、現状は1モデルずつ使用する。
+Windows TSF の試作アダプターを `adapters/windows/` に追加した。コアは MeCab IPADIC のUTF-8 CSVと接続行列から全文候補を生成し、キー操作は (keyname, context, command) 三つ組で設定可能。Windows アダプターに候補ポップアップとTSF表示属性を追加したが、**GUI動作は未検証**。Windows ホストでのビルド・C++ からの FFI スモークテスト、TSF 登録と実機でのひらがな入力は確認済み。手順は `docs/windows.md` を参照。fcitx5 アダプター、文節編集や学習は未実装。IPADIC CSVまたはMozc OSSテキスト辞書＋接続行列から作るバージョン付きポータブル辞書のCLIを追加し、両OSのコアから読み込める。Mozc/IPADICの品詞IDとコストは混ぜず、現状は1モデルずつ使用する。Mozcモデルには互換 segmenter.dat を任意で同梱でき、境界フラグに応じた接頭・接尾ペナルティを全文候補のコストへ加える（文節境界を強制する探索は未実装）。
