@@ -22,6 +22,11 @@ enum {
 };
 /* Normalized OEM symbol codes use ASCII where available; IntlBackslash has no ASCII code. */
 #define KAKIUME_KEY_INTL_BACKSLASH 0x110000u
+#define KAKIUME_KEY_ENTER 0x110001u
+#define KAKIUME_KEY_BACKSPACE 0x110002u
+#define KAKIUME_KEY_ESCAPE 0x110003u
+#define KAKIUME_KEY_UP_ARROW 0x110004u
+#define KAKIUME_KEY_DOWN_ARROW 0x110005u
 
 enum {
     KAKIUME_MOD_SHIFT = 1,
@@ -41,7 +46,19 @@ typedef struct KakiumeResult {
     uint8_t consumed;   /* 0: host should handle key, 1: handled */
     char *preedit;      /* current preedit; empty string if none */
     char *commit;       /* text to commit now; empty string if none */
+    char **candidates;  /* full-text alternatives, NULL when candidate_count == 0 */
+    uintptr_t candidate_count;
+    uintptr_t selected; /* index in candidates */
 } KakiumeResult;
+
+typedef struct KakiumeStyle {
+    uint32_t foreground; /* #RRGGBB */
+    uint32_t background;
+    uint8_t has_foreground;
+    uint8_t has_background;
+} KakiumeStyle;
+
+KakiumeStyle kakiume_get_style(const KakiumeContext *context, uint8_t converting);
 
 /* Loads ~/.kakiume/settings.lua once per process (missing file uses defaults).
  * Returns NULL if the configuration is invalid or an internal error occurs.
@@ -54,9 +71,9 @@ KakiumeContext *kakiume_context_create_with_settings(const char *path);
  */
 const char *kakiume_last_error(void);
 void kakiume_context_destroy(KakiumeContext *context);
-/* Requires valid pointers; returns NULL on internal error. */
 /* Returns 1 if handle_key would consume this event, without changing the context. */
 uint8_t kakiume_would_consume(const KakiumeContext *context, const KakiumeKeyEvent *event);
+/* Requires valid pointers; returns NULL on internal error. */
 KakiumeResult *kakiume_handle_key(KakiumeContext *context, const KakiumeKeyEvent *event);
 void kakiume_result_destroy(KakiumeResult *result);
 

@@ -1,3 +1,4 @@
+use crate::conversion::Dictionary;
 use mlua::chunk::ChunkMode;
 use mlua::{HookTriggers, Lua, LuaOptions, StdLib, Table, Value, VmState};
 use std::collections::{HashMap, HashSet};
@@ -14,6 +15,11 @@ pub const WIN: u32 = 8;
 pub const ALL_MODS: u32 = SHIFT | CTRL | ALT | WIN;
 // Virtual key not representable by an ASCII symbol (Windows VK_OEM_102).
 pub const INTL_BACKSLASH: u32 = 0x11_0000;
+pub const ENTER_KEY: u32 = 0x11_0001;
+pub const BACKSPACE_KEY: u32 = 0x11_0002;
+pub const ESCAPE_KEY: u32 = 0x11_0003;
+pub const UP_KEY: u32 = 0x11_0004;
+pub const DOWN_KEY: u32 = 0x11_0005;
 
 pub fn punctuation(key: u32) -> bool {
     key <= 0x7f && b"-=,./;'[]\\`".contains(&(key as u8))
@@ -84,12 +90,36 @@ pub enum RomajiRule {
     Final(String), // Only at the end of the input, when committing.
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Context {
+    Input,
+    Conversion,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    Convert,
+    NextCandidate,
+    PrevCandidate,
+    Commit,
+    Cancel,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Style {
+    pub foreground: Option<u32>,
+    pub background: Option<u32>,
+}
+
 #[derive(Default, Debug)]
 pub struct Settings {
     pub romaji: HashMap<String, RomajiRule>, // Bundled Lua entries with user overrides.
     pub chords: HashMap<Chord, String>,
     pub space_shift: bool,
     pub max_key_len: usize,
+    pub bindings: HashMap<(Chord, Context), Command>,
+    pub dictionary: Option<Dictionary>,
+    pub preedit_style: Style,
+    pub converting_style: Style,
 }
 
 impl Settings {
@@ -143,6 +173,7 @@ fn resolve(path: &str, base: &Path) -> Result<PathBuf, String> {
 
 // The shipped Lua file is the single source of truth for the standard layout.
 const DEFAULT_ROMAJI: &str = include_str!("../../examples/romaji.lua");
+const DEFAULT_BINDINGS: &str = include_str!("../../examples/bindings.lua");
 
 fn execute_source(source: &[u8], name: &str) -> Result<Lua, String> {
     if source.len() > 1024 * 1024 {
@@ -311,11 +342,105 @@ fn apply_romaji(result: &mut Settings, root: &Table, name: &str) -> Result<(), S
     Ok(())
 }
 
+fn binding_key(name: &str) -> Result<Chord, String> {
+    let (prefix, key) = name.rsplit_once('+').unwrap_or(("", name));
+    let special = match key {
+        "Enter" => Some(ENTER_KEY),
+        "Backspace" => Some(BACKSPACE_KEY),
+        "Escape" => Some(ESCAPE_KEY),
+        "Up" => Some(UP_KEY),
+        "Down" => Some(DOWN_KEY),
+        _ => None,
+    };
+    let parse_name = if special.is_some() {
+        if prefix.is_empty() {
+            "Ctrl+A".to_owned()
+        } else {
+            format!("{prefix}+A")
+        }
+    } else if prefix.is_empty() {
+        format!("Ctrl+{key}")
+    } else {
+        name.to_owned()
+    };
+    let mut chord = parse_chord(&parse_name)?;
+    if prefix.is_empty() {
+        chord.mods = 0;
+    }
+    if let Some(code) = special {
+        chord.key = code;
+    }
+    Ok(chord)
+}
+
+fn apply_bindings(result: &mut Settings, root: &Table, name: &str) -> Result<(), String> {
+    let Some(table) = (match root.get::<Value>("bindings").map_err(|e| e.to_string())? {
+        Value::Nil => None,
+        Value::Table(t) => Some(t),
+        _ => return Err(format!("{name}: bindings must be a list")),
+    }) else {
+        return Ok(());
+    };
+    let mut seen = HashSet::new();
+    for item in table.sequence_values::<Table>() {
+        let item = item.map_err(|e| format!("{name}: {e}"))?;
+        let key = field_string(&item, "keyname")?.ok_or("bindings: missing keyname")?;
+        let context = match field_string(&item, "context")?.as_deref() {
+            Some("input") => Context::Input,
+            Some("conversion") => Context::Conversion,
+            _ => return Err(format!("{name}: invalid binding context for {key:?}")),
+        };
+        let command = match field_string(&item, "command")?.as_deref() {
+            Some("convert") => Command::Convert,
+            Some("next_candidate") => Command::NextCandidate,
+            Some("prev_candidate") => Command::PrevCandidate,
+            Some("commit") => Command::Commit,
+            Some("cancel") => Command::Cancel,
+            _ => return Err(format!("{name}: invalid binding command for {key:?}")),
+        };
+        let chord = binding_key(&key).map_err(|e| format!("{name}: {e}"))?;
+        if !seen.insert((chord, context)) {
+            return Err(format!("{name}: duplicate binding: {key:?}"));
+        }
+        result.space_shift |= chord.space;
+        result.bindings.insert((chord, context), command);
+    }
+    Ok(())
+}
+
+fn color(table: &Table, field: &str) -> Result<Option<u32>, String> {
+    let Some(value) = field_string(table, field)? else {
+        return Ok(None);
+    };
+    if value.len() != 7
+        || !value.starts_with('#')
+        || !value[1..].bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err(format!("appearance.{field} must be #RRGGBB"));
+    }
+    Ok(Some(
+        u32::from_str_radix(&value[1..], 16).map_err(|e| e.to_string())?,
+    ))
+}
+
+fn parse_style(root: &Table, field: &str) -> Result<Style, String> {
+    match root.get::<Value>(field).map_err(|e| e.to_string())? {
+        Value::Nil => Ok(Style::default()),
+        Value::Table(t) => Ok(Style {
+            foreground: color(&t, "foreground")?,
+            background: color(&t, "background")?,
+        }),
+        _ => Err(format!("appearance.{field} must be a table")),
+    }
+}
+
 pub fn defaults() -> Result<Settings, String> {
     let lua = execute_source(DEFAULT_ROMAJI.as_bytes(), "examples/romaji.lua")?;
     let root = returned_table(&lua)?;
     let mut result = Settings::default();
     apply_romaji(&mut result, &root, "examples/romaji.lua")?;
+    let lua = execute_source(DEFAULT_BINDINGS.as_bytes(), "examples/bindings.lua")?;
+    apply_bindings(&mut result, &returned_table(&lua)?, "examples/bindings.lua")?;
     Ok(result)
 }
 
@@ -341,13 +466,51 @@ pub fn load(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
         )?;
     }
     match settings
+        .get::<Value>("bindings")
+        .map_err(|e| e.to_string())?
+    {
+        Value::String(path) => {
+            let path = resolve(path.to_str().map_err(|e| e.to_string())?.as_ref(), base)?;
+            let lua = execute(&path)?;
+            apply_bindings(
+                &mut result,
+                &returned_table(&lua)?,
+                &path.display().to_string(),
+            )?;
+        }
+        Value::Table(_) | Value::Nil => {
+            apply_bindings(&mut result, &settings, &path.display().to_string())?
+        }
+        _ => return Err("bindings must be a list or path".into()),
+    }
+    match settings
+        .get::<Value>("appearance")
+        .map_err(|e| e.to_string())?
+    {
+        Value::Nil => (),
+        Value::Table(t) => {
+            result.preedit_style = parse_style(&t, "preedit")?;
+            result.converting_style = parse_style(&t, "converting")?;
+        }
+        _ => return Err("appearance must be a table".into()),
+    }
+    match settings
         .get::<Value>("dictionaries")
         .map_err(|e| e.to_string())?
     {
         Value::Nil => (),
-        Value::Table(t) if t.is_empty() => (),
-        Value::Table(_) => {
-            return Err("dictionaries: IPADIC importer is not implemented yet".into())
+        Value::Table(t) => {
+            for item in t.sequence_values::<Table>() {
+                let item = item.map_err(|e| e.to_string())?;
+                if field_string(&item, "format")?.as_deref() != Some("mecab-ipadic") {
+                    return Err("dictionaries: only mecab-ipadic is supported".into());
+                }
+                let path = field_string(&item, "path")?.ok_or("dictionaries: missing path")?;
+                if result.dictionary.is_some() {
+                    return Err("dictionaries: only one dictionary is supported".into());
+                }
+                result.dictionary = Some(Dictionary::load_ipadic(&resolve(&path, base)?)?);
+            }
         }
         _ => return Err("dictionaries must be a list".into()),
     }
@@ -459,6 +622,31 @@ mod tests {
             fs::write(dir.join("romaji.lua"), source).unwrap();
             assert!(load(&path, false).unwrap_err().contains(error), "{source}");
         }
+        fs::write(&path, "return {bindings = {{keyname='Space', context='input', command='commit'}, {keyname='Ctrl+Enter', context='conversion', command='cancel'}}, appearance={preedit={foreground='#123456', background='#F0F0F0'}}}").unwrap();
+        let customized = load(&path, false).unwrap();
+        assert_eq!(
+            customized.bindings[&(binding_key("Space").unwrap(), Context::Input)],
+            Command::Commit
+        );
+        assert_eq!(
+            customized.bindings[&(binding_key("Ctrl+Enter").unwrap(), Context::Conversion)],
+            Command::Cancel
+        );
+        assert_eq!(customized.preedit_style.foreground, Some(0x123456));
+        fs::write(
+            dir.join("bindings.lua"),
+            "return {bindings={{keyname='Ctrl+J',context='input',command='convert'}, {keyname='Space+E',context='input',command='convert'}}}",
+        )
+        .unwrap();
+        fs::write(&path, "return {bindings='bindings.lua'}").unwrap();
+        let external_bindings = load(&path, false).unwrap();
+        assert_eq!(
+            external_bindings.bindings[&(binding_key("Ctrl+J").unwrap(), Context::Input)],
+            Command::Convert
+        );
+        assert!(external_bindings.space_shift);
+        fs::write(&path, "return {appearance={preedit={foreground='red'}}}").unwrap();
+        assert!(load(&path, false).unwrap_err().contains("#RRGGBB"));
         fs::write(&path, "return {romaji = 'missing.lua'}").unwrap();
         assert!(load(&path, false).unwrap_err().contains("missing.lua"));
         fs::write(
@@ -466,7 +654,7 @@ mod tests {
             "return {dictionaries = {{format='mecab-ipadic',path='dict'}}}",
         )
         .unwrap();
-        assert!(load(&path, false).unwrap_err().contains("not implemented"));
+        assert!(load(&path, false).unwrap_err().contains("matrix.def"));
         fs::write(&path, "while true do end").unwrap();
         assert!(load(&path, false)
             .unwrap_err()

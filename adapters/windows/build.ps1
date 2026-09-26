@@ -13,7 +13,7 @@ New-Item -ItemType Directory -Force $out | Out-Null
 & cl.exe /nologo /std:c++17 /EHsc /utf-8 /LD /Fo:"$(Join-Path $out 'tsf.obj')" /I"$(Join-Path $root 'include')" `
     "$(Join-Path $PSScriptRoot 'tsf.cpp')" /link /DEF:"$(Join-Path $PSScriptRoot 'tsf.def')" `
     /IMPLIB:"$(Join-Path $out 'kakiume_tsf.lib')" /OUT:"$(Join-Path $out 'kakiume_tsf.dll')" `
-    "$(Join-Path $rustOut 'kakiume_core.dll.lib')" uuid.lib ole32.lib advapi32.lib user32.lib
+    "$(Join-Path $rustOut 'kakiume_core.dll.lib')" uuid.lib ole32.lib oleaut32.lib advapi32.lib user32.lib
 if ($LASTEXITCODE -ne 0) { throw 'cl.exe failed' }
 Copy-Item (Join-Path $rustOut 'kakiume_core.dll') $out -Force
 & cl.exe /nologo /std:c++17 /EHsc /utf-8 /I"$(Join-Path $root 'include')" `

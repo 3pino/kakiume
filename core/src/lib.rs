@@ -1,6 +1,7 @@
 mod config;
+mod conversion;
 
-use config::{punctuation, Chord, RomajiRule, Settings, ALL_MODS};
+use config::{punctuation, Chord, Command, Context, RomajiRule, Settings, ALL_MODS};
 use std::cell::RefCell;
 use std::ffi::{c_char, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -28,6 +29,8 @@ pub struct KakiumeContext {
     kana: String,
     space_down: bool,
     space_used: bool,
+    candidates: Vec<String>,
+    selected: usize,
     settings: Arc<Settings>,
 }
 
@@ -38,6 +41,8 @@ impl Default for KakiumeContext {
             kana: String::new(),
             space_down: false,
             space_used: false,
+            candidates: Vec::new(),
+            selected: 0,
             settings: Arc::new(config::defaults().expect("bundled romaji.lua must be valid")),
         }
     }
@@ -56,6 +61,44 @@ pub struct KakiumeResult {
     pub consumed: u8,
     pub preedit: *mut c_char,
     pub commit: *mut c_char,
+    pub candidates: *mut *mut c_char, // Owned by this result; NULL if count == 0.
+    pub candidate_count: usize,
+    pub selected: usize,
+}
+
+#[repr(C)]
+pub struct KakiumeStyle {
+    foreground: u32,
+    background: u32,
+    has_foreground: u8,
+    has_background: u8,
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kakiume_get_style(
+    context: *const KakiumeContext,
+    converting: u8,
+) -> KakiumeStyle {
+    if context.is_null() {
+        return KakiumeStyle {
+            foreground: 0,
+            background: 0,
+            has_foreground: 0,
+            has_background: 0,
+        };
+    }
+    let settings = &(*context).settings;
+    let style = if converting != 0 {
+        settings.converting_style
+    } else {
+        settings.preedit_style
+    };
+    KakiumeStyle {
+        foreground: style.foreground.unwrap_or(0),
+        background: style.background.unwrap_or(0),
+        has_foreground: u8::from(style.foreground.is_some()),
+        has_background: u8::from(style.background.is_some()),
+    }
 }
 
 const TEXT: u32 = 0;
@@ -105,16 +148,23 @@ struct Output {
     consumed: bool,
     preedit: String,
     commit: String,
+    candidates: Vec<String>,
+    selected: usize,
 }
 
 impl KakiumeContext {
     fn preedit(&self) -> String {
+        if !self.candidates.is_empty() {
+            return self.candidates[self.selected].clone();
+        }
         let mut out = self.kana.clone();
         out.push_str(&render(&self.raw, false, &self.settings));
         out
     }
 
     fn finish(&mut self) -> String {
+        self.candidates.clear();
+        self.selected = 0;
         let mut out = std::mem::take(&mut self.kana);
         out.push_str(&render(&self.raw, true, &self.settings));
         self.raw.clear();
@@ -124,13 +174,18 @@ impl KakiumeContext {
     fn wants(&self, event: &KakiumeKeyEvent) -> bool {
         match event.kind {
             KEY_UP => event.codepoint == 0x20 && self.space_down,
-            BACKSPACE | ENTER => !self.raw.is_empty() || !self.kana.is_empty(),
+            BACKSPACE | ENTER => {
+                !self.raw.is_empty() || !self.kana.is_empty() || !self.candidates.is_empty()
+            }
             TEXT => {
                 event.modifiers == 0
                     && char::from_u32(event.codepoint).is_some_and(|c| !c.is_control())
             }
             KEY_DOWN if event.modifiers & !ALL_MODS == 0 => {
                 let key = event.codepoint;
+                if self.bound_command(key, event.modifiers).is_some() {
+                    return true;
+                }
                 if key == 0x20 && event.modifiers == 0 && self.settings.space_shift {
                     return true;
                 }
@@ -160,8 +215,33 @@ impl KakiumeContext {
         let mut status = 0;
         let mut consumed = false;
         let mut commit = String::new();
+        let command_key = match event.kind {
+            KEY_DOWN => Some(event.codepoint),
+            BACKSPACE => Some(config::BACKSPACE_KEY),
+            ENTER => Some(config::ENTER_KEY),
+            _ => None,
+        };
+        if let Some(key) = command_key {
+            if !(key == b' ' as u32 && event.modifiers == 0 && self.settings.space_shift) {
+                if let Some(command) = self.bound_command(key, event.modifiers) {
+                    if self.execute_command(command, &mut commit) {
+                        if self.space_down && key != b' ' as u32 {
+                            self.space_used = true;
+                        }
+                        return self.output(true, commit);
+                    }
+                }
+            }
+        }
         match event.kind {
             TEXT if event.modifiers == 0 => {
+                if !self.candidates.is_empty() {
+                    commit = self.candidates[self.selected].clone();
+                    self.raw.clear();
+                    self.kana.clear();
+                    self.candidates.clear();
+                    self.selected = 0;
+                }
                 if let Some(ch) = char::from_u32(event.codepoint) {
                     if ch.is_ascii_lowercase() || ch == '-' || ch == '\'' {
                         self.raw.push(ch);
@@ -179,7 +259,10 @@ impl KakiumeContext {
             }
             TEXT => {} // Modified keys belong to the host application.
             BACKSPACE => {
-                if !self.raw.is_empty() {
+                if !self.candidates.is_empty() {
+                    self.candidates.clear();
+                    consumed = true;
+                } else if !self.raw.is_empty() {
                     self.raw.pop();
                     consumed = true;
                 } else if !self.kana.is_empty() {
@@ -188,7 +271,14 @@ impl KakiumeContext {
                 }
             }
             ENTER => {
-                if !self.raw.is_empty() || !self.kana.is_empty() {
+                if !self.candidates.is_empty() {
+                    commit = self.candidates[self.selected].clone();
+                    self.raw.clear();
+                    self.kana.clear();
+                    self.candidates.clear();
+                    self.selected = 0;
+                    consumed = true;
+                } else if !self.raw.is_empty() || !self.kana.is_empty() {
                     commit = self.finish();
                     consumed = true;
                 }
@@ -209,6 +299,18 @@ impl KakiumeContext {
                     mods: event.modifiers,
                     space: self.space_down,
                 };
+                if !self.candidates.is_empty()
+                    && ((event.modifiers == 0
+                        && ((event.codepoint >= b'A' as u32 && event.codepoint <= b'Z' as u32)
+                            || punctuation(event.codepoint)))
+                        || self.settings.chords.contains_key(&chord))
+                {
+                    commit = self.candidates[self.selected].clone();
+                    self.raw.clear();
+                    self.kana.clear();
+                    self.candidates.clear();
+                    self.selected = 0;
+                }
                 if let Some(text) = self.settings.chords.get(&chord).cloned() {
                     let pending = render(&self.raw, true, &self.settings);
                     self.kana.push_str(&pending);
@@ -220,7 +322,7 @@ impl KakiumeContext {
                     consumed = true;
                 } else if event.modifiers == 0 && self.wants(event) {
                     if self.space_down && !self.space_used {
-                        commit = self.finish();
+                        commit.push_str(&self.finish());
                         commit.push(' ');
                         self.space_used = true;
                     }
@@ -242,27 +344,121 @@ impl KakiumeContext {
                 }
             }
             KEY_UP if event.codepoint == 0x20 && self.space_down => {
-                if !self.space_used {
-                    commit = self.finish();
-                    commit.push(' ');
-                }
-                self.space_down = false;
+                let used = self.space_used;
+                self.space_down = false; // Space-alone is not a Space+... chord.
                 self.space_used = false;
+                if !used {
+                    if let Some(command) = self.bound_command(b' ' as u32, 0) {
+                        if !self.execute_command(command, &mut commit) {
+                            commit = self.finish();
+                            commit.push(' ');
+                        }
+                    } else {
+                        commit = self.finish();
+                        commit.push(' ');
+                    }
+                }
                 consumed = true;
             }
             KEY_UP => (),
             _ => status = 1,
         }
+        let mut out = self.output(consumed, commit);
+        out.status = status;
+        out
+    }
+
+    fn output(&self, consumed: bool, commit: String) -> Output {
         Output {
-            status,
+            status: 0,
             consumed,
             preedit: self.preedit(),
             commit,
+            candidates: self.candidates.clone(),
+            selected: self.selected,
         }
+    }
+
+    fn bound_command(&self, key: u32, mods: u32) -> Option<Command> {
+        let context = if self.candidates.is_empty() {
+            Context::Input
+        } else {
+            Context::Conversion
+        };
+        if context == Context::Input && self.raw.is_empty() && self.kana.is_empty() {
+            return None;
+        }
+        self.settings
+            .bindings
+            .get(&(
+                Chord {
+                    key,
+                    mods,
+                    space: self.space_down,
+                },
+                context,
+            ))
+            .copied()
+    }
+
+    fn execute_command(&mut self, command: Command, commit: &mut String) -> bool {
+        match command {
+            Command::Convert if self.candidates.is_empty() => {
+                let reading = self.preedit();
+                if reading.is_empty() {
+                    return false;
+                }
+                self.candidates = self
+                    .settings
+                    .dictionary
+                    .as_ref()
+                    .map_or_else(|| vec![reading.clone()], |d| d.candidates(&reading, 9));
+                if self.candidates.is_empty() {
+                    self.candidates.push(reading);
+                }
+                self.selected = 0;
+            }
+            Command::NextCandidate if !self.candidates.is_empty() => {
+                self.selected = (self.selected + 1) % self.candidates.len();
+            }
+            Command::PrevCandidate if !self.candidates.is_empty() => {
+                self.selected = (self.selected + self.candidates.len() - 1) % self.candidates.len();
+            }
+            Command::Commit => {
+                if !self.candidates.is_empty() {
+                    *commit = self.candidates[self.selected].clone();
+                    self.raw.clear();
+                    self.kana.clear();
+                    self.candidates.clear();
+                    self.selected = 0;
+                } else if !self.raw.is_empty() || !self.kana.is_empty() {
+                    *commit = self.finish();
+                } else {
+                    return false;
+                }
+            }
+            Command::Cancel if !self.candidates.is_empty() => {
+                self.candidates.clear();
+                self.selected = 0;
+            }
+            _ => return false,
+        }
+        true
     }
 }
 
 fn ffi_result(out: Output) -> *mut KakiumeResult {
+    let candidates: Vec<*mut c_char> = out
+        .candidates
+        .into_iter()
+        .map(|s| CString::new(s).expect("no NUL in candidate").into_raw())
+        .collect();
+    let candidate_count = candidates.len();
+    let candidate_ptr = if candidate_count == 0 {
+        std::ptr::null_mut()
+    } else {
+        Box::into_raw(candidates.into_boxed_slice()) as *mut *mut c_char
+    };
     let preedit = CString::new(out.preedit)
         .expect("no NUL in preedit")
         .into_raw();
@@ -274,6 +470,9 @@ fn ffi_result(out: Output) -> *mut KakiumeResult {
         consumed: u8::from(out.consumed),
         preedit,
         commit,
+        candidates: candidate_ptr,
+        candidate_count,
+        selected: out.selected,
     }))
 }
 
@@ -286,6 +485,8 @@ fn create(settings: Result<Arc<Settings>, String>) -> *mut KakiumeContext {
                 kana: String::new(),
                 space_down: false,
                 space_used: false,
+                candidates: Vec::new(),
+                selected: 0,
                 settings,
             }))
         }
@@ -382,6 +583,15 @@ pub unsafe extern "C" fn kakiume_result_destroy(result: *mut KakiumeResult) {
             let result = Box::from_raw(result);
             drop(CString::from_raw(result.preedit));
             drop(CString::from_raw(result.commit));
+            if result.candidate_count > 0 {
+                let entries = Box::from_raw(std::ptr::slice_from_raw_parts_mut(
+                    result.candidates,
+                    result.candidate_count,
+                ));
+                for entry in entries.iter() {
+                    drop(CString::from_raw(*entry));
+                }
+            }
         }));
     }
 }
@@ -485,6 +695,8 @@ mod tests {
             kana: String::new(),
             space_down: false,
             space_used: false,
+            candidates: Vec::new(),
+            selected: 0,
             settings: Arc::new(settings),
         };
         assert_eq!(key(&mut ctx, "l").preedit, "ー");
@@ -506,6 +718,58 @@ mod tests {
         assert!(ctx.wants(&quote));
         assert_eq!(ctx.handle(&quote).preedit, "印"); // Not tied to n'.
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn conversion_commands() {
+        let mut ctx = KakiumeContext::default();
+        let down = |key| KakiumeKeyEvent {
+            kind: KEY_DOWN,
+            codepoint: key,
+            modifiers: 0,
+        };
+        let space = down(b' ' as u32);
+        let enter = down(config::ENTER_KEY);
+        let escape = down(config::ESCAPE_KEY);
+        assert!(!ctx.wants(&space)); // Idle Space belongs to the application.
+        assert_eq!(key(&mut ctx, "ka").preedit, "か");
+        assert!(ctx.wants(&space));
+        let converted = ctx.handle(&space);
+        assert_eq!(converted.candidates, vec!["か"]); // No dictionary: kana fallback.
+        assert_eq!(converted.preedit, "か");
+        assert_eq!(ctx.handle(&space).selected, 0);
+        let cancelled = ctx.handle(&escape);
+        assert!(cancelled.candidates.is_empty());
+        assert_eq!(cancelled.preedit, "か");
+        ctx.handle(&space);
+        let committed = ctx.handle(&enter);
+        assert_eq!(committed.commit, "か");
+        assert!(committed.candidates.is_empty());
+        assert_eq!(committed.preedit, "");
+        let mut settings = config::defaults().unwrap();
+        settings.space_shift = true;
+        settings.chords.insert(
+            Chord {
+                key: b'E' as u32,
+                mods: 0,
+                space: true,
+            },
+            "き".into(),
+        );
+        ctx.settings = Arc::new(settings);
+        assert_eq!(key(&mut ctx, "ka").preedit, "か");
+        ctx.handle(&space);
+        assert!(ctx.candidates.is_empty()); // Wait for Space release, in case a chord follows.
+        let up = KakiumeKeyEvent {
+            kind: KEY_UP,
+            codepoint: b' ' as u32,
+            modifiers: 0,
+        };
+        assert_eq!(ctx.handle(&up).candidates, vec!["か"]);
+        ctx.handle(&escape);
+        ctx.handle(&space);
+        assert_eq!(ctx.handle(&down(b'E' as u32)).preedit, "かき");
+        assert!(ctx.handle(&up).candidates.is_empty()); // Chord suppresses Space-alone convert.
     }
 
     #[test]
@@ -568,6 +832,8 @@ mod tests {
             kana: String::new(),
             space_down: false,
             space_used: false,
+            candidates: Vec::new(),
+            selected: 0,
             settings: Arc::new(settings),
         };
         let down = |key, mods| KakiumeKeyEvent {

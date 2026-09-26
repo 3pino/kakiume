@@ -8,7 +8,7 @@ Windows・Linux ともに、起動時にユーザーのホームディレクト�
 -- ~/.kakiume/settings.lua
 return {
   romaji = "romaji.lua", -- このファイルからの相対パス
-  -- dictionaries = {},  -- 辞書インポーター実装後に有効化予定
+  -- dictionaries = {{format="mecab-ipadic", path="ipadic-utf8"}}, -- 任意
 }
 ```
 
@@ -42,6 +42,32 @@ return {
 
 パスは絶対パス、`~/...`、または `settings.lua` のあるフォルダーからの相対パスを指定できる。Lua はファイルごとに独立した実行環境を使い、`return` したテーブルを読む。ファイル操作・モジュール読み込み機能を公開せず、命令数・メモリ・ファイルサイズに制限を設ける。ただし設定はユーザーが信頼するファイルだけを配置すること。
 
-MeCab IPADIC CSV の指定・読み込みは**未実装**。現段階で `dictionaries` を空でない表にすると、黙って無視せずエラーになる。
+## 変換辞書とキーバインド
+
+`examples/bindings.lua` が既定のキー設定。`bindings` にそのファイルのパス（`settings.lua` からの相対パス）、または三つ組の一覧を指定すると、同じ **(keyname, context)** の既定値を上書きする。
+
+```lua
+-- settings.lua の return {...} の中
+bindings = {
+  { keyname = "Space", context = "input", command = "convert" },
+  { keyname = "Space", context = "conversion", command = "next_candidate" },
+  { keyname = "Enter", context = "conversion", command = "commit" },
+  { keyname = "Escape", context = "conversion", command = "cancel" },
+  { keyname = "Ctrl+J", context = "input", command = "commit" },
+},
+dictionaries = {
+  { format = "mecab-ipadic", path = "ipadic-utf8" },
+},
+appearance = {
+  preedit = { foreground = "#202020", background = "#FFF2B3" },
+  converting = { foreground = "#FFFFFF", background = "#3467B2" },
+},
+```
+
+- `context` は `input`（入力中・候補未表示）と `conversion`（候補表示中）。`command` は `convert`、`next_candidate`、`prev_candidate`、`commit`、`cancel`。キー名は `docs/key-names.md` の名前、加えて `Enter`、`Backspace`、`Escape`、`Up`、`Down` を指定できる。同一コンテキストの重複指定はエラー。該当状態ではコマンドをローマ字／同時押し出力より優先する。
+- Space シフト規則がある場合、Space 単独コマンドは解放時に実行し、`Space+E` 等が成立した場合は実行しない。未入力時のSpaceはアプリへ渡す（Spaceシフト有効時は単独解放で従来どおり半角スペースを確定）。
+- IPADICはディレクトリ内の `*.csv`（13列）と `matrix.def` を読み込む。**CSVはUTF-8が必要**。元データがEUC-JPなら読み込み前にUTF-8へ変換する。`examples/ipadic-mini/` に接続確認用の極小CSVを用意している（正式なIPADIC辞書ではない）。現在は起動時にCSVを読み込むプロトタイプで、事前コンパイル／複数辞書／文節境界変更・学習は未実装。辞書なしでも読みのかな候補を表示する。
+- `dictionaries` と `appearance` は **`settings.lua` の直下**に指定する。`romaji.lua` に書いても反映されない。色は `#RRGGBB`。省略時はOS標準色を使い、OS／入力先アプリが指定を無視する場合がある。fcitx5アダプターは未実装。
+
 
 C ABI では `kakiume_context_create_with_settings(path)` に UTF-8 の明示的な設定パスを渡せる（未存在ならエラー）。`kakiume_last_error()` はコンテキスト生成失敗時のエラー文字列を返す。

@@ -138,6 +138,40 @@ int main() {
     assert(result && std::strcmp(result->commit, " ") == 0);
     kakiume_result_destroy(result);
     kakiume_context_destroy(context);
+
+    auto dictionary = dir / "dict";
+    std::filesystem::create_directories(dictionary);
+    std::ofstream(dictionary / "matrix.def") << "2 2\n0 0 0\n1 0 -10\n0 1 5\n1 1 0\n";
+    std::ofstream(dictionary / "noun.csv")
+        << "漢字,1,1,10,名詞,一般,*,*,*,*,漢字,カンジ,カンジ\n"
+        << "感じ,1,1,20,名詞,一般,*,*,*,*,感じ,カンジ,カンジ\n";
+    std::ofstream(dir / "settings.lua") << "return { dictionaries={{format='mecab-ipadic',path='dict'}}, "
+        "bindings={{keyname='Up',context='input',command='convert'}}, "
+        "appearance={preedit={foreground='#112233',background='#ABCDEF'}} }";
+    path = (dir / "settings.lua").u8string();
+    context = kakiume_context_create_with_settings(path.c_str());
+    assert(context);
+    KakiumeStyle style = kakiume_get_style(context, 0);
+    assert(style.has_foreground && style.foreground == 0x112233 && style.has_background && style.background == 0xABCDEF);
+    for (char ch : std::string("kanji")) {
+        KakiumeKeyEvent key{KAKIUME_KEY_DOWN, static_cast<uint32_t>(ch - 'a' + 'A'), 0};
+        result = kakiume_handle_key(context, &key);
+        assert(result && result->consumed);
+        kakiume_result_destroy(result);
+    }
+    KakiumeKeyEvent convert{KAKIUME_KEY_DOWN, KAKIUME_KEY_UP_ARROW, 0};
+    assert(kakiume_would_consume(context, &convert));
+    result = kakiume_handle_key(context, &convert);
+    assert(result && result->candidate_count >= 3 && std::strcmp(result->candidates[0], "漢字") == 0);
+    kakiume_result_destroy(result);
+    result = kakiume_handle_key(context, &space);
+    assert(result && result->selected == 1 && std::strcmp(result->preedit, "感じ") == 0);
+    kakiume_result_destroy(result);
+    KakiumeKeyEvent enter_down{KAKIUME_KEY_DOWN, KAKIUME_KEY_ENTER, 0};
+    result = kakiume_handle_key(context, &enter_down);
+    assert(result && std::strcmp(result->commit, "感じ") == 0 && result->candidate_count == 0);
+    kakiume_result_destroy(result);
+    kakiume_context_destroy(context);
     path = (dir / "missing.lua").u8string();
     assert(kakiume_context_create_with_settings(path.c_str()) == nullptr);
     assert(std::strstr(kakiume_last_error(), "missing.lua"));

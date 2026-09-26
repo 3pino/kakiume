@@ -67,4 +67,4 @@ c++ -std=c++17 -Iinclude tests/ffi_smoke.cpp core/target/debug/libkakiume_core.s
 /tmp/kakiume-ffi-smoke
 ```
 
-Windows TSF の試作アダプターを `adapters/windows/` に追加した。Windows ホストでのビルド・C++ からの FFI スモークテスト、TSF 登録と実機でのひらがな入力を確認済み。Lua 設定・同時押し・カーソル追従の修正は GUI 上で未確認。手順は `docs/windows.md` を参照。fcitx5 アダプター、候補変換、MeCab IPADIC 辞書インポートは未実装。キーイベントの拡張、スレッドモデルは各機能の設計時に決定する。
+Windows TSF の試作アダプターを `adapters/windows/` に追加した。コアは MeCab IPADIC のUTF-8 CSVと接続行列から全文候補を生成し、キー操作は (keyname, context, command) 三つ組で設定可能。Windows アダプターに候補ポップアップとTSF表示属性を追加したが、**GUI動作は未検証**。Windows ホストでのビルド・C++ からの FFI スモークテスト、TSF 登録と実機でのひらがな入力は確認済み。手順は `docs/windows.md` を参照。fcitx5 アダプター、辞書の事前コンパイル、文節編集や学習は未実装。

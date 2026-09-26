@@ -42,10 +42,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<repo>\adapters\windows
 return { romaji = { ["Ctrl+J"] = "じ", ["Space+E"] = "き" } }
 ```
 
+変換の接続確認には `examples/ipadic-mini/` を `%USERPROFILE%\.kakiume\ipadic-mini\` にコピーし、`settings.lua` の `dictionaries` に `{{format="mecab-ipadic", path="ipadic-mini"}}` を追加する。メモ帳を完全に再起動後、`kanji` → Space → Space → Enter を試す。候補は「漢字」「感じ」「かんじ」の順を想定する。キー設定と配色は `docs/configuration.md` を参照。
+
 ## 試作段階の制限
 
 - 通常のローマ字入力は A–Z と Minus（「ー」）、編集は Backspace と Enter。同時押し規則では A–Z・0–9・Space・名前付き記号キーと Ctrl/Shift/Alt/Win に対応（`docs/key-names.md`）。記号キーの名前は Windows の VK に基づくため、刻印された文字はキーボード配列によって変わる。割り当てのない修飾キー付き入力はアプリへ渡す。OS に横取りされるキーは利用不可。
-- 候補変換・辞書・入力モード切替は未実装。キーによる漢字変換はできない。
+- UTF-8 に変換済みの MeCab IPADIC CSV + matrix.def を設定すると Space で変換し、Space/↑/↓で候補選択、Enter で確定、Escape/Backspace で入力へ戻る。候補表示は暫定的なネイティブポップアップで、文節境界編集・学習・入力モード切替は未実装。
 - 同期編集セッションを取得できないアプリではキーを処理しない。アプリの種類によって動作に差が出る可能性がある。
 - 登録処理の部分的失敗は自動ロールバックしない。失敗後は `register.ps1 -Unregister` で解除する。
-- Windows 上でのビルドと FFI スモークテストは成功し、実機でひらがなの入力まで確認済み。同時押しは GUI 上では未確認。
+- Windows 上でのビルドと FFI スモークテストは成功。候補ウィンドウと色の TSF 表示属性は GUI 上で未確認。アプリや高コントラスト設定によって色が適用されない場合がある。

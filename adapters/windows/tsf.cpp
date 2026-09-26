@@ -17,6 +17,8 @@ using Microsoft::WRL::ComPtr;
 // Stable identifiers; do not change after users register the service.
 static const CLSID kService = {0x409a49a3, 0xd87c, 0x4712, {0xa1, 0x5a, 0x19, 0x1d, 0x31, 0xf1, 0xd1, 0x30}};
 static const GUID kProfile = {0xbb44f392, 0x37db, 0x44e0, {0x87, 0x83, 0xef, 0xb4, 0xe8, 0x80, 0xbd, 0xa5}};
+static const GUID kPreeditAttribute = {0xe387b448, 0xa108, 0x4826, {0x90, 0x12, 0x04, 0x68, 0x93, 0x8b, 0x55, 0xa2}};
+static const GUID kConversionAttribute = {0xe387b449, 0xa108, 0x4826, {0x90, 0x12, 0x04, 0x68, 0x93, 0x8b, 0x55, 0xa2}};
 static HMODULE g_module;
 static volatile LONG g_objects = 0;
 static volatile LONG g_locks = 0;
@@ -47,13 +49,17 @@ static bool event_for_key(WPARAM vk, bool up, KakiumeKeyEvent* event) {
     if (GetKeyState(VK_CONTROL) < 0) mods |= KAKIUME_MOD_CTRL;
     if (GetKeyState(VK_MENU) < 0) mods |= KAKIUME_MOD_ALT;
     if (GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0) mods |= KAKIUME_MOD_WIN;
-    if (!up && mods == 0 && vk == VK_BACK) { *event = {KAKIUME_BACKSPACE, 0, 0}; return true; }
-    if (!up && mods == 0 && vk == VK_RETURN) { *event = {KAKIUME_ENTER, 0, 0}; return true; }
+    // Route special keys through the same configurable (keyname, context, command) table.
     // OEM keys are logical Windows VKs: actual key labels vary with the keyboard layout.
     uint32_t key = 0;
     if (vk == VK_SPACE || (vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9'))
         key = static_cast<uint32_t>(vk);
     else switch (vk) {
+        case VK_RETURN: key = KAKIUME_KEY_ENTER; break;
+        case VK_BACK: key = KAKIUME_KEY_BACKSPACE; break;
+        case VK_ESCAPE: key = KAKIUME_KEY_ESCAPE; break;
+        case VK_UP: key = KAKIUME_KEY_UP_ARROW; break;
+        case VK_DOWN: key = KAKIUME_KEY_DOWN_ARROW; break;
         case VK_OEM_MINUS: key = '-'; break;
         case VK_OEM_PLUS: key = '='; break;
         case VK_OEM_COMMA: key = ','; break;
@@ -72,10 +78,92 @@ static bool event_for_key(WPARAM vk, bool up, KakiumeKeyEvent* event) {
     return true;
 }
 
-class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, public ITfCompositionSink {
+class DisplayInfo final : public ITfDisplayAttributeInfo {
+    LONG refs_ = 1;
+    bool converting_;
+public:
+    explicit DisplayInfo(bool converting) : converting_(converting) { InterlockedIncrement(&g_objects); }
+    ~DisplayInfo() { InterlockedDecrement(&g_objects); }
+    STDMETHODIMP QueryInterface(REFIID id, void** object) override {
+        if (!object) return E_POINTER;
+        *object = nullptr;
+        if (id != IID_IUnknown && id != IID_ITfDisplayAttributeInfo) return E_NOINTERFACE;
+        *object = static_cast<ITfDisplayAttributeInfo*>(this); AddRef(); return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&refs_); }
+    STDMETHODIMP_(ULONG) Release() override { ULONG n = InterlockedDecrement(&refs_); if (!n) delete this; return n; }
+    STDMETHODIMP GetGUID(GUID* guid) override { if (!guid) return E_POINTER; *guid = converting_ ? kConversionAttribute : kPreeditAttribute; return S_OK; }
+    STDMETHODIMP GetDescription(BSTR* description) override {
+        if (!description) return E_POINTER;
+        *description = SysAllocString(converting_ ? L"kakiume conversion" : L"kakiume preedit");
+        return *description ? S_OK : E_OUTOFMEMORY;
+    }
+    STDMETHODIMP GetAttributeInfo(TF_DISPLAYATTRIBUTE* attribute) override {
+        if (!attribute) return E_POINTER;
+        *attribute = TF_DISPLAYATTRIBUTE{};
+        attribute->bAttr = converting_ ? TF_ATTR_TARGET_CONVERTED : TF_ATTR_INPUT;
+        attribute->lsStyle = TF_LS_NONE;
+        KakiumeContext* context = kakiume_context_create();
+        if (!context) return E_FAIL;
+        KakiumeStyle style = kakiume_get_style(context, converting_ ? 1 : 0);
+        kakiume_context_destroy(context);
+        auto set_color = [](TF_DA_COLOR& target, uint32_t value) {
+            target.type = TF_CT_COLORREF;
+            target.cr = RGB((value >> 16) & 255, (value >> 8) & 255, value & 255);
+        };
+        if (style.has_foreground) set_color(attribute->crText, style.foreground);
+        if (style.has_background) set_color(attribute->crBk, style.background);
+        return S_OK;
+    }
+    STDMETHODIMP SetAttributeInfo(const TF_DISPLAYATTRIBUTE*) override { return E_NOTIMPL; }
+    STDMETHODIMP Reset() override { return S_OK; }
+};
+
+class DisplayEnum final : public IEnumTfDisplayAttributeInfo {
+    LONG refs_ = 1;
+    ULONG index_ = 0;
+public:
+    explicit DisplayEnum(ULONG index = 0) : index_(index) { InterlockedIncrement(&g_objects); }
+    ~DisplayEnum() { InterlockedDecrement(&g_objects); }
+    STDMETHODIMP QueryInterface(REFIID id, void** object) override {
+        if (!object) return E_POINTER;
+        *object = nullptr;
+        if (id != IID_IUnknown && id != IID_IEnumTfDisplayAttributeInfo) return E_NOINTERFACE;
+        *object = static_cast<IEnumTfDisplayAttributeInfo*>(this); AddRef(); return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&refs_); }
+    STDMETHODIMP_(ULONG) Release() override { ULONG n = InterlockedDecrement(&refs_); if (!n) delete this; return n; }
+    STDMETHODIMP Next(ULONG count, ITfDisplayAttributeInfo** info, ULONG* fetched) override {
+        if (!info || (count > 1 && !fetched)) return E_POINTER;
+        ULONG n = 0;
+        while (n < count && index_ < 2) {
+            info[n] = new (std::nothrow) DisplayInfo(index_ == 1);
+            if (!info[n]) return E_OUTOFMEMORY;
+            ++n; ++index_;
+        }
+        if (fetched) *fetched = n;
+        return n == count ? S_OK : S_FALSE;
+    }
+    STDMETHODIMP Skip(ULONG count) override {
+        ULONG remaining = 2 - index_;
+        index_ += count < remaining ? count : remaining;
+        return count <= remaining ? S_OK : S_FALSE;
+    }
+    STDMETHODIMP Reset() override { index_ = 0; return S_OK; }
+    STDMETHODIMP Clone(IEnumTfDisplayAttributeInfo** result) override {
+        if (!result) return E_POINTER;
+        *result = new (std::nothrow) DisplayEnum(index_);
+        return *result ? S_OK : E_OUTOFMEMORY;
+    }
+};
+
+class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, public ITfCompositionSink, public ITfDisplayAttributeProvider {
     LONG refs_ = 1;
     ComPtr<ITfThreadMgr> manager_;
     TfClientId client_ = TF_CLIENTID_NULL;
+    TfGuidAtom preedit_atom_ = 0;
+    TfGuidAtom conversion_atom_ = 0;
+    HWND candidates_window_ = nullptr;
     struct Session {
         ComPtr<ITfContext> context;
         KakiumeContext* core;
@@ -146,6 +234,11 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
                     ComPtr<ITfRange> range;
                     hr = current->composition->GetRange(&range);
                     if (SUCCEEDED(hr)) hr = range->SetText(cookie, 0, commit.c_str(), static_cast<LONG>(commit.size()));
+                    if (SUCCEEDED(hr)) {
+                        ComPtr<ITfProperty> property;
+                        if (SUCCEEDED(context_->GetProperty(GUID_PROP_ATTRIBUTE, &property)))
+                            property->Clear(cookie, range.Get());
+                    }
                     if (SUCCEEDED(hr)) hr = move_caret_to_end(cookie, range.Get());
                     if (SUCCEEDED(hr)) {
                         current->ending = true;
@@ -176,7 +269,11 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
                 if (SUCCEEDED(hr)) {
                     ComPtr<ITfRange> range;
                     hr = current->composition->GetRange(&range);
+                    // Query the previous layout before SetText invalidates it for this edit session.
+                    if (SUCCEEDED(hr) && output->candidate_count)
+                        service_->show_candidates(context_.Get(), cookie, range.Get(), output);
                     if (SUCCEEDED(hr)) hr = range->SetText(cookie, 0, preedit.c_str(), static_cast<LONG>(preedit.size()));
+                    if (SUCCEEDED(hr)) hr = service_->apply_style(context_.Get(), cookie, range.Get(), current->core, output->candidate_count != 0);
                     if (SUCCEEDED(hr)) hr = move_caret_to_end(cookie, range.Get());
                 }
             } else if (SUCCEEDED(hr) && current->composition) {
@@ -191,6 +288,7 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
                 }
                 current->composition.Reset();
             }
+            if (FAILED(hr) || output->candidate_count == 0 || preedit.empty()) service_->hide_candidates();
             kakiume_result_destroy(output);
             if (FAILED(hr)) consumed = false;
             return hr;
@@ -210,11 +308,62 @@ public:
         if (id == IID_IUnknown || id == IID_ITfTextInputProcessor) *object = static_cast<ITfTextInputProcessor*>(this);
         else if (id == IID_ITfKeyEventSink) *object = static_cast<ITfKeyEventSink*>(this);
         else if (id == IID_ITfCompositionSink) *object = static_cast<ITfCompositionSink*>(this);
+        else if (id == IID_ITfDisplayAttributeProvider) *object = static_cast<ITfDisplayAttributeProvider*>(this);
         else return E_NOINTERFACE;
         AddRef(); return S_OK;
     }
     STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&refs_); }
     STDMETHODIMP_(ULONG) Release() override { ULONG n = InterlockedDecrement(&refs_); if (!n) delete this; return n; }
+    STDMETHODIMP EnumDisplayAttributeInfo(IEnumTfDisplayAttributeInfo** result) override {
+        if (!result) return E_POINTER;
+        *result = new (std::nothrow) DisplayEnum();
+        return *result ? S_OK : E_OUTOFMEMORY;
+    }
+    STDMETHODIMP GetDisplayAttributeInfo(REFGUID id, ITfDisplayAttributeInfo** result) override {
+        if (!result) return E_POINTER;
+        *result = nullptr;
+        if (id != kPreeditAttribute && id != kConversionAttribute) return E_INVALIDARG;
+        *result = new (std::nothrow) DisplayInfo(id == kConversionAttribute);
+        return *result ? S_OK : E_OUTOFMEMORY;
+    }
+    HRESULT apply_style(ITfContext* context, TfEditCookie cookie, ITfRange* range, KakiumeContext* core, bool converting) {
+        KakiumeStyle style = kakiume_get_style(core, converting ? 1 : 0);
+        ComPtr<ITfProperty> property;
+        HRESULT hr = context->GetProperty(GUID_PROP_ATTRIBUTE, &property);
+        if (FAILED(hr)) return S_OK; // Some applications do not support display attributes.
+        if (!style.has_foreground && !style.has_background) {
+            property->Clear(cookie, range);
+        } else {
+            VARIANT value{}; value.vt = VT_I4;
+            value.lVal = static_cast<LONG>(converting ? conversion_atom_ : preedit_atom_);
+            if (value.lVal) property->SetValue(cookie, range, &value);
+        }
+        return S_OK; // Styling is best-effort; never drop a keystroke on a UI failure.
+    }
+    void hide_candidates() { if (candidates_window_) ShowWindow(candidates_window_, SW_HIDE); }
+    void show_candidates(ITfContext* context, TfEditCookie cookie, ITfRange* range, KakiumeResult* output) {
+        if (!output->candidate_count) { hide_candidates(); return; }
+        ComPtr<ITfContextView> view;
+        RECT rect{}; BOOL clipped = FALSE;
+        if (FAILED(context->GetActiveView(&view)) || FAILED(view->GetTextExt(cookie, range, &rect, &clipped))) {
+            hide_candidates(); return;
+        }
+        std::wstring text;
+        for (uintptr_t i = 0; i < output->candidate_count; ++i) {
+            if (i) text += L"\r\n";
+            text += i == output->selected ? L"> " : L"  ";
+            text += wide(output->candidates[i]);
+        }
+        if (!candidates_window_) {
+            candidates_window_ = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                L"STATIC", L"", WS_POPUP | WS_BORDER | SS_LEFT, rect.left, rect.bottom, 180, 60,
+                nullptr, nullptr, g_module, nullptr);
+        }
+        if (!candidates_window_) return;
+        SetWindowTextW(candidates_window_, text.c_str());
+        SetWindowPos(candidates_window_, HWND_TOPMOST, rect.left, rect.bottom + 2, 250,
+            static_cast<int>(output->candidate_count * 22 + 8), SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
     STDMETHODIMP Activate(ITfThreadMgr* manager, TfClientId client) override {
         if (!manager) return E_INVALIDARG;
         // Validate before taking a TSF edit lock; never display a dialog inside DoEditSession.
@@ -223,6 +372,13 @@ public:
         kakiume_context_destroy(check);
         manager_ = manager;
         client_ = client;
+        ComPtr<ITfCategoryMgr> category;
+        if (SUCCEEDED(CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&category)))) {
+            // Also migrate installations updated via -Update (which skips DllRegisterServer).
+            category->RegisterCategory(kService, GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER, kService);
+            category->RegisterGUID(kPreeditAttribute, &preedit_atom_);
+            category->RegisterGUID(kConversionAttribute, &conversion_atom_);
+        }
         ComPtr<ITfKeystrokeMgr> keys;
         HRESULT hr = manager_.As(&keys);
         if (SUCCEEDED(hr)) hr = keys->AdviseKeyEventSink(client_, this, TRUE);
@@ -230,6 +386,7 @@ public:
         return hr;
     }
     STDMETHODIMP Deactivate() override {
+        if (candidates_window_) { DestroyWindow(candidates_window_); candidates_window_ = nullptr; }
         if (manager_) {
             ComPtr<ITfKeystrokeMgr> keys;
             if (SUCCEEDED(manager_.As(&keys))) keys->UnadviseKeyEventSink(client_);
@@ -245,7 +402,7 @@ public:
         sessions_.clear();
         return S_OK;
     }
-    STDMETHODIMP OnSetFocus(BOOL) override { return S_OK; }
+    STDMETHODIMP OnSetFocus(BOOL foreground) override { if (!foreground) hide_candidates(); return S_OK; }
     HRESULT test_key(ITfContext* context, WPARAM vk, bool up, BOOL* eaten) {
         if (!eaten) return E_POINTER;
         *eaten = FALSE;
@@ -285,6 +442,7 @@ public:
     STDMETHODIMP OnKeyUp(ITfContext* context, WPARAM vk, LPARAM, BOOL* eaten) override { return handle_key(context, vk, true, eaten); }
     STDMETHODIMP OnPreservedKey(ITfContext*, REFGUID, BOOL* eaten) override { if (!eaten) return E_POINTER; *eaten = FALSE; return S_OK; }
     STDMETHODIMP OnCompositionTerminated(TfEditCookie, ITfComposition* composition) override {
+        hide_candidates();
         for (auto& item : sessions_) if (item.composition.Get() == composition) {
             if (!item.ending) {
                 item.composition.Reset();
@@ -374,6 +532,7 @@ STDAPI DllRegisterServer() {
     hr = CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&category));
     if (FAILED(hr)) { std::fprintf(stderr, "CategoryMgr activation: %08lx\n", (unsigned long)hr); return hr; }
     hr = category->RegisterCategory(kService, GUID_TFCAT_TIP_KEYBOARD, kService);
+    if (SUCCEEDED(hr)) hr = category->RegisterCategory(kService, GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER, kService);
     if (FAILED(hr)) std::fprintf(stderr, "RegisterCategory: %08lx\n", (unsigned long)hr);
     return hr;
 }
@@ -383,6 +542,7 @@ STDAPI DllUnregisterServer() {
     ComPtr<ITfCategoryMgr> category;
     if (SUCCEEDED(CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&category))))
         category->UnregisterCategory(kService, GUID_TFCAT_TIP_KEYBOARD, kService);
+    if (category) category->UnregisterCategory(kService, GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER, kService);
     ComPtr<ITfInputProcessorProfileMgr> profiles;
     if (SUCCEEDED(CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&profiles))))
         profiles->UnregisterProfile(kService, MAKELANGID(LANG_JAPANESE, SUBLANG_JAPANESE_JAPAN), kProfile, 0);
