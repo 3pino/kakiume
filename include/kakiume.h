@@ -50,10 +50,12 @@ typedef struct KakiumeResult {
     uint8_t consumed;   /* 0: host should handle key, 1: handled */
     char *preedit;      /* current preedit; empty string if none */
     char *commit;       /* text to commit now; empty string if none */
-    char **candidates;  /* full-text alternatives, NULL when candidate_count == 0 */
+    char **candidates;  /* alternatives for the focused segment, NULL if none */
     uintptr_t candidate_count;
     uintptr_t selected; /* index in candidates */
-    char *segment;      /* UTF-8 reading with forced split marked by ｜; empty otherwise */
+    char *segment;      /* Reading boundary metadata; not shown by Windows candidate UI. */
+    uintptr_t focus_start; /* UTF-8 byte offset of focused conversion text in preedit; 0 otherwise. */
+    uintptr_t focus_len;   /* UTF-8 byte length; 0 outside conversion. */
 } KakiumeResult;
 
 typedef struct KakiumeStyle {

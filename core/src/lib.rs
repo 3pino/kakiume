@@ -36,7 +36,8 @@ pub struct KakiumeContext {
     candidates: Vec<String>,
     selected: usize,
     conversion_reading: String,
-    segment_boundary: Option<usize>,
+    segments: Vec<ConversionSegment>,
+    focused_segment: usize,
     ime_enabled: bool,
     settings: Arc<Settings>,
 }
@@ -52,7 +53,8 @@ impl Default for KakiumeContext {
             candidates: Vec::new(),
             selected: 0,
             conversion_reading: String::new(),
-            segment_boundary: None,
+            segments: Vec::new(),
+            focused_segment: 0,
             ime_enabled: true,
             settings: Arc::new(config::defaults().expect("bundled romaji.lua must be valid")),
         }
@@ -76,6 +78,8 @@ pub struct KakiumeResult {
     pub candidate_count: usize,
     pub selected: usize,
     pub segment: *mut c_char,
+    pub focus_start: usize, // UTF-8 byte offset into preedit; 0 if not converting.
+    pub focus_len: usize,   // UTF-8 byte length of the focused segment.
 }
 
 #[repr(C)]
@@ -162,6 +166,12 @@ fn render(raw: &str, finalize: bool, settings: &Settings) -> String {
     out
 }
 
+struct ConversionSegment {
+    reading: String,
+    candidates: Vec<String>,
+    selected: usize,
+}
+
 struct Output {
     status: u32,
     consumed: bool,
@@ -170,12 +180,21 @@ struct Output {
     candidates: Vec<String>,
     selected: usize,
     segment: String,
+    focus_start: usize,
+    focus_len: usize,
 }
 
 impl KakiumeContext {
+    fn conversion_text(&self) -> String {
+        self.segments
+            .iter()
+            .map(|segment| segment.candidates[segment.selected].as_str())
+            .collect()
+    }
+
     fn preedit(&self) -> String {
         if !self.candidates.is_empty() {
-            return self.candidates[self.selected].clone();
+            return self.conversion_text();
         }
         let mut out = self.kana.clone();
         out.push_str(&render(&self.raw, false, &self.settings));
@@ -186,19 +205,40 @@ impl KakiumeContext {
         self.candidates.clear();
         self.selected = 0;
         self.conversion_reading.clear();
-        self.segment_boundary = None;
+        self.segments.clear();
+        self.focused_segment = 0;
+    }
+
+    fn focused_span(&self) -> (usize, usize) {
+        if self.candidates.is_empty() {
+            return (0, 0);
+        }
+        let start = self.segments[..self.focused_segment]
+            .iter()
+            .map(|segment| segment.candidates[segment.selected].len())
+            .sum();
+        let len = self.segments[self.focused_segment].candidates
+            [self.segments[self.focused_segment].selected]
+            .len();
+        (start, len)
     }
 
     fn segment_label(&self) -> String {
-        let Some(split) = self.segment_boundary else {
+        if self.segments.len() < 2 {
             return String::new();
-        };
-        let byte = self.conversion_reading.char_indices().nth(split).unwrap().0;
-        format!(
-            "{}｜{}",
-            &self.conversion_reading[..byte],
-            &self.conversion_reading[byte..]
-        )
+        }
+        self.segments
+            .iter()
+            .enumerate()
+            .map(|(index, segment)| {
+                if index == self.focused_segment {
+                    format!("【{}】", segment.reading)
+                } else {
+                    segment.reading.clone()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("｜")
     }
 
     fn finish(&mut self) -> String {
@@ -274,7 +314,7 @@ impl KakiumeContext {
     fn emit_key(&mut self, key: u32, mods: u32, commit: &mut String) -> bool {
         if let Some(text) = self.key_output(key, mods, None) {
             if !self.candidates.is_empty() {
-                commit.push_str(&self.candidates[self.selected]);
+                commit.push_str(&self.conversion_text());
                 self.raw.clear();
                 self.kana.clear();
                 self.clear_conversion();
@@ -301,7 +341,7 @@ impl KakiumeContext {
             return false;
         }
         if !self.candidates.is_empty() {
-            commit.push_str(&self.candidates[self.selected]);
+            commit.push_str(&self.conversion_text());
             self.raw.clear();
             self.kana.clear();
             self.clear_conversion();
@@ -386,7 +426,7 @@ impl KakiumeContext {
         match event.kind {
             TEXT if event.modifiers == 0 => {
                 if !self.candidates.is_empty() {
-                    commit = self.candidates[self.selected].clone();
+                    commit = self.conversion_text();
                     self.raw.clear();
                     self.kana.clear();
                     self.clear_conversion();
@@ -429,7 +469,7 @@ impl KakiumeContext {
                         self.key_output(event.codepoint, event.modifiers, Some(held.0))
                     {
                         if !self.candidates.is_empty() {
-                            commit.push_str(&self.candidates[self.selected]);
+                            commit.push_str(&self.conversion_text());
                             self.raw.clear();
                             self.kana.clear();
                             self.clear_conversion();
@@ -505,6 +545,7 @@ impl KakiumeContext {
     }
 
     fn output(&self, consumed: bool, commit: String) -> Output {
+        let (focus_start, focus_len) = self.focused_span();
         Output {
             status: 0,
             consumed,
@@ -513,6 +554,8 @@ impl KakiumeContext {
             candidates: self.candidates.clone(),
             selected: self.selected,
             segment: self.segment_label(),
+            focus_start,
+            focus_len,
         }
     }
 
@@ -586,29 +629,77 @@ impl KakiumeContext {
         command
     }
 
-    fn adjust_boundary(&mut self, longer: bool) {
-        let length = self.conversion_reading.chars().count();
-        if length < 2 {
-            return;
+    fn choices(&self, reading: &str) -> Vec<String> {
+        self.settings
+            .dictionary
+            .as_ref()
+            .map_or_else(|| vec![reading.to_owned()], |d| d.candidates(reading, 9))
+    }
+
+    fn refresh_segment(&mut self, index: usize) {
+        let reading = self.segments[index].reading.clone();
+        let mut candidates = self.choices(&reading);
+        if candidates.is_empty() {
+            candidates.push(reading);
         }
-        let split = match (self.segment_boundary, longer) {
-            (None, true) => 1,
-            (None, false) => length - 1,
-            (Some(current), true) => (current + 1).min(length - 1),
-            (Some(current), false) => current.saturating_sub(1).max(1),
-        };
-        if self.segment_boundary == Some(split) {
-            return;
+        self.segments[index].candidates = candidates;
+        self.segments[index].selected = 0;
+    }
+
+    fn show_focused_segment(&mut self) {
+        self.candidates = self.segments[self.focused_segment].candidates.clone();
+        self.selected = self.segments[self.focused_segment].selected;
+    }
+
+    fn move_focus(&mut self, right: bool) {
+        if right && self.focused_segment + 1 < self.segments.len() {
+            self.focused_segment += 1;
         }
-        self.segment_boundary = Some(split);
-        self.candidates = self.settings.dictionary.as_ref().map_or_else(
-            || vec![self.conversion_reading.clone()],
-            |d| d.candidates_with_boundary(&self.conversion_reading, 9, split),
+        if !right && self.focused_segment > 0 {
+            self.focused_segment -= 1;
+        }
+        self.show_focused_segment();
+    }
+
+    fn resize_segment(&mut self, longer: bool) {
+        let index = self.focused_segment;
+        if longer {
+            if index + 1 >= self.segments.len() {
+                return;
+            }
+            let first = self.segments[index + 1].reading.chars().next().unwrap();
+            self.segments[index].reading.push(first);
+            self.segments[index + 1].reading.drain(..first.len_utf8());
+            if self.segments[index + 1].reading.is_empty() {
+                self.segments.remove(index + 1);
+            } else {
+                self.refresh_segment(index + 1);
+            }
+        } else {
+            if self.segments[index].reading.chars().count() <= 1 {
+                return;
+            }
+            let last = self.segments[index].reading.pop().unwrap();
+            if index + 1 == self.segments.len() {
+                self.segments.push(ConversionSegment {
+                    reading: last.to_string(),
+                    candidates: Vec::new(),
+                    selected: 0,
+                });
+            } else {
+                self.segments[index + 1].reading.insert(0, last);
+            }
+            self.refresh_segment(index + 1);
+        }
+        self.refresh_segment(index);
+        self.show_focused_segment();
+        debug_assert_eq!(
+            self.segments
+                .iter()
+                .map(|s| s.reading.as_str())
+                .collect::<String>(),
+            self.conversion_reading
         );
-        if self.candidates.is_empty() {
-            self.candidates.push(self.conversion_reading.clone());
-        }
-        self.selected = 0;
     }
 
     fn execute_command(&mut self, command: Command, commit: &mut String) -> bool {
@@ -620,25 +711,27 @@ impl KakiumeContext {
                     return false;
                 }
                 self.conversion_reading = reading.clone();
-                self.segment_boundary = None;
-                self.candidates = self
-                    .settings
-                    .dictionary
-                    .as_ref()
-                    .map_or_else(|| vec![reading.clone()], |d| d.candidates(&reading, 9));
-                if self.candidates.is_empty() {
-                    self.candidates.push(reading);
-                }
-                self.selected = 0;
+                self.segments = vec![ConversionSegment {
+                    reading,
+                    candidates: Vec::new(),
+                    selected: 0,
+                }];
+                self.focused_segment = 0;
+                self.refresh_segment(0);
+                self.show_focused_segment();
             }
             Command::NextCandidate if !self.candidates.is_empty() => {
                 self.selected = (self.selected + 1) % self.candidates.len();
+                self.segments[self.focused_segment].selected = self.selected;
             }
             Command::PrevCandidate if !self.candidates.is_empty() => {
                 self.selected = (self.selected + self.candidates.len() - 1) % self.candidates.len();
+                self.segments[self.focused_segment].selected = self.selected;
             }
-            Command::SegmentShorter if !self.candidates.is_empty() => self.adjust_boundary(false),
-            Command::SegmentLonger if !self.candidates.is_empty() => self.adjust_boundary(true),
+            Command::SegmentShorter if !self.candidates.is_empty() => self.resize_segment(false),
+            Command::SegmentLonger if !self.candidates.is_empty() => self.resize_segment(true),
+            Command::FocusPrevious if !self.candidates.is_empty() => self.move_focus(false),
+            Command::FocusNext if !self.candidates.is_empty() => self.move_focus(true),
             Command::DeleteChar if self.candidates.is_empty() => {
                 let mut visible = self.preedit();
                 if visible.pop().is_none() {
@@ -663,8 +756,8 @@ impl KakiumeContext {
             }
             Command::ImeOn if self.candidates.is_empty() => self.ime_enabled = true,
             Command::Katakana if !self.candidates.is_empty() => {
-                let katakana: String = self
-                    .conversion_reading
+                let katakana: String = self.segments[self.focused_segment]
+                    .reading
                     .chars()
                     .map(|ch| {
                         if ('ぁ'..='ゖ').contains(&ch) || ('ゝ'..='ゞ').contains(&ch) {
@@ -684,10 +777,12 @@ impl KakiumeContext {
                     }
                     self.selected = 0;
                 }
+                self.segments[self.focused_segment].candidates = self.candidates.clone();
+                self.segments[self.focused_segment].selected = self.selected;
             }
             Command::Commit => {
                 if !self.candidates.is_empty() {
-                    *commit = self.candidates[self.selected].clone();
+                    *commit = self.conversion_text();
                     self.raw.clear();
                     self.kana.clear();
                     self.clear_conversion();
@@ -734,6 +829,8 @@ fn ffi_result(out: Output) -> *mut KakiumeResult {
         candidate_count,
         selected: out.selected,
         segment,
+        focus_start: out.focus_start,
+        focus_len: out.focus_len,
     }))
 }
 
@@ -750,7 +847,8 @@ fn create(settings: Result<Arc<Settings>, String>) -> *mut KakiumeContext {
                 candidates: Vec::new(),
                 selected: 0,
                 conversion_reading: String::new(),
-                segment_boundary: None,
+                segments: Vec::new(),
+                focused_segment: 0,
                 ime_enabled: true,
                 settings,
             }))
@@ -1156,32 +1254,113 @@ mod tests {
 
     #[test]
     fn segment_boundary_commands() {
-        let mut ctx = KakiumeContext::default();
-        assert_eq!(key(&mut ctx, "kanari").preedit, "かなり");
+        use crate::conversion::Word;
+        let mut dict = Dictionary::default();
+        dict.left_count = 2;
+        dict.matrix = vec![0; 4];
+        dict.max_reading = 6;
+        for (reading, surface, cost) in [
+            ("あ", "亜", 1),
+            ("あ", "阿", 2),
+            ("あい", "愛", 1),
+            ("い", "胃", 1),
+            ("いう", "言う", 1),
+            ("う", "宇", 1),
+        ] {
+            dict.words.entry(reading.into()).or_default().push(Word {
+                surface: surface.into(),
+                left: 1,
+                right: 1,
+                cost,
+            });
+        }
+        let mut settings = config::defaults().unwrap();
+        settings.dictionary = Some(dict);
+        let mut ctx = KakiumeContext {
+            settings: Arc::new(settings),
+            ..Default::default()
+        };
+        assert_eq!(key(&mut ctx, "aiu").preedit, "あいう");
         let event = |codepoint, modifiers| KakiumeKeyEvent {
             kind: KEY_DOWN,
             codepoint,
             modifiers,
         };
         ctx.handle(&event(b' ' as u32, 0));
-        let right = event(config::RIGHT_KEY, config::CTRL);
-        let left = event(config::LEFT_KEY, config::CTRL);
-        assert!(ctx.wants(&right));
-        assert_eq!(ctx.handle(&right).segment, "か｜なり");
-        assert_eq!(ctx.handle(&right).segment, "かな｜り");
-        let pointer = ffi_result(ctx.handle(&left));
+        let shrink = event(config::LEFT_KEY, config::SHIFT);
+        let expand = event(config::RIGHT_KEY, config::SHIFT);
+        let left = event(config::LEFT_KEY, 0);
+        let right = event(config::RIGHT_KEY, 0);
+        assert!(ctx.wants(&shrink));
+        let out = ctx.handle(&shrink);
+        assert_eq!(out.segment, "【あい】｜う");
+        assert_eq!(out.preedit, "愛宇");
+        assert_eq!(out.candidates[0], "愛"); // Only focused segment candidates.
+        assert_eq!(ctx.handle(&shrink).segment, "【あ】｜いう");
+        assert_eq!(ctx.handle(&right).segment, "あ｜【いう】");
+        let later = ctx.handle(&event(b' ' as u32, 0));
+        assert_eq!(later.selected, 1);
+        assert_eq!(ctx.handle(&left).segment, "【あ】｜いう");
+        assert_eq!(
+            ctx.handle(&event(b' ' as u32, 0)).preedit.chars().next(),
+            Some('阿')
+        );
+        assert_eq!(ctx.handle(&right).selected, 1); // Selection on the other segment survives focus changes.
+        let katakana = ctx.handle(&event(config::HENKAN_KEY, 0));
+        assert_eq!(katakana.preedit, "阿イウ"); // Only the focused segment becomes katakana.
+        assert_eq!(
+            (katakana.focus_start, katakana.focus_len),
+            ("阿".len(), "イウ".len())
+        );
+        assert_eq!(ctx.handle(&left).preedit, "阿イウ");
+        assert_eq!(ctx.handle(&right).preedit, "阿イウ");
+        let out = ctx.handle(&shrink); // Split the last segment into two.
+        assert_eq!(out.segment, "あ｜【い】｜う");
+        assert_eq!(out.preedit, "阿胃宇");
+        assert_eq!(ctx.handle(&expand).segment, "あ｜【いう】"); // Merge the one-char next segment.
+        assert_eq!(ctx.handle(&shrink).preedit, "阿胃宇");
+        let pointer = ffi_result(ctx.handle(&right));
         unsafe {
             assert_eq!(
+                ((*pointer).focus_start, (*pointer).focus_len),
+                ("阿胃".len(), "宇".len())
+            );
+            assert_eq!(
                 CStr::from_ptr((*pointer).segment).to_str().unwrap(),
-                "か｜なり"
+                "あ｜い｜【う】"
             );
             kakiume_result_destroy(pointer);
         }
-        assert_eq!(ctx.handle(&event(config::ESCAPE_KEY, 0)).segment, "");
-        assert_eq!(ctx.handle(&event(b' ' as u32, 0)).segment, "");
-        ctx.handle(&right);
-        assert_eq!(ctx.handle(&event(config::ENTER_KEY, 0)).commit, "かなり");
-        assert_eq!(ctx.segment_boundary, None);
+        assert_eq!(ctx.handle(&event(config::ENTER_KEY, 0)).commit, "阿胃宇");
+        assert!(ctx.segments.is_empty());
+        assert_eq!(key(&mut ctx, "aiu").preedit, "あいう");
+        ctx.handle(&event(b' ' as u32, 0));
+        ctx.handle(&shrink);
+        let canceled = ctx.handle(&event(config::ESCAPE_KEY, 0));
+        assert_eq!(canceled.preedit, "あいう");
+        assert_eq!(canceled.commit, "");
+    }
+
+    #[test]
+    fn focused_span_uses_utf8_bytes() {
+        let mut ctx = KakiumeContext::default();
+        ctx.segments = vec![
+            ConversionSegment {
+                reading: "き".into(),
+                candidates: vec!["𠮷".into()],
+                selected: 0,
+            },
+            ConversionSegment {
+                reading: "あ".into(),
+                candidates: vec!["あ".into()],
+                selected: 0,
+            },
+        ];
+        ctx.focused_segment = 1;
+        ctx.show_focused_segment();
+        let out = ctx.output(false, String::new());
+        assert_eq!(out.preedit, "𠮷あ");
+        assert_eq!((out.focus_start, out.focus_len), ("𠮷".len(), "あ".len()));
     }
 
     #[test]

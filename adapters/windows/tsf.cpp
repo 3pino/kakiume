@@ -1,5 +1,6 @@
 // Minimal Windows TSF text service: romanization/preedit/commit only.
 #define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
 #include <windows.h>
 #include <msctf.h>
 #include <wrl/client.h>
@@ -299,7 +300,7 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
                     if (SUCCEEDED(hr) && output->candidate_count)
                         service_->show_candidates(context_.Get(), cookie, range.Get(), output);
                     if (SUCCEEDED(hr)) hr = range->SetText(cookie, 0, preedit.c_str(), static_cast<LONG>(preedit.size()));
-                    if (SUCCEEDED(hr)) hr = service_->apply_style(context_.Get(), cookie, range.Get(), current->core, output->candidate_count != 0);
+                    if (SUCCEEDED(hr)) hr = service_->apply_focused_style(context_.Get(), cookie, range.Get(), current->core, output, preedit);
                     if (SUCCEEDED(hr)) hr = move_caret_to_end(cookie, range.Get());
                 }
             } else if (SUCCEEDED(hr) && current->composition) {
@@ -366,6 +367,27 @@ public:
         }
         return S_OK; // Styling is best-effort; never drop a keystroke on a UI failure.
     }
+    HRESULT apply_focused_style(ITfContext* context, TfEditCookie cookie, ITfRange* range,
+                                KakiumeContext* core, const KakiumeResult* output, const std::wstring& preedit) {
+        apply_style(context, cookie, range, core, false); // Unfocused segments use the input/preedit style.
+        if (!output->candidate_count) return S_OK;
+        std::string utf8(output->preedit);
+        if (output->focus_start > utf8.size() || output->focus_len > utf8.size() - output->focus_start)
+            return S_OK;
+        std::wstring before = wide(utf8.substr(0, output->focus_start).c_str());
+        std::wstring focused_text = wide(utf8.substr(output->focus_start, output->focus_len).c_str());
+        if (focused_text.empty() || before.size() + focused_text.size() > preedit.size()) return S_OK;
+        ComPtr<ITfRange> focused_range;
+        if (FAILED(range->Clone(&focused_range))) return S_OK;
+        LONG shifted = 0;
+        LONG prefix = static_cast<LONG>(before.size());
+        LONG suffix = static_cast<LONG>(preedit.size() - before.size() - focused_text.size());
+        if (prefix && (FAILED(focused_range->ShiftStart(cookie, prefix, &shifted, nullptr)) || shifted != prefix))
+            return S_OK;
+        if (suffix && (FAILED(focused_range->ShiftEnd(cookie, -suffix, &shifted, nullptr)) || shifted != -suffix))
+            return S_OK;
+        return apply_style(context, cookie, focused_range.Get(), core, true);
+    }
     void hide_candidates() { if (candidates_window_) ShowWindow(candidates_window_, SW_HIDE); }
     void show_candidates(ITfContext* context, TfEditCookie cookie, ITfRange* range, KakiumeResult* output) {
         if (!output->candidate_count) { hide_candidates(); return; }
@@ -375,8 +397,6 @@ public:
             hide_candidates(); return;
         }
         std::wstring text;
-        bool has_segment = output->segment && *output->segment;
-        if (has_segment) { text = wide(output->segment) + L"\r\n"; }
         for (uintptr_t i = 0; i < output->candidate_count; ++i) {
             if (i) text += L"\r\n";
             text += i == output->selected ? L"> " : L"  ";
@@ -390,7 +410,7 @@ public:
         if (!candidates_window_) return;
         SetWindowTextW(candidates_window_, text.c_str());
         SetWindowPos(candidates_window_, HWND_TOPMOST, rect.left, rect.bottom + 2, 250,
-            static_cast<int>((output->candidate_count + (has_segment ? 1 : 0)) * 22 + 8), SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            static_cast<int>(output->candidate_count * 22 + 8), SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
     STDMETHODIMP Activate(ITfThreadMgr* manager, TfClientId client) override {
         if (!manager) return E_INVALIDARG;
