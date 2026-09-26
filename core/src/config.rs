@@ -25,8 +25,8 @@ pub const RIGHT_KEY: u32 = 0x11_0007;
 pub const MUHENKAN_KEY: u32 = 0x11_0008;
 pub const HENKAN_KEY: u32 = 0x11_0009;
 
-pub fn punctuation(key: u32) -> bool {
-    key <= 0x7f && b"-=,./;'[]\\`".contains(&(key as u8))
+pub fn printable(key: u32) -> bool {
+    char::from_u32(key).is_some_and(|ch| !ch.is_control() && ch != ' ')
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -34,57 +34,88 @@ pub struct Chord {
     pub key: u32, // Uppercase A-Z, 0-9, Space or normalized OEM symbol.
     pub mods: u32,
     pub space: bool,
+    pub held: Option<u32>,
+}
+
+fn key_code(name: &str) -> Result<u32, String> {
+    let code = match name {
+        "Space" => ' ' as u32,
+        "Minus" => '-' as u32,
+        "Equal" => '=' as u32,
+        "Comma" => ',' as u32,
+        "Period" => '.' as u32,
+        "Slash" => '/' as u32,
+        "Semicolon" => ';' as u32,
+        "Quote" => '\'' as u32,
+        "BracketLeft" => '[' as u32,
+        "BracketRight" => ']' as u32,
+        "Backslash" => '\\' as u32,
+        "Backquote" => '`' as u32,
+        "Plus" => '+' as u32,
+        "IntlBackslash" => INTL_BACKSLASH,
+        "Enter" => ENTER_KEY,
+        "Backspace" => BACKSPACE_KEY,
+        "Escape" => ESCAPE_KEY,
+        "Up" => UP_KEY,
+        "Down" => DOWN_KEY,
+        "Left" => LEFT_KEY,
+        "Right" => RIGHT_KEY,
+        "Henkan" => HENKAN_KEY,
+        "Muhenkan" => MUHENKAN_KEY,
+        _ => {
+            let mut chars = name.chars();
+            let Some(ch) = chars.next() else {
+                return Err("empty key name".into());
+            };
+            if chars.next().is_some() || ch.is_control() || ch == ' ' || ch == '+' {
+                return Err(format!("unsupported key name: {name:?}"));
+            }
+            ch.to_ascii_uppercase() as u32
+        }
+    };
+    Ok(code)
 }
 
 fn parse_chord(name: &str) -> Result<Chord, String> {
     let mut tokens = name.split('+').collect::<Vec<_>>();
-    if tokens.len() < 2 {
-        return Err(format!("invalid chord: {name:?}"));
+    if tokens.is_empty() || tokens.iter().any(|part| part.is_empty()) {
+        return Err(format!("invalid key combination: {name:?}; use Plus for +"));
     }
-    let key = tokens.pop().unwrap();
-    let key = if key.len() == 1
-        && key
-            .bytes()
-            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
-    {
-        key.as_bytes()[0] as u32
-    } else {
-        match key {
-            "Space" => b' ' as u32,
-            "Minus" => b'-' as u32,
-            "Equal" => b'=' as u32,
-            "Comma" => b',' as u32,
-            "Period" => b'.' as u32,
-            "Slash" => b'/' as u32,
-            "Semicolon" => b';' as u32,
-            "Quote" => b'\'' as u32,
-            "BracketLeft" => b'[' as u32,
-            "BracketRight" => b']' as u32,
-            "Backslash" => b'\\' as u32,
-            "Backquote" => b'`' as u32,
-            "IntlBackslash" => INTL_BACKSLASH,
-            _ => return Err(format!("unsupported chord key in {name:?}")),
-        }
-    };
-    let (mut mods, mut space) = (0, false);
+    let key = key_code(tokens.pop().unwrap())?;
+    let (mut mods, mut space, mut held) = (0, false, None);
     for token in tokens {
         let bit = match token {
             "Shift" => SHIFT,
             "Ctrl" => CTRL,
             "Alt" => ALT,
             "Win" => WIN,
-            "Space" if !space && key != 0x20 => {
-                space = true;
+            _ => {
+                let prefix = key_code(token)?;
+                if prefix == key || held.is_some() || (prefix == b' ' as u32 && space) {
+                    return Err(format!("duplicate or multiple held keys in {name:?}"));
+                }
+                if prefix == b' ' as u32 {
+                    space = true;
+                } else {
+                    held = Some(prefix);
+                }
                 continue;
             }
-            _ => return Err(format!("invalid modifier in {name:?}")),
         };
         if mods & bit != 0 {
             return Err(format!("duplicate modifier in {name:?}"));
         }
         mods |= bit;
     }
-    Ok(Chord { key, mods, space })
+    if space && held.is_some() {
+        return Err("only one held key per combination".into());
+    }
+    Ok(Chord {
+        key,
+        mods,
+        space,
+        held,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,6 +156,9 @@ pub struct Style {
 pub struct Settings {
     pub romaji: HashMap<String, RomajiRule>, // Bundled Lua entries with user overrides.
     pub chords: HashMap<Chord, String>,
+    pub held_keys: HashSet<u32>,
+    pub user_chords: HashSet<Chord>,
+    pub user_bindings: HashSet<(Chord, Context)>,
     pub space_shift: bool,
     pub max_key_len: usize,
     pub bindings: HashMap<(Chord, Context), Command>,
@@ -315,7 +349,7 @@ fn parse_rule(value: Value, name: &str, key: &str) -> Result<RomajiRule, String>
     }
 }
 
-fn apply_romaji(result: &mut Settings, root: &Table, name: &str) -> Result<(), String> {
+fn apply_romaji(result: &mut Settings, root: &Table, name: &str, user: bool) -> Result<(), String> {
     let map = match root.get::<Value>("romaji").map_err(|e| e.to_string())? {
         Value::Table(t) => t,
         _ => return Err(format!("{name}: expected `return {{ romaji = {{...}} }}`")),
@@ -329,66 +363,46 @@ fn apply_romaji(result: &mut Settings, root: &Table, name: &str) -> Result<(), S
             return Err(format!("{name}: romaji keys must be strings"));
         };
         let key = key.to_str().map_err(|e| e.to_string())?.to_owned();
-        if key.contains('+') {
-            let chord = parse_chord(&key).map_err(|e| format!("{name}: {e}"))?;
-            if !seen.insert(chord) {
-                return Err(format!("{name}: duplicate chord: {key:?}"));
-            }
-            result.space_shift |= chord.space;
-            result.chords.insert(chord, rule_string(value, name, &key)?);
-        } else {
-            let symbol = key.len() == 1 && punctuation(key.as_bytes()[0] as u32);
-            let roman = key.len() <= 8
-                && key
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b == b'-' || b == b'\'');
-            if key.is_empty() || !(symbol || roman) {
-                return Err(format!("{name}: invalid romaji key: {key:?}"));
-            }
+        let sequential = !key.is_empty()
+            && (!key.contains('+') || key == "+")
+            && key.len() <= 8
+            && key.bytes().all(|b| {
+                b.is_ascii_lowercase()
+                    || b.is_ascii_digit()
+                    || (b.is_ascii_graphic() && !b.is_ascii_uppercase())
+            });
+        if sequential {
             let rule = parse_rule(value, name, &key)?;
             result.max_key_len = result.max_key_len.max(key.len());
             result.romaji.insert(key, rule);
+        } else {
+            let chord = parse_chord(&key).map_err(|e| format!("{name}: {e}"))?;
+            if !seen.insert(chord) {
+                return Err(format!("{name}: duplicate key: {key:?}"));
+            }
+            result.space_shift |= chord.space;
+            if let Some(held) = chord.held {
+                result.held_keys.insert(held);
+            }
+            if user {
+                result.user_chords.insert(chord);
+            }
+            result.chords.insert(chord, rule_string(value, name, &key)?);
         }
     }
     Ok(())
 }
 
 fn binding_key(name: &str) -> Result<Chord, String> {
-    let (prefix, key) = name.rsplit_once('+').unwrap_or(("", name));
-    let special = match key {
-        "Enter" => Some(ENTER_KEY),
-        "Backspace" => Some(BACKSPACE_KEY),
-        "Escape" => Some(ESCAPE_KEY),
-        "Up" => Some(UP_KEY),
-        "Down" => Some(DOWN_KEY),
-        "Left" => Some(LEFT_KEY),
-        "Right" => Some(RIGHT_KEY),
-        "Muhenkan" => Some(MUHENKAN_KEY),
-        "Henkan" => Some(HENKAN_KEY),
-        _ => None,
-    };
-    let parse_name = if special.is_some() {
-        if prefix.is_empty() {
-            "Ctrl+A".to_owned()
-        } else {
-            format!("{prefix}+A")
-        }
-    } else if prefix.is_empty() {
-        format!("Ctrl+{key}")
-    } else {
-        name.to_owned()
-    };
-    let mut chord = parse_chord(&parse_name)?;
-    if prefix.is_empty() {
-        chord.mods = 0;
-    }
-    if let Some(code) = special {
-        chord.key = code;
-    }
-    Ok(chord)
+    parse_chord(name)
 }
 
-fn apply_bindings(result: &mut Settings, root: &Table, name: &str) -> Result<(), String> {
+fn apply_bindings(
+    result: &mut Settings,
+    root: &Table,
+    name: &str,
+    user: bool,
+) -> Result<(), String> {
     let Some(table) = (match root.get::<Value>("bindings").map_err(|e| e.to_string())? {
         Value::Nil => None,
         Value::Table(t) => Some(t),
@@ -425,6 +439,12 @@ fn apply_bindings(result: &mut Settings, root: &Table, name: &str) -> Result<(),
             return Err(format!("{name}: duplicate binding: {key:?}"));
         }
         result.space_shift |= chord.space;
+        if let Some(held) = chord.held {
+            result.held_keys.insert(held);
+        }
+        if user {
+            result.user_bindings.insert((chord, context));
+        }
         result.bindings.insert((chord, context), command);
     }
     Ok(())
@@ -460,9 +480,14 @@ pub fn defaults() -> Result<Settings, String> {
     let lua = execute_source(DEFAULT_ROMAJI.as_bytes(), "examples/romaji.lua")?;
     let root = returned_table(&lua)?;
     let mut result = Settings::default();
-    apply_romaji(&mut result, &root, "examples/romaji.lua")?;
+    apply_romaji(&mut result, &root, "examples/romaji.lua", false)?;
     let lua = execute_source(DEFAULT_BINDINGS.as_bytes(), "examples/bindings.lua")?;
-    apply_bindings(&mut result, &returned_table(&lua)?, "examples/bindings.lua")?;
+    apply_bindings(
+        &mut result,
+        &returned_table(&lua)?,
+        "examples/bindings.lua",
+        false,
+    )?;
     Ok(result)
 }
 
@@ -485,6 +510,7 @@ pub fn load(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
             &mut result,
             &returned_table(&romaji_lua)?,
             &path.display().to_string(),
+            true,
         )?;
     }
     match settings
@@ -498,10 +524,11 @@ pub fn load(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
                 &mut result,
                 &returned_table(&lua)?,
                 &path.display().to_string(),
+                true,
             )?;
         }
         Value::Table(_) | Value::Nil => {
-            apply_bindings(&mut result, &settings, &path.display().to_string())?
+            apply_bindings(&mut result, &settings, &path.display().to_string(), true)?
         }
         _ => return Err("bindings must be a list or path".into()),
     }
@@ -602,16 +629,26 @@ mod tests {
         assert_eq!(settings.romaji["shi"], RomajiRule::Output("し".into())); // Unspecified keys retain defaults.
         assert_eq!(settings.romaji["nya"], RomajiRule::Output("にゃ".into()));
         assert_eq!(settings.romaji["."], RomajiRule::Output("。".into()));
+        for symbol in "1234567890!\"#$%&'()=~|\\@[`+?;><_".chars() {
+            assert!(
+                settings.romaji.contains_key(&symbol.to_string()),
+                "missing {symbol}"
+            );
+        }
         assert_eq!(settings.chords[&parse_chord("Space+Minus").unwrap()], "〜");
         assert_eq!(parse_chord("Ctrl+Period").unwrap().key, b'.' as u32);
-        assert!(parse_chord("Ctrl+-").is_err());
+        assert_eq!(parse_chord("Ctrl+-").unwrap().key, b'-' as u32);
+        assert_eq!(parse_chord("l+a").unwrap().held, Some(b'L' as u32));
+        assert_eq!(binding_key("a").unwrap().key, b'A' as u32);
+        assert_eq!(parse_chord("Henkan").unwrap().key, HENKAN_KEY);
         assert!(parse_chord("Ctrl+Hyphen").is_err());
         assert!(settings.space_shift);
         assert_eq!(
             settings.chords[&Chord {
                 key: b'E' as u32,
                 mods: 0,
-                space: true
+                space: true,
+                held: None
             }],
             "き"
         );
@@ -619,7 +656,8 @@ mod tests {
             settings.chords[&Chord {
                 key: b'J' as u32,
                 mods: CTRL,
-                space: false
+                space: false,
+                held: None
             }],
             "じ"
         );

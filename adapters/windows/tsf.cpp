@@ -8,6 +8,7 @@
 #include <new>
 #include <utility>
 #include <unordered_set>
+#include <unordered_map>
 #include <cwchar>
 #include <cstdio>
 #include "kakiume.h"
@@ -52,6 +53,7 @@ static bool event_for_key(WPARAM vk, bool up, KakiumeKeyEvent* event) {
     // Route special keys through the same configurable (keyname, context, command) table.
     // OEM keys are logical Windows VKs: actual key labels vary with the keyboard layout.
     uint32_t key = 0;
+    bool layout_only = false;
     if (vk == VK_SPACE || (vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9'))
         key = static_cast<uint32_t>(vk);
     else switch (vk) {
@@ -76,8 +78,27 @@ static bool event_for_key(WPARAM vk, bool up, KakiumeKeyEvent* event) {
         case VK_OEM_6: key = ']'; break;
         case VK_OEM_7: key = '\''; break;
         case VK_OEM_102: key = KAKIUME_KEY_INTL_BACKSLASH; break;
-        default: return false;
+        default: layout_only = true; break;
     }
+    // Resolve printable symbols using the active keyboard layout instead of assuming
+    // US OEM key positions (e.g. Shift+2 is @ on US, " on JIS). Flag 4 avoids
+    // mutating the layout's dead-key state on supported Windows 10/11 versions.
+    if (layout_only || (vk >= '0' && vk <= '9') || (vk >= VK_OEM_1 && vk <= VK_OEM_8)
+        || vk == VK_OEM_102 || vk == VK_OEM_PLUS || vk == VK_OEM_MINUS
+        || vk == VK_OEM_COMMA || vk == VK_OEM_PERIOD) {
+        BYTE state[256]{};
+        if (GetKeyboardState(state)) {
+            state[vk] |= 0x80;
+            HKL layout = GetKeyboardLayout(0);
+            wchar_t text[8]{};
+            int count = ToUnicodeEx(static_cast<UINT>(vk), MapVirtualKeyExW(static_cast<UINT>(vk), MAPVK_VK_TO_VSC, layout),
+                                    state, text, 8, 4, layout);
+            if (count == 1 && text[0] >= L'!' && text[0] != 0x7f &&
+                !(vk >= '0' && vk <= '9' && text[0] >= L'0' && text[0] <= L'9'))
+                key = static_cast<uint32_t>(text[0]);
+        }
+    }
+    if (layout_only && !key) return false;
     *event = {static_cast<uint32_t>(up ? KAKIUME_KEY_UP : KAKIUME_KEY_DOWN), key, mods};
     return true;
 }
@@ -174,6 +195,7 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
         ComPtr<ITfComposition> composition;
         bool ending = false; // Our own EndComposition must not discard the core state.
         std::unordered_set<WPARAM> captured_keys; // Consume matching key-up events too.
+        std::unordered_map<WPARAM, uint32_t> captured_codes; // Stable identity if Shift changes before release.
     };
     std::vector<Session> sessions_;
 
@@ -415,6 +437,10 @@ public:
         KakiumeKeyEvent event{};
         if (context && event_for_key(vk, up, &event)) {
             Session* current = session(context);
+            if (current && up) {
+                auto it = current->captured_codes.find(vk);
+                if (it != current->captured_codes.end()) event.codepoint = it->second;
+            }
             if (current && (kakiume_would_consume(current->core, &event) ||
                             (up && current->captured_keys.count(vk)))) *eaten = TRUE;
         }
@@ -427,8 +453,13 @@ public:
         if (!context || !event_for_key(vk, up, &event)) return S_OK;
         Session* current = session(context);
         if (!current) return S_OK;
+        if (up) {
+            auto it = current->captured_codes.find(vk);
+            if (it != current->captured_codes.end()) event.codepoint = it->second;
+        }
         if (!kakiume_would_consume(current->core, &event)) {
             if (up && current->captured_keys.erase(vk)) *eaten = TRUE;
+            if (up) current->captured_codes.erase(vk);
             return S_OK;
         }
         Edit* edit = new (std::nothrow) Edit(this, context, event);
@@ -438,7 +469,11 @@ public:
         if (SUCCEEDED(hr) && SUCCEEDED(session_hr)) *eaten = edit->consumed ? TRUE : FALSE;
         if (up) {
             if (current->captured_keys.erase(vk)) *eaten = TRUE;
-        } else if (*eaten) current->captured_keys.insert(vk);
+            current->captured_codes.erase(vk);
+        } else if (*eaten) {
+            current->captured_keys.insert(vk);
+            current->captured_codes[vk] = event.codepoint;
+        }
         edit->Release();
         return S_OK; // A lock failure leaves the key to the application.
     }

@@ -22,7 +22,7 @@ return {
 }
 ```
 
-`examples/settings.lua` と **標準配列を兼ねる** `examples/romaji.lua` をコピーしてそのまま使える。`romaji.lua` は全規則を編集しても、必要な変更だけを記述してもよい。設定したキーは同梱版より優先し、残りは標準配列を使う。連続入力のキーは小文字の ASCII 英字・`-`・`'` で最大8文字。単独の ASCII 記号（例：`["."]`）も指定可能。`["Space+E"]` や `["Ctrl+J"]` などの同時押しも同じ表に指定できる（使用可能なキー名と動作は `docs/key-names.md`）。通常の出力は UTF-8 の空でない文字列。`kk` / `nk` / `nn` / `n` などの継続規則も**同じ表**で上書きできる。
+`examples/settings.lua` と **標準配列を兼ねる** `examples/romaji.lua` をコピーしてそのまま使える。`romaji.lua` は全規則を編集しても、必要な変更だけを記述してもよい。設定したキーは同梱版より優先し、残りは標準配列を使う。連続入力のキーは小文字の ASCII 英字・数字・記号で最大8文字。特殊キー（`Henkan` 等）、単独の記号（例：`["?"]`）、`["l+a"]` や `["Space+E"]`・`["Ctrl+J"]` などの同時押しも同じ表に指定できる（使用可能なキー名と動作は `docs/key-names.md`）。通常の出力は UTF-8 の空でない文字列。`kk` / `nk` / `nn` / `n` などの継続規則も**同じ表**で上書きできる。
 
 ```lua
 -- romaji.lua （記載したキーだけ標準配列を上書き）
@@ -69,7 +69,8 @@ appearance = {
 },
 ```
 
-- `context` は `input`（入力中・候補未表示）と `conversion`（候補表示中）。`command` は `convert`、`next_candidate`、`prev_candidate`、`segment_shorter`、`segment_longer`、`delete_char`、`delete_all`、`ime_off`、`ime_on`、`katakana`、`commit`、`cancel`。キー名は `docs/key-names.md` の名前に加え、`Enter`、`Backspace`、`Escape`、`Up`、`Down`、`Left`、`Right`、`Henkan`、`Muhenkan` を指定できる。同一コンテキストの重複指定はエラー。該当状態ではコマンドをローマ字／同時押し出力より優先する。
+- 同時押しには任意のキーを一つ修飾キーとして使える（`l+a` 等）。押しているキーは、組み合わせが成立せず離された場合に通常の入力となる。既定の Space シフトもこの規則の一例。記号は Windows の実際のキーボード配列から文字を検出する（US の Shift+2 と JIS の Shift+2 は異なる）。文字名と記号名・特殊キー名の一覧は `docs/key-names.md`。
+- `context` は `input`（入力中・候補未表示）と `conversion`（候補表示中）。`command` は `convert`、`next_candidate`、`prev_candidate`、`segment_shorter`、`segment_longer`、`delete_char`、`delete_all`、`ime_off`、`ime_on`、`katakana`、`commit`、`cancel`。キー名は `docs/key-names.md` の名前に加え、`Enter`、`Backspace`、`Escape`、`Up`、`Down`、`Left`、`Right`、`Henkan`、`Muhenkan` を指定できる。同一コンテキストの重複指定はエラー。明示したユーザーコマンドはローマ字／同時押し出力より優先する。ユーザーが `romaji` で単独キーを割り当てると、同じキーの既定コマンド（例：`Henkan` の `ime_on`）より優先する。
 - 既定では入力中の Backspace (`delete_char`) は表示中の末尾1文字を消し、Escape (`delete_all`) は未確定文字列を破棄する。いずれも確定しない。`ime_off` は未確定文字列を確定してキー入力をアプリへ渡す状態に切り替え、`Henkan` (`ime_on`) で再開できる（入力がない状態でも受け付ける）。変換中の `katakana` は読みを全角カタカナの候補にして選択する。Enter 等で確定するまで入力欄に確定しない。IMEオフ状態は入力コンテキストごとに保持する。
 - Space シフト規則がある場合、Space 単独コマンドは解放時に実行し、`Space+E` 等が成立した場合は実行しない。未入力時のSpaceはアプリへ渡す（Spaceシフト有効時は単独解放で従来どおり半角スペースを確定）。
 - `kakiume-binary` は後述のCLIで生成する移植可能なバージョン付きバイナリ。Mozc OSS辞書とIPADICはそれぞれの接続行列・IDを持つ別モデルとして扱う（**まだ1つのラティスへの統合は未実装**）。まずMozc OSSモデル単独を推奨。`mecab-ipadic` を指定すると従来どおり起動時にCSVを直接読み込む。IPADICの入力はディレクトリ内の `*.csv`（13列）と `matrix.def`。**CSVはUTF-8が必要**。`examples/ipadic-mini/` は接続確認用の極小CSV（正式なIPADIC辞書ではない）。複数辞書・複数文節の個別編集・学習は未実装。辞書なしでもかな候補を表示する。コスト順のため、頻度・文脈を反映した自然な順位はまだ保証されない。
