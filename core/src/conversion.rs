@@ -1,17 +1,17 @@
 //! MeCab IPADIC CSV + matrix.def reader and reading-based Viterbi search.
 //! The index is shared between input contexts; no platform APIs are used here.
 use crate::segmenter::Segmenter;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 #[derive(Debug, Clone)]
-struct Word {
-    surface: String,
-    left: usize,
-    right: usize,
-    cost: i32,
+pub(super) struct Word {
+    pub(super) surface: String,
+    pub(super) left: usize,
+    pub(super) right: usize,
+    pub(super) cost: i32,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -24,11 +24,11 @@ enum Model {
 #[derive(Debug, Default)]
 pub struct Dictionary {
     model: Model,
-    segmenter: Option<Segmenter>,
-    words: HashMap<String, Vec<Word>>,
-    matrix: Vec<i16>,
-    left_count: usize,
-    max_reading: usize,
+    pub(super) segmenter: Option<Segmenter>,
+    pub(super) words: HashMap<String, Vec<Word>>,
+    pub(super) matrix: Vec<i16>,
+    pub(super) left_count: usize,
+    pub(super) max_reading: usize,
 }
 
 fn csv_fields(line: &str) -> Result<Vec<String>, String> {
@@ -324,108 +324,7 @@ impl Dictionary {
     }
 
     pub fn candidates(&self, reading: &str, limit: usize) -> Vec<String> {
-        #[derive(Clone)]
-        struct Path {
-            text: String,
-            right: usize,
-            cost: i64,
-        }
-        if reading.is_empty() {
-            return Vec::new();
-        }
-        let mut positions: Vec<usize> = reading.char_indices().map(|(i, _)| i).collect();
-        positions.push(reading.len());
-        let mut paths: HashMap<usize, Vec<Path>> = HashMap::new();
-        paths.insert(
-            0,
-            vec![Path {
-                text: String::new(),
-                right: 0,
-                cost: 0,
-            }],
-        );
-        for (index, &start) in positions.iter().enumerate().take(positions.len() - 1) {
-            let Some(previous) = paths.get(&start).cloned() else {
-                continue;
-            };
-            let mut matched = false;
-            for &end in positions.iter().skip(index + 1) {
-                if end - start > self.max_reading {
-                    break;
-                }
-                let Some(words) = self.words.get(&reading[start..end]) else {
-                    continue;
-                };
-                matched = true;
-                let next = paths.entry(end).or_default();
-                for word in words {
-                    for old in &previous {
-                        let mut text = old.text.clone();
-                        text.push_str(&word.surface);
-                        let mut cost = old.cost
-                            + i64::from(word.cost)
-                            + i64::from(self.matrix[old.right * self.left_count + word.left]);
-                        if let Some(segmenter) = &self.segmenter {
-                            if old.right == 0 {
-                                cost += segmenter.prefix(word.left);
-                            } else if segmenter.boundary(old.right, word.left) {
-                                cost += segmenter.suffix(old.right) + segmenter.prefix(word.left);
-                            }
-                        }
-                        next.push(Path {
-                            text,
-                            right: word.right,
-                            cost,
-                        });
-                    }
-                }
-                // Keep several alternatives per right-context ID; pruning only by text would
-                // lose paths whose different context costs matter to the next word.
-                next.sort_by_key(|p| p.cost);
-                let mut counts = HashMap::new();
-                next.retain(|p| {
-                    let count = counts.entry(p.right).or_insert(0usize);
-                    *count += 1;
-                    *count <= limit
-                });
-            }
-            if !matched {
-                let end = positions[index + 1];
-                let next = paths.entry(end).or_default();
-                for old in &previous {
-                    let mut text = old.text.clone();
-                    text.push_str(&reading[start..end]);
-                    next.push(Path {
-                        text,
-                        right: 0,
-                        cost: old.cost + 10_000,
-                    });
-                }
-                next.sort_by_key(|p| p.cost);
-                next.truncate(limit);
-            }
-        }
-        let mut complete = paths.remove(&reading.len()).unwrap_or_default();
-        // The BOS context is ID 0; include the transition into EOS (left ID 0).
-        complete.sort_by_key(|p| {
-            p.cost
-                + i64::from(self.matrix[p.right * self.left_count])
-                + self.segmenter.as_ref().map_or(0, |s| s.suffix(p.right))
-        });
-        let mut result = Vec::new();
-        let mut unique = HashSet::new();
-        for path in complete {
-            if unique.insert(path.text.clone()) {
-                result.push(path.text);
-            }
-            if result.len() >= limit.saturating_sub(1) {
-                break;
-            }
-        }
-        if unique.insert(reading.to_owned()) {
-            result.push(reading.to_owned());
-        }
-        result
+        crate::search::candidates(self, reading, limit)
     }
 }
 

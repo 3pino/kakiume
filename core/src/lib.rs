@@ -1,5 +1,6 @@
 mod config;
 mod conversion;
+mod search;
 mod segmenter;
 pub use conversion::Dictionary;
 

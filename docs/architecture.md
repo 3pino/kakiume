@@ -25,7 +25,7 @@ fcitx5 adapter (C++) ───────┘
 
 - 入力状態を管理し、ローマ字入力、編集、かな漢字変換、候補選択、確定を行う。
 - 辞書検索や変換アルゴリズムを OS 非依存の部品として実装する。
-- 共通の Lua 設定ファイルを読み込み、解釈する。設定はコンテキスト間で共有する（`docs/configuration.md`）。辞書の共有は今後実装する。
+- 共通の Lua 設定ファイルを読み込み、解釈する。設定と辞書は同じプロセスのコンテキスト間で共有する（`docs/configuration.md`）。
 - 入力途中の文字列や選択中の候補は、入力コンテキストごとに独立させる。
 
 ## コアとアダプターの境界
@@ -67,4 +67,4 @@ c++ -std=c++17 -Iinclude tests/ffi_smoke.cpp core/target/debug/libkakiume_core.s
 /tmp/kakiume-ffi-smoke
 ```
 
-Windows TSF の試作アダプターを `adapters/windows/` に追加した。コアは MeCab IPADIC のUTF-8 CSVと接続行列から全文候補を生成し、キー操作は (keyname, context, command) 三つ組で設定可能。Windows アダプターに候補ポップアップとTSF表示属性を追加したが、**GUI動作は未検証**。Windows ホストでのビルド・C++ からの FFI スモークテスト、TSF 登録と実機でのひらがな入力は確認済み。手順は `docs/windows.md` を参照。fcitx5 アダプター、文節編集や学習は未実装。IPADIC CSVまたはMozc OSSテキスト辞書＋接続行列から作るバージョン付きポータブル辞書のCLIを追加し、両OSのコアから読み込める。Mozc/IPADICの品詞IDとコストは混ぜず、現状は1モデルずつ使用する。Mozcモデルには互換 segmenter.dat を任意で同梱でき、境界フラグに応じた接頭・接尾ペナルティを全文候補のコストへ加える（文節境界を強制する探索は未実装）。
+Windows TSF の試作アダプターを `adapters/windows/` に追加した。コアは MeCab IPADIC のUTF-8 CSVと接続行列から全文候補を生成し、キー操作は (keyname, context, command) 三つ組で設定可能。Windows アダプターに候補ポップアップとTSF表示属性を追加し、GUI上で動作確認済み。Windows ホストでのビルド・C++ からの FFI スモークテスト、TSF 登録と実機でのひらがな入力は確認済み。手順は `docs/windows.md` を参照。fcitx5 アダプター、文節編集や学習は未実装。IPADIC CSVまたはMozc OSSテキスト辞書＋接続行列から作るバージョン付きポータブル辞書のCLIを追加し、両OSのコアから読み込める。Mozc/IPADICの品詞IDとコストは混ぜず、現状は1モデルずつ使用する。Mozcモデルには互換 segmenter.dat を任意で同梱でき、境界フラグに応じた接頭・接尾ペナルティを全文候補のコストへ加える。`core/src/search.rs` は読みのラティスを構築し、前向きViterbi（位置ごとに上位64ノードへ枝刈り）と後ろ向きA*で異なる全文候補を列挙する。未知文字ノードは辞書語と並列に追加。文節境界の強制・編集は未実装。
