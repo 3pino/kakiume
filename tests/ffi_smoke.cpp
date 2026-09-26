@@ -71,7 +71,7 @@ int main() {
     kakiume_context_destroy(context);
 
     std::ofstream(dir / "settings.lua") << "return { romaji = 'romaji.lua' }";
-    std::ofstream(dir / "romaji.lua") << "return { romaji = { ka = 'カ', nk = {'ン', 'k'}, ['.'] = '。', ['Space+E'] = 'き', ['Ctrl+J'] = 'じ' } }";
+    std::ofstream(dir / "romaji.lua") << "return { romaji = { ka = 'カ', l = 'ー', nk = {'ン', 'k'}, ['.'] = '。', ['Space+E'] = 'き', ['Ctrl+J'] = 'じ' } }";
     auto path = (dir / "settings.lua").u8string();
     context = kakiume_context_create_with_settings(path.c_str());
     assert(context && std::strlen(kakiume_last_error()) == 0);
@@ -84,6 +84,15 @@ int main() {
     }
     result = kakiume_handle_key(context, &enter);
     assert(result && std::strcmp(result->commit, "カ") == 0);
+    kakiume_result_destroy(result);
+    for (char ch : std::string("la")) {
+        KakiumeKeyEvent key{KAKIUME_KEY_DOWN, static_cast<uint32_t>(ch - 'a' + 'A'), 0};
+        result = kakiume_handle_key(context, &key);
+        assert(result && result->consumed);
+        kakiume_result_destroy(result);
+    }
+    result = kakiume_handle_key(context, &enter);
+    assert(result && std::strcmp(result->commit, "ーあ") == 0);
     kakiume_result_destroy(result);
     for (char ch : std::string("nka")) {
         KakiumeKeyEvent key{KAKIUME_TEXT, static_cast<uint32_t>(ch), 0};

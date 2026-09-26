@@ -68,18 +68,16 @@ fn render(raw: &str, finalize: bool, settings: &Settings) -> String {
     let mut out = String::new();
     let mut pending = raw.to_owned();
     while !pending.is_empty() {
-        // Prefer the longest complete match. A carry rule emits text, then puts its
-        // remainder back in front of the unread input (kk + a -> っ + ka).
-        let found = (1..=pending.len().min(settings.max_key_len))
-            .rev()
-            .find_map(|len| {
-                let rule = settings.romaji.get(&pending[..len])?;
-                if matches!(rule, RomajiRule::Final(_)) && (!finalize || len != pending.len()) {
-                    None
-                } else {
-                    Some((len, rule))
-                }
-            });
+        // Commit the shortest applicable rule first. A carry rule emits text, then
+        // puts its remainder back in front of the unread input (kk + a -> っ + ka).
+        let found = (1..=pending.len().min(settings.max_key_len)).find_map(|len| {
+            let rule = settings.romaji.get(&pending[..len])?;
+            if matches!(rule, RomajiRule::Final(_)) && (!finalize || len != pending.len()) {
+                None
+            } else {
+                Some((len, rule))
+            }
+        });
         if let Some((len, rule)) = found {
             match rule {
                 RomajiRule::Output(text) | RomajiRule::Final(text) => {
@@ -478,7 +476,7 @@ mod tests {
         std::fs::write(dir.join("settings.lua"), "return {romaji = 'romaji.lua'}").unwrap();
         std::fs::write(
             dir.join("romaji.lua"),
-            "return {romaji = {kk = {'促', 'k'}, nk = {'継', 'k'}, nn = 'N', n = {final = '終'}, [\"k'\"] = '印'}}",
+            "return {romaji = {l = 'ー', kk = {'促', 'k'}, nk = {'継', 'k'}, nn = 'N', n = {final = '終'}, [\"k'\"] = '印'}}",
         )
         .unwrap();
         let settings = config::load(&dir.join("settings.lua"), false).unwrap();
@@ -489,6 +487,9 @@ mod tests {
             space_used: false,
             settings: Arc::new(settings),
         };
+        assert_eq!(key(&mut ctx, "l").preedit, "ー");
+        assert_eq!(key(&mut ctx, "la").preedit, "ーあ");
+        assert_eq!(key(&mut ctx, "lya").preedit, "ーや");
         assert_eq!(key(&mut ctx, "kk").preedit, "促k");
         assert_eq!(key(&mut ctx, "kka").preedit, "促か");
         assert_eq!(key(&mut ctx, "nk").preedit, "継k");
