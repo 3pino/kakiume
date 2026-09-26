@@ -26,7 +26,7 @@
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "\\wsl.localhost\Ubuntu\home\sanpino\repos\kakiume\adapters\windows\register.ps1"
 ```
 
-上のパスは各自のリポジトリの場所に読み替える。**`regsvr32` で WSL の UNC 上の DLL を直接登録しないこと**（依存 DLL のロードに失敗する）。登録が成功したら、Windows の設定で日本語キーボードに `kakiume (prototype)` を追加／選択し、メモ帳など TSF 対応アプリで `konnnichiha` → Enter を試す。期待結果は未確定文字列「こんにちは」の表示と Enter での確定。Backspace はローマ字入力を1文字戻す。
+上のパスは各自のリポジトリの場所に読み替える。**`regsvr32` で WSL の UNC 上の DLL を直接登録しないこと**（依存 DLL のロードに失敗する）。登録が成功したら、Windows の設定で日本語キーボードに `kakiume (prototype)` を追加／選択し、メモ帳など TSF 対応アプリで `konnnichiha` → Enter を試す。期待結果は未確定文字列「こんにちは」の表示と Enter での確定。入力中の Backspace は表示中の末尾1文字を消し、Escape は未確定文字列を破棄する。
 
 解除するには、選択中の入力方式を別のものへ切り替え、アプリを閉じてから以下を実行する。
 
@@ -47,7 +47,7 @@ return { romaji = { ["Ctrl+J"] = "じ", ["Space+E"] = "き" } }
 ## 試作段階の制限
 
 - 通常のローマ字入力は A–Z と Minus（「ー」）、編集は Backspace と Enter。同時押し規則では A–Z・0–9・Space・名前付き記号キーと Ctrl/Shift/Alt/Win に対応（`docs/key-names.md`）。記号キーの名前は Windows の VK に基づくため、刻印された文字はキーボード配列によって変わる。割り当てのない修飾キー付き入力はアプリへ渡す。OS に横取りされるキーは利用不可。
-- UTF-8 に変換済みの MeCab IPADIC CSV + matrix.def を設定すると Space で変換し、Space/↑/↓で候補選択、Enter で確定、Escape/Backspace で入力へ戻る。候補表示は暫定的なネイティブポップアップ。単一の手動境界は調整できるが、複数文節の編集・学習・入力モード切替は未実装。
+- UTF-8 に変換済みの MeCab IPADIC CSV + matrix.def を設定すると Space で変換し、Space/↑/↓で候補選択、Enter で確定、Escape/Backspace で入力へ戻る。候補表示は暫定的なネイティブポップアップ。単一の手動境界は調整できるが、複数文節の編集・学習は未実装。`Muhenkan` でIMEオフ、`Henkan` で再開（変換中はカタカナ候補を選択）する。Windows/アプリが変換キーを先に処理する環境では利用できない場合がある。
 - 同期編集セッションを取得できないアプリではキーを処理しない。アプリの種類によって動作に差が出る可能性がある。
 - 登録処理の部分的失敗は自動ロールバックしない。失敗後は `register.ps1 -Unregister` で解除する。
 - Windows 上でのビルドと FFI スモークテストは成功。候補ウィンドウと色の TSF 表示属性は GUI 上で確認済み。アプリや高コントラスト設定によって色が適用されない場合がある。

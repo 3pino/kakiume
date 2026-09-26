@@ -62,6 +62,8 @@ static bool event_for_key(WPARAM vk, bool up, KakiumeKeyEvent* event) {
         case VK_DOWN: key = KAKIUME_KEY_DOWN_ARROW; break;
         case VK_LEFT: key = KAKIUME_KEY_LEFT_ARROW; break;
         case VK_RIGHT: key = KAKIUME_KEY_RIGHT_ARROW; break;
+        case VK_NONCONVERT: key = KAKIUME_KEY_MUHENKAN; break;
+        case VK_CONVERT: key = KAKIUME_KEY_HENKAN; break;
         case VK_OEM_MINUS: key = '-'; break;
         case VK_OEM_PLUS: key = '='; break;
         case VK_OEM_COMMA: key = ','; break;

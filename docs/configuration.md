@@ -33,12 +33,12 @@ return {
     kk = {"っ", "k"},      -- kk を消費し「っ」を出力、k を次の入力に残す
     nk = {"ん", "k"},      -- nk → んk、さらに a で「んか」
     nn = "ん",              -- n を2文字消費して「ん」（残す入力なし）
-    n = {final = "ん"},    -- 入力中は n、Enter 等で確定するときだけ「ん」
+    n = {final = "ん"},    -- 入力中は n、Enter や convert で「ん」
   },
 }
 ```
 
-入力位置ごとに**適用可能な最短の規則**から確定する。`l = "ー"` を指定すると標準配列に `la = "ぁ"` が残っていても `la` は「ーあ」になる。末尾確定専用の `{final = ...}` は入力途中では適用しないため、`na` は「な」、`nn` は「ん」のまま。`{出力, 残す入力}` の残す入力は、規則のキーより**短い**小文字 ASCII ローマ字列（`-` / `'` も可）とする。空文字列・不明なフィールド・循環し得る設定はエラー。同じキーにユーザーが指定した値は標準配列を上書きし、特別な組み込み優先規則はない。`nn` は n を2文字とも消費するので、続けて `a` を打った `nna` は「んあ」。`nnn` なら「んn」、続けて `i` を打つと「んに」になる（「こんにちは」は `konnnichiha`）。`examples/romaji.lua` に連打・撥音規則の全例を掲載。
+入力位置ごとに**適用可能な最短の規則**から確定する。`l = "ー"` を指定すると標準配列に `la = "ぁ"` が残っていても `la` は「ーあ」になる。末尾確定専用の `{final = ...}` は入力途中では適用せず、`convert` を押したときにも適用するため、`na` は「な」、`nn` は「ん」のまま。`{出力, 残す入力}` の残す入力は、規則のキーより**短い**小文字 ASCII ローマ字列（`-` / `'` も可）とする。空文字列・不明なフィールド・循環し得る設定はエラー。同じキーにユーザーが指定した値は標準配列を上書きし、特別な組み込み優先規則はない。`nn` は n を2文字とも消費するので、続けて `a` を打った `nna` は「んあ」。`nnn` なら「んn」、続けて `i` を打つと「んに」になる（「こんにちは」は `konnnichiha`）。`examples/romaji.lua` に連打・撥音規則の全例を掲載。
 
 パスは絶対パス、`~/...`、または `settings.lua` のあるフォルダーからの相対パスを指定できる。Lua はファイルごとに独立した実行環境を使い、`return` したテーブルを読む。ファイル操作・モジュール読み込み機能を公開せず、命令数・メモリ・ファイルサイズに制限を設ける。ただし設定はユーザーが信頼するファイルだけを配置すること。
 
@@ -53,6 +53,11 @@ bindings = {
   { keyname = "Space", context = "conversion", command = "next_candidate" },
   { keyname = "Enter", context = "conversion", command = "commit" },
   { keyname = "Escape", context = "conversion", command = "cancel" },
+  { keyname = "Backspace", context = "input", command = "delete_char" },
+  { keyname = "Escape", context = "input", command = "delete_all" },
+  { keyname = "Muhenkan", context = "input", command = "ime_off" },
+  { keyname = "Henkan", context = "input", command = "ime_on" },
+  { keyname = "Henkan", context = "conversion", command = "katakana" },
   { keyname = "Ctrl+J", context = "input", command = "commit" },
 },
 dictionaries = {
@@ -64,7 +69,8 @@ appearance = {
 },
 ```
 
-- `context` は `input`（入力中・候補未表示）と `conversion`（候補表示中）。`command` は `convert`、`next_candidate`、`prev_candidate`、`segment_shorter`、`segment_longer`、`commit`、`cancel`。キー名は `docs/key-names.md` の名前、加えて `Enter`、`Backspace`、`Escape`、`Up`、`Down`、`Left`、`Right` を指定できる。同一コンテキストの重複指定はエラー。該当状態ではコマンドをローマ字／同時押し出力より優先する。
+- `context` は `input`（入力中・候補未表示）と `conversion`（候補表示中）。`command` は `convert`、`next_candidate`、`prev_candidate`、`segment_shorter`、`segment_longer`、`delete_char`、`delete_all`、`ime_off`、`ime_on`、`katakana`、`commit`、`cancel`。キー名は `docs/key-names.md` の名前に加え、`Enter`、`Backspace`、`Escape`、`Up`、`Down`、`Left`、`Right`、`Henkan`、`Muhenkan` を指定できる。同一コンテキストの重複指定はエラー。該当状態ではコマンドをローマ字／同時押し出力より優先する。
+- 既定では入力中の Backspace (`delete_char`) は表示中の末尾1文字を消し、Escape (`delete_all`) は未確定文字列を破棄する。いずれも確定しない。`ime_off` は未確定文字列を確定してキー入力をアプリへ渡す状態に切り替え、`Henkan` (`ime_on`) で再開できる（入力がない状態でも受け付ける）。変換中の `katakana` は読みを全角カタカナの候補にして選択する。Enter 等で確定するまで入力欄に確定しない。IMEオフ状態は入力コンテキストごとに保持する。
 - Space シフト規則がある場合、Space 単独コマンドは解放時に実行し、`Space+E` 等が成立した場合は実行しない。未入力時のSpaceはアプリへ渡す（Spaceシフト有効時は単独解放で従来どおり半角スペースを確定）。
 - `kakiume-binary` は後述のCLIで生成する移植可能なバージョン付きバイナリ。Mozc OSS辞書とIPADICはそれぞれの接続行列・IDを持つ別モデルとして扱う（**まだ1つのラティスへの統合は未実装**）。まずMozc OSSモデル単独を推奨。`mecab-ipadic` を指定すると従来どおり起動時にCSVを直接読み込む。IPADICの入力はディレクトリ内の `*.csv`（13列）と `matrix.def`。**CSVはUTF-8が必要**。`examples/ipadic-mini/` は接続確認用の極小CSV（正式なIPADIC辞書ではない）。複数辞書・複数文節の個別編集・学習は未実装。辞書なしでもかな候補を表示する。コスト順のため、頻度・文脈を反映した自然な順位はまだ保証されない。
 - `dictionaries` と `appearance` は **`settings.lua` の直下**に指定する。`romaji.lua` に書いても反映されない。色は `#RRGGBB`。省略時はOS標準色を使い、OS／入力先アプリが指定を無視する場合がある。fcitx5アダプターは未実装。

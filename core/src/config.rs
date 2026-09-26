@@ -22,6 +22,8 @@ pub const UP_KEY: u32 = 0x11_0004;
 pub const DOWN_KEY: u32 = 0x11_0005;
 pub const LEFT_KEY: u32 = 0x11_0006;
 pub const RIGHT_KEY: u32 = 0x11_0007;
+pub const MUHENKAN_KEY: u32 = 0x11_0008;
+pub const HENKAN_KEY: u32 = 0x11_0009;
 
 pub fn punctuation(key: u32) -> bool {
     key <= 0x7f && b"-=,./;'[]\\`".contains(&(key as u8))
@@ -104,6 +106,11 @@ pub enum Command {
     PrevCandidate,
     SegmentShorter,
     SegmentLonger,
+    DeleteChar,
+    DeleteAll,
+    ImeOff,
+    ImeOn,
+    Katakana,
     Commit,
     Cancel,
 }
@@ -356,6 +363,8 @@ fn binding_key(name: &str) -> Result<Chord, String> {
         "Down" => Some(DOWN_KEY),
         "Left" => Some(LEFT_KEY),
         "Right" => Some(RIGHT_KEY),
+        "Muhenkan" => Some(MUHENKAN_KEY),
+        "Henkan" => Some(HENKAN_KEY),
         _ => None,
     };
     let parse_name = if special.is_some() {
@@ -402,6 +411,11 @@ fn apply_bindings(result: &mut Settings, root: &Table, name: &str) -> Result<(),
             Some("prev_candidate") => Command::PrevCandidate,
             Some("segment_shorter") => Command::SegmentShorter,
             Some("segment_longer") => Command::SegmentLonger,
+            Some("delete_char") => Command::DeleteChar,
+            Some("delete_all") => Command::DeleteAll,
+            Some("ime_off") => Command::ImeOff,
+            Some("ime_on") => Command::ImeOn,
+            Some("katakana") => Command::Katakana,
             Some("commit") => Command::Commit,
             Some("cancel") => Command::Cancel,
             _ => return Err(format!("{name}: invalid binding command for {key:?}")),

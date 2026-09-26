@@ -36,6 +36,7 @@ pub struct KakiumeContext {
     selected: usize,
     conversion_reading: String,
     segment_boundary: Option<usize>,
+    ime_enabled: bool,
     settings: Arc<Settings>,
 }
 
@@ -50,6 +51,7 @@ impl Default for KakiumeContext {
             selected: 0,
             conversion_reading: String::new(),
             segment_boundary: None,
+            ime_enabled: true,
             settings: Arc::new(config::defaults().expect("bundled romaji.lua must be valid")),
         }
     }
@@ -199,6 +201,13 @@ impl KakiumeContext {
     }
 
     fn wants(&self, event: &KakiumeKeyEvent) -> bool {
+        if !self.ime_enabled {
+            return event.kind == KEY_DOWN
+                && matches!(
+                    self.bound_command(event.codepoint, event.modifiers),
+                    Some(Command::ImeOn | Command::ImeOff)
+                );
+        }
         match event.kind {
             KEY_UP => event.codepoint == 0x20 && self.space_down,
             BACKSPACE | ENTER => {
@@ -260,6 +269,9 @@ impl KakiumeContext {
                 }
             }
         }
+        if !self.ime_enabled {
+            return self.output(false, String::new());
+        }
         match event.kind {
             TEXT if event.modifiers == 0 => {
                 if !self.candidates.is_empty() {
@@ -269,11 +281,17 @@ impl KakiumeContext {
                     self.clear_conversion();
                 }
                 if let Some(ch) = char::from_u32(event.codepoint) {
-                    if ch.is_ascii_lowercase() || ch == '-' || ch == '\'' {
+                    if ch.is_ascii_lowercase()
+                        || ch == '-'
+                        || ch == '\''
+                        || (ch.is_ascii()
+                            && punctuation(ch as u32)
+                            && self.settings.accepts_symbol(&self.raw, ch))
+                    {
                         self.raw.push(ch);
                         consumed = true;
                     } else if !ch.is_control() {
-                        commit = self.finish();
+                        commit.push_str(&self.finish());
                         commit.push(ch);
                         consumed = true;
                     } else {
@@ -344,7 +362,7 @@ impl KakiumeContext {
                         self.space_used = true;
                     }
                     consumed = true;
-                } else if event.modifiers == 0 && self.wants(event) {
+                } else if event.modifiers == 0 && event.codepoint <= 0x7f && self.wants(event) {
                     if self.space_down && !self.space_used {
                         commit.push_str(&self.finish());
                         commit.push(' ');
@@ -410,10 +428,8 @@ impl KakiumeContext {
         } else {
             Context::Conversion
         };
-        if context == Context::Input && self.raw.is_empty() && self.kana.is_empty() {
-            return None;
-        }
-        self.settings
+        let command = self
+            .settings
             .bindings
             .get(&(
                 Chord {
@@ -423,7 +439,18 @@ impl KakiumeContext {
                 },
                 context,
             ))
-            .copied()
+            .copied();
+        if !self.ime_enabled {
+            return command.filter(|c| matches!(c, Command::ImeOn | Command::ImeOff));
+        }
+        if context == Context::Input
+            && self.raw.is_empty()
+            && self.kana.is_empty()
+            && !matches!(command, Some(Command::ImeOff | Command::ImeOn))
+        {
+            return None;
+        }
+        command
     }
 
     fn adjust_boundary(&mut self, longer: bool) {
@@ -454,7 +481,8 @@ impl KakiumeContext {
     fn execute_command(&mut self, command: Command, commit: &mut String) -> bool {
         match command {
             Command::Convert if self.candidates.is_empty() => {
-                let reading = self.preedit();
+                let mut reading = self.kana.clone();
+                reading.push_str(&render(&self.raw, true, &self.settings));
                 if reading.is_empty() {
                     return false;
                 }
@@ -478,6 +506,51 @@ impl KakiumeContext {
             }
             Command::SegmentShorter if !self.candidates.is_empty() => self.adjust_boundary(false),
             Command::SegmentLonger if !self.candidates.is_empty() => self.adjust_boundary(true),
+            Command::DeleteChar if self.candidates.is_empty() => {
+                let mut visible = self.preedit();
+                if visible.pop().is_none() {
+                    return false;
+                }
+                self.kana = visible;
+                self.raw.clear();
+            }
+            Command::DeleteAll if self.candidates.is_empty() => {
+                if self.raw.is_empty() && self.kana.is_empty() {
+                    return false;
+                }
+                self.raw.clear();
+                self.kana.clear();
+            }
+            Command::ImeOff if self.candidates.is_empty() => {
+                *commit = self.finish();
+                self.ime_enabled = false;
+                self.space_down = false;
+                self.space_used = false;
+            }
+            Command::ImeOn if self.candidates.is_empty() => self.ime_enabled = true,
+            Command::Katakana if !self.candidates.is_empty() => {
+                let katakana: String = self
+                    .conversion_reading
+                    .chars()
+                    .map(|ch| {
+                        if ('ぁ'..='ゖ').contains(&ch) || ('ゝ'..='ゞ').contains(&ch) {
+                            char::from_u32(ch as u32 + 0x60).unwrap()
+                        } else {
+                            ch
+                        }
+                    })
+                    .collect();
+                if let Some(index) = self.candidates.iter().position(|s| s == &katakana) {
+                    self.selected = index;
+                } else {
+                    self.candidates.insert(0, katakana);
+                    if self.candidates.len() > 9 {
+                        let last_non_kana = self.candidates.len() - 2;
+                        self.candidates.remove(last_non_kana);
+                    }
+                    self.selected = 0;
+                }
+            }
             Command::Commit => {
                 if !self.candidates.is_empty() {
                     *commit = self.candidates[self.selected].clone();
@@ -543,6 +616,7 @@ fn create(settings: Result<Arc<Settings>, String>) -> *mut KakiumeContext {
                 selected: 0,
                 conversion_reading: String::new(),
                 segment_boundary: None,
+                ime_enabled: true,
                 settings,
             }))
         }
@@ -825,6 +899,61 @@ mod tests {
     }
 
     #[test]
+    fn punctuation_final_n_and_input_deletion() {
+        let mut ctx = KakiumeContext::default();
+        let press = |key| KakiumeKeyEvent {
+            kind: KEY_DOWN,
+            codepoint: key,
+            modifiers: 0,
+        };
+        for (key, expected) in [
+            (b',' as u32, "、"),
+            (b'.' as u32, "、。"),
+            (b'[' as u32, "、。「"),
+            (b']' as u32, "、。「」"),
+        ] {
+            let out = ctx.handle(&press(key));
+            assert_eq!(out.preedit, expected);
+            assert_eq!(out.commit, "");
+        }
+        assert_eq!(ctx.handle(&press(config::ESCAPE_KEY)).preedit, "");
+        assert_eq!(key(&mut ctx, "an").preedit, "あn");
+        let converted = ctx.handle(&press(b' ' as u32));
+        assert_eq!(converted.preedit, "あん");
+        assert_eq!(converted.candidates, vec!["あん"]);
+        assert_eq!(converted.commit, "");
+        assert_eq!(ctx.handle(&press(config::ESCAPE_KEY)).preedit, "あn");
+        assert_eq!(ctx.handle(&press(config::BACKSPACE_KEY)).preedit, "あ");
+        assert_eq!(ctx.handle(&press(config::ESCAPE_KEY)).preedit, "");
+    }
+
+    #[test]
+    fn ime_off_and_katakana() {
+        let mut ctx = KakiumeContext::default();
+        let press = |key| KakiumeKeyEvent {
+            kind: KEY_DOWN,
+            codepoint: key,
+            modifiers: 0,
+        };
+        assert!(ctx.wants(&press(config::MUHENKAN_KEY))); // Works while idle.
+        assert_eq!(ctx.handle(&press(config::MUHENKAN_KEY)).commit, "");
+        assert!(!ctx.wants(&press(b'A' as u32)));
+        assert!(!ctx.handle(&press(b'A' as u32)).consumed);
+        assert!(ctx.wants(&press(config::HENKAN_KEY)));
+        assert!(ctx.handle(&press(config::HENKAN_KEY)).consumed);
+        assert_eq!(key(&mut ctx, "an").preedit, "あn");
+        assert_eq!(ctx.handle(&press(config::MUHENKAN_KEY)).commit, "あん");
+        assert!(!ctx.wants(&press(b'A' as u32)));
+        ctx.handle(&press(config::HENKAN_KEY));
+        assert_eq!(key(&mut ctx, "kana").preedit, "かな");
+        ctx.handle(&press(b' ' as u32));
+        let converted = ctx.handle(&press(config::HENKAN_KEY));
+        assert_eq!(converted.preedit, "カナ");
+        assert_eq!(converted.candidates, vec!["カナ", "かな"]);
+        assert_eq!(ctx.handle(&press(config::ENTER_KEY)).commit, "カナ");
+    }
+
+    #[test]
     fn segment_boundary_commands() {
         let mut ctx = KakiumeContext::default();
         assert_eq!(key(&mut ctx, "kanari").preedit, "かなり");
@@ -867,8 +996,16 @@ mod tests {
                 modifiers: 0
             })
             .preedit,
-            "k"
+            ""
         );
+        assert_eq!(key(&mut a, "ata").preedit, "あた");
+        let deleted = a.handle(&KakiumeKeyEvent {
+            kind: BACKSPACE,
+            codepoint: 0,
+            modifiers: 0,
+        });
+        assert_eq!(deleted.preedit, "あ");
+        assert_eq!(deleted.commit, "");
         assert_eq!(
             b.handle(&KakiumeKeyEvent {
                 kind: ENTER,
@@ -885,7 +1022,7 @@ mod tests {
                 modifiers: 0
             })
             .commit,
-            "k"
+            "あ"
         );
     }
 
