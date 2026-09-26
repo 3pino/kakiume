@@ -1,6 +1,6 @@
 # Windows TSF 試作アダプター
 
-**この WSL 環境から Windows 用 DLL のビルドと C++ → Rust のスモークテストに成功し、実機で TSF 登録とひらがな入力を確認済み。カーソル追従の修正は未実機確認。**
+**この WSL 環境から Windows 用 DLL のビルドと、Lua 設定・同時押しを含む C++ → Rust のスモークテストに成功。実機で TSF 登録とひらがな入力を確認済み。同時押しは GUI 上では未確認。**
 
 ## 必要環境
 
@@ -26,7 +26,7 @@
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "\\wsl.localhost\Ubuntu\home\sanpino\repos\kakiume\adapters\windows\register.ps1"
 ```
 
-上のパスは各自のリポジトリの場所に読み替える。**`regsvr32` で WSL の UNC 上の DLL を直接登録しないこと**（依存 DLL のロードに失敗する）。登録が成功したら、Windows の設定で日本語キーボードに `kakiume (prototype)` を追加／選択し、メモ帳など TSF 対応アプリで `konnichiha` → Enter を試す。期待結果は未確定文字列「こんにちは」の表示と Enter での確定。Backspace はローマ字入力を1文字戻す。
+上のパスは各自のリポジトリの場所に読み替える。**`regsvr32` で WSL の UNC 上の DLL を直接登録しないこと**（依存 DLL のロードに失敗する）。登録が成功したら、Windows の設定で日本語キーボードに `kakiume (prototype)` を追加／選択し、メモ帳など TSF 対応アプリで `konnnichiha` → Enter を試す。期待結果は未確定文字列「こんにちは」の表示と Enter での確定。Backspace はローマ字入力を1文字戻す。
 
 解除するには、選択中の入力方式を別のものへ切り替え、アプリを閉じてから以下を実行する。
 
@@ -36,10 +36,16 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<repo>\adapters\windows
 
 更新時は上記のスクリプトに `-Update` を付けて実行する（再登録・昇格は不要）。稼働中の DLL を上書きせず、新しいフォルダーにコピーして COM の参照先を変更する。対象アプリを**完全に終了して起動し直し**、動作を確認する。反映されない場合は Windows からサインアウト／サインインする。失敗した登録は `-Unregister` で解除できる。通常権限で試した登録は失敗し、解除済み。
 
+同時押しを試す場合は `%USERPROFILE%\.kakiume\settings.lua` から `romaji.lua` を指定し、`romaji.lua` を例えば次の内容にする。**空の Lua ファイルは設定エラー**となり IME が起動できない。設定を保存して `-Update` を実行後、メモ帳を再起動して `Ctrl+J` または Space を押しながら E を試す。
+
+```lua
+return { romaji = { ["Ctrl+J"] = "じ", ["Space+E"] = "き" } }
+```
+
 ## 試作段階の制限
 
-- A–Z の小文字、ハイフン、Backspace、Enter のみを扱う。Shift や Ctrl/Alt/Win を伴うキーはアプリへ渡す。キー配列やローマ字以外の入力は未対応。
-- 候補変換・辞書・設定・入力モード切替は未実装。キーによる漢字変換はできない。
+- 通常のローマ字入力は A–Z と Minus（「ー」）、編集は Backspace と Enter。同時押し規則では A–Z・0–9・Space・名前付き記号キーと Ctrl/Shift/Alt/Win に対応（`docs/key-names.md`）。記号キーの名前は Windows の VK に基づくため、刻印された文字はキーボード配列によって変わる。割り当てのない修飾キー付き入力はアプリへ渡す。OS に横取りされるキーは利用不可。
+- 候補変換・辞書・入力モード切替は未実装。キーによる漢字変換はできない。
 - 同期編集セッションを取得できないアプリではキーを処理しない。アプリの種類によって動作に差が出る可能性がある。
 - 登録処理の部分的失敗は自動ロールバックしない。失敗後は `register.ps1 -Unregister` で解除する。
-- Windows 上でのビルドと FFI スモークテストは成功し、実機でひらがなの入力まで確認済み。カーソル追従の修正はビルド済みだが未実機確認。
+- Windows 上でのビルドと FFI スモークテストは成功し、実機でひらがなの入力まで確認済み。同時押しは GUI 上では未確認。

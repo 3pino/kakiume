@@ -16,13 +16,24 @@ typedef struct KakiumeContext KakiumeContext;
 enum {
     KAKIUME_TEXT = 0,       /* codepoint: Unicode scalar value */
     KAKIUME_BACKSPACE = 1,
-    KAKIUME_ENTER = 2
+    KAKIUME_ENTER = 2,
+    KAKIUME_KEY_DOWN = 3, /* codepoint: normalized A-Z, 0-9, Space, OEM symbol */
+    KAKIUME_KEY_UP = 4
+};
+/* Normalized OEM symbol codes use ASCII where available; IntlBackslash has no ASCII code. */
+#define KAKIUME_KEY_INTL_BACKSLASH 0x110000u
+
+enum {
+    KAKIUME_MOD_SHIFT = 1,
+    KAKIUME_MOD_CTRL = 2,
+    KAKIUME_MOD_ALT = 4,
+    KAKIUME_MOD_WIN = 8
 };
 
 typedef struct KakiumeKeyEvent {
     uint32_t kind;
     uint32_t codepoint;
-    uint32_t modifiers; /* nonzero TEXT events pass through unchanged */
+    uint32_t modifiers; /* KAKIUME_MOD_* bitmask. Nonzero TEXT passes through. */
 } KakiumeKeyEvent;
 
 typedef struct KakiumeResult {
@@ -32,10 +43,20 @@ typedef struct KakiumeResult {
     char *commit;       /* text to commit now; empty string if none */
 } KakiumeResult;
 
-/* Returns NULL on allocation failure or internal error. */
+/* Loads ~/.kakiume/settings.lua once per process (missing file uses defaults).
+ * Returns NULL if the configuration is invalid or an internal error occurs.
+ */
 KakiumeContext *kakiume_context_create(void);
+/* Explicit UTF-8 settings path; missing file is an error. */
+KakiumeContext *kakiume_context_create_with_settings(const char *path);
+/* UTF-8 error text for failed context creation, valid until the next creation
+ * on the calling thread. Empty on success; caller must not free it.
+ */
+const char *kakiume_last_error(void);
 void kakiume_context_destroy(KakiumeContext *context);
 /* Requires valid pointers; returns NULL on internal error. */
+/* Returns 1 if handle_key would consume this event, without changing the context. */
+uint8_t kakiume_would_consume(const KakiumeContext *context, const KakiumeKeyEvent *event);
 KakiumeResult *kakiume_handle_key(KakiumeContext *context, const KakiumeKeyEvent *event);
 void kakiume_result_destroy(KakiumeResult *result);
 

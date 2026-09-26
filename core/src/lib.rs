@@ -1,10 +1,46 @@
-use std::ffi::{c_char, CString};
+mod config;
+
+use config::{punctuation, Chord, RomajiRule, Settings, ALL_MODS};
+use std::cell::RefCell;
+use std::ffi::{c_char, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::Path;
+use std::sync::{Arc, OnceLock};
+
+static DEFAULT_SETTINGS: OnceLock<Result<Arc<Settings>, String>> = OnceLock::new();
+thread_local! { static LAST_ERROR: RefCell<CString> = RefCell::new(CString::default()); }
+
+fn last_error(message: &str) {
+    LAST_ERROR.with(|error| {
+        *error.borrow_mut() = CString::new(message.replace('\0', "?")).expect("sanitized");
+    });
+}
+
+/// The pointer is valid until the next context creation on the calling thread.
+#[no_mangle]
+pub extern "C" fn kakiume_last_error() -> *const c_char {
+    LAST_ERROR.with(|error| error.borrow().as_ptr())
+}
 
 /// One context per focused input session. Calls to the same context must be serialized.
-#[derive(Default)]
 pub struct KakiumeContext {
     raw: String,
+    kana: String,
+    space_down: bool,
+    space_used: bool,
+    settings: Arc<Settings>,
+}
+
+impl Default for KakiumeContext {
+    fn default() -> Self {
+        Self {
+            raw: String::new(),
+            kana: String::new(),
+            space_down: false,
+            space_used: false,
+            settings: Arc::new(config::defaults().expect("bundled romaji.lua must be valid")),
+        }
+    }
 }
 
 #[repr(C)]
@@ -25,189 +61,42 @@ pub struct KakiumeResult {
 const TEXT: u32 = 0;
 const BACKSPACE: u32 = 1;
 const ENTER: u32 = 2;
+const KEY_DOWN: u32 = 3;
+const KEY_UP: u32 = 4;
 
-fn syllable(s: &str) -> Option<&'static str> {
-    Some(match s {
-        "a" => "あ",
-        "i" => "い",
-        "u" => "う",
-        "e" => "え",
-        "o" => "お",
-        "ka" => "か",
-        "ki" => "き",
-        "ku" => "く",
-        "ke" => "け",
-        "ko" => "こ",
-        "sa" => "さ",
-        "si" | "shi" => "し",
-        "su" => "す",
-        "se" => "せ",
-        "so" => "そ",
-        "ta" => "た",
-        "ti" | "chi" => "ち",
-        "tu" | "tsu" => "つ",
-        "te" => "て",
-        "to" => "と",
-        "na" => "な",
-        "ni" => "に",
-        "nu" => "ぬ",
-        "ne" => "ね",
-        "no" => "の",
-        "ha" => "は",
-        "hi" => "ひ",
-        "hu" | "fu" => "ふ",
-        "he" => "へ",
-        "ho" => "ほ",
-        "ma" => "ま",
-        "mi" => "み",
-        "mu" => "む",
-        "me" => "め",
-        "mo" => "も",
-        "ya" => "や",
-        "yu" => "ゆ",
-        "yo" => "よ",
-        "ra" => "ら",
-        "ri" => "り",
-        "ru" => "る",
-        "re" => "れ",
-        "ro" => "ろ",
-        "wa" => "わ",
-        "wo" => "を",
-        "ga" => "が",
-        "gi" => "ぎ",
-        "gu" => "ぐ",
-        "ge" => "げ",
-        "go" => "ご",
-        "za" => "ざ",
-        "zi" | "ji" => "じ",
-        "zu" => "ず",
-        "ze" => "ぜ",
-        "zo" => "ぞ",
-        "da" => "だ",
-        "di" => "ぢ",
-        "du" => "づ",
-        "de" => "で",
-        "do" => "ど",
-        "ba" => "ば",
-        "bi" => "び",
-        "bu" => "ぶ",
-        "be" => "べ",
-        "bo" => "ぼ",
-        "pa" => "ぱ",
-        "pi" => "ぴ",
-        "pu" => "ぷ",
-        "pe" => "ぺ",
-        "po" => "ぽ",
-        "kya" => "きゃ",
-        "kyu" => "きゅ",
-        "kyo" => "きょ",
-        "sha" | "sya" => "しゃ",
-        "shu" | "syu" => "しゅ",
-        "sho" | "syo" => "しょ",
-        "cha" | "tya" => "ちゃ",
-        "chu" | "tyu" => "ちゅ",
-        "cho" | "tyo" => "ちょ",
-        "nya" => "にゃ",
-        "nyu" => "にゅ",
-        "nyo" => "にょ",
-        "hya" => "ひゃ",
-        "hyu" => "ひゅ",
-        "hyo" => "ひょ",
-        "mya" => "みゃ",
-        "myu" => "みゅ",
-        "myo" => "みょ",
-        "rya" => "りゃ",
-        "ryu" => "りゅ",
-        "ryo" => "りょ",
-        "gya" => "ぎゃ",
-        "gyu" => "ぎゅ",
-        "gyo" => "ぎょ",
-        "ja" | "jya" | "zya" => "じゃ",
-        "ju" | "jyu" | "zyu" => "じゅ",
-        "jo" | "jyo" | "zyo" => "じょ",
-        "bya" => "びゃ",
-        "byu" => "びゅ",
-        "byo" => "びょ",
-        "pya" => "ぴゃ",
-        "pyu" => "ぴゅ",
-        "pyo" => "ぴょ",
-        "xa" | "la" => "ぁ",
-        "xi" | "li" => "ぃ",
-        "xu" | "lu" => "ぅ",
-        "xe" | "le" => "ぇ",
-        "xo" | "lo" => "ぉ",
-        "xtu" | "ltu" | "xtsu" | "ltsu" => "っ",
-        "xya" | "lya" => "ゃ",
-        "xyu" | "lyu" => "ゅ",
-        "xyo" | "lyo" => "ょ",
-        "-" => "ー",
-        _ => return None,
-    })
-}
-
-fn render(raw: &str, finalize: bool) -> String {
+fn render(raw: &str, finalize: bool, settings: &Settings) -> String {
     let mut out = String::new();
-    let mut i = 0;
-    while i < raw.len() {
-        let rest = &raw[i..];
-        let bytes = rest.as_bytes();
-        if bytes[0] == b'n' {
-            if rest.starts_with("n'") {
-                out.push('ん');
-                i += 2;
-                continue;
-            }
-            if bytes.len() == 1 {
-                if finalize {
-                    out.push('ん');
+    let mut pending = raw.to_owned();
+    while !pending.is_empty() {
+        // Prefer the longest complete match. A carry rule emits text, then puts its
+        // remainder back in front of the unread input (kk + a -> っ + ka).
+        let found = (1..=pending.len().min(settings.max_key_len))
+            .rev()
+            .find_map(|len| {
+                let rule = settings.romaji.get(&pending[..len])?;
+                if matches!(rule, RomajiRule::Final(_)) && (!finalize || len != pending.len()) {
+                    None
                 } else {
-                    out.push('n');
+                    Some((len, rule))
                 }
-                i += 1;
-                continue;
+            });
+        if let Some((len, rule)) = found {
+            match rule {
+                RomajiRule::Output(text) | RomajiRule::Final(text) => {
+                    out.push_str(text);
+                    pending.drain(..len);
+                }
+                RomajiRule::Carry {
+                    output,
+                    pending: carry,
+                } => {
+                    out.push_str(output);
+                    pending.replace_range(..len, carry);
+                }
             }
-            if bytes[1] == b'n' {
-                out.push('ん');
-                // "nna" => んな; "nn" => ん
-                i += if bytes.len() > 2
-                    && matches!(bytes[2], b'a' | b'i' | b'u' | b'e' | b'o' | b'y')
-                {
-                    1
-                } else {
-                    2
-                };
-                continue;
-            }
-            if !matches!(bytes[1], b'a' | b'i' | b'u' | b'e' | b'o' | b'y') {
-                out.push('ん');
-                i += 1;
-                continue;
-            }
-        }
-        if bytes.len() > 1
-            && bytes[0] == bytes[1]
-            && bytes[0].is_ascii_lowercase()
-            && !matches!(bytes[0], b'a' | b'i' | b'u' | b'e' | b'o' | b'n')
-        {
-            out.push('っ');
-            i += 1;
-            continue;
-        }
-        // Longest match first; all romanization keys are at most 4 bytes.
-        let mut found = None;
-        for len in (1..=rest.len().min(4)).rev() {
-            if let Some(kana) = syllable(&rest[..len]) {
-                found = Some((len, kana));
-                break;
-            }
-        }
-        if let Some((len, kana)) = found {
-            out.push_str(kana);
-            i += len;
         } else {
             // Keep incomplete/unknown sequences visible and lossless.
-            out.push(bytes[0] as char);
-            i += 1;
+            out.push(pending.remove(0));
         }
     }
     out
@@ -221,6 +110,54 @@ struct Output {
 }
 
 impl KakiumeContext {
+    fn preedit(&self) -> String {
+        let mut out = self.kana.clone();
+        out.push_str(&render(&self.raw, false, &self.settings));
+        out
+    }
+
+    fn finish(&mut self) -> String {
+        let mut out = std::mem::take(&mut self.kana);
+        out.push_str(&render(&self.raw, true, &self.settings));
+        self.raw.clear();
+        out
+    }
+
+    fn wants(&self, event: &KakiumeKeyEvent) -> bool {
+        match event.kind {
+            KEY_UP => event.codepoint == 0x20 && self.space_down,
+            BACKSPACE | ENTER => !self.raw.is_empty() || !self.kana.is_empty(),
+            TEXT => {
+                event.modifiers == 0
+                    && char::from_u32(event.codepoint).is_some_and(|c| !c.is_control())
+            }
+            KEY_DOWN if event.modifiers & !ALL_MODS == 0 => {
+                let key = event.codepoint;
+                if key == 0x20 && event.modifiers == 0 && self.settings.space_shift {
+                    return true;
+                }
+                if self.settings.chords.contains_key(&Chord {
+                    key,
+                    mods: event.modifiers,
+                    space: self.space_down,
+                }) {
+                    return true;
+                }
+                if event.modifiers != 0 {
+                    return false;
+                }
+                (key >= b'A' as u32 && key <= b'Z' as u32)
+                    || (key >= b'0' as u32
+                        && key <= b'9' as u32
+                        && (!self.raw.is_empty() || !self.kana.is_empty() || self.space_down))
+                    || (punctuation(key)
+                        && (self.settings.accepts_symbol(&self.raw, key as u8 as char)
+                            || self.space_down))
+            }
+            _ => false,
+        }
+    }
+
     fn handle(&mut self, event: &KakiumeKeyEvent) -> Output {
         let mut status = 0;
         let mut consumed = false;
@@ -232,9 +169,7 @@ impl KakiumeContext {
                         self.raw.push(ch);
                         consumed = true;
                     } else if !ch.is_control() {
-                        // Non-roman text commits the current composition first.
-                        commit = render(&self.raw, true);
-                        self.raw.clear();
+                        commit = self.finish();
                         commit.push(ch);
                         consumed = true;
                     } else {
@@ -249,21 +184,81 @@ impl KakiumeContext {
                 if !self.raw.is_empty() {
                     self.raw.pop();
                     consumed = true;
-                }
-            }
-            ENTER => {
-                if !self.raw.is_empty() {
-                    commit = render(&self.raw, true);
-                    self.raw.clear();
+                } else if !self.kana.is_empty() {
+                    self.kana.pop();
                     consumed = true;
                 }
             }
+            ENTER => {
+                if !self.raw.is_empty() || !self.kana.is_empty() {
+                    commit = self.finish();
+                    consumed = true;
+                }
+            }
+            KEY_DOWN | KEY_UP if event.modifiers & !ALL_MODS != 0 => status = 1,
+            KEY_DOWN
+                if event.codepoint == 0x20 && event.modifiers == 0 && self.settings.space_shift =>
+            {
+                if !self.space_down {
+                    self.space_down = true;
+                    self.space_used = false;
+                }
+                consumed = true;
+            }
+            KEY_DOWN => {
+                let chord = Chord {
+                    key: event.codepoint,
+                    mods: event.modifiers,
+                    space: self.space_down,
+                };
+                if let Some(text) = self.settings.chords.get(&chord).cloned() {
+                    let pending = render(&self.raw, true, &self.settings);
+                    self.kana.push_str(&pending);
+                    self.raw.clear();
+                    self.kana.push_str(&text);
+                    if self.space_down {
+                        self.space_used = true;
+                    }
+                    consumed = true;
+                } else if event.modifiers == 0 && self.wants(event) {
+                    if self.space_down && !self.space_used {
+                        commit = self.finish();
+                        commit.push(' ');
+                        self.space_used = true;
+                    }
+                    let ch = char::from_u32(event.codepoint).unwrap();
+                    if ch.is_ascii_uppercase()
+                        || (punctuation(event.codepoint)
+                            && self.settings.accepts_symbol(&self.raw, ch))
+                    {
+                        self.raw.push(ch.to_ascii_lowercase());
+                    } else {
+                        let before = self.finish();
+                        commit.push_str(&before);
+                        commit.push(ch);
+                    }
+                    consumed = true;
+                } else if event.codepoint != 0x20 && self.space_down && event.modifiers == 0 {
+                    // Non-IME key: allow the application to handle it, but do not emit a late Space.
+                    self.space_used = true;
+                }
+            }
+            KEY_UP if event.codepoint == 0x20 && self.space_down => {
+                if !self.space_used {
+                    commit = self.finish();
+                    commit.push(' ');
+                }
+                self.space_down = false;
+                self.space_used = false;
+                consumed = true;
+            }
+            KEY_UP => (),
             _ => status = 1,
         }
         Output {
             status,
             consumed,
-            preedit: render(&self.raw, false),
+            preedit: self.preedit(),
             commit,
         }
     }
@@ -284,10 +279,62 @@ fn ffi_result(out: Output) -> *mut KakiumeResult {
     }))
 }
 
+fn create(settings: Result<Arc<Settings>, String>) -> *mut KakiumeContext {
+    match settings {
+        Ok(settings) => {
+            last_error("");
+            Box::into_raw(Box::new(KakiumeContext {
+                raw: String::new(),
+                kana: String::new(),
+                space_down: false,
+                space_used: false,
+                settings,
+            }))
+        }
+        Err(error) => {
+            last_error(&error);
+            std::ptr::null_mut()
+        }
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn kakiume_context_create() -> *mut KakiumeContext {
-    catch_unwind(|| Box::into_raw(Box::new(KakiumeContext::default())))
-        .unwrap_or(std::ptr::null_mut())
+    catch_unwind(|| {
+        let settings = DEFAULT_SETTINGS.get_or_init(|| {
+            config::default_path()
+                .and_then(|path| config::load(&path, true))
+                .map(Arc::new)
+        });
+        create(settings.as_ref().map(Arc::clone).map_err(Clone::clone))
+    })
+    .unwrap_or_else(|_| {
+        last_error("panic while loading settings");
+        std::ptr::null_mut()
+    })
+}
+
+/// # Safety
+/// `path` must be a valid NUL-terminated UTF-8 string for an explicit settings.lua path.
+/// Unlike the default path, a missing explicit file is an error.
+#[no_mangle]
+pub unsafe extern "C" fn kakiume_context_create_with_settings(
+    path: *const c_char,
+) -> *mut KakiumeContext {
+    catch_unwind(|| {
+        if path.is_null() {
+            return create(Err("null settings path".into()));
+        }
+        let path = match CStr::from_ptr(path).to_str() {
+            Ok(path) if !path.is_empty() => path,
+            _ => return create(Err("settings path must be nonempty UTF-8".into())),
+        };
+        create(config::load(Path::new(path), false).map(Arc::new))
+    })
+    .unwrap_or_else(|_| {
+        last_error("panic while loading settings");
+        std::ptr::null_mut()
+    })
 }
 
 /// # Safety
@@ -297,6 +344,20 @@ pub unsafe extern "C" fn kakiume_context_destroy(context: *mut KakiumeContext) {
     if !context.is_null() {
         let _ = catch_unwind(AssertUnwindSafe(|| drop(Box::from_raw(context))));
     }
+}
+
+/// # Safety
+/// `context` and `event` must be valid live pointers; no concurrent mutation of context.
+/// Predicts consumption without changing the input state.
+#[no_mangle]
+pub unsafe extern "C" fn kakiume_would_consume(
+    context: *const KakiumeContext,
+    event: *const KakiumeKeyEvent,
+) -> u8 {
+    if context.is_null() || event.is_null() {
+        return 0;
+    }
+    catch_unwind(AssertUnwindSafe(|| u8::from((*context).wants(&*event)))).unwrap_or(0)
 }
 
 /// # Safety
@@ -350,9 +411,54 @@ mod tests {
     #[test]
     fn romanization() {
         let mut ctx = KakiumeContext::default();
-        assert_eq!(key(&mut ctx, "konnichiha").preedit, "こんにちは");
+        assert_eq!(key(&mut ctx, "konnnichiha").preedit, "こんにちは");
         assert_eq!(key(&mut ctx, "gakkou").preedit, "がっこう");
         assert_eq!(key(&mut ctx, "sha").preedit, "しゃ");
+        assert_eq!(key(&mut ctx, "kan'i").preedit, "かんい");
+        assert_eq!(key(&mut ctx, "na").preedit, "な");
+        assert_eq!(key(&mut ctx, "nya").preedit, "にゃ");
+        assert_eq!(key(&mut ctx, "nk").preedit, "んk");
+        assert_eq!(key(&mut ctx, "nka").preedit, "んか");
+        assert_eq!(key(&mut ctx, "nn").preedit, "ん");
+        assert_eq!(key(&mut ctx, "nna").preedit, "んあ");
+        assert_eq!(key(&mut ctx, "nnni").preedit, "んに");
+        assert_eq!(key(&mut ctx, "nnya").preedit, "んや");
+        assert_eq!(key(&mut ctx, "nnnya").preedit, "んにゃ");
+        assert_eq!(key(&mut ctx, "kk").preedit, "っk");
+        assert_eq!(
+            ctx.handle(&KakiumeKeyEvent {
+                kind: TEXT,
+                codepoint: 'a' as u32,
+                modifiers: 0
+            })
+            .preedit,
+            "っか"
+        );
+        assert_eq!(key(&mut ctx, "-").preedit, "ー");
+        let minus = KakiumeKeyEvent {
+            kind: KEY_DOWN,
+            codepoint: '-' as u32,
+            modifiers: 0,
+        };
+        assert!(ctx.wants(&minus));
+        assert_eq!(ctx.handle(&minus).preedit, "ーー");
+        assert_eq!(key(&mut ctx, "n").preedit, "n");
+        let quote = KakiumeKeyEvent {
+            kind: KEY_DOWN,
+            codepoint: '\'' as u32,
+            modifiers: 0,
+        };
+        assert!(ctx.wants(&quote));
+        assert_eq!(ctx.handle(&quote).preedit, "ん");
+        assert_eq!(
+            ctx.handle(&KakiumeKeyEvent {
+                kind: TEXT,
+                codepoint: 'i' as u32,
+                modifiers: 0
+            })
+            .preedit,
+            "んい"
+        );
         assert_eq!(key(&mut ctx, "n").preedit, "n");
         assert_eq!(
             ctx.handle(&KakiumeKeyEvent {
@@ -363,6 +469,42 @@ mod tests {
             .commit,
             "ん"
         );
+    }
+
+    #[test]
+    fn configurable_pending_rules() {
+        let dir = std::env::temp_dir().join(format!("kakiume-carry-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.lua"), "return {romaji = 'romaji.lua'}").unwrap();
+        std::fs::write(
+            dir.join("romaji.lua"),
+            "return {romaji = {kk = {'促', 'k'}, nk = {'継', 'k'}, nn = 'N', n = {final = '終'}, [\"k'\"] = '印'}}",
+        )
+        .unwrap();
+        let settings = config::load(&dir.join("settings.lua"), false).unwrap();
+        let mut ctx = KakiumeContext {
+            raw: String::new(),
+            kana: String::new(),
+            space_down: false,
+            space_used: false,
+            settings: Arc::new(settings),
+        };
+        assert_eq!(key(&mut ctx, "kk").preedit, "促k");
+        assert_eq!(key(&mut ctx, "kka").preedit, "促か");
+        assert_eq!(key(&mut ctx, "nk").preedit, "継k");
+        assert_eq!(key(&mut ctx, "nka").preedit, "継か");
+        assert_eq!(key(&mut ctx, "nn").preedit, "N");
+        assert_eq!(key(&mut ctx, "n").preedit, "n");
+        assert_eq!(ctx.finish(), "終");
+        assert_eq!(key(&mut ctx, "k").preedit, "k");
+        let quote = KakiumeKeyEvent {
+            kind: KEY_DOWN,
+            codepoint: '\'' as u32,
+            modifiers: 0,
+        };
+        assert!(ctx.wants(&quote));
+        assert_eq!(ctx.handle(&quote).preedit, "印"); // Not tied to n'.
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -398,6 +540,77 @@ mod tests {
             .commit,
             "k"
         );
+    }
+
+    #[test]
+    fn chord_and_space_shift() {
+        let mut settings = config::defaults().unwrap();
+        settings.space_shift = true;
+        settings.chords.insert(
+            Chord {
+                key: b'E' as u32,
+                mods: 0,
+                space: true,
+            },
+            "き".into(),
+        );
+        settings.chords.insert(
+            Chord {
+                key: b'J' as u32,
+                mods: config::CTRL,
+                space: false,
+            },
+            "じ".into(),
+        );
+        let mut ctx = KakiumeContext {
+            raw: String::new(),
+            kana: String::new(),
+            space_down: false,
+            space_used: false,
+            settings: Arc::new(settings),
+        };
+        let down = |key, mods| KakiumeKeyEvent {
+            kind: KEY_DOWN,
+            codepoint: key,
+            modifiers: mods,
+        };
+        let up_space = KakiumeKeyEvent {
+            kind: KEY_UP,
+            codepoint: 0x20,
+            modifiers: 0,
+        };
+        assert!(ctx.wants(&down(0x20, 0)));
+        assert_eq!(ctx.handle(&down(0x20, 0)).commit, "");
+        assert!(ctx.wants(&down(b'E' as u32, 0)));
+        assert_eq!(ctx.handle(&down(b'E' as u32, 0)).preedit, "き");
+        assert_eq!(ctx.handle(&up_space).commit, "");
+        assert_eq!(ctx.handle(&down(b'J' as u32, config::CTRL)).preedit, "きじ");
+        assert_eq!(
+            ctx.handle(&KakiumeKeyEvent {
+                kind: BACKSPACE,
+                codepoint: 0,
+                modifiers: 0
+            })
+            .preedit,
+            "き"
+        );
+        assert_eq!(
+            ctx.handle(&KakiumeKeyEvent {
+                kind: ENTER,
+                codepoint: 0,
+                modifiers: 0
+            })
+            .commit,
+            "き"
+        );
+        assert_eq!(ctx.handle(&down(0x20, 0)).commit, "");
+        assert_eq!(ctx.handle(&up_space).commit, " ");
+        ctx.handle(&down(0x20, 0));
+        let unmatched = ctx.handle(&down(b'A' as u32, 0));
+        assert_eq!(unmatched.commit, " ");
+        assert_eq!(unmatched.preedit, "あ");
+        assert_eq!(ctx.handle(&up_space).commit, "");
+        assert!(!ctx.wants(&down(b'J' as u32, config::SHIFT)));
     }
 
     #[test]

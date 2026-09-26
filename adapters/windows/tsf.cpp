@@ -7,6 +7,7 @@
 #include <vector>
 #include <new>
 #include <utility>
+#include <unordered_set>
 #include <cwchar>
 #include <cstdio>
 #include "kakiume.h"
@@ -19,6 +20,9 @@ static const GUID kProfile = {0xbb44f392, 0x37db, 0x44e0, {0x87, 0x83, 0xef, 0xb
 static HMODULE g_module;
 static volatile LONG g_objects = 0;
 static volatile LONG g_locks = 0;
+static volatile LONG g_config_error_reported = 0;
+
+static void report_config_error();
 
 static std::wstring wide(const char* utf8) {
     if (!utf8 || !*utf8) return {};
@@ -30,18 +34,42 @@ static std::wstring wide(const char* utf8) {
     return result;
 }
 
-static bool event_for_key(WPARAM vk, KakiumeKeyEvent* event) {
-    // Initial subset: unmodified A-Z, Backspace, Enter. Let shortcuts pass through.
-    if (GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_MENU) < 0 || GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0 || GetKeyState(VK_SHIFT) < 0)
-        return false;
-    if (vk == VK_BACK) { *event = {KAKIUME_BACKSPACE, 0, 0}; return true; }
-    if (vk == VK_RETURN) { *event = {KAKIUME_ENTER, 0, 0}; return true; }
-    if (vk >= 'A' && vk <= 'Z') {
-        *event = {KAKIUME_TEXT, static_cast<uint32_t>(vk - 'A' + 'a'), 0};
-        return true;
+static void report_config_error() {
+    std::wstring message = L"Failed to load ~/.kakiume/settings.lua:\n" + wide(kakiume_last_error());
+    OutputDebugStringW(message.c_str());
+    if (InterlockedCompareExchange(&g_config_error_reported, 1, 0) == 0)
+        MessageBoxW(nullptr, message.c_str(), L"kakiume configuration error", MB_OK | MB_ICONERROR);
+}
+
+static bool event_for_key(WPARAM vk, bool up, KakiumeKeyEvent* event) {
+    uint32_t mods = 0;
+    if (GetKeyState(VK_SHIFT) < 0) mods |= KAKIUME_MOD_SHIFT;
+    if (GetKeyState(VK_CONTROL) < 0) mods |= KAKIUME_MOD_CTRL;
+    if (GetKeyState(VK_MENU) < 0) mods |= KAKIUME_MOD_ALT;
+    if (GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0) mods |= KAKIUME_MOD_WIN;
+    if (!up && mods == 0 && vk == VK_BACK) { *event = {KAKIUME_BACKSPACE, 0, 0}; return true; }
+    if (!up && mods == 0 && vk == VK_RETURN) { *event = {KAKIUME_ENTER, 0, 0}; return true; }
+    // OEM keys are logical Windows VKs: actual key labels vary with the keyboard layout.
+    uint32_t key = 0;
+    if (vk == VK_SPACE || (vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9'))
+        key = static_cast<uint32_t>(vk);
+    else switch (vk) {
+        case VK_OEM_MINUS: key = '-'; break;
+        case VK_OEM_PLUS: key = '='; break;
+        case VK_OEM_COMMA: key = ','; break;
+        case VK_OEM_PERIOD: key = '.'; break;
+        case VK_OEM_1: key = ';'; break;
+        case VK_OEM_2: key = '/'; break;
+        case VK_OEM_3: key = '`'; break;
+        case VK_OEM_4: key = '['; break;
+        case VK_OEM_5: key = '\\'; break;
+        case VK_OEM_6: key = ']'; break;
+        case VK_OEM_7: key = '\''; break;
+        case VK_OEM_102: key = KAKIUME_KEY_INTL_BACKSLASH; break;
+        default: return false;
     }
-    if (vk == VK_OEM_MINUS) { *event = {KAKIUME_TEXT, '-', 0}; return true; }
-    return false;
+    *event = {static_cast<uint32_t>(up ? KAKIUME_KEY_UP : KAKIUME_KEY_DOWN), key, mods};
+    return true;
 }
 
 class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, public ITfCompositionSink {
@@ -52,6 +80,8 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
         ComPtr<ITfContext> context;
         KakiumeContext* core;
         ComPtr<ITfComposition> composition;
+        bool ending = false; // Our own EndComposition must not discard the core state.
+        std::unordered_set<WPARAM> captured_keys; // Consume matching key-up events too.
     };
     std::vector<Session> sessions_;
 
@@ -117,7 +147,11 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
                     hr = current->composition->GetRange(&range);
                     if (SUCCEEDED(hr)) hr = range->SetText(cookie, 0, commit.c_str(), static_cast<LONG>(commit.size()));
                     if (SUCCEEDED(hr)) hr = move_caret_to_end(cookie, range.Get());
-                    if (SUCCEEDED(hr)) hr = current->composition->EndComposition(cookie);
+                    if (SUCCEEDED(hr)) {
+                        current->ending = true;
+                        hr = current->composition->EndComposition(cookie);
+                        current->ending = false;
+                    }
                     current->composition.Reset();
                 } else {
                     ComPtr<ITfInsertAtSelection> inserter;
@@ -150,7 +184,11 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
                 ComPtr<ITfRange> range;
                 hr = current->composition->GetRange(&range);
                 if (SUCCEEDED(hr)) hr = range->SetText(cookie, 0, L"", 0);
-                if (SUCCEEDED(hr)) hr = current->composition->EndComposition(cookie);
+                if (SUCCEEDED(hr)) {
+                    current->ending = true;
+                    hr = current->composition->EndComposition(cookie);
+                    current->ending = false;
+                }
                 current->composition.Reset();
             }
             kakiume_result_destroy(output);
@@ -179,6 +217,10 @@ public:
     STDMETHODIMP_(ULONG) Release() override { ULONG n = InterlockedDecrement(&refs_); if (!n) delete this; return n; }
     STDMETHODIMP Activate(ITfThreadMgr* manager, TfClientId client) override {
         if (!manager) return E_INVALIDARG;
+        // Validate before taking a TSF edit lock; never display a dialog inside DoEditSession.
+        KakiumeContext* check = kakiume_context_create();
+        if (!check) { report_config_error(); return E_FAIL; }
+        kakiume_context_destroy(check);
         manager_ = manager;
         client_ = client;
         ComPtr<ITfKeystrokeMgr> keys;
@@ -204,43 +246,51 @@ public:
         return S_OK;
     }
     STDMETHODIMP OnSetFocus(BOOL) override { return S_OK; }
-    STDMETHODIMP OnTestKeyDown(ITfContext* context, WPARAM vk, LPARAM, BOOL* eaten) override {
+    HRESULT test_key(ITfContext* context, WPARAM vk, bool up, BOOL* eaten) {
         if (!eaten) return E_POINTER;
-        KakiumeKeyEvent event{};
         *eaten = FALSE;
-        if (!context || !event_for_key(vk, &event)) return S_OK;
-        if (event.kind == KAKIUME_TEXT) *eaten = TRUE;
-        else for (const auto& item : sessions_)
-            if (item.context.Get() == context && item.composition) *eaten = TRUE;
+        KakiumeKeyEvent event{};
+        if (context && event_for_key(vk, up, &event)) {
+            Session* current = session(context);
+            if (current && (kakiume_would_consume(current->core, &event) ||
+                            (up && current->captured_keys.count(vk)))) *eaten = TRUE;
+        }
         return S_OK;
     }
-    STDMETHODIMP OnKeyDown(ITfContext* context, WPARAM vk, LPARAM, BOOL* eaten) override {
+    HRESULT handle_key(ITfContext* context, WPARAM vk, bool up, BOOL* eaten) {
         if (!eaten) return E_POINTER;
         *eaten = FALSE;
         KakiumeKeyEvent event{};
-        if (!context || !event_for_key(vk, &event)) return S_OK;
-        if (event.kind != KAKIUME_TEXT) {
-            bool composing = false;
-            for (const auto& item : sessions_)
-                if (item.context.Get() == context && item.composition) composing = true;
-            if (!composing) return S_OK;
+        if (!context || !event_for_key(vk, up, &event)) return S_OK;
+        Session* current = session(context);
+        if (!current) return S_OK;
+        if (!kakiume_would_consume(current->core, &event)) {
+            if (up && current->captured_keys.erase(vk)) *eaten = TRUE;
+            return S_OK;
         }
         Edit* edit = new (std::nothrow) Edit(this, context, event);
         if (!edit) return E_OUTOFMEMORY;
         HRESULT session_hr = E_FAIL;
         HRESULT hr = context->RequestEditSession(client_, edit, TF_ES_SYNC | TF_ES_READWRITE, &session_hr);
         if (SUCCEEDED(hr) && SUCCEEDED(session_hr)) *eaten = edit->consumed ? TRUE : FALSE;
+        if (up) {
+            if (current->captured_keys.erase(vk)) *eaten = TRUE;
+        } else if (*eaten) current->captured_keys.insert(vk);
         edit->Release();
         return S_OK; // A lock failure leaves the key to the application.
     }
-    STDMETHODIMP OnTestKeyUp(ITfContext*, WPARAM, LPARAM, BOOL* eaten) override { if (!eaten) return E_POINTER; *eaten = FALSE; return S_OK; }
-    STDMETHODIMP OnKeyUp(ITfContext*, WPARAM, LPARAM, BOOL* eaten) override { if (!eaten) return E_POINTER; *eaten = FALSE; return S_OK; }
+    STDMETHODIMP OnTestKeyDown(ITfContext* context, WPARAM vk, LPARAM, BOOL* eaten) override { return test_key(context, vk, false, eaten); }
+    STDMETHODIMP OnKeyDown(ITfContext* context, WPARAM vk, LPARAM, BOOL* eaten) override { return handle_key(context, vk, false, eaten); }
+    STDMETHODIMP OnTestKeyUp(ITfContext* context, WPARAM vk, LPARAM, BOOL* eaten) override { return test_key(context, vk, true, eaten); }
+    STDMETHODIMP OnKeyUp(ITfContext* context, WPARAM vk, LPARAM, BOOL* eaten) override { return handle_key(context, vk, true, eaten); }
     STDMETHODIMP OnPreservedKey(ITfContext*, REFGUID, BOOL* eaten) override { if (!eaten) return E_POINTER; *eaten = FALSE; return S_OK; }
     STDMETHODIMP OnCompositionTerminated(TfEditCookie, ITfComposition* composition) override {
         for (auto& item : sessions_) if (item.composition.Get() == composition) {
-            item.composition.Reset();
-            kakiume_context_destroy(item.core);
-            item.core = nullptr; // Allocate a fresh context on the next key.
+            if (!item.ending) {
+                item.composition.Reset();
+                kakiume_context_destroy(item.core);
+                item.core = nullptr; // External cancellation starts a fresh context.
+            }
             break;
         }
         return S_OK;
