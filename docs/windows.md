@@ -1,6 +1,6 @@
 # Windows TSF 試作アダプター
 
-**この WSL 環境から Windows 用 DLL のビルドと、Lua 設定・同時押しを含む C++ → Rust のスモークテストに成功。実機で TSF 登録とひらがな入力を確認済み。同時押しは GUI 上では未確認。**
+**Windows 用 DLL と C++ → Rust のスモークテストに成功。TSF 上で入力・候補表示・色を確認済み。文節境界調整の GUI 動作は未確認。**
 
 ## 必要環境
 
@@ -42,12 +42,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<repo>\adapters\windows
 return { romaji = { ["Ctrl+J"] = "じ", ["Space+E"] = "き" } }
 ```
 
-変換の接続確認には `examples/ipadic-mini/` を `%USERPROFILE%\.kakiume\ipadic-mini\` にコピーし、`settings.lua` の `dictionaries` に `{{format="mecab-ipadic", path="ipadic-mini"}}` を追加する。メモ帳を完全に再起動後、`kanji` → Space → Space → Enter を試す。候補は「漢字」「感じ」「かんじ」の順を想定する。実用辞書は `build/windows-x64/kakiume-dict.exe compile-mozc` でMozc OSS辞書から `.kdict` を生成できる（同じ `id.def` 由来の `segmenter.dat` を任意で指定可能。IPADIC CSVは `compile`）。`settings.lua` に `{format="kakiume-binary", path="mozc.kdict"}` を指定する。詳細は `docs/configuration.md` を参照。
+変換の接続確認には `examples/ipadic-mini/` を `%USERPROFILE%\.kakiume\ipadic-mini\` にコピーし、`settings.lua` の `dictionaries` に `{{format="mecab-ipadic", path="ipadic-mini"}}` を追加する。メモ帳を完全に再起動後、`kanji` → Space → Space → Enter を試す。候補は「漢字」「感じ」「かんじ」の順を想定する。実用辞書は `build/windows-x64/kakiume-dict.exe compile-mozc` でMozc OSS辞書から `.kdict` を生成できる（同じ `id.def` 由来の `segmenter.dat` を任意で指定可能。IPADIC CSVは `compile`）。`settings.lua` に `{format="kakiume-binary", path="mozc.kdict"}` を指定する。変換中に `Ctrl+Right` で境界を1文字目から作って伸ばし、`Ctrl+Left` で縮める（最初に左を押すと末尾の1文字手前から開始）。候補窓の `｜` は読みの境界表示で、確定テキストには入らない。詳細は `docs/configuration.md` を参照。
 
 ## 試作段階の制限
 
 - 通常のローマ字入力は A–Z と Minus（「ー」）、編集は Backspace と Enter。同時押し規則では A–Z・0–9・Space・名前付き記号キーと Ctrl/Shift/Alt/Win に対応（`docs/key-names.md`）。記号キーの名前は Windows の VK に基づくため、刻印された文字はキーボード配列によって変わる。割り当てのない修飾キー付き入力はアプリへ渡す。OS に横取りされるキーは利用不可。
-- UTF-8 に変換済みの MeCab IPADIC CSV + matrix.def を設定すると Space で変換し、Space/↑/↓で候補選択、Enter で確定、Escape/Backspace で入力へ戻る。候補表示は暫定的なネイティブポップアップで、文節境界編集・学習・入力モード切替は未実装。
+- UTF-8 に変換済みの MeCab IPADIC CSV + matrix.def を設定すると Space で変換し、Space/↑/↓で候補選択、Enter で確定、Escape/Backspace で入力へ戻る。候補表示は暫定的なネイティブポップアップ。単一の手動境界は調整できるが、複数文節の編集・学習・入力モード切替は未実装。
 - 同期編集セッションを取得できないアプリではキーを処理しない。アプリの種類によって動作に差が出る可能性がある。
 - 登録処理の部分的失敗は自動ロールバックしない。失敗後は `register.ps1 -Unregister` で解除する。
-- Windows 上でのビルドと FFI スモークテストは成功。候補ウィンドウと色の TSF 表示属性は GUI 上で未確認。アプリや高コントラスト設定によって色が適用されない場合がある。
+- Windows 上でのビルドと FFI スモークテストは成功。候補ウィンドウと色の TSF 表示属性は GUI 上で確認済み。アプリや高コントラスト設定によって色が適用されない場合がある。

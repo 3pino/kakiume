@@ -27,6 +27,8 @@ enum {
 #define KAKIUME_KEY_ESCAPE 0x110003u
 #define KAKIUME_KEY_UP_ARROW 0x110004u
 #define KAKIUME_KEY_DOWN_ARROW 0x110005u
+#define KAKIUME_KEY_LEFT_ARROW 0x110006u
+#define KAKIUME_KEY_RIGHT_ARROW 0x110007u
 
 enum {
     KAKIUME_MOD_SHIFT = 1,
@@ -49,6 +51,7 @@ typedef struct KakiumeResult {
     char **candidates;  /* full-text alternatives, NULL when candidate_count == 0 */
     uintptr_t candidate_count;
     uintptr_t selected; /* index in candidates */
+    char *segment;      /* UTF-8 reading with forced split marked by ｜; empty otherwise */
 } KakiumeResult;
 
 typedef struct KakiumeStyle {

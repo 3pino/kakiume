@@ -20,6 +20,8 @@ pub const BACKSPACE_KEY: u32 = 0x11_0002;
 pub const ESCAPE_KEY: u32 = 0x11_0003;
 pub const UP_KEY: u32 = 0x11_0004;
 pub const DOWN_KEY: u32 = 0x11_0005;
+pub const LEFT_KEY: u32 = 0x11_0006;
+pub const RIGHT_KEY: u32 = 0x11_0007;
 
 pub fn punctuation(key: u32) -> bool {
     key <= 0x7f && b"-=,./;'[]\\`".contains(&(key as u8))
@@ -100,6 +102,8 @@ pub enum Command {
     Convert,
     NextCandidate,
     PrevCandidate,
+    SegmentShorter,
+    SegmentLonger,
     Commit,
     Cancel,
 }
@@ -350,6 +354,8 @@ fn binding_key(name: &str) -> Result<Chord, String> {
         "Escape" => Some(ESCAPE_KEY),
         "Up" => Some(UP_KEY),
         "Down" => Some(DOWN_KEY),
+        "Left" => Some(LEFT_KEY),
+        "Right" => Some(RIGHT_KEY),
         _ => None,
     };
     let parse_name = if special.is_some() {
@@ -394,6 +400,8 @@ fn apply_bindings(result: &mut Settings, root: &Table, name: &str) -> Result<(),
             Some("convert") => Command::Convert,
             Some("next_candidate") => Command::NextCandidate,
             Some("prev_candidate") => Command::PrevCandidate,
+            Some("segment_shorter") => Command::SegmentShorter,
+            Some("segment_longer") => Command::SegmentLonger,
             Some("commit") => Command::Commit,
             Some("cancel") => Command::Cancel,
             _ => return Err(format!("{name}: invalid binding command for {key:?}")),

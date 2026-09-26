@@ -163,6 +163,7 @@ int main() {
     assert(kakiume_would_consume(context, &convert));
     result = kakiume_handle_key(context, &convert);
     assert(result && result->candidate_count >= 3 && std::strcmp(result->candidates[0], "漢字") == 0);
+    assert(result->segment && !*result->segment);
     kakiume_result_destroy(result);
     result = kakiume_handle_key(context, &space);
     assert(result && result->selected == 1 && std::strcmp(result->preedit, "感じ") == 0);
@@ -170,6 +171,26 @@ int main() {
     KakiumeKeyEvent enter_down{KAKIUME_KEY_DOWN, KAKIUME_KEY_ENTER, 0};
     result = kakiume_handle_key(context, &enter_down);
     assert(result && std::strcmp(result->commit, "感じ") == 0 && result->candidate_count == 0);
+    kakiume_result_destroy(result);
+    for (char ch : std::string("kanji")) {
+        KakiumeKeyEvent key{KAKIUME_KEY_DOWN, static_cast<uint32_t>(ch - 'a' + 'A'), 0};
+        result = kakiume_handle_key(context, &key);
+        assert(result && result->consumed);
+        kakiume_result_destroy(result);
+    }
+    result = kakiume_handle_key(context, &convert);
+    assert(result && result->candidate_count >= 3);
+    kakiume_result_destroy(result);
+    KakiumeKeyEvent right{KAKIUME_KEY_DOWN, KAKIUME_KEY_RIGHT_ARROW, KAKIUME_MOD_CTRL};
+    assert(kakiume_would_consume(context, &right));
+    result = kakiume_handle_key(context, &right);
+    assert(result && std::strcmp(result->segment, "か｜んじ") == 0);
+    for (uintptr_t i = 0; i < result->candidate_count; ++i)
+        assert(std::strcmp(result->candidates[i], "漢字") != 0);
+    kakiume_result_destroy(result);
+    KakiumeKeyEvent escape{KAKIUME_KEY_DOWN, KAKIUME_KEY_ESCAPE, 0};
+    result = kakiume_handle_key(context, &escape);
+    assert(result && result->candidate_count == 0 && !*result->segment);
     kakiume_result_destroy(result);
     kakiume_context_destroy(context);
     path = (dir / "missing.lua").u8string();

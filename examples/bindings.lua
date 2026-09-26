@@ -4,6 +4,8 @@ return { bindings = {
   {keyname = "Space",     context = "conversion", command = "next_candidate"},
   {keyname = "Down",      context = "conversion", command = "next_candidate"},
   {keyname = "Up",        context = "conversion", command = "prev_candidate"},
+  {keyname = "Ctrl+Left", context = "conversion", command = "segment_shorter"},
+  {keyname = "Ctrl+Right",context = "conversion", command = "segment_longer"},
   {keyname = "Enter",     context = "input",      command = "commit"},
   {keyname = "Enter",     context = "conversion", command = "commit"},
   {keyname = "Escape",    context = "conversion", command = "cancel"},

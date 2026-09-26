@@ -64,9 +64,9 @@ appearance = {
 },
 ```
 
-- `context` は `input`（入力中・候補未表示）と `conversion`（候補表示中）。`command` は `convert`、`next_candidate`、`prev_candidate`、`commit`、`cancel`。キー名は `docs/key-names.md` の名前、加えて `Enter`、`Backspace`、`Escape`、`Up`、`Down` を指定できる。同一コンテキストの重複指定はエラー。該当状態ではコマンドをローマ字／同時押し出力より優先する。
+- `context` は `input`（入力中・候補未表示）と `conversion`（候補表示中）。`command` は `convert`、`next_candidate`、`prev_candidate`、`segment_shorter`、`segment_longer`、`commit`、`cancel`。キー名は `docs/key-names.md` の名前、加えて `Enter`、`Backspace`、`Escape`、`Up`、`Down`、`Left`、`Right` を指定できる。同一コンテキストの重複指定はエラー。該当状態ではコマンドをローマ字／同時押し出力より優先する。
 - Space シフト規則がある場合、Space 単独コマンドは解放時に実行し、`Space+E` 等が成立した場合は実行しない。未入力時のSpaceはアプリへ渡す（Spaceシフト有効時は単独解放で従来どおり半角スペースを確定）。
-- `kakiume-binary` は後述のCLIで生成する移植可能なバージョン付きバイナリ。Mozc OSS辞書とIPADICはそれぞれの接続行列・IDを持つ別モデルとして扱う（**まだ1つのラティスへの統合は未実装**）。まずMozc OSSモデル単独を推奨。`mecab-ipadic` を指定すると従来どおり起動時にCSVを直接読み込む。IPADICの入力はディレクトリ内の `*.csv`（13列）と `matrix.def`。**CSVはUTF-8が必要**。`examples/ipadic-mini/` は接続確認用の極小CSV（正式なIPADIC辞書ではない）。複数辞書／文節境界変更・学習は未実装。辞書なしでもかな候補を表示する。コスト順のため、頻度・文脈を反映した自然な順位はまだ保証されない。
+- `kakiume-binary` は後述のCLIで生成する移植可能なバージョン付きバイナリ。Mozc OSS辞書とIPADICはそれぞれの接続行列・IDを持つ別モデルとして扱う（**まだ1つのラティスへの統合は未実装**）。まずMozc OSSモデル単独を推奨。`mecab-ipadic` を指定すると従来どおり起動時にCSVを直接読み込む。IPADICの入力はディレクトリ内の `*.csv`（13列）と `matrix.def`。**CSVはUTF-8が必要**。`examples/ipadic-mini/` は接続確認用の極小CSV（正式なIPADIC辞書ではない）。複数辞書・複数文節の個別編集・学習は未実装。辞書なしでもかな候補を表示する。コスト順のため、頻度・文脈を反映した自然な順位はまだ保証されない。
 - `dictionaries` と `appearance` は **`settings.lua` の直下**に指定する。`romaji.lua` に書いても反映されない。色は `#RRGGBB`。省略時はOS標準色を使い、OS／入力先アプリが指定を無視する場合がある。fcitx5アダプターは未実装。
 
 
@@ -79,9 +79,11 @@ cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- compil
 # 境界モデルがある場合は辞書と同じ id.def 由来の segmenter.dat を間に指定する:
 cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- compile-mozc /path/to/mozc/src/data/dictionary_oss /path/to/segmenter.dat ~/.kakiume/mozc.kdict
 cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- query ~/.kakiume/mozc.kdict きょうはいいてんきですね
+# 読みの3文字目の後に境界を固定して検索:
+cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- query-boundary ~/.kakiume/mozc.kdict きょうはいいてんきですね 3
 ```
 
-`segmenter.dat` は [JapaneseKeyboard](https://github.com/KazumaProject/JapaneseKeyboard) がMozcの `boundary.def` / `segmenter.def` と `id.def` から生成している MSGM v1形式。**辞書の `id.def` と生成元の `id.def` が一致することを確認する**（サイズだけでは判別できない）。同梱すると境界フラグに応じて単語の接頭・接尾ペナルティを加える。全文変換の候補列挙は前向きDP＋後ろ向きA*で行い、かな候補を最後に残す。文節境界をハードに制限する編集はまだない。既存の辞書（v1/v2）も読み込める。`settings.lua` の `dictionaries` を `{{format="kakiume-binary", path="mozc.kdict"}}` に変更してアプリを再起動する。Windowsでも `build/windows-x64/kakiume-dict.exe compile-mozc <Mozc辞書フォルダー> [segmenter.dat] <出力.kdict>` が使える。元データと参照実装のライセンス表記を確認し、生成ファイルと共に管理すること。
+`segmenter.dat` は [JapaneseKeyboard](https://github.com/KazumaProject/JapaneseKeyboard) がMozcの `boundary.def` / `segmenter.def` と `id.def` から生成している MSGM v1形式。**辞書の `id.def` と生成元の `id.def` が一致することを確認する**（サイズだけでは判別できない）。同梱すると境界フラグに応じて単語の接頭・接尾ペナルティを加える。全文変換の候補列挙は前向きDP＋後ろ向きA*で行い、かな候補を最後に残す。変換中に `Ctrl+Right` / `Ctrl+Left` で先頭文節の右端を伸ばす／縮めると、**その位置をまたぐ辞書語を禁止**し、Mozc境界データがあればその位置で不許可の品詞間も禁止して再検索する。候補窓に読みの区切り（`｜`）を表示するが、確定文字列には入らない。これは単一の手動境界で、残りの文節の個別編集・複数境界や自動文節分割はまだない。既存の辞書（v1/v2）も読み込める。`settings.lua` の `dictionaries` を `{{format="kakiume-binary", path="mozc.kdict"}}` に変更してアプリを再起動する。Windowsでも `build/windows-x64/kakiume-dict.exe compile-mozc <Mozc辞書フォルダー> [segmenter.dat] <出力.kdict>` が使える。元データと参照実装のライセンス表記を確認し、生成ファイルと共に管理すること。
 
 従来のIPADICを使う場合、元データがEUC-JPなら**各CSVのみ** UTF-8へ変換し、`matrix.def` はそのままコピーする。Linuxの例（ライセンス条件を確認して入手したIPADICのディレクトリを `$src` に指定）:
 

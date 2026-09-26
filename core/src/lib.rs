@@ -34,6 +34,8 @@ pub struct KakiumeContext {
     space_used: bool,
     candidates: Vec<String>,
     selected: usize,
+    conversion_reading: String,
+    segment_boundary: Option<usize>,
     settings: Arc<Settings>,
 }
 
@@ -46,6 +48,8 @@ impl Default for KakiumeContext {
             space_used: false,
             candidates: Vec::new(),
             selected: 0,
+            conversion_reading: String::new(),
+            segment_boundary: None,
             settings: Arc::new(config::defaults().expect("bundled romaji.lua must be valid")),
         }
     }
@@ -67,6 +71,7 @@ pub struct KakiumeResult {
     pub candidates: *mut *mut c_char, // Owned by this result; NULL if count == 0.
     pub candidate_count: usize,
     pub selected: usize,
+    pub segment: *mut c_char,
 }
 
 #[repr(C)]
@@ -153,6 +158,7 @@ struct Output {
     commit: String,
     candidates: Vec<String>,
     selected: usize,
+    segment: String,
 }
 
 impl KakiumeContext {
@@ -165,9 +171,27 @@ impl KakiumeContext {
         out
     }
 
-    fn finish(&mut self) -> String {
+    fn clear_conversion(&mut self) {
         self.candidates.clear();
         self.selected = 0;
+        self.conversion_reading.clear();
+        self.segment_boundary = None;
+    }
+
+    fn segment_label(&self) -> String {
+        let Some(split) = self.segment_boundary else {
+            return String::new();
+        };
+        let byte = self.conversion_reading.char_indices().nth(split).unwrap().0;
+        format!(
+            "{}｜{}",
+            &self.conversion_reading[..byte],
+            &self.conversion_reading[byte..]
+        )
+    }
+
+    fn finish(&mut self) -> String {
+        self.clear_conversion();
         let mut out = std::mem::take(&mut self.kana);
         out.push_str(&render(&self.raw, true, &self.settings));
         self.raw.clear();
@@ -242,8 +266,7 @@ impl KakiumeContext {
                     commit = self.candidates[self.selected].clone();
                     self.raw.clear();
                     self.kana.clear();
-                    self.candidates.clear();
-                    self.selected = 0;
+                    self.clear_conversion();
                 }
                 if let Some(ch) = char::from_u32(event.codepoint) {
                     if ch.is_ascii_lowercase() || ch == '-' || ch == '\'' {
@@ -263,7 +286,7 @@ impl KakiumeContext {
             TEXT => {} // Modified keys belong to the host application.
             BACKSPACE => {
                 if !self.candidates.is_empty() {
-                    self.candidates.clear();
+                    self.clear_conversion();
                     consumed = true;
                 } else if !self.raw.is_empty() {
                     self.raw.pop();
@@ -278,8 +301,7 @@ impl KakiumeContext {
                     commit = self.candidates[self.selected].clone();
                     self.raw.clear();
                     self.kana.clear();
-                    self.candidates.clear();
-                    self.selected = 0;
+                    self.clear_conversion();
                     consumed = true;
                 } else if !self.raw.is_empty() || !self.kana.is_empty() {
                     commit = self.finish();
@@ -311,8 +333,7 @@ impl KakiumeContext {
                     commit = self.candidates[self.selected].clone();
                     self.raw.clear();
                     self.kana.clear();
-                    self.candidates.clear();
-                    self.selected = 0;
+                    self.clear_conversion();
                 }
                 if let Some(text) = self.settings.chords.get(&chord).cloned() {
                     let pending = render(&self.raw, true, &self.settings);
@@ -379,6 +400,7 @@ impl KakiumeContext {
             commit,
             candidates: self.candidates.clone(),
             selected: self.selected,
+            segment: self.segment_label(),
         }
     }
 
@@ -404,6 +426,31 @@ impl KakiumeContext {
             .copied()
     }
 
+    fn adjust_boundary(&mut self, longer: bool) {
+        let length = self.conversion_reading.chars().count();
+        if length < 2 {
+            return;
+        }
+        let split = match (self.segment_boundary, longer) {
+            (None, true) => 1,
+            (None, false) => length - 1,
+            (Some(current), true) => (current + 1).min(length - 1),
+            (Some(current), false) => current.saturating_sub(1).max(1),
+        };
+        if self.segment_boundary == Some(split) {
+            return;
+        }
+        self.segment_boundary = Some(split);
+        self.candidates = self.settings.dictionary.as_ref().map_or_else(
+            || vec![self.conversion_reading.clone()],
+            |d| d.candidates_with_boundary(&self.conversion_reading, 9, split),
+        );
+        if self.candidates.is_empty() {
+            self.candidates.push(self.conversion_reading.clone());
+        }
+        self.selected = 0;
+    }
+
     fn execute_command(&mut self, command: Command, commit: &mut String) -> bool {
         match command {
             Command::Convert if self.candidates.is_empty() => {
@@ -411,6 +458,8 @@ impl KakiumeContext {
                 if reading.is_empty() {
                     return false;
                 }
+                self.conversion_reading = reading.clone();
+                self.segment_boundary = None;
                 self.candidates = self
                     .settings
                     .dictionary
@@ -427,23 +476,21 @@ impl KakiumeContext {
             Command::PrevCandidate if !self.candidates.is_empty() => {
                 self.selected = (self.selected + self.candidates.len() - 1) % self.candidates.len();
             }
+            Command::SegmentShorter if !self.candidates.is_empty() => self.adjust_boundary(false),
+            Command::SegmentLonger if !self.candidates.is_empty() => self.adjust_boundary(true),
             Command::Commit => {
                 if !self.candidates.is_empty() {
                     *commit = self.candidates[self.selected].clone();
                     self.raw.clear();
                     self.kana.clear();
-                    self.candidates.clear();
-                    self.selected = 0;
+                    self.clear_conversion();
                 } else if !self.raw.is_empty() || !self.kana.is_empty() {
                     *commit = self.finish();
                 } else {
                     return false;
                 }
             }
-            Command::Cancel if !self.candidates.is_empty() => {
-                self.candidates.clear();
-                self.selected = 0;
-            }
+            Command::Cancel if !self.candidates.is_empty() => self.clear_conversion(),
             _ => return false,
         }
         true
@@ -468,6 +515,9 @@ fn ffi_result(out: Output) -> *mut KakiumeResult {
     let commit = CString::new(out.commit)
         .expect("no NUL in commit")
         .into_raw();
+    let segment = CString::new(out.segment)
+        .expect("no NUL in segment label")
+        .into_raw();
     Box::into_raw(Box::new(KakiumeResult {
         status: out.status,
         consumed: u8::from(out.consumed),
@@ -476,6 +526,7 @@ fn ffi_result(out: Output) -> *mut KakiumeResult {
         candidates: candidate_ptr,
         candidate_count,
         selected: out.selected,
+        segment,
     }))
 }
 
@@ -490,6 +541,8 @@ fn create(settings: Result<Arc<Settings>, String>) -> *mut KakiumeContext {
                 space_used: false,
                 candidates: Vec::new(),
                 selected: 0,
+                conversion_reading: String::new(),
+                segment_boundary: None,
                 settings,
             }))
         }
@@ -586,6 +639,7 @@ pub unsafe extern "C" fn kakiume_result_destroy(result: *mut KakiumeResult) {
             let result = Box::from_raw(result);
             drop(CString::from_raw(result.preedit));
             drop(CString::from_raw(result.commit));
+            drop(CString::from_raw(result.segment));
             if result.candidate_count > 0 {
                 let entries = Box::from_raw(std::ptr::slice_from_raw_parts_mut(
                     result.candidates,
@@ -694,13 +748,8 @@ mod tests {
         .unwrap();
         let settings = config::load(&dir.join("settings.lua"), false).unwrap();
         let mut ctx = KakiumeContext {
-            raw: String::new(),
-            kana: String::new(),
-            space_down: false,
-            space_used: false,
-            candidates: Vec::new(),
-            selected: 0,
             settings: Arc::new(settings),
+            ..Default::default()
         };
         assert_eq!(key(&mut ctx, "l").preedit, "ー");
         assert_eq!(key(&mut ctx, "la").preedit, "ーあ");
@@ -776,6 +825,36 @@ mod tests {
     }
 
     #[test]
+    fn segment_boundary_commands() {
+        let mut ctx = KakiumeContext::default();
+        assert_eq!(key(&mut ctx, "kanari").preedit, "かなり");
+        let event = |codepoint, modifiers| KakiumeKeyEvent {
+            kind: KEY_DOWN,
+            codepoint,
+            modifiers,
+        };
+        ctx.handle(&event(b' ' as u32, 0));
+        let right = event(config::RIGHT_KEY, config::CTRL);
+        let left = event(config::LEFT_KEY, config::CTRL);
+        assert!(ctx.wants(&right));
+        assert_eq!(ctx.handle(&right).segment, "か｜なり");
+        assert_eq!(ctx.handle(&right).segment, "かな｜り");
+        let pointer = ffi_result(ctx.handle(&left));
+        unsafe {
+            assert_eq!(
+                CStr::from_ptr((*pointer).segment).to_str().unwrap(),
+                "か｜なり"
+            );
+            kakiume_result_destroy(pointer);
+        }
+        assert_eq!(ctx.handle(&event(config::ESCAPE_KEY, 0)).segment, "");
+        assert_eq!(ctx.handle(&event(b' ' as u32, 0)).segment, "");
+        ctx.handle(&right);
+        assert_eq!(ctx.handle(&event(config::ENTER_KEY, 0)).commit, "かなり");
+        assert_eq!(ctx.segment_boundary, None);
+    }
+
+    #[test]
     fn edit_and_separate_contexts() {
         let mut a = KakiumeContext::default();
         let mut b = KakiumeContext::default();
@@ -831,13 +910,8 @@ mod tests {
             "じ".into(),
         );
         let mut ctx = KakiumeContext {
-            raw: String::new(),
-            kana: String::new(),
-            space_down: false,
-            space_used: false,
-            candidates: Vec::new(),
-            selected: 0,
             settings: Arc::new(settings),
+            ..Default::default()
         };
         let down = |key, mods| KakiumeKeyEvent {
             kind: KEY_DOWN,

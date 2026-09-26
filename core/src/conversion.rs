@@ -326,6 +326,17 @@ impl Dictionary {
     pub fn candidates(&self, reading: &str, limit: usize) -> Vec<String> {
         crate::search::candidates(self, reading, limit)
     }
+
+    /// Enforce a segment boundary after `split` reading characters.
+    /// Both sides must contain at least one character; otherwise convert normally.
+    pub fn candidates_with_boundary(
+        &self,
+        reading: &str,
+        limit: usize,
+        split: usize,
+    ) -> Vec<String> {
+        crate::search::candidates_with_boundary(self, reading, limit, Some(split))
+    }
 }
 
 // Portable, versioned format: magic, version, model, dimensions, word count,

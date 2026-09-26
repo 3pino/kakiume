@@ -60,6 +60,8 @@ static bool event_for_key(WPARAM vk, bool up, KakiumeKeyEvent* event) {
         case VK_ESCAPE: key = KAKIUME_KEY_ESCAPE; break;
         case VK_UP: key = KAKIUME_KEY_UP_ARROW; break;
         case VK_DOWN: key = KAKIUME_KEY_DOWN_ARROW; break;
+        case VK_LEFT: key = KAKIUME_KEY_LEFT_ARROW; break;
+        case VK_RIGHT: key = KAKIUME_KEY_RIGHT_ARROW; break;
         case VK_OEM_MINUS: key = '-'; break;
         case VK_OEM_PLUS: key = '='; break;
         case VK_OEM_COMMA: key = ','; break;
@@ -349,6 +351,8 @@ public:
             hide_candidates(); return;
         }
         std::wstring text;
+        bool has_segment = output->segment && *output->segment;
+        if (has_segment) { text = wide(output->segment) + L"\r\n"; }
         for (uintptr_t i = 0; i < output->candidate_count; ++i) {
             if (i) text += L"\r\n";
             text += i == output->selected ? L"> " : L"  ";
@@ -362,7 +366,7 @@ public:
         if (!candidates_window_) return;
         SetWindowTextW(candidates_window_, text.c_str());
         SetWindowPos(candidates_window_, HWND_TOPMOST, rect.left, rect.bottom + 2, 250,
-            static_cast<int>(output->candidate_count * 22 + 8), SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            static_cast<int>((output->candidate_count + (has_segment ? 1 : 0)) * 22 + 8), SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
     STDMETHODIMP Activate(ITfThreadMgr* manager, TfClientId client) override {
         if (!manager) return E_INVALIDARG;

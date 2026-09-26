@@ -25,7 +25,17 @@ fn run() -> Result<(), String> {
                 println!("{}. {candidate}", i + 1);
             }
         }
-        _ => return Err("usage: kakiume-dict compile <UTF-8 IPADIC directory> <output.kdict>\n       kakiume-dict compile-mozc <Mozc dictionary_oss directory> [matching segmenter.dat] <output.kdict>\n       kakiume-dict query <dictionary.kdict> <hiragana reading>".into()),
+        [_, "query-boundary", path, reading, split] => {
+            let split = split.parse::<usize>().map_err(|_| "split must be a character offset")?;
+            if split == 0 || split >= reading.chars().count() {
+                return Err("split must lie inside the reading".into());
+            }
+            let dictionary = Dictionary::load_compiled(Path::new(path))?;
+            for (i, candidate) in dictionary.candidates_with_boundary(reading, 9, split).iter().enumerate() {
+                println!("{}. {candidate}", i + 1);
+            }
+        }
+        _ => return Err("usage: kakiume-dict compile <UTF-8 IPADIC directory> <output.kdict>\n       kakiume-dict compile-mozc <Mozc dictionary_oss directory> [matching segmenter.dat] <output.kdict>\n       kakiume-dict query <dictionary.kdict> <hiragana reading>\n       kakiume-dict query-boundary <dictionary.kdict> <hiragana reading> <split character offset>".into()),
     }
     Ok(())
 }

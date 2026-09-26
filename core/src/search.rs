@@ -40,7 +40,31 @@ struct State {
     backward: i64,
 }
 
+fn allowed_split(dict: &Dictionary, prev: &Node, next: &Node, split: Option<usize>) -> bool {
+    if !split.is_some_and(|point| prev.end == point && next.start == point) {
+        return true;
+    }
+    // Unknown nodes (context ID 0) do not have POS boundary data.
+    prev.right == 0
+        || next.left == 0
+        || dict
+            .segmenter
+            .as_ref()
+            .is_none_or(|seg| seg.boundary(prev.right, next.left))
+}
+
 pub(super) fn candidates(dict: &Dictionary, reading: &str, limit: usize) -> Vec<String> {
+    candidates_with_boundary(dict, reading, limit, None)
+}
+
+/// `split` is a character offset in the reading. Never let one node span it;
+/// if the segmenter is present, accept only an actual segment boundary there.
+pub(super) fn candidates_with_boundary(
+    dict: &Dictionary,
+    reading: &str,
+    limit: usize,
+    split: Option<usize>,
+) -> Vec<String> {
     if reading.is_empty() || limit == 0 {
         return Vec::new();
     }
@@ -50,6 +74,7 @@ pub(super) fn candidates(dict: &Dictionary, reading: &str, limit: usize) -> Vec<
     let mut positions: Vec<usize> = reading.char_indices().map(|(i, _)| i).collect();
     positions.push(reading.len());
     let length = positions.len() - 1;
+    let split = split.filter(|&point| point > 0 && point < length);
     if length > 256 {
         return vec![reading.into()];
     }
@@ -66,6 +91,9 @@ pub(super) fn candidates(dict: &Dictionary, reading: &str, limit: usize) -> Vec<
     ending[0].push(0);
     for start in 0..length {
         for end in start + 1..=length {
+            if split.is_some_and(|point| start < point && end > point) {
+                break;
+            }
             if positions[end] - positions[start] > dict.max_reading {
                 break;
             }
@@ -103,6 +131,7 @@ pub(super) fn candidates(dict: &Dictionary, reading: &str, limit: usize) -> Vec<
         {
             let mut end = start + 1;
             while end < length
+                && !split.is_some_and(|point| end == point)
                 && reading[positions[end]..positions[end + 1]]
                     .bytes()
                     .all(|c| c.is_ascii_alphabetic())
@@ -134,7 +163,12 @@ pub(super) fn candidates(dict: &Dictionary, reading: &str, limit: usize) -> Vec<
             let best = ending[start]
                 .iter()
                 .filter_map(|&prev| {
-                    (nodes[prev].forward != i64::MAX).then(|| {
+                    if nodes[prev].forward == i64::MAX
+                        || !allowed_split(dict, &nodes[prev], &nodes[id], split)
+                    {
+                        return None;
+                    }
+                    Some({
                         nodes[prev].forward
                             + nodes[id].cost
                             + edge(dict, &nodes[prev], &nodes[id], false)
@@ -223,6 +257,9 @@ pub(super) fn candidates(dict: &Dictionary, reading: &str, limit: usize) -> Vec<
                 &ending[start]
             };
             for &prev in from {
+                if !allowed_split(dict, &nodes[prev], &nodes[node_id], split) {
+                    continue;
+                }
                 let backward = states[state_id].backward
                     + nodes[node_id].cost
                     + edge(dict, &nodes[prev], &nodes[node_id], node_id == eos);
@@ -250,6 +287,7 @@ pub(super) fn candidates(dict: &Dictionary, reading: &str, limit: usize) -> Vec<
 mod tests {
     use super::*;
     use crate::conversion::Word;
+    use crate::segmenter::Segmenter;
 
     #[test]
     fn n_best_shares_context_and_kana_is_last() {
@@ -305,6 +343,9 @@ mod tests {
             vec!["甲名", "課名", "仮名", "かな"]
         );
         assert_eq!(dic.candidates("かな", 1), vec!["かな"]);
+        let forced = dic.candidates_with_boundary("かな", 6, 1);
+        assert!(!forced.contains(&"仮名".to_owned())); // a node must not straddle the split.
+        assert_eq!(&forced[..2], &["甲名", "課名"]);
         assert_eq!(dic.candidates("かない", 4)[0], "甲名い"); // unknown arc exists beside dictionary nodes
         dic.words.insert(
             "a".into(),
@@ -325,5 +366,28 @@ mod tests {
             }],
         );
         assert_eq!(dic.candidates("abき", 4)[0], "ab木"); // whole alphabet run coexists with "a".
+        assert_eq!(dic.candidates_with_boundary("abき", 4, 2)[0], "ab木");
+        assert!(dic
+            .candidates_with_boundary("abき", 4, 1)
+            .contains(&"ab木".to_owned())); // two unknown arcs still compose.
+        let mut data = b"MSGM".to_vec();
+        for value in [1u32, 2, 2, 2, 2, 1, 4] {
+            data.extend_from_slice(&value.to_le_bytes());
+        }
+        for value in [0u16, 1, 0, 1] {
+            data.extend_from_slice(&value.to_le_bytes());
+        }
+        data.push(0); // right ID 1 -> left ID 1 is NOT a permitted boundary.
+        for _ in 0..4 {
+            data.extend_from_slice(&0u16.to_le_bytes());
+        }
+        dic.segmenter = Some(Segmenter::parse(data, 2).unwrap());
+        assert!(dic.candidates("かな", 4).contains(&"甲名".into())); // unrestricted still connects.
+        assert!(!dic
+            .candidates_with_boundary("かな", 6, 1)
+            .contains(&"甲名".into()));
+        assert!(dic
+            .candidates_with_boundary("かな", 6, 1)
+            .contains(&"甲な".into())); // unknown at boundary remains possible.
     }
 }
