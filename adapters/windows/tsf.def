@@ -1,0 +1,6 @@
+LIBRARY kakiume_tsf
+EXPORTS
+    DllCanUnloadNow
+    DllGetClassObject
+    DllRegisterServer
+    DllUnregisterServer

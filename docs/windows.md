@@ -1,0 +1,45 @@
+# Windows TSF 試作アダプター
+
+**この WSL 環境から Windows 用 DLL のビルドと C++ → Rust のスモークテストに成功し、実機で TSF 登録とひらがな入力を確認済み。カーソル追従の修正は未実機確認。**
+
+## 必要環境
+
+- Windows 10/11 x64、Visual Studio 2022 の C++ デスクトップ開発（Windows SDK を含む）
+- Rust（rustup、MSVC 用 x64 ツールチェーン）
+- 日本語言語パック／日本語キーボードの設定
+
+## ビルド
+
+「x64 Native Tools Command Prompt for VS 2022」から PowerShell を起動し、リポジトリで次を実行する。
+
+```powershell
+./adapters/windows/build.ps1
+```
+
+`build/windows-x64/kakiume_tsf.dll` と `kakiume_core.dll` を同じフォルダーに出力し、Windows 上で `ffi_smoke.exe` を実行する。WSL からでも Windows 側の開発環境を呼び出せばビルドできる。DLL を移動する場合は両方一緒に移動し、登録前に配置先を確定する。
+
+## 登録・試用
+
+この環境では通常権限での登録が `RegisterProfile: 0x80004005` で失敗した。昇格した Windows PowerShell（同じユーザーの「管理者として実行」）から、リポジトリの絶対パスを使って次を実行する。スクリプトは DLL を `%LOCALAPPDATA%\kakiume` に配置して登録し、失敗時には HRESULT を表示する。WSL の UNC パスも指定可能。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "\\wsl.localhost\Ubuntu\home\sanpino\repos\kakiume\adapters\windows\register.ps1"
+```
+
+上のパスは各自のリポジトリの場所に読み替える。**`regsvr32` で WSL の UNC 上の DLL を直接登録しないこと**（依存 DLL のロードに失敗する）。登録が成功したら、Windows の設定で日本語キーボードに `kakiume (prototype)` を追加／選択し、メモ帳など TSF 対応アプリで `konnichiha` → Enter を試す。期待結果は未確定文字列「こんにちは」の表示と Enter での確定。Backspace はローマ字入力を1文字戻す。
+
+解除するには、選択中の入力方式を別のものへ切り替え、アプリを閉じてから以下を実行する。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<repo>\adapters\windows\register.ps1" -Unregister
+```
+
+更新時は上記のスクリプトに `-Update` を付けて実行する（再登録・昇格は不要）。稼働中の DLL を上書きせず、新しいフォルダーにコピーして COM の参照先を変更する。対象アプリを**完全に終了して起動し直し**、動作を確認する。反映されない場合は Windows からサインアウト／サインインする。失敗した登録は `-Unregister` で解除できる。通常権限で試した登録は失敗し、解除済み。
+
+## 試作段階の制限
+
+- A–Z の小文字、ハイフン、Backspace、Enter のみを扱う。Shift や Ctrl/Alt/Win を伴うキーはアプリへ渡す。キー配列やローマ字以外の入力は未対応。
+- 候補変換・辞書・設定・入力モード切替は未実装。キーによる漢字変換はできない。
+- 同期編集セッションを取得できないアプリではキーを処理しない。アプリの種類によって動作に差が出る可能性がある。
+- 登録処理の部分的失敗は自動ロールバックしない。失敗後は `register.ps1 -Unregister` で解除する。
+- Windows 上でのビルドと FFI スモークテストは成功し、実機でひらがなの入力まで確認済み。カーソル追従の修正はビルド済みだが未実機確認。

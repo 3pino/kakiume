@@ -1,0 +1,68 @@
+# アーキテクチャ
+
+## 目的
+
+kakiume は Windows と Ubuntu（fcitx5）で動作する日本語 IME とする。両環境で同じ設定ファイルと変換ロジックを使用し、変換性能と拡張性を重視する。
+
+## 全体構成
+
+```text
+Windows TSF adapter (C++) ──┐
+                            ├── C ABI ── Rust core
+fcitx5 adapter (C++) ───────┘
+```
+
+入力層は Windows 用と fcitx5 用の二つ、変換層は共通の一つとする。OS 固有の API は C++ のアダプターに閉じ込め、Rust コアは OS に依存しない。
+
+### アダプター（C++）
+
+- OS からキー入力、フォーカス変更などを受け取り、共通のイベントに変換する。
+- コアの結果を各環境の API へ反映する（未確定文字列、候補、確定文字列など）。
+- 入力コンテキストの生成・破棄を OS 側のライフサイクルに対応させる。
+- Windows では TSF、Ubuntu では fcitx5 と接続する。
+
+### コア（Rust）
+
+- 入力状態を管理し、ローマ字入力、編集、かな漢字変換、候補選択、確定を行う。
+- 辞書検索や変換アルゴリズムを OS 非依存の部品として実装する。
+- 共通の設定ファイルを読み込み、解釈する。設定や辞書はコンテキスト間で共有可能にする。
+- 入力途中の文字列や選択中の候補は、入力コンテキストごとに独立させる。
+
+## コアとアダプターの境界
+
+Rust 固有の型や C++ 固有の型は境界に公開せず、小さな C ABI を使用する。以下は API の概念例であり、型の詳細は実装時に確定する。
+
+```c
+KakiumeContext *kakiume_context_create(const KakiumeConfig *);
+void kakiume_context_destroy(KakiumeContext *);
+KakiumeResult *kakiume_handle_key(KakiumeContext *, const KakiumeKeyEvent *);
+void kakiume_result_destroy(KakiumeResult *);
+```
+
+- 入力イベントは「入力文字」「Backspace」「変換」「確定」など、コアが扱う操作へ正規化する。設定可能なキーバインドに必要な修飾キー情報は残す。
+- 処理結果には、イベントを消費したか、未確定文字列、候補一覧、確定文字列などを含める。アダプターは結果に従って OS 側を更新する。
+- 境界での文字列のエンコーディングは UTF-8 とする。文字列や候補を含む戻り値の所有権は Rust 側に置き、専用の破棄関数で解放する。C++ 側が Rust のメモリを直接解放しない。
+- Rust の panic や C++ の例外を ABI 境界の外へ伝播させない。エラーは明示的な結果として扱う。
+
+## ビルドと検証方針
+
+Rust コアを `staticlib` としてビルドする。公開 C ヘッダーは現段階では `include/kakiume.h` で管理し、将来 `cbindgen` による生成に移行する。C ABI 経由で「入力 → 未確定文字列 → 確定」を確認する C++ テストプログラムは `tests/ffi_smoke.cpp` に置く。
+
+実装は次の順で段階的に進める。
+
+1. コアの入力状態と C ABI を作り、ローマ字→かな、編集、確定をテストする。
+2. 辞書検索、かな漢字変換、候補選択を追加する。
+3. fcitx5 と Windows TSF のアダプターを接続し、同じコア・設定で動作を検証する。
+
+### 現在の実装範囲（第1段階）
+
+`core/` はローマ字→ひらがな、Backspace、Enter による確定を実装している。キーイベントは `TEXT`（Unicode のコードポイント）、`BACKSPACE`、`ENTER` のみ。修飾キー付き `TEXT` は消費しない。未変換のローマ字は未確定文字列にそのまま残り、Enter では末尾の `n` を「ん」として確定する。Backspace は現段階では直前のローマ字入力1文字を戻す。
+
+```sh
+cargo test --manifest-path core/Cargo.toml
+cargo build --manifest-path core/Cargo.toml
+c++ -std=c++17 -Iinclude tests/ffi_smoke.cpp core/target/debug/libkakiume_core.a -ldl -lpthread -lm -o /tmp/kakiume-ffi-smoke
+/tmp/kakiume-ffi-smoke
+```
+
+Windows TSF の試作アダプターを `adapters/windows/` に追加した。Windows ホストでのビルド・C++ からの FFI スモークテスト、TSF 登録と実機でのひらがな入力を確認済み。カーソル追従の修正は未実機確認。手順は `docs/windows.md` を参照。fcitx5 アダプター、候補変換、辞書、共通設定ファイルは未実装。辞書形式、キーイベントの拡張、スレッドモデルは各機能の設計時に決定する。

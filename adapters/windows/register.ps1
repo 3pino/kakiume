@@ -1,0 +1,53 @@
+param([switch]$Unregister, [switch]$Update)
+if ($Unregister -and $Update) { throw 'Use only one of -Unregister and -Update.' }
+$ErrorActionPreference = 'Stop'
+$source = (Resolve-Path (Join-Path $PSScriptRoot '../../build/windows-x64')).ProviderPath
+$destination = Join-Path $env:LOCALAPPDATA 'kakiume'
+if ($Update) {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey(
+        'Software\Classes\CLSID\{409A49A3-D87C-4712-A15A-191D31F1D130}\InprocServer32', $true)
+    if ($null -eq $key) { throw 'kakiume is not registered for the current user.' }
+    try {
+        # A running TSF host locks its DLLs. Deploy to a new directory instead.
+        $release = Join-Path $destination ("releases\" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Force $release | Out-Null
+        Copy-Item (Join-Path $source 'kakiume_core.dll') $release
+        Copy-Item (Join-Path $source 'kakiume_tsf.dll') $release
+        $key.SetValue('', (Join-Path $release 'kakiume_tsf.dll'), [Microsoft.Win32.RegistryValueKind]::String)
+        Write-Host 'Updated COM path. Restart the application to load the new DLL.'
+    } finally { $key.Close() }
+    return
+}
+if (-not $Unregister) {
+    New-Item -ItemType Directory -Force $destination | Out-Null
+    Copy-Item (Join-Path $source 'kakiume_core.dll') $destination -Force
+    Copy-Item (Join-Path $source 'kakiume_tsf.dll') $destination -Force
+}
+$dll = Join-Path $destination 'kakiume_tsf.dll'
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class KakiumeRegistration {
+    [DllImport("kernel32", EntryPoint="LoadLibraryExW", CharSet=CharSet.Unicode, SetLastError=true)]
+    public static extern IntPtr LoadLibraryEx(string path, IntPtr file, uint flags);
+    [DllImport("kernel32", SetLastError=true)]
+    public static extern IntPtr GetProcAddress(IntPtr module, string name);
+    [DllImport("kernel32", SetLastError=true)]
+    public static extern bool FreeLibrary(IntPtr module);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    public delegate int RegisterCall();
+}
+'@
+$module = [KakiumeRegistration]::LoadLibraryEx($dll, [IntPtr]::Zero, 0x1100)
+if ($module -eq [IntPtr]::Zero) { throw "LoadLibrary failed: Win32 error $([Runtime.InteropServices.Marshal]::GetLastWin32Error())" }
+try {
+    $name = if ($Unregister) { 'DllUnregisterServer' } else { 'DllRegisterServer' }
+    $address = [KakiumeRegistration]::GetProcAddress($module, $name)
+    if ($address -eq [IntPtr]::Zero) { throw "GetProcAddress($name) failed" }
+    $function = [Runtime.InteropServices.Marshal]::GetDelegateForFunctionPointer($address, [KakiumeRegistration+RegisterCall])
+    $hr = $function.Invoke()
+    if ($hr -lt 0) { throw ('{0} failed: HRESULT 0x{1:X8}' -f $name, ([uint32]([int64]$hr -band 0xffffffffL))) }
+    Write-Host "$name succeeded"
+} finally {
+    [void][KakiumeRegistration]::FreeLibrary($module)
+}

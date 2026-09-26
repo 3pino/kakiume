@@ -1,0 +1,6 @@
+/core/target/
+/core/Cargo.lock
+/build/
+*.obj
+*.exp
+*.lib
