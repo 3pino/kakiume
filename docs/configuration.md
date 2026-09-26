@@ -56,7 +56,7 @@ bindings = {
   { keyname = "Ctrl+J", context = "input", command = "commit" },
 },
 dictionaries = {
-  { format = "mecab-ipadic", path = "ipadic-utf8" },
+  { format = "kakiume-binary", path = "ipadic.kdict" }, -- 事前コンパイル済みを推奨
 },
 appearance = {
   preedit = { foreground = "#202020", background = "#FFF2B3" },
@@ -66,8 +66,23 @@ appearance = {
 
 - `context` は `input`（入力中・候補未表示）と `conversion`（候補表示中）。`command` は `convert`、`next_candidate`、`prev_candidate`、`commit`、`cancel`。キー名は `docs/key-names.md` の名前、加えて `Enter`、`Backspace`、`Escape`、`Up`、`Down` を指定できる。同一コンテキストの重複指定はエラー。該当状態ではコマンドをローマ字／同時押し出力より優先する。
 - Space シフト規則がある場合、Space 単独コマンドは解放時に実行し、`Space+E` 等が成立した場合は実行しない。未入力時のSpaceはアプリへ渡す（Spaceシフト有効時は単独解放で従来どおり半角スペースを確定）。
-- IPADICはディレクトリ内の `*.csv`（13列）と `matrix.def` を読み込む。**CSVはUTF-8が必要**。元データがEUC-JPなら読み込み前にUTF-8へ変換する。`examples/ipadic-mini/` に接続確認用の極小CSVを用意している（正式なIPADIC辞書ではない）。現在は起動時にCSVを読み込むプロトタイプで、事前コンパイル／複数辞書／文節境界変更・学習は未実装。辞書なしでも読みのかな候補を表示する。
+- `kakiume-binary` は後述のCLIで生成する移植可能なバージョン付きバイナリ。`mecab-ipadic` を指定すると従来どおり起動時にCSVを直接読み込む。IPADICの入力はディレクトリ内の `*.csv`（13列）と `matrix.def`。**CSVはUTF-8が必要**。`examples/ipadic-mini/` は接続確認用の極小CSV（正式なIPADIC辞書ではない）。複数辞書／文節境界変更・学習は未実装。辞書なしでもかな候補を表示する。コスト順のため、頻度・文脈を反映した自然な順位はまだ保証されない。
 - `dictionaries` と `appearance` は **`settings.lua` の直下**に指定する。`romaji.lua` に書いても反映されない。色は `#RRGGBB`。省略時はOS標準色を使い、OS／入力先アプリが指定を無視する場合がある。fcitx5アダプターは未実装。
 
+
+### IPADIC辞書の事前コンパイル
+
+元データがEUC-JPの場合は**各CSVのみ** UTF-8へ変換し、`matrix.def` はそのままコピーする。Linuxの例（ライセンス条件を確認して入手したIPADICのディレクトリを `$src` に指定）:
+
+```sh
+src=/path/to/ipadic
+mkdir -p ~/.kakiume/ipadic-utf8
+cp "$src/matrix.def" ~/.kakiume/ipadic-utf8/
+for f in "$src"/*.csv; do iconv -f EUC-JP -t UTF-8 "$f" > ~/.kakiume/ipadic-utf8/"$(basename "$f")"; done
+cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- compile ~/.kakiume/ipadic-utf8 ~/.kakiume/ipadic.kdict
+cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- query ~/.kakiume/ipadic.kdict わたしはがくせいです
+```
+
+Windowsでは `build/windows-x64/kakiume-dict.exe compile <UTF-8 CSVフォルダー> <出力.kdict>` を使用できる。生成した `.kdict` は同じ形式でWindows/Ubuntuの双方から読み込める。`settings.lua` の `dictionaries` を上記の `kakiume-binary` 指定に変更してアプリを再起動する。辞書ファイルと元辞書のライセンス表記は自身で管理すること（辞書はリポジトリに同梱しない）。破損・未対応バージョンのバイナリはエラーとして拒否する。
 
 C ABI では `kakiume_context_create_with_settings(path)` に UTF-8 の明示的な設定パスを渡せる（未存在ならエラー）。`kakiume_last_error()` はコンテキスト生成失敗時のエラー文字列を返す。

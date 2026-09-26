@@ -502,14 +502,18 @@ pub fn load(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
         Value::Table(t) => {
             for item in t.sequence_values::<Table>() {
                 let item = item.map_err(|e| e.to_string())?;
-                if field_string(&item, "format")?.as_deref() != Some("mecab-ipadic") {
-                    return Err("dictionaries: only mecab-ipadic is supported".into());
-                }
+                let format =
+                    field_string(&item, "format")?.ok_or("dictionaries: missing format")?;
                 let path = field_string(&item, "path")?.ok_or("dictionaries: missing path")?;
                 if result.dictionary.is_some() {
                     return Err("dictionaries: only one dictionary is supported".into());
                 }
-                result.dictionary = Some(Dictionary::load_ipadic(&resolve(&path, base)?)?);
+                let path = resolve(&path, base)?;
+                result.dictionary = Some(match format.as_str() {
+                    "mecab-ipadic" => Dictionary::load_ipadic(&path)?,
+                    "kakiume-binary" => Dictionary::load_compiled(&path)?,
+                    _ => return Err("dictionaries: unsupported format".into()),
+                });
             }
         }
         _ => return Err("dictionaries must be a list".into()),
@@ -655,6 +659,24 @@ mod tests {
         )
         .unwrap();
         assert!(load(&path, false).unwrap_err().contains("matrix.def"));
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/ipadic-mini");
+        Dictionary::load_ipadic(&fixture)
+            .unwrap()
+            .write_compiled(&dir.join("mini.kdict"))
+            .unwrap();
+        fs::write(
+            &path,
+            "return {dictionaries={{format='kakiume-binary',path='mini.kdict'}}}",
+        )
+        .unwrap();
+        assert_eq!(
+            load(&path, false)
+                .unwrap()
+                .dictionary
+                .unwrap()
+                .candidates("かんじ", 9)[0],
+            "漢字"
+        );
         fs::write(&path, "while true do end").unwrap();
         assert!(load(&path, false)
             .unwrap_err()

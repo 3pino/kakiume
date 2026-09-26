@@ -1,5 +1,6 @@
 mod config;
 mod conversion;
+pub use conversion::Dictionary;
 
 use config::{punctuation, Chord, Command, Context, RomajiRule, Settings, ALL_MODS};
 use std::cell::RefCell;

@@ -288,6 +288,196 @@ impl Dictionary {
     }
 }
 
+// Portable, versioned format: magic, version, dimensions, word count, matrix (LE i16),
+// sorted reading groups (length-prefixed UTF-8), then (left, right, cost, surface).
+// Never deserialize native Rust layouts or trust sizes from the file.
+const MAGIC: &[u8; 8] = b"KAKIDIC\0";
+const VERSION: u32 = 1;
+const MAX_FILE: u64 = 256 * 1024 * 1024;
+const MAX_WORDS: u32 = 2_000_000;
+
+struct Reader<'a> {
+    bytes: &'a [u8],
+    offset: usize,
+}
+impl<'a> Reader<'a> {
+    fn take(&mut self, len: usize) -> Result<&'a [u8], String> {
+        let end = self
+            .offset
+            .checked_add(len)
+            .ok_or("dictionary offset overflow")?;
+        let slice = self
+            .bytes
+            .get(self.offset..end)
+            .ok_or("truncated dictionary")?;
+        self.offset = end;
+        Ok(slice)
+    }
+    fn u16(&mut self) -> Result<u16, String> {
+        Ok(u16::from_le_bytes(self.take(2)?.try_into().unwrap()))
+    }
+    fn i16(&mut self) -> Result<i16, String> {
+        Ok(i16::from_le_bytes(self.take(2)?.try_into().unwrap()))
+    }
+    fn u32(&mut self) -> Result<u32, String> {
+        Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
+    }
+    fn i32(&mut self) -> Result<i32, String> {
+        Ok(i32::from_le_bytes(self.take(4)?.try_into().unwrap()))
+    }
+    fn text(&mut self) -> Result<String, String> {
+        let len = self.u32()? as usize;
+        if len == 0 || len > 4096 {
+            return Err("invalid dictionary string length".into());
+        }
+        String::from_utf8(self.take(len)?.to_vec()).map_err(|_| "invalid dictionary UTF-8".into())
+    }
+}
+fn put_text(bytes: &mut Vec<u8>, text: &str) -> Result<(), String> {
+    let len = u32::try_from(text.len()).map_err(|_| "dictionary text too long")?;
+    if len == 0 || len > 4096 {
+        return Err("invalid dictionary string length".into());
+    }
+    bytes.extend_from_slice(&len.to_le_bytes());
+    bytes.extend_from_slice(text.as_bytes());
+    Ok(())
+}
+
+impl Dictionary {
+    pub fn write_compiled(&self, path: &Path) -> Result<(), String> {
+        if self.left_count == 0
+            || self.matrix.len() % self.left_count != 0
+            || self.matrix.is_empty()
+            || self.left_count > u16::MAX as usize
+            || self.matrix.len() / self.left_count > u16::MAX as usize
+        {
+            return Err("invalid dictionary dimensions".into());
+        }
+        let right_count = self.matrix.len() / self.left_count;
+        let groups = u32::try_from(self.words.len()).map_err(|_| "too many readings")?;
+        let count: usize = self.words.values().map(Vec::len).sum();
+        let count = u32::try_from(count).map_err(|_| "too many words")?;
+        if count > MAX_WORDS {
+            return Err("too many words".into());
+        }
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(MAGIC);
+        for value in [
+            VERSION,
+            self.left_count as u32,
+            right_count as u32,
+            groups,
+            count,
+        ] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        for cost in &self.matrix {
+            bytes.extend_from_slice(&cost.to_le_bytes());
+        }
+        let mut readings: Vec<_> = self.words.iter().collect();
+        readings.sort_by_key(|(reading, _)| *reading);
+        for (reading, words) in readings {
+            put_text(&mut bytes, reading)?;
+            bytes.extend_from_slice(&(words.len() as u32).to_le_bytes());
+            for word in words {
+                bytes.extend_from_slice(&(word.left as u16).to_le_bytes());
+                bytes.extend_from_slice(&(word.right as u16).to_le_bytes());
+                bytes.extend_from_slice(&word.cost.to_le_bytes());
+                put_text(&mut bytes, &word.surface)?;
+            }
+        }
+        if bytes.len() as u64 > MAX_FILE {
+            return Err("compiled dictionary too large".into());
+        }
+        fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    pub fn load_compiled(path: &Path) -> Result<Self, String> {
+        let size = fs::metadata(path)
+            .map_err(|e| format!("{}: {e}", path.display()))?
+            .len();
+        if size > MAX_FILE {
+            return Err(format!("{}: compiled dictionary too large", path.display()));
+        }
+        let source = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if source.len() as u64 > MAX_FILE {
+            return Err("compiled dictionary too large".into());
+        }
+        Self::decode(&source).map_err(|e| format!("{}: {e}", path.display()))
+    }
+    fn decode(source: &[u8]) -> Result<Self, String> {
+        let mut r = Reader {
+            bytes: source,
+            offset: 0,
+        };
+        if r.take(8)? != MAGIC {
+            return Err("invalid dictionary magic".into());
+        }
+        if r.u32()? != VERSION {
+            return Err("unsupported dictionary version".into());
+        }
+        let left_count = r.u32()? as usize;
+        let right_count = r.u32()? as usize;
+        let total = left_count
+            .checked_mul(right_count)
+            .ok_or("dictionary dimensions overflow")?;
+        if total == 0
+            || total > 10_000_000
+            || left_count > u16::MAX as usize
+            || right_count > u16::MAX as usize
+        {
+            return Err("invalid dictionary dimensions".into());
+        }
+        let groups = r.u32()?;
+        let count = r.u32()?;
+        if groups > count || count > MAX_WORDS {
+            return Err("invalid dictionary word count".into());
+        }
+        let mut matrix = Vec::with_capacity(total);
+        for _ in 0..total {
+            matrix.push(r.i16()?);
+        }
+        let mut dictionary = Self {
+            words: HashMap::new(),
+            matrix,
+            left_count,
+            max_reading: 0,
+        };
+        let mut remaining = count;
+        for _ in 0..groups {
+            let reading = r.text()?;
+            let len = r.u32()?;
+            if len == 0 || len > remaining {
+                return Err("invalid dictionary group count".into());
+            }
+            remaining -= len;
+            dictionary.max_reading = dictionary.max_reading.max(reading.len());
+            let mut words = Vec::with_capacity(len as usize);
+            for _ in 0..len {
+                let left = r.u16()? as usize;
+                let right = r.u16()? as usize;
+                let cost = r.i32()?;
+                if left >= left_count || right >= right_count {
+                    return Err("invalid dictionary context id".into());
+                }
+                words.push(Word {
+                    surface: r.text()?,
+                    left,
+                    right,
+                    cost,
+                });
+            }
+            if dictionary.words.insert(reading, words).is_some() {
+                return Err("duplicate dictionary reading".into());
+            }
+        }
+        if remaining != 0 || r.offset != source.len() {
+            return Err("invalid dictionary size".into());
+        }
+        Ok(dictionary)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,6 +501,26 @@ mod tests {
             dictionary.candidates("かんじぶん", 9).first().unwrap(),
             "漢字文"
         );
+        let compiled = dir.join("dict.kdict");
+        dictionary.write_compiled(&compiled).unwrap();
+        let bytes = fs::read(&compiled).unwrap();
+        dictionary.write_compiled(&compiled).unwrap();
+        assert_eq!(bytes, fs::read(&compiled).unwrap()); // Reproducible across runs.
+        let loaded = Dictionary::load_compiled(&compiled).unwrap();
+        for reading in ["かんじ", "かんじぶん", "ないもの", ""] {
+            assert_eq!(
+                dictionary.candidates(reading, 9),
+                loaded.candidates(reading, 9)
+            );
+        }
+        for length in [0, 7, 8, 12, bytes.len() - 1] {
+            assert!(Dictionary::decode(&bytes[..length]).is_err());
+        }
+        let mut corrupt = bytes;
+        corrupt[8] = 2;
+        assert!(Dictionary::decode(&corrupt)
+            .unwrap_err()
+            .contains("version"));
         fs::remove_dir_all(dir).unwrap();
     }
 }

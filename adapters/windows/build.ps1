@@ -16,6 +16,7 @@ New-Item -ItemType Directory -Force $out | Out-Null
     "$(Join-Path $rustOut 'kakiume_core.dll.lib')" uuid.lib ole32.lib oleaut32.lib advapi32.lib user32.lib
 if ($LASTEXITCODE -ne 0) { throw 'cl.exe failed' }
 Copy-Item (Join-Path $rustOut 'kakiume_core.dll') $out -Force
+Copy-Item (Join-Path $rustOut 'kakiume-dict.exe') $out -Force
 & cl.exe /nologo /std:c++17 /EHsc /utf-8 /I"$(Join-Path $root 'include')" `
     /Fo:"$(Join-Path $out 'ffi_smoke.obj')" /Fe:"$(Join-Path $out 'ffi_smoke.exe')" `
     "$(Join-Path $root 'tests/ffi_smoke.cpp')" /link "$(Join-Path $rustOut 'kakiume_core.dll.lib')"
