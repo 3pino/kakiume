@@ -66,13 +66,22 @@ appearance = {
 
 - `context` は `input`（入力中・候補未表示）と `conversion`（候補表示中）。`command` は `convert`、`next_candidate`、`prev_candidate`、`commit`、`cancel`。キー名は `docs/key-names.md` の名前、加えて `Enter`、`Backspace`、`Escape`、`Up`、`Down` を指定できる。同一コンテキストの重複指定はエラー。該当状態ではコマンドをローマ字／同時押し出力より優先する。
 - Space シフト規則がある場合、Space 単独コマンドは解放時に実行し、`Space+E` 等が成立した場合は実行しない。未入力時のSpaceはアプリへ渡す（Spaceシフト有効時は単独解放で従来どおり半角スペースを確定）。
-- `kakiume-binary` は後述のCLIで生成する移植可能なバージョン付きバイナリ。`mecab-ipadic` を指定すると従来どおり起動時にCSVを直接読み込む。IPADICの入力はディレクトリ内の `*.csv`（13列）と `matrix.def`。**CSVはUTF-8が必要**。`examples/ipadic-mini/` は接続確認用の極小CSV（正式なIPADIC辞書ではない）。複数辞書／文節境界変更・学習は未実装。辞書なしでもかな候補を表示する。コスト順のため、頻度・文脈を反映した自然な順位はまだ保証されない。
+- `kakiume-binary` は後述のCLIで生成する移植可能なバージョン付きバイナリ。Mozc OSS辞書とIPADICはそれぞれの接続行列・IDを持つ別モデルとして扱う（**まだ1つのラティスへの統合は未実装**）。まずMozc OSSモデル単独を推奨。`mecab-ipadic` を指定すると従来どおり起動時にCSVを直接読み込む。IPADICの入力はディレクトリ内の `*.csv`（13列）と `matrix.def`。**CSVはUTF-8が必要**。`examples/ipadic-mini/` は接続確認用の極小CSV（正式なIPADIC辞書ではない）。複数辞書／文節境界変更・学習は未実装。辞書なしでもかな候補を表示する。コスト順のため、頻度・文脈を反映した自然な順位はまだ保証されない。
 - `dictionaries` と `appearance` は **`settings.lua` の直下**に指定する。`romaji.lua` に書いても反映されない。色は `#RRGGBB`。省略時はOS標準色を使い、OS／入力先アプリが指定を無視する場合がある。fcitx5アダプターは未実装。
 
 
 ### IPADIC辞書の事前コンパイル
 
-元データがEUC-JPの場合は**各CSVのみ** UTF-8へ変換し、`matrix.def` はそのままコピーする。Linuxの例（ライセンス条件を確認して入手したIPADICのディレクトリを `$src` に指定）:
+Mozc OSSの `src/data/dictionary_oss/`（`dictionary00.txt`～`dictionary09.txt`、`id.def`、`connection_single_column.txt`）を入手した場合は、**同じ版のファイルを揃えて**次でコンパイルできる。追加辞書／学習／Mozc特有の境界・n-gram補正はまだ未実装。Mozc OSSはGoogle日本語入力の非公開辞書とは異なり、語彙の多くはIPADIC由来。辞書と接続行列の組み合わせで使用する。
+
+```sh
+cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- compile-mozc /path/to/mozc/src/data/dictionary_oss ~/.kakiume/mozc.kdict
+cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- query ~/.kakiume/mozc.kdict きょうはいいてんきですね
+```
+
+`settings.lua` の `dictionaries` を `{{format="kakiume-binary", path="mozc.kdict"}}` に変更してアプリを再起動する。Windowsでは `build/windows-x64/kakiume-dict.exe compile-mozc <Mozc dictionary_ossフォルダー> <出力.kdict>` が同じバイナリを生成できる。ライセンス表記を確認し、生成ファイルと共に管理すること。
+
+従来のIPADICを使う場合、元データがEUC-JPなら**各CSVのみ** UTF-8へ変換し、`matrix.def` はそのままコピーする。Linuxの例（ライセンス条件を確認して入手したIPADICのディレクトリを `$src` に指定）:
 
 ```sh
 src=/path/to/ipadic

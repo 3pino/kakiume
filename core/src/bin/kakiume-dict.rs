@@ -9,13 +9,18 @@ fn run() -> Result<(), String> {
             dictionary.write_compiled(Path::new(target))?;
             println!("compiled: {target}");
         }
+        [_, "compile-mozc", source, target] => {
+            let dictionary = Dictionary::load_mozc_oss(Path::new(source))?;
+            dictionary.write_compiled(Path::new(target))?;
+            println!("compiled: {target}");
+        }
         [_, "query", path, reading] => {
             let dictionary = Dictionary::load_compiled(Path::new(path))?;
             for (i, candidate) in dictionary.candidates(reading, 9).iter().enumerate() {
                 println!("{}. {candidate}", i + 1);
             }
         }
-        _ => return Err("usage: kakiume-dict compile <UTF-8 IPADIC directory> <output.kdict>\n       kakiume-dict query <dictionary.kdict> <hiragana reading>".into()),
+        _ => return Err("usage: kakiume-dict compile <UTF-8 IPADIC directory> <output.kdict>\n       kakiume-dict compile-mozc <Mozc dictionary_oss directory> <output.kdict>\n       kakiume-dict query <dictionary.kdict> <hiragana reading>".into()),
     }
     Ok(())
 }

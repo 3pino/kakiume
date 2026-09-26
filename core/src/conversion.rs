@@ -2,6 +2,7 @@
 //! The index is shared between input contexts; no platform APIs are used here.
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 #[derive(Debug, Clone)]
@@ -12,8 +13,16 @@ struct Word {
     cost: i32,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Model {
+    #[default]
+    Ipadic,
+    Mozc,
+}
+
 #[derive(Debug, Default)]
 pub struct Dictionary {
+    model: Model,
     words: HashMap<String, Vec<Word>>,
     matrix: Vec<i16>,
     left_count: usize,
@@ -75,6 +84,110 @@ fn hiragana(reading: &str) -> String {
 }
 
 impl Dictionary {
+    /// Mozc OSS sources: dictionary00..09.txt + connection_single_column.txt + id.def.
+    /// IDs and costs belong to the same Mozc model; never combine them with IPADIC IDs.
+    pub fn load_mozc_oss(dir: &Path) -> Result<Self, String> {
+        let ids = fs::read_to_string(dir.join("id.def"))
+            .map_err(|e| format!("{}: {e}", dir.join("id.def").display()))?;
+        let size = ids
+            .lines()
+            .enumerate()
+            .try_fold(0usize, |count, (index, line)| {
+                let id = line
+                    .split_whitespace()
+                    .next()
+                    .ok_or("id.def: empty entry")?
+                    .parse::<usize>()
+                    .map_err(|_| "id.def: invalid ID")?;
+                if index != id {
+                    return Err("id.def: IDs must be consecutive");
+                }
+                Ok(count + 1)
+            })?;
+        if size == 0 || size > 10_000 || size > u16::MAX as usize {
+            return Err("id.def: invalid number of IDs".into());
+        }
+        let matrix_path = dir.join("connection_single_column.txt");
+        let matrix_file =
+            fs::File::open(&matrix_path).map_err(|e| format!("{}: {e}", matrix_path.display()))?;
+        let mut lines = BufReader::new(matrix_file).lines();
+        let header = lines
+            .next()
+            .ok_or("connection_single_column.txt: missing header")?
+            .map_err(|e| e.to_string())?;
+        if header.trim() != size.to_string() {
+            return Err("Mozc connection matrix and id.def size mismatch".into());
+        }
+        let mut matrix = Vec::with_capacity(size * size);
+        for line in lines {
+            let line = line.map_err(|e| format!("{}: {e}", matrix_path.display()))?;
+            if matrix.len() == size * size {
+                return Err("Mozc connection matrix has extra costs".into());
+            }
+            matrix.push(
+                line.trim()
+                    .parse::<i16>()
+                    .map_err(|_| "Mozc connection cost outside i16 range")?,
+            );
+        }
+        if matrix.len() != size * size {
+            return Err("Mozc connection matrix is incomplete".into());
+        }
+        let mut dictionary = Self {
+            model: Model::Mozc,
+            words: HashMap::new(),
+            matrix,
+            left_count: size,
+            max_reading: 0,
+        };
+        for index in 0..10 {
+            let path = dir.join(format!("dictionary{index:02}.txt"));
+            let file = fs::File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            for (number, line) in BufReader::new(file).lines().enumerate() {
+                let line = line.map_err(|e| format!("{}: {e}", path.display()))?;
+                let fields: Vec<_> = line.split('\t').collect();
+                if fields.len() != 5 && !(fields.len() == 6 && fields[5] == "SPELLING_CORRECTION") {
+                    return Err(format!(
+                        "{}:{}: invalid Mozc dictionary row",
+                        path.display(),
+                        number + 1
+                    ));
+                }
+                if fields.len() == 6 {
+                    continue;
+                } // Mozc marks these as spelling suggestions.
+                let left = fields[1]
+                    .parse::<usize>()
+                    .map_err(|_| format!("{}:{}: invalid left ID", path.display(), number + 1))?;
+                let right = fields[2]
+                    .parse::<usize>()
+                    .map_err(|_| format!("{}:{}: invalid right ID", path.display(), number + 1))?;
+                let cost = fields[3]
+                    .parse::<i32>()
+                    .map_err(|_| format!("{}:{}: invalid cost", path.display(), number + 1))?;
+                if fields[0].is_empty() || fields[4].is_empty() || left >= size || right >= size {
+                    return Err(format!(
+                        "{}:{}: invalid Mozc token",
+                        path.display(),
+                        number + 1
+                    ));
+                }
+                dictionary.max_reading = dictionary.max_reading.max(fields[0].len());
+                dictionary
+                    .words
+                    .entry(fields[0].into())
+                    .or_default()
+                    .push(Word {
+                        surface: fields[4].into(),
+                        left,
+                        right,
+                        cost,
+                    });
+            }
+        }
+        Ok(dictionary)
+    }
+
     pub fn load_ipadic(dir: &Path) -> Result<Self, String> {
         let matrix_path = dir.join("matrix.def");
         let matrix_source = fs::read_to_string(&matrix_path)
@@ -129,6 +242,7 @@ impl Dictionary {
             return Err("matrix.def: incomplete connection matrix".into());
         }
         let mut dictionary = Self {
+            model: Model::Ipadic,
             words: HashMap::new(),
             matrix,
             left_count,
@@ -270,7 +384,8 @@ impl Dictionary {
             }
         }
         let mut complete = paths.remove(&reading.len()).unwrap_or_default();
-        complete.sort_by_key(|p| p.cost);
+        // The BOS context is ID 0; include the transition into EOS (left ID 0).
+        complete.sort_by_key(|p| p.cost + i64::from(self.matrix[p.right * self.left_count]));
         let mut result = Vec::new();
         let mut unique = HashSet::new();
         for path in complete {
@@ -292,7 +407,7 @@ impl Dictionary {
 // sorted reading groups (length-prefixed UTF-8), then (left, right, cost, surface).
 // Never deserialize native Rust layouts or trust sizes from the file.
 const MAGIC: &[u8; 8] = b"KAKIDIC\0";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const MAX_FILE: u64 = 256 * 1024 * 1024;
 const MAX_WORDS: u32 = 2_000_000;
 
@@ -364,6 +479,10 @@ impl Dictionary {
         bytes.extend_from_slice(MAGIC);
         for value in [
             VERSION,
+            match self.model {
+                Model::Ipadic => 0,
+                Model::Mozc => 1,
+            },
             self.left_count as u32,
             right_count as u32,
             groups,
@@ -413,9 +532,16 @@ impl Dictionary {
         if r.take(8)? != MAGIC {
             return Err("invalid dictionary magic".into());
         }
-        if r.u32()? != VERSION {
-            return Err("unsupported dictionary version".into());
-        }
+        let version = r.u32()?;
+        let model = match version {
+            1 => Model::Ipadic, // Existing IPADIC .kdict files remain usable.
+            VERSION => match r.u32()? {
+                0 => Model::Ipadic,
+                1 => Model::Mozc,
+                _ => return Err("unsupported dictionary model".into()),
+            },
+            _ => return Err("unsupported dictionary version".into()),
+        };
         let left_count = r.u32()? as usize;
         let right_count = r.u32()? as usize;
         let total = left_count
@@ -438,6 +564,7 @@ impl Dictionary {
             matrix.push(r.i16()?);
         }
         let mut dictionary = Self {
+            model,
             words: HashMap::new(),
             matrix,
             left_count,
@@ -482,6 +609,47 @@ impl Dictionary {
 mod tests {
     use super::*;
     #[test]
+    fn mozc_source_and_eos() {
+        let dir = std::env::temp_dir().join(format!("kakiume-mozc-fixture-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("id.def"),
+            "0 BOS/EOS,*,*,*,*,*,*\n1 名詞,*,*,*,*,*,*\n2 名詞,*,*,*,*,*,*\n",
+        )
+        .unwrap();
+        // Row-major by previous right ID and next left ID. EOS cost differs by right ID.
+        fs::write(
+            dir.join("connection_single_column.txt"),
+            "3\n0\n5\n5\n30\n0\n0\n0\n0\n0\n",
+        )
+        .unwrap();
+        fs::write(dir.join("dictionary00.txt"), "かんじ\t1\t1\t10\t漢字\nかんじ\t1\t1\t20\t感じ\nかんじ\t1\t1\t0\t誤変換\tSPELLING_CORRECTION\nきょう\t1\t1\t0\t今日\nきょう\t2\t2\t15\t京\n").unwrap();
+        for index in 1..10 {
+            fs::write(dir.join(format!("dictionary{index:02}.txt")), "").unwrap();
+        }
+        let dic = Dictionary::load_mozc_oss(&dir).unwrap();
+        assert_eq!(dic.candidates("かんじ", 9), vec!["漢字", "感じ", "かんじ"]);
+        assert_eq!(dic.candidates("きょう", 9)[0], "京"); // EOS 0 vs 30 reverses raw word cost.
+        let output = dir.join("mozc.kdict");
+        dic.write_compiled(&output).unwrap();
+        assert_eq!(
+            Dictionary::load_compiled(&output)
+                .unwrap()
+                .candidates("かんじ", 9),
+            dic.candidates("かんじ", 9)
+        );
+        fs::write(
+            dir.join("connection_single_column.txt"),
+            "3\n0\n5\n5\n30\n0\n0\n0\n0\n",
+        )
+        .unwrap();
+        assert!(Dictionary::load_mozc_oss(&dir)
+            .unwrap_err()
+            .contains("incomplete"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn import_and_rank() {
         let dir = std::env::temp_dir().join(format!("kakiume-ipadic-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
@@ -517,10 +685,17 @@ mod tests {
             assert!(Dictionary::decode(&bytes[..length]).is_err());
         }
         let mut corrupt = bytes;
-        corrupt[8] = 2;
+        corrupt[8] = 99;
         assert!(Dictionary::decode(&corrupt)
             .unwrap_err()
             .contains("version"));
+        let mut v1 = fs::read(&compiled).unwrap();
+        v1[8..12].copy_from_slice(&1u32.to_le_bytes());
+        v1.drain(12..16); // v1 had no model tag.
+        assert_eq!(
+            Dictionary::decode(&v1).unwrap().candidates("かんじ", 9),
+            loaded.candidates("かんじ", 9)
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 }
