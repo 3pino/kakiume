@@ -29,12 +29,11 @@ pub fn printable(key: u32) -> bool {
     char::from_u32(key).is_some_and(|ch| !ch.is_control() && ch != ' ')
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Chord {
-    pub key: u32, // Uppercase A-Z, 0-9, Space or normalized OEM symbol.
     pub mods: u32,
-    pub space: bool,
-    pub held: Option<u32>,
+    // Ordered stages. Keys within a stage can be pressed in any order.
+    pub groups: Vec<Vec<u32>>,
 }
 
 fn key_code(name: &str) -> Result<u32, String> {
@@ -76,46 +75,51 @@ fn key_code(name: &str) -> Result<u32, String> {
     Ok(code)
 }
 
-fn parse_chord(name: &str) -> Result<Chord, String> {
-    let mut tokens = name.split('+').collect::<Vec<_>>();
-    if tokens.is_empty() || tokens.iter().any(|part| part.is_empty()) {
-        return Err(format!("invalid key combination: {name:?}; use Plus for +"));
-    }
-    let key = key_code(tokens.pop().unwrap())?;
-    let (mut mods, mut space, mut held) = (0, false, None);
-    for token in tokens {
-        let bit = match token {
-            "Shift" => SHIFT,
-            "Ctrl" => CTRL,
-            "Alt" => ALT,
-            "Win" => WIN,
-            _ => {
-                let prefix = key_code(token)?;
-                if prefix == key || held.is_some() || (prefix == b' ' as u32 && space) {
-                    return Err(format!("duplicate or multiple held keys in {name:?}"));
-                }
-                if prefix == b' ' as u32 {
-                    space = true;
-                } else {
-                    held = Some(prefix);
-                }
-                continue;
-            }
-        };
-        if mods & bit != 0 {
-            return Err(format!("duplicate modifier in {name:?}"));
+pub(crate) fn parse_chord(name: &str) -> Result<Chord, String> {
+    let mut mods = 0;
+    let mut groups = Vec::new();
+    let mut seen = HashSet::new();
+    for stage in name.split('>') {
+        let mut group = Vec::new();
+        if stage.is_empty() {
+            return Err(format!("invalid key combination: {name:?}"));
         }
-        mods |= bit;
+        for token in stage.split('+') {
+            if token.is_empty() {
+                return Err(format!("invalid key combination: {name:?}; use Plus for +"));
+            }
+            let bit = match token {
+                "Shift" => SHIFT,
+                "Ctrl" => CTRL,
+                "Alt" => ALT,
+                "Win" => WIN,
+                _ => 0,
+            };
+            if bit != 0 {
+                if mods & bit != 0 {
+                    return Err(format!("duplicate modifier in {name:?}"));
+                }
+                mods |= bit;
+            } else {
+                let key = key_code(token)?;
+                if !seen.insert(key) {
+                    return Err(format!("duplicate key in {name:?}"));
+                }
+                group.push(key);
+            }
+        }
+        if !group.is_empty() {
+            group.sort_unstable();
+            groups.push(group);
+        } else if name.contains('>') {
+            return Err(format!("empty key stage in {name:?}"));
+        }
     }
-    if space && held.is_some() {
-        return Err("only one held key per combination".into());
+    let total = seen.len();
+    if total == 0 || total > 8 {
+        return Err(format!("invalid key count in {name:?} (maximum 8)"));
     }
-    Ok(Chord {
-        key,
-        mods,
-        space,
-        held,
-    })
+    Ok(Chord { mods, groups })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -367,6 +371,7 @@ fn apply_romaji(result: &mut Settings, root: &Table, name: &str, user: bool) -> 
         let key = key.to_str().map_err(|e| e.to_string())?.to_owned();
         let sequential = !key.is_empty()
             && (!key.contains('+') || key == "+")
+            && (!key.contains('>') || key == ">")
             && key.len() <= 8
             && key.bytes().all(|b| {
                 b.is_ascii_lowercase()
@@ -379,15 +384,23 @@ fn apply_romaji(result: &mut Settings, root: &Table, name: &str, user: bool) -> 
             result.romaji.insert(key, rule);
         } else {
             let chord = parse_chord(&key).map_err(|e| format!("{name}: {e}"))?;
-            if !seen.insert(chord) {
+            if !seen.insert(chord.clone()) {
                 return Err(format!("{name}: duplicate key: {key:?}"));
             }
-            result.space_shift |= chord.space;
-            if let Some(held) = chord.held {
-                result.held_keys.insert(held);
+            result.space_shift |= chord.groups.iter().flatten().any(|k| *k == b' ' as u32)
+                && chord.groups.iter().map(Vec::len).sum::<usize>() > 1;
+            if chord.groups.iter().map(Vec::len).sum::<usize>() > 1 {
+                result.held_keys.extend(
+                    chord
+                        .groups
+                        .iter()
+                        .flatten()
+                        .filter(|k| **k != b' ' as u32)
+                        .copied(),
+                );
             }
             if user {
-                result.user_chords.insert(chord);
+                result.user_chords.insert(chord.clone());
             }
             result.chords.insert(chord, rule_string(value, name, &key)?);
         }
@@ -439,15 +452,23 @@ fn apply_bindings(
             _ => return Err(format!("{name}: invalid binding command for {key:?}")),
         };
         let chord = binding_key(&key).map_err(|e| format!("{name}: {e}"))?;
-        if !seen.insert((chord, context)) {
+        if !seen.insert((chord.clone(), context)) {
             return Err(format!("{name}: duplicate binding: {key:?}"));
         }
-        result.space_shift |= chord.space;
-        if let Some(held) = chord.held {
-            result.held_keys.insert(held);
+        result.space_shift |= chord.groups.iter().flatten().any(|k| *k == b' ' as u32)
+            && chord.groups.iter().map(Vec::len).sum::<usize>() > 1;
+        if chord.groups.iter().map(Vec::len).sum::<usize>() > 1 {
+            result.held_keys.extend(
+                chord
+                    .groups
+                    .iter()
+                    .flatten()
+                    .filter(|k| **k != b' ' as u32)
+                    .copied(),
+            );
         }
         if user {
-            result.user_bindings.insert((chord, context));
+            result.user_bindings.insert((chord.clone(), context));
         }
         result.bindings.insert((chord, context), command);
     }
@@ -640,31 +661,38 @@ mod tests {
             );
         }
         assert_eq!(settings.chords[&parse_chord("Space+Minus").unwrap()], "〜");
-        assert_eq!(parse_chord("Ctrl+Period").unwrap().key, b'.' as u32);
-        assert_eq!(parse_chord("Ctrl+-").unwrap().key, b'-' as u32);
-        assert_eq!(parse_chord("l+a").unwrap().held, Some(b'L' as u32));
-        assert_eq!(binding_key("a").unwrap().key, b'A' as u32);
-        assert_eq!(parse_chord("Henkan").unwrap().key, HENKAN_KEY);
+        assert_eq!(
+            parse_chord("Ctrl+Period").unwrap().groups[0][0],
+            b'.' as u32
+        );
+        assert_eq!(parse_chord("Ctrl+-").unwrap().groups[0][0], b'-' as u32);
+        assert_eq!(
+            parse_chord("l+a").unwrap().groups,
+            vec![vec![b'A' as u32, b'L' as u32]]
+        );
+        assert_eq!(parse_chord("s+n+d").unwrap(), parse_chord("n+s+d").unwrap());
+        assert_eq!(parse_chord("s>n+d").unwrap(), parse_chord("s>d+n").unwrap());
+        assert!(parse_chord("Space>d").unwrap().groups[0].contains(&(b' ' as u32)));
+        assert_ne!(parse_chord("s+n+d").unwrap(), parse_chord("s+n>d").unwrap());
+        for bad in ["s>>d", ">s", "s>", "s+>d", "s>Ctrl", "s+n>s"] {
+            assert!(parse_chord(bad).is_err(), "{bad}");
+        }
+        assert_eq!(
+            parse_chord("Space+s+n>d").unwrap().groups,
+            vec![
+                vec![b' ' as u32, b'N' as u32, b'S' as u32],
+                vec![b'D' as u32]
+            ]
+        );
+        assert!(parse_chord("s+n+s").is_err());
+        assert!(parse_chord("s+s+d").is_err());
+        assert!(parse_chord("a+b+c+d+e+f+g+h+i").is_err());
+        assert_eq!(binding_key("a").unwrap().groups[0][0], b'A' as u32);
+        assert_eq!(parse_chord("Henkan").unwrap().groups[0][0], HENKAN_KEY);
         assert!(parse_chord("Ctrl+Hyphen").is_err());
         assert!(settings.space_shift);
-        assert_eq!(
-            settings.chords[&Chord {
-                key: b'E' as u32,
-                mods: 0,
-                space: true,
-                held: None
-            }],
-            "き"
-        );
-        assert_eq!(
-            settings.chords[&Chord {
-                key: b'J' as u32,
-                mods: CTRL,
-                space: false,
-                held: None
-            }],
-            "じ"
-        );
+        assert_eq!(settings.chords[&parse_chord("Space+E").unwrap()], "き");
+        assert_eq!(settings.chords[&parse_chord("Ctrl+J").unwrap()], "じ");
         assert!(parse_chord("Space+Space").is_err());
         assert!(parse_chord("Ctrl+Foo").is_err());
         assert_eq!(

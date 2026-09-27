@@ -69,7 +69,7 @@ appearance = {
 },
 ```
 
-- 同時押しには任意のキーを一つ修飾キーとして使える（`l+a` 等）。押しているキーは、組み合わせが成立せず離された場合に通常の入力となる。既定の Space シフトもこの規則の一例。記号は Windows の実際のキーボード配列から文字を検出する（US の Shift+2 と JIS の Shift+2 は異なる）。文字名と記号名・特殊キー名の一覧は `docs/key-names.md`。
+- 同時押しは `+` で順不同、`>` でステージ順を指定する（`s+n+d` は6通り、`s>n+d` は s→n→d / s→d→n、`s+n>d` は s→n→d / n→s→d）。`Space+w` は w→Space でも成立する。`bindings[].keyname` にも同じ形式を使える。`s>n` と `s>n>c` のように短い規則が長い規則の前半と重なる場合、n押下時には保留し、c押下で長い規則、解放または不一致のキーで短い規則を出す。通常キーが不成立なら押した順で入力し、Space単独の動作は解放時に決定する。計8キーまで。単独キーのバインドは保持中の別キーやOS修飾キーに左右されず、例えば Space+Backspace でも Backspace は入力中なら `delete_char` を実行する。Space保持中の不一致キーだけを理由に未確定文字列を確定しない。記号は Windows の実際のキーボード配列から文字を検出する（US の Shift+2 と JIS の Shift+2 は異なる）。文字名と記号名・特殊キー名の一覧は `docs/key-names.md`。
 - `context` は `input`（入力中・候補未表示）と `conversion`（候補表示中）。`command` は `convert`、`next_candidate`、`prev_candidate`、`segment_shorter`、`segment_longer`、`focus_previous`、`focus_next`、`delete_char`、`delete_all`、`ime_off`、`ime_on`、`katakana`、`commit`、`cancel`。キー名は `docs/key-names.md` の名前に加え、`Enter`、`Backspace`、`Escape`、`Up`、`Down`、`Left`、`Right`、`Henkan`、`Muhenkan` を指定できる。同一コンテキストの重複指定はエラー。明示したユーザーコマンドはローマ字／同時押し出力より優先する。ユーザーが `romaji` で単独キーを割り当てると、同じキーの既定コマンド（例：`Henkan` の `ime_on`）より優先する。
 - 既定では入力中の Backspace (`delete_char`) は表示中の末尾1文字を消し、Escape (`delete_all`) は未確定文字列を破棄する。いずれも確定しない。`ime_off` は未確定文字列を確定してキー入力をアプリへ渡す状態に切り替え、`Henkan` (`ime_on`) で再開できる（入力がない状態でも受け付ける）。変換中の `katakana` は読みを全角カタカナの候補にして選択する。Enter 等で確定するまで入力欄に確定しない。IMEオフ状態は入力コンテキストごとに保持する。
 - Space シフト規則がある場合、Space 単独コマンドは解放時に実行し、`Space+E` 等が成立した場合は実行しない。未入力時のSpaceはアプリへ渡す（Spaceシフト有効時は単独解放で従来どおり半角スペースを確定）。

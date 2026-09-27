@@ -473,6 +473,11 @@ public:
         if (!context || !event_for_key(vk, up, &event)) return S_OK;
         Session* current = session(context);
         if (!current) return S_OK;
+        // Do not run Space-alone conversion if the physical key is still down.
+        if (up && vk == VK_SPACE && (GetAsyncKeyState(VK_SPACE) & 0x8000)) {
+            *eaten = current->captured_keys.count(vk) ? TRUE : FALSE;
+            return S_OK;
+        }
         if (up) {
             auto it = current->captured_codes.find(vk);
             if (it != current->captured_codes.end()) event.codepoint = it->second;

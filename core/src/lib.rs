@@ -32,7 +32,9 @@ pub struct KakiumeContext {
     kana: String,
     space_down: bool,
     space_used: bool,
-    held_down: Option<(u32, u32, bool)>, // key, OS modifiers, used in a combination
+    space_order: u64,
+    next_order: u64,
+    held_down: Vec<HeldKey>, // Press order; unmatched keys are deferred until release.
     candidates: Vec<String>,
     selected: usize,
     conversion_reading: String,
@@ -49,7 +51,9 @@ impl Default for KakiumeContext {
             kana: String::new(),
             space_down: false,
             space_used: false,
-            held_down: None,
+            space_order: 0,
+            next_order: 0,
+            held_down: Vec::new(),
             candidates: Vec::new(),
             selected: 0,
             conversion_reading: String::new(),
@@ -166,6 +170,13 @@ fn render(raw: &str, finalize: bool, settings: &Settings) -> String {
     out
 }
 
+struct HeldKey {
+    key: u32,
+    mods: u32,
+    used: bool,
+    order: u64,
+}
+
 struct ConversionSegment {
     reading: String,
     candidates: Vec<String>,
@@ -272,7 +283,7 @@ impl KakiumeContext {
         match event.kind {
             KEY_UP => {
                 (event.codepoint == 0x20 && self.space_down)
-                    || self.held_down.is_some_and(|h| h.0 == event.codepoint)
+                    || self.held_down.iter().any(|h| h.key == event.codepoint)
             }
             TEXT => {
                 event.modifiers == 0
@@ -283,15 +294,13 @@ impl KakiumeContext {
                 if self.bound_command(key, event.modifiers).is_some() {
                     return true;
                 }
-                if key == 0x20 && event.modifiers == 0 && self.settings.space_shift {
+                if key == 0x20 && self.settings.space_shift {
                     return true;
                 }
-                if self.held_down.is_some()
-                    || self.settings.held_keys.contains(&key)
-                    || self.key_output(key, event.modifiers, None).is_some()
-                    || self
-                        .key_output(key, event.modifiers, self.held_down.map(|h| h.0))
-                        .is_some()
+                if !self.held_down.is_empty()
+                    || self.can_extend_held(key, event.modifiers)
+                    || self.key_output(key, event.modifiers).is_some()
+                    || self.bare_output(key, event.modifiers).is_some()
                 {
                     return true;
                 }
@@ -312,7 +321,7 @@ impl KakiumeContext {
     }
 
     fn emit_key(&mut self, key: u32, mods: u32, commit: &mut String) -> bool {
-        if let Some(text) = self.key_output(key, mods, None) {
+        if let Some(text) = self.bare_output(key, mods) {
             if !self.candidates.is_empty() {
                 commit.push_str(&self.conversion_text());
                 self.raw.clear();
@@ -376,28 +385,27 @@ impl KakiumeContext {
         let mut status = 0;
         let mut consumed = false;
         let mut commit = String::new();
-        if event.kind == KEY_DOWN && self.held_down.is_some_and(|h| h.0 == event.codepoint) {
+        if event.kind == KEY_DOWN && self.held_down.iter().any(|h| h.key == event.codepoint) {
             return self.output(true, commit); // Ignore key repeat while held.
         }
-        if event.kind == KEY_DOWN {
-            if let Some(held) = self.held_down {
-                let chord = self.chord(event.codepoint, event.modifiers, Some(held.0));
-                if !self.settings.chords.contains_key(&chord)
-                    && !self.settings.bindings.contains_key(&(
-                        chord,
-                        if self.candidates.is_empty() {
-                            Context::Input
-                        } else {
-                            Context::Conversion
-                        },
-                    ))
-                {
-                    self.held_down = None;
-                    if !held.2 {
-                        self.emit_key(held.0, held.1, &mut commit);
-                    }
-                }
-            }
+        if event.kind == KEY_DOWN
+            && !self.held_down.is_empty()
+            && !self.can_extend_held(event.codepoint, event.modifiers)
+            && self.key_output(event.codepoint, event.modifiers).is_none()
+            && !self
+                .best_chord(
+                    self.settings
+                        .bindings
+                        .keys()
+                        .filter(|(_, c)| *c == self.context())
+                        .map(|(c, _)| c),
+                    event.codepoint,
+                    event.modifiers,
+                    true,
+                )
+                .is_some_and(|chord| chord.groups.iter().map(Vec::len).sum::<usize>() > 1)
+        {
+            self.settle_held_match(&mut commit);
         }
         let command_key = match event.kind {
             KEY_DOWN => Some(event.codepoint),
@@ -406,14 +414,69 @@ impl KakiumeContext {
             _ => None,
         };
         if let Some(key) = command_key {
-            if !(key == b' ' as u32 && event.modifiers == 0 && self.settings.space_shift) {
+            // Holding Space must never invoke the bare Space binding on key-down,
+            // even if Shift/Ctrl/Alt is also held. Explicit modified/compound
+            // Space bindings still take precedence.
+            let explicit_space_binding = key == b' ' as u32
+                && self
+                    .best_chord(
+                        self.settings
+                            .bindings
+                            .keys()
+                            .filter(|(_, c)| *c == self.context())
+                            .map(|(chord, _)| chord),
+                        key,
+                        event.modifiers,
+                        true,
+                    )
+                    .is_some_and(|chord| {
+                        self.settings
+                            .user_bindings
+                            .contains(&(chord.clone(), self.context()))
+                            && (chord.mods != 0
+                                || chord.groups.iter().map(Vec::len).sum::<usize>() > 1)
+                    });
+            let deferred_compound_binding = event.kind == KEY_DOWN
+                && self.can_extend_held(key, event.modifiers)
+                && self
+                    .best_chord(
+                        self.settings
+                            .bindings
+                            .keys()
+                            .filter(|(_, c)| *c == self.context())
+                            .map(|(chord, _)| chord),
+                        key,
+                        event.modifiers,
+                        true,
+                    )
+                    .is_some_and(|chord| chord.groups.iter().map(Vec::len).sum::<usize>() > 1);
+            if !(key == b' ' as u32 && self.settings.space_shift && !explicit_space_binding)
+                && !deferred_compound_binding
+            {
                 if let Some(command) = self.bound_command(key, event.modifiers) {
                     if self.execute_command(command, &mut commit) {
                         if self.space_down && key != b' ' as u32 {
                             self.space_used = true;
                         }
-                        if let Some(held) = self.held_down.as_mut() {
-                            held.2 = true;
+                        // Bare commands (e.g. Backspace) do not consume held text keys.
+                        let complete = self
+                            .best_chord(
+                                self.settings
+                                    .bindings
+                                    .keys()
+                                    .filter(|(_, ctx)| *ctx == self.context())
+                                    .map(|(c, _)| c),
+                                key,
+                                event.modifiers,
+                                true,
+                            )
+                            .is_some_and(|chord| {
+                                chord.groups.iter().map(Vec::len).sum::<usize>() > 1
+                            });
+                        if complete {
+                            for held in &mut self.held_down {
+                                held.used = true;
+                            }
                         }
                         return self.output(true, commit);
                     }
@@ -454,20 +517,56 @@ impl KakiumeContext {
             }
             TEXT => {} // Modified keys belong to the host application.
             KEY_DOWN | KEY_UP if event.modifiers & !ALL_MODS != 0 => status = 1,
-            KEY_DOWN
-                if event.codepoint == 0x20 && event.modifiers == 0 && self.settings.space_shift =>
-            {
+            KEY_DOWN if event.codepoint == 0x20 && self.settings.space_shift => {
                 if !self.space_down {
+                    self.next_order += 1;
+                    self.space_order = self.next_order;
                     self.space_down = true;
                     self.space_used = false;
+                    if !self.held_down.is_empty()
+                        && !self.can_extend_held(b' ' as u32, event.modifiers)
+                    {
+                        if let Some(text) = self.key_output(b' ' as u32, event.modifiers) {
+                            if !self.candidates.is_empty() {
+                                commit.push_str(&self.conversion_text());
+                                self.raw.clear();
+                                self.kana.clear();
+                                self.clear_conversion();
+                            }
+                            self.kana.push_str(&render(&self.raw, true, &self.settings));
+                            self.raw.clear();
+                            self.kana.push_str(&text);
+                            for held in &mut self.held_down {
+                                held.used = true;
+                            }
+                            self.space_used = true;
+                        }
+                    }
                 }
                 consumed = true;
             }
             KEY_DOWN => {
-                if let Some(held) = self.held_down {
-                    if let Some(text) =
-                        self.key_output(event.codepoint, event.modifiers, Some(held.0))
-                    {
+                if !self.held_down.is_empty()
+                    && self.key_output(event.codepoint, event.modifiers).is_none()
+                    && !self.can_extend_held(event.codepoint, event.modifiers)
+                {
+                    self.flush_held(&mut commit);
+                }
+                if self.can_extend_held(event.codepoint, event.modifiers) {
+                    self.next_order += 1;
+                    self.held_down.push(HeldKey {
+                        key: event.codepoint,
+                        mods: event.modifiers,
+                        used: false,
+                        order: self.next_order,
+                    });
+                    if self.space_down {
+                        self.space_used = true;
+                    }
+                    consumed = true;
+                }
+                if !consumed {
+                    if let Some(text) = self.key_output(event.codepoint, event.modifiers) {
                         if !self.candidates.is_empty() {
                             commit.push_str(&self.conversion_text());
                             self.raw.clear();
@@ -477,8 +576,8 @@ impl KakiumeContext {
                         self.kana.push_str(&render(&self.raw, true, &self.settings));
                         self.raw.clear();
                         self.kana.push_str(&text);
-                        if let Some(held) = self.held_down.as_mut() {
-                            held.2 = true;
+                        for held in &mut self.held_down {
+                            held.used = true;
                         }
                         if self.space_down {
                             self.space_used = true;
@@ -486,25 +585,7 @@ impl KakiumeContext {
                         consumed = true;
                     }
                 }
-                if !consumed
-                    && self.held_down.is_none()
-                    && self.settings.held_keys.contains(&event.codepoint)
-                    && event.modifiers == 0
-                {
-                    self.held_down = Some((event.codepoint, event.modifiers, false));
-                    consumed = true;
-                }
                 if !consumed {
-                    if self.space_down
-                        && !self.space_used
-                        && self
-                            .key_output(event.codepoint, event.modifiers, None)
-                            .is_none()
-                    {
-                        commit.push_str(&self.finish());
-                        commit.push(' ');
-                        self.space_used = true;
-                    }
                     consumed = self.emit_key(event.codepoint, event.modifiers, &mut commit);
                     if consumed && self.space_down {
                         self.space_used = true;
@@ -515,6 +596,7 @@ impl KakiumeContext {
                 }
             }
             KEY_UP if event.codepoint == 0x20 && self.space_down => {
+                self.settle_held_match(&mut commit);
                 let used = self.space_used;
                 self.space_down = false; // Space-alone is not a Space+... chord.
                 self.space_used = false;
@@ -529,11 +611,23 @@ impl KakiumeContext {
                 }
                 consumed = true;
             }
-            KEY_UP if self.held_down.is_some_and(|h| h.0 == event.codepoint) => {
-                let (key, mods, used) = self.held_down.take().unwrap();
-                if !used {
-                    self.emit_key(key, mods, &mut commit);
+            KEY_UP if self.held_down.iter().any(|h| h.key == event.codepoint) => {
+                self.settle_held_match(&mut commit);
+                let index = self
+                    .held_down
+                    .iter()
+                    .position(|h| h.key == event.codepoint)
+                    .unwrap();
+                // If a later held key is released first, flush earlier pending keys
+                // before it so ordinary sequential input keeps its press order.
+                for prior in 0..=index {
+                    if !self.held_down[prior].used {
+                        let (key, mods) = (self.held_down[prior].key, self.held_down[prior].mods);
+                        self.held_down[prior].used = true;
+                        self.emit_key(key, mods, &mut commit);
+                    }
                 }
+                self.held_down.remove(index);
                 consumed = true;
             }
             KEY_UP => (),
@@ -559,69 +653,242 @@ impl KakiumeContext {
         }
     }
 
-    fn chord(&self, key: u32, mods: u32, held: Option<u32>) -> Chord {
-        Chord {
-            key,
-            mods,
-            space: self.space_down && held.is_none(),
-            held,
+    fn pressed_keys(&self, key: Option<u32>) -> Vec<u32> {
+        let mut pressed: Vec<_> = self.held_down.iter().map(|h| (h.order, h.key)).collect();
+        if self.space_down && key != Some(b' ' as u32) {
+            pressed.push((self.space_order, b' ' as u32));
         }
+        pressed.sort_unstable_by_key(|(order, _)| *order);
+        let mut keys: Vec<_> = pressed.into_iter().map(|(_, key)| key).collect();
+        if let Some(key) = key {
+            keys.push(key);
+        }
+        keys
     }
 
-    fn key_output(&self, key: u32, mods: u32, held: Option<u32>) -> Option<String> {
-        let chord = self.chord(key, mods, held);
-        self.settings
-            .chords
-            .get(&chord)
-            .or_else(|| {
-                let symbol =
-                    char::from_u32(key).is_some_and(|ch| !ch.is_alphanumeric() && ch != ' ');
-                if symbol && mods & config::SHIFT != 0 {
-                    self.settings
-                        .chords
-                        .get(&self.chord(key, mods & !config::SHIFT, held))
-                } else {
-                    None
-                }
-            })
-            .cloned()
+    fn pattern_matches(chord: &Chord, pressed: &[u32], mods: u32, exact: bool) -> bool {
+        let Some(&last) = pressed.last() else {
+            return false;
+        };
+        if chord.mods != mods && !(typing_symbol(last, mods) && chord.mods == mods & !config::SHIFT)
+        {
+            return false;
+        }
+        let keys: Vec<_> = pressed
+            .iter()
+            .copied()
+            .filter(|key| *key != b' ' as u32 || chord.groups.iter().flatten().any(|k| k == key))
+            .collect();
+        let total: usize = chord.groups.iter().map(Vec::len).sum();
+        if keys.is_empty()
+            || keys.len() > total
+            || (exact && keys.len() != total)
+            || (!exact && keys.len() == total)
+        {
+            return false;
+        }
+        let mut prev = 0;
+        let mut seen = Vec::new();
+        for key in keys {
+            let Some(stage) = chord.groups.iter().position(|g| g.contains(&key)) else {
+                return false;
+            };
+            if seen.contains(&key)
+                || stage < prev
+                || chord.groups[..stage]
+                    .iter()
+                    .flatten()
+                    .any(|k| !seen.contains(k))
+            {
+                return false;
+            }
+            seen.push(key);
+            prev = stage;
+        }
+        true
     }
 
-    fn bound_command(&self, key: u32, mods: u32) -> Option<Command> {
-        let context = if self.candidates.is_empty() {
+    fn context(&self) -> Context {
+        if self.candidates.is_empty() {
             Context::Input
         } else {
             Context::Conversion
+        }
+    }
+
+    fn best_pressed<'a>(
+        keys: impl Iterator<Item = &'a Chord>,
+        pressed: &[u32],
+        mods: u32,
+        exact: bool,
+    ) -> Option<&'a Chord> {
+        keys.filter(|c| Self::pattern_matches(c, pressed, mods, exact))
+            .max_by_key(|c| {
+                (
+                    c.groups.iter().map(Vec::len).sum::<usize>(),
+                    c.groups.len(),
+                    c.mods == mods,
+                    c.groups.clone(),
+                )
+            })
+    }
+
+    fn best_chord<'a>(
+        &self,
+        keys: impl Iterator<Item = &'a Chord>,
+        key: u32,
+        mods: u32,
+        exact: bool,
+    ) -> Option<&'a Chord> {
+        Self::best_pressed(
+            keys.filter(|chord| {
+                key != b' ' as u32 || chord.groups.iter().flatten().any(|k| *k == key)
+            }),
+            &self.pressed_keys(Some(key)),
+            mods,
+            exact,
+        )
+    }
+
+    // A completed short rule is held back only while a longer rule can follow.
+    fn settle_held_match(&mut self, commit: &mut String) -> bool {
+        if self.held_down.iter().all(|h| h.used) {
+            return false;
+        }
+        let pressed = self.pressed_keys(None);
+        let mods = self.held_down.last().map_or(0, |h| h.mods);
+        let context = self.context();
+        let binding = Self::best_pressed(
+            self.settings
+                .bindings
+                .keys()
+                .filter(|(_, c)| *c == context)
+                .map(|(c, _)| c),
+            &pressed,
+            mods,
+            true,
+        )
+        .and_then(|chord| self.settings.bindings.get(&(chord.clone(), context)))
+        .copied();
+        let output = Self::best_pressed(self.settings.chords.keys(), &pressed, mods, true)
+            .and_then(|chord| self.settings.chords.get(chord))
+            .cloned();
+        let applied = if let Some(command) = binding {
+            self.execute_command(command, commit)
+        } else {
+            false
         };
-        let chord = self.chord(key, mods, self.held_down.map(|h| h.0));
-        let binding = |chord: Chord| {
-            if self.settings.user_chords.contains(&chord)
-                && !self.settings.user_bindings.contains(&(chord, context))
-            {
-                return None;
+        if !applied {
+            let Some(text) = output else {
+                return false;
+            };
+            if !self.candidates.is_empty() {
+                commit.push_str(&self.conversion_text());
+                self.raw.clear();
+                self.kana.clear();
+                self.clear_conversion();
             }
-            if self.settings.held_keys.contains(&key)
-                && !self.settings.user_bindings.contains(&(chord, context))
-            {
-                return None;
+            self.kana.push_str(&render(&self.raw, true, &self.settings));
+            self.raw.clear();
+            self.kana.push_str(&text);
+        }
+        for held in &mut self.held_down {
+            held.used = true;
+        }
+        if self.space_down {
+            self.space_used = true;
+        }
+        true
+    }
+
+    fn can_extend_held(&self, key: u32, mods: u32) -> bool {
+        if key != b' ' as u32 && !self.settings.held_keys.contains(&key) {
+            return false;
+        }
+        let patterns = self.settings.chords.keys().chain(
+            self.settings
+                .bindings
+                .keys()
+                .filter(|(_, ctx)| *ctx == self.context())
+                .map(|(c, _)| c),
+        );
+        self.best_chord(patterns, key, mods, false).is_some()
+    }
+
+    fn flush_held(&mut self, commit: &mut String) {
+        let pending = std::mem::take(&mut self.held_down);
+        for held in pending {
+            if !held.used {
+                self.emit_key(held.key, held.mods, commit);
             }
-            self.settings.bindings.get(&(chord, context)).copied()
-        };
-        let command = binding(chord).or_else(|| {
-            let symbol = char::from_u32(key).is_some_and(|ch| !ch.is_alphanumeric() && ch != ' ');
-            if symbol && mods & config::SHIFT != 0 {
-                binding(self.chord(key, mods & !config::SHIFT, self.held_down.map(|h| h.0)))
-            } else {
-                None
-            }
-        });
+        }
+    }
+
+    fn key_output(&self, key: u32, mods: u32) -> Option<String> {
+        let chord = self.best_chord(self.settings.chords.keys(), key, mods, true)?;
+        self.settings.chords.get(chord).cloned()
+    }
+
+    fn bare_output(&self, key: u32, mods: u32) -> Option<String> {
+        self.settings
+            .chords
+            .iter()
+            .filter(|(c, _)| {
+                c.groups == vec![vec![key]]
+                    && (c.mods == mods
+                        || (typing_symbol(key, mods) && c.mods == mods & !config::SHIFT))
+            })
+            .max_by_key(|(c, _)| c.mods == mods)
+            .map(|(_, text)| text.clone())
+    }
+
+    fn bound_command(&self, key: u32, mods: u32) -> Option<Command> {
+        let context = self.context();
+        let matched = self.best_chord(
+            self.settings
+                .bindings
+                .keys()
+                .filter(|(_, ctx)| *ctx == context)
+                .map(|(c, _)| c),
+            key,
+            mods,
+            true,
+        );
+        // A bare binding remains active regardless of held keys or OS modifiers,
+        // unless an explicitly modified binding matched first.
+        let bare = self
+            .settings
+            .bindings
+            .keys()
+            .map(|(c, ctx)| (c, ctx))
+            .filter(|(c, ctx)| {
+                **ctx == context
+                    && c.groups == vec![vec![key]]
+                    && (c.mods == mods
+                        || (typing_symbol(key, mods) && c.mods == mods & !config::SHIFT)
+                        || c.mods == 0)
+            })
+            .max_by_key(|(c, _)| c.mods == mods)
+            .map(|(c, _)| c);
+        let chord = matched.or(bare)?;
+        let id = (chord.clone(), context);
+        if self.settings.user_chords.contains(chord) && !self.settings.user_bindings.contains(&id) {
+            return None;
+        }
+        if self.settings.held_keys.contains(&key)
+            && matched.is_none()
+            && !self.settings.user_bindings.contains(&id)
+        {
+            return None;
+        }
+        let command = self.settings.bindings.get(&id).copied();
         if !self.ime_enabled {
             return command.filter(|c| matches!(c, Command::ImeOn | Command::ImeOff));
         }
         if context == Context::Input
             && self.raw.is_empty()
             && self.kana.is_empty()
-            && !self.settings.user_bindings.contains(&(chord, context))
+            && !self.settings.user_bindings.contains(&id)
             && !matches!(command, Some(Command::ImeOff | Command::ImeOn))
         {
             return None;
@@ -752,7 +1019,7 @@ impl KakiumeContext {
                 self.ime_enabled = false;
                 self.space_down = false;
                 self.space_used = false;
-                self.held_down = None;
+                self.held_down.clear();
             }
             Command::ImeOn if self.candidates.is_empty() => self.ime_enabled = true,
             Command::Katakana if !self.candidates.is_empty() => {
@@ -843,7 +1110,9 @@ fn create(settings: Result<Arc<Settings>, String>) -> *mut KakiumeContext {
                 kana: String::new(),
                 space_down: false,
                 space_used: false,
-                held_down: None,
+                space_order: 0,
+                next_order: 0,
+                held_down: Vec::new(),
                 candidates: Vec::new(),
                 selected: 0,
                 conversion_reading: String::new(),
@@ -1107,15 +1376,9 @@ mod tests {
         assert_eq!(committed.preedit, "");
         let mut settings = config::defaults().unwrap();
         settings.space_shift = true;
-        settings.chords.insert(
-            Chord {
-                key: b'E' as u32,
-                mods: 0,
-                space: true,
-                held: None,
-            },
-            "き".into(),
-        );
+        settings
+            .chords
+            .insert(config::parse_chord("Space+E").unwrap(), "き".into());
         ctx.settings = Arc::new(settings);
         assert_eq!(key(&mut ctx, "ka").preedit, "か");
         ctx.handle(&space);
@@ -1130,6 +1393,520 @@ mod tests {
         ctx.handle(&space);
         assert_eq!(ctx.handle(&down(b'E' as u32)).preedit, "かき");
         assert!(ctx.handle(&up).candidates.is_empty()); // Chord suppresses Space-alone convert.
+    }
+
+    #[test]
+    fn multiple_held_keys_and_prefix_fallback() {
+        let dir = std::env::temp_dir().join(format!("kakiume-multichord-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.lua"), "return {romaji='romaji.lua', bindings={{keyname='h+j+k',context='input',command='delete_all'}}}").unwrap();
+        std::fs::write(dir.join("romaji.lua"), "return {romaji={['s+n+d']='座', ['j+k+l+f']='よ', ['Space+w']='わ', ['Space+s+n+g']='が', ['Ctrl+s+n+d']='字', ['s+n+?']='？'}}").unwrap();
+        let settings = config::load(&dir.join("settings.lua"), false).unwrap();
+        let mut ctx = KakiumeContext {
+            settings: Arc::new(settings),
+            ..Default::default()
+        };
+        let down = |key: char| KakiumeKeyEvent {
+            kind: KEY_DOWN,
+            codepoint: key.to_ascii_uppercase() as u32,
+            modifiers: 0,
+        };
+        let up = |key: char| KakiumeKeyEvent {
+            kind: KEY_UP,
+            codepoint: key.to_ascii_uppercase() as u32,
+            modifiers: 0,
+        };
+        assert!(ctx.wants(&down('s')));
+        assert_eq!(ctx.handle(&down('s')).preedit, "");
+        assert_eq!(ctx.handle(&down('n')).preedit, "");
+        assert_eq!(ctx.handle(&down('n')).preedit, ""); // Auto-repeat must not insert n.
+        assert_eq!(ctx.handle(&down('d')).preedit, "座");
+        assert_eq!(ctx.handle(&up('n')).preedit, "座");
+        assert_eq!(ctx.handle(&up('s')).preedit, "座");
+        ctx.finish();
+        ctx.handle(&down('n'));
+        ctx.handle(&down('s'));
+        assert_eq!(ctx.handle(&down('d')).preedit, "座"); // Held-key order is irrelevant.
+        ctx.handle(&up('s'));
+        ctx.handle(&up('n'));
+        ctx.finish();
+        for key in ['j', 'k', 'l'] {
+            assert_eq!(ctx.handle(&down(key)).preedit, "");
+        }
+        assert_eq!(ctx.handle(&down('f')).preedit, "よ");
+        for key in ['l', 'k', 'j'] {
+            ctx.handle(&up(key));
+        }
+        ctx.finish();
+        ctx.handle(&down('s'));
+        ctx.handle(&down('n'));
+        let fallback = ctx.handle(&down('a'));
+        let mut sequential = KakiumeContext::default();
+        assert_eq!(fallback.preedit, key(&mut sequential, "sna").preedit); // No input was lost.
+        assert_eq!(ctx.handle(&up('n')).preedit, fallback.preedit);
+        ctx.handle(&up('s'));
+        ctx.finish();
+        ctx.handle(&down('j'));
+        ctx.handle(&down('k'));
+        ctx.handle(&down('l'));
+        let released = ctx.handle(&up('k')); // Releasing out of order flushes earlier keys first.
+        let mut sequential = KakiumeContext::default();
+        assert_eq!(released.preedit, key(&mut sequential, "jk").preedit);
+        ctx.handle(&up('j'));
+        assert_eq!(
+            ctx.handle(&up('l')).preedit,
+            key(&mut sequential, "jkl").preedit
+        );
+        ctx.finish();
+        ctx.handle(&down(' '));
+        assert_eq!(ctx.handle(&down('w')).preedit, "わ");
+        ctx.handle(&up(' '));
+        ctx.finish();
+        ctx.handle(&down(' '));
+        ctx.handle(&down('s'));
+        ctx.handle(&down('n'));
+        assert_eq!(ctx.handle(&down('g')).preedit, "が");
+        for key in ['s', 'n', ' '] {
+            ctx.handle(&up(key));
+        }
+        ctx.finish();
+        ctx.handle(&down(' '));
+        ctx.handle(&down('s'));
+        ctx.handle(&down('n'));
+        assert_eq!(ctx.handle(&down('d')).preedit, "座"); // A non-Space chord remains usable while Space is held.
+        for key in ['s', 'n', ' '] {
+            ctx.handle(&up(key));
+        }
+        assert_eq!(ctx.preedit(), "座");
+        ctx.finish();
+        ctx.handle(&down('s'));
+        ctx.handle(&down('n'));
+        ctx.handle(&down(' ')); // Space can also be pressed after the other held keys.
+        assert_eq!(ctx.handle(&down('g')).preedit, "が");
+        for key in ['s', 'n', ' '] {
+            ctx.handle(&up(key));
+        }
+        ctx.finish();
+        let ctrl = |key: char| KakiumeKeyEvent {
+            kind: KEY_DOWN,
+            codepoint: key.to_ascii_uppercase() as u32,
+            modifiers: config::CTRL,
+        };
+        ctx.handle(&ctrl('s'));
+        ctx.handle(&ctrl('n'));
+        assert_eq!(ctx.handle(&ctrl('d')).preedit, "字");
+        for key in ['s', 'n'] {
+            ctx.handle(&up(key));
+        }
+        ctx.finish();
+        ctx.handle(&down('s'));
+        ctx.handle(&down('n'));
+        assert_eq!(
+            ctx.handle(&KakiumeKeyEvent {
+                kind: KEY_DOWN,
+                codepoint: '?' as u32,
+                modifiers: config::SHIFT
+            })
+            .preedit,
+            "？"
+        );
+        for key in ['s', 'n'] {
+            ctx.handle(&up(key));
+        }
+        ctx.finish();
+        assert_eq!(key(&mut ctx, "a").preedit, "あ");
+        ctx.handle(&down('h'));
+        ctx.handle(&down('j'));
+        assert_eq!(ctx.handle(&down('k')).preedit, ""); // Three-key binding, not text.
+        for key in ['h', 'j'] {
+            ctx.handle(&up(key));
+        }
+        assert_eq!(key(&mut ctx, "a").preedit, "あ");
+        ctx.handle(&down('k'));
+        ctx.handle(&down('h'));
+        assert_eq!(ctx.handle(&down('j')).preedit, ""); // Bindings also use unordered +.
+        for key in ['k', 'h'] {
+            ctx.handle(&up(key));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn overlapping_ordered_chords_wait_for_longer_match() {
+        let dir = std::env::temp_dir().join(format!("kakiume-chord-prefix-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.lua"), "return {romaji='romaji.lua'}").unwrap();
+        std::fs::write(dir.join("romaji.lua"), "return {romaji={s='し', n='な', c='か', a='あ', ['s>n']='じ', ['s>n>c']='じゃ', ['s>n>c>a']='ジャ'}}").unwrap();
+        let settings = Arc::new(config::load(&dir.join("settings.lua"), false).unwrap());
+        let down = |key: u8| KakiumeKeyEvent {
+            kind: KEY_DOWN,
+            codepoint: key as u32,
+            modifiers: 0,
+        };
+        let up = |key: u8| KakiumeKeyEvent {
+            kind: KEY_UP,
+            codepoint: key as u32,
+            modifiers: 0,
+        };
+        let mut ctx = KakiumeContext {
+            settings: settings.clone(),
+            ..Default::default()
+        };
+        assert_eq!(ctx.handle(&down(b'S')).preedit, "");
+        assert_eq!(ctx.handle(&down(b'N')).preedit, ""); // Still possibly s>n>c.
+        assert_eq!(ctx.handle(&down(b'N')).preedit, ""); // Repeat must not resolve.
+        assert_eq!(ctx.handle(&down(b'C')).preedit, ""); // Still possibly s>n>c>a.
+        assert_eq!(ctx.handle(&down(b'A')).preedit, "ジャ");
+        for key in [b'A', b'C', b'N', b'S'] {
+            ctx.handle(&up(key));
+        }
+        assert_eq!(ctx.preedit(), "ジャ");
+        for (suffix, expected) in [(None, "じ"), (Some(b'C'), "じゃ")] {
+            let mut ctx = KakiumeContext {
+                settings: settings.clone(),
+                ..Default::default()
+            };
+            ctx.handle(&down(b'S'));
+            assert_eq!(ctx.handle(&down(b'N')).preedit, "");
+            if let Some(key) = suffix {
+                assert_eq!(ctx.handle(&down(key)).preedit, "");
+            }
+            let last = suffix.unwrap_or(b'N');
+            let result = ctx.handle(&up(last));
+            assert_eq!(result.preedit, expected);
+            assert_eq!(result.commit, "");
+            for key in [b'S', b'N', b'C'] {
+                ctx.handle(&up(key));
+            }
+            assert_eq!(ctx.preedit(), expected);
+        }
+        let mut ctx = KakiumeContext {
+            settings: settings.clone(),
+            ..Default::default()
+        };
+        ctx.handle(&down(b'S'));
+        ctx.handle(&down(b'N'));
+        assert_eq!(ctx.handle(&up(b'S')).preedit, "じ");
+        assert_eq!(ctx.handle(&up(b'N')).preedit, "じ");
+        let mut ctx = KakiumeContext {
+            settings,
+            ..Default::default()
+        };
+        ctx.handle(&down(b'S'));
+        ctx.handle(&down(b'N'));
+        assert_eq!(ctx.handle(&down(b'X')).preedit, "じx"); // Resolve on mismatch before x.
+        assert_eq!(ctx.handle(&up(b'S')).preedit, "じx");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn overlapping_command_bindings_are_deferred_too() {
+        let dir =
+            std::env::temp_dir().join(format!("kakiume-binding-prefix-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.lua"), "return {bindings={{keyname='h>j',context='input',command='delete_all'}, {keyname='h>j>k',context='input',command='convert'}}}").unwrap();
+        let settings = Arc::new(config::load(&dir.join("settings.lua"), false).unwrap());
+        let down = |key| KakiumeKeyEvent {
+            kind: KEY_DOWN,
+            codepoint: key,
+            modifiers: 0,
+        };
+        let up = |key| KakiumeKeyEvent {
+            kind: KEY_UP,
+            codepoint: key,
+            modifiers: 0,
+        };
+        let mut ctx = KakiumeContext {
+            settings: settings.clone(),
+            ..Default::default()
+        };
+        key(&mut ctx, "ka");
+        ctx.handle(&down(b'H' as u32));
+        assert_eq!(ctx.handle(&down(b'J' as u32)).preedit, "か");
+        let converted = ctx.handle(&down(b'K' as u32));
+        assert_eq!(converted.candidates, vec!["か"]);
+        let mut ctx = KakiumeContext {
+            settings,
+            ..Default::default()
+        };
+        key(&mut ctx, "ka");
+        ctx.handle(&down(b'H' as u32));
+        assert_eq!(ctx.handle(&down(b'J' as u32)).preedit, "か");
+        assert_eq!(ctx.handle(&up(b'J' as u32)).preedit, "");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn overlapping_space_chords_wait_on_both_press_orders() {
+        let dir = std::env::temp_dir().join(format!("kakiume-space-prefix-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.lua"), "return {romaji='romaji.lua'}").unwrap();
+        std::fs::write(
+            dir.join("romaji.lua"),
+            "return {romaji={['Space+d']='よ', ['Space+d+n']='ゆ'}}",
+        )
+        .unwrap();
+        let settings = Arc::new(config::load(&dir.join("settings.lua"), false).unwrap());
+        let down = |key| KakiumeKeyEvent {
+            kind: KEY_DOWN,
+            codepoint: key,
+            modifiers: 0,
+        };
+        let up = |key| KakiumeKeyEvent {
+            kind: KEY_UP,
+            codepoint: key,
+            modifiers: 0,
+        };
+        for first in [b' ' as u32, b'D' as u32] {
+            let mut ctx = KakiumeContext {
+                settings: settings.clone(),
+                ..Default::default()
+            };
+            let second = if first == b' ' as u32 {
+                b'D' as u32
+            } else {
+                b' ' as u32
+            };
+            assert_eq!(ctx.handle(&down(first)).preedit, "");
+            assert_eq!(ctx.handle(&down(second)).preedit, "");
+            assert_eq!(ctx.handle(&down(b'N' as u32)).preedit, "ゆ");
+            ctx.handle(&up(first));
+            ctx.handle(&up(second));
+            assert_eq!(ctx.preedit(), "ゆ");
+            let mut ctx = KakiumeContext {
+                settings: settings.clone(),
+                ..Default::default()
+            };
+            ctx.handle(&down(first));
+            ctx.handle(&down(second));
+            assert_eq!(ctx.handle(&up(second)).preedit, "よ");
+            ctx.handle(&up(first));
+            assert_eq!(ctx.preedit(), "よ");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn ordered_ordinary_key_waits_for_chord_or_release() {
+        let dir = std::env::temp_dir().join(format!("kakiume-ordered-w-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.lua"), "return {romaji='romaji.lua'}").unwrap();
+        std::fs::write(
+            dir.join("romaji.lua"),
+            "return {romaji={w='す', x='く', ['w>n']='ず', ['s>n>d']='じょ', ['>']='〉'}}",
+        )
+        .unwrap();
+        let settings = config::load(&dir.join("settings.lua"), false).unwrap();
+        assert!(settings.held_keys.contains(&(b'W' as u32)));
+        assert!(settings
+            .chords
+            .contains_key(&config::parse_chord("w>n").unwrap()));
+        assert!(!settings.romaji.contains_key("w>n"));
+        assert!(!settings.romaji.contains_key("s>n>d"));
+        assert_eq!(settings.romaji[">"], RomajiRule::Output("〉".into()));
+        let mut ctx = KakiumeContext {
+            settings: Arc::new(settings),
+            ..Default::default()
+        };
+        let down = |key| KakiumeKeyEvent {
+            kind: KEY_DOWN,
+            codepoint: key,
+            modifiers: 0,
+        };
+        let up = |key| KakiumeKeyEvent {
+            kind: KEY_UP,
+            codepoint: key,
+            modifiers: 0,
+        };
+        assert!(ctx.wants(&down(b'W' as u32)));
+        for _ in 0..3 {
+            let waiting = ctx.handle(&down(b'W' as u32));
+            assert_eq!(waiting.preedit, "");
+            assert_eq!(waiting.commit, "");
+        }
+        assert_eq!(ctx.handle(&up(b'W' as u32)).preedit, "す");
+        ctx.finish();
+        ctx.handle(&down(b'W' as u32));
+        assert_eq!(ctx.handle(&down(b'N' as u32)).preedit, "ず");
+        assert_eq!(ctx.handle(&up(b'W' as u32)).preedit, "ず");
+        ctx.finish();
+        ctx.handle(&down(b'W' as u32));
+        assert_eq!(ctx.handle(&down(b'X' as u32)).preedit, "すく");
+        assert_eq!(ctx.handle(&up(b'W' as u32)).preedit, "すく");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn ordered_space_rule_defers_conversion_until_release() {
+        let dir = std::env::temp_dir().join(format!("kakiume-space-order-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.lua"), "return {romaji='romaji.lua'}").unwrap();
+        std::fs::write(
+            dir.join("romaji.lua"),
+            "return {romaji={d='こ', ['Space>d']='よ'}}",
+        )
+        .unwrap();
+        let settings = config::load(&dir.join("settings.lua"), false).unwrap();
+        assert!(settings.space_shift);
+        let mut ctx = KakiumeContext {
+            settings: Arc::new(settings),
+            ..Default::default()
+        };
+        assert_eq!(key(&mut ctx, "d").preedit, "こ");
+        let space = KakiumeKeyEvent {
+            kind: KEY_DOWN,
+            codepoint: b' ' as u32,
+            modifiers: 0,
+        };
+        let up = KakiumeKeyEvent {
+            kind: KEY_UP,
+            codepoint: b' ' as u32,
+            modifiers: 0,
+        };
+        assert!(ctx.wants(&space));
+        for _ in 0..3 {
+            // Autorepeat must not convert either.
+            let result = ctx.handle(&space);
+            assert_eq!(result.preedit, "こ");
+            assert!(result.candidates.is_empty());
+            assert_eq!(result.commit, "");
+        }
+        let converted = ctx.handle(&up);
+        assert_eq!(converted.candidates, vec!["こ"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn space_modifier_does_not_override_bindings_or_commit() {
+        let mut settings = config::defaults().unwrap();
+        settings.space_shift = true;
+        settings.held_keys.insert(b'D' as u32);
+        settings
+            .chords
+            .insert(config::parse_chord("Space+d").unwrap(), "よ".into());
+        let mut ctx = KakiumeContext {
+            settings: Arc::new(settings),
+            ..Default::default()
+        };
+        let down = |key| KakiumeKeyEvent {
+            kind: KEY_DOWN,
+            codepoint: key,
+            modifiers: 0,
+        };
+        let up = |key| KakiumeKeyEvent {
+            kind: KEY_UP,
+            codepoint: key,
+            modifiers: 0,
+        };
+        assert_eq!(key(&mut ctx, "ka").preedit, "か");
+        for mods in [config::SHIFT, config::CTRL, config::ALT] {
+            let press = KakiumeKeyEvent {
+                kind: KEY_DOWN,
+                codepoint: b' ' as u32,
+                modifiers: mods,
+            };
+            let release = KakiumeKeyEvent {
+                kind: KEY_UP,
+                codepoint: b' ' as u32,
+                modifiers: mods,
+            };
+            let held = ctx.handle(&press);
+            assert!(held.consumed);
+            assert_eq!(held.preedit, "か");
+            assert!(
+                held.candidates.is_empty(),
+                "Space with OS modifier must wait for release"
+            );
+            ctx.handle(&release);
+            assert_eq!(ctx.handle(&down(config::ESCAPE_KEY)).preedit, "か"); // Cancel conversion.
+        }
+        ctx.handle(&down(b' ' as u32));
+        assert!(ctx.candidates.is_empty());
+        let deleted = ctx.handle(&down(config::BACKSPACE_KEY));
+        assert_eq!(
+            (deleted.preedit.as_str(), deleted.commit.as_str()),
+            ("", "")
+        );
+        assert_eq!(ctx.handle(&up(b' ' as u32)).commit, "");
+        assert_eq!(key(&mut ctx, "ka").preedit, "か");
+        ctx.handle(&down(b' ' as u32));
+        assert_eq!(ctx.handle(&down(b'D' as u32)).preedit, "かよ");
+        assert_eq!(ctx.handle(&up(b' ' as u32)).commit, "");
+        ctx.finish();
+        // + is unordered, including when Space is pressed last.
+        assert_eq!(ctx.handle(&down(b'D' as u32)).preedit, "");
+        assert_eq!(ctx.handle(&down(b' ' as u32)).preedit, "よ");
+        ctx.handle(&up(b'D' as u32));
+        assert_eq!(ctx.handle(&up(b' ' as u32)).preedit, "よ");
+        ctx.finish();
+        assert_eq!(key(&mut ctx, "ka").preedit, "か");
+        ctx.handle(&down(b' ' as u32));
+        ctx.handle(&up(b' ' as u32)); // Start conversion.
+        assert!(!ctx.candidates.is_empty());
+        ctx.handle(&down(b' ' as u32));
+        let canceled = ctx.handle(&KakiumeKeyEvent {
+            kind: KEY_DOWN,
+            codepoint: config::BACKSPACE_KEY,
+            modifiers: config::SHIFT,
+        });
+        assert_eq!(
+            (canceled.preedit.as_str(), canceled.commit.as_str()),
+            ("か", "")
+        );
+        assert!(canceled.candidates.is_empty());
+        assert_eq!(ctx.handle(&up(b' ' as u32)).commit, "");
+    }
+
+    #[test]
+    fn unordered_and_ordered_chord_stages() {
+        let dir = std::env::temp_dir().join(format!("kakiume-chord-order-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.lua"), "return {romaji='romaji.lua'}").unwrap();
+        let permutations = ["snd", "sdn", "nsd", "nds", "dsn", "dns"];
+        for (pattern, valid) in [
+            ("s+n+d", &["snd", "sdn", "nsd", "nds", "dsn", "dns"][..]),
+            ("s>n+d", &["snd", "sdn"][..]),
+            ("s+n>d", &["snd", "nsd"][..]),
+        ] {
+            std::fs::write(
+                dir.join("romaji.lua"),
+                format!("return {{romaji={{['{pattern}']='★'}}}}"),
+            )
+            .unwrap();
+            let settings = Arc::new(config::load(&dir.join("settings.lua"), false).unwrap());
+            for keys in permutations {
+                let mut ctx = KakiumeContext {
+                    settings: settings.clone(),
+                    ..Default::default()
+                };
+                let mut out = String::new();
+                for ch in keys.chars() {
+                    let event = KakiumeKeyEvent {
+                        kind: KEY_DOWN,
+                        codepoint: ch.to_ascii_uppercase() as u32,
+                        modifiers: 0,
+                    };
+                    out = ctx.handle(&event).preedit;
+                }
+                assert_eq!(
+                    out == "★",
+                    valid.contains(&keys),
+                    "{pattern} with {keys}: {out}"
+                );
+                for ch in keys.chars() {
+                    let event = KakiumeKeyEvent {
+                        kind: KEY_UP,
+                        codepoint: ch.to_ascii_uppercase() as u32,
+                        modifiers: 0,
+                    };
+                    ctx.handle(&event);
+                }
+                if valid.contains(&keys) {
+                    assert_eq!(ctx.preedit(), "★");
+                }
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1171,7 +1948,8 @@ mod tests {
         ctx.finish();
         assert_eq!(ctx.handle(&down(b'+' as u32, config::SHIFT)).preedit, "＋");
         ctx.finish();
-        assert_eq!(ctx.handle(&down(b'A' as u32, 0)).preedit, "あ"); // No input: command cannot delete.
+        assert_eq!(ctx.handle(&down(b'A' as u32, 0)).preedit, ""); // An unordered chord can start with a.
+        assert_eq!(ctx.handle(&up(b'A' as u32)).preedit, "あ"); // No input: command cannot delete.
         assert_eq!(ctx.handle(&down(b'A' as u32, 0)).preedit, ""); // binding keyname=a is accepted.
         assert_eq!(ctx.handle(&down(config::BACKSPACE_KEY, 0)).preedit, "戻"); // Explicit romaji overrides default delete_char.
         ctx.finish();
@@ -1179,7 +1957,8 @@ mod tests {
         ctx.finish();
         assert_eq!(ctx.handle(&down('￥' as u32, 0)).preedit, "円");
         ctx.finish();
-        assert_eq!(ctx.handle(&down(b'A' as u32, 0)).preedit, "あ");
+        ctx.handle(&down(b'A' as u32, 0));
+        assert_eq!(ctx.handle(&up(b'A' as u32)).preedit, "あ");
         ctx.handle(&down(b'L' as u32, 0));
         assert_eq!(ctx.handle(&down(b'B' as u32, 0)).preedit, ""); // Held-key binding.
         assert_eq!(ctx.handle(&up(b'L' as u32)).preedit, "");
@@ -1410,24 +2189,12 @@ mod tests {
     fn chord_and_space_shift() {
         let mut settings = config::defaults().unwrap();
         settings.space_shift = true;
-        settings.chords.insert(
-            Chord {
-                key: b'E' as u32,
-                mods: 0,
-                space: true,
-                held: None,
-            },
-            "き".into(),
-        );
-        settings.chords.insert(
-            Chord {
-                key: b'J' as u32,
-                mods: config::CTRL,
-                space: false,
-                held: None,
-            },
-            "じ".into(),
-        );
+        settings
+            .chords
+            .insert(config::parse_chord("Space+E").unwrap(), "き".into());
+        settings
+            .chords
+            .insert(config::parse_chord("Ctrl+J").unwrap(), "じ".into());
         let mut ctx = KakiumeContext {
             settings: Arc::new(settings),
             ..Default::default()
@@ -1470,7 +2237,7 @@ mod tests {
         assert_eq!(ctx.handle(&up_space).commit, " ");
         ctx.handle(&down(0x20, 0));
         let unmatched = ctx.handle(&down(b'A' as u32, 0));
-        assert_eq!(unmatched.commit, " ");
+        assert_eq!(unmatched.commit, ""); // Holding Space never forces a commit.
         assert_eq!(unmatched.preedit, "あ");
         assert_eq!(ctx.handle(&up_space).commit, "");
         assert!(!ctx.wants(&down(b'J' as u32, config::SHIFT)));
