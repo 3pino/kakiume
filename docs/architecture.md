@@ -58,7 +58,7 @@ Rust コアは `staticlib` と `cdylib` としてビルドできる。C++ テス
 
 ### 現在の実装範囲
 
-標準のローマ字配列は `examples/romaji.lua` が唯一の定義で、コアへ同梱して読み込む。キー名は `romaji` と `bindings` で共通に解釈し、Windows TSF は現在の配列で入力された記号を Unicode に正規化して渡す。ユーザー指定の同時押し修飾キーは、使用の有無を判定するまで単独入力を保留する。`core/` はローマ字→ひらがな、Backspace、Enter による確定に加え、`KEY_DOWN` / `KEY_UP` による同時押し規則を実装している。従来の `TEXT`（Unicode のコードポイント）も利用可能。修飾キー付き `TEXT` は消費しない。利用可能なキー名は `docs/key-names.md` を参照。未変換のローマ字は未確定文字列にそのまま残る。`n` の確定や `kk` の促音も同じ Lua のローマ字表で制御する。Backspace は未確定入力の末尾1文字を削除する。
+標準のローマ字配列は `examples/romaji.lua` が唯一の定義で、コアへ同梱して読み込む。キー名は `romaji` と `bindings` で共通に解釈し、Windows TSF は現在の配列で入力された記号を Unicode に正規化して渡す。ユーザー指定の同時押し修飾キーは、使用の有無を判定するまで単独入力を保留する。`core/` はローマ字→ひらがな、設定で選ぶ編集・確定コマンドに加え、`KEY_DOWN` / `KEY_UP` による同時押し規則を実装している。従来の `TEXT`（Unicode のコードポイント）も利用可能。修飾キー付き `TEXT` は消費しない。利用可能なキー名は `docs/key-names.md` を参照。未変換のローマ字は未確定文字列にそのまま残る。`n` の確定や `kk` の促音も同じ Lua のローマ字表で制御する。Backspace は未確定入力の末尾1文字を削除する。
 
 ```sh
 cargo test --manifest-path core/Cargo.toml

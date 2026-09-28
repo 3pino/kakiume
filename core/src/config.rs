@@ -165,7 +165,6 @@ pub struct Settings {
     pub held_keys: HashSet<u32>,
     pub user_chords: HashSet<Chord>,
     pub user_bindings: HashSet<(Chord, Context)>,
-    pub space_shift: bool,
     pub max_key_len: usize,
     pub bindings: HashMap<(Chord, Context), Command>,
     pub dictionary: Option<Dictionary>,
@@ -356,13 +355,10 @@ fn parse_rule(value: Value, name: &str, key: &str) -> Result<RomajiRule, String>
 }
 
 fn register_chord(result: &mut Settings, chord: &Chord) {
-    let keys = chord.groups.iter().flatten();
-    let count = chord.groups.iter().map(Vec::len).sum::<usize>();
-    if count > 1 {
-        result.space_shift |= chord.groups.iter().flatten().any(|key| *key == b' ' as u32);
+    if chord.groups.iter().map(Vec::len).sum::<usize>() > 1 {
         result
             .held_keys
-            .extend(keys.filter(|key| **key != b' ' as u32).copied());
+            .extend(chord.groups.iter().flatten().copied());
     }
 }
 
@@ -606,7 +602,7 @@ mod tests {
                 pending: "k".into()
             }
         );
-        assert!(!bundled.space_shift);
+        assert!(!bundled.held_keys.contains(&(b' ' as u32)));
         let dir = env::temp_dir().join(format!(
             "kakiume-test-{}-{:?}",
             std::process::id(),
@@ -675,7 +671,7 @@ mod tests {
         assert_eq!(parse_chord("a").unwrap().groups[0][0], b'A' as u32);
         assert_eq!(parse_chord("Henkan").unwrap().groups[0][0], HENKAN_KEY);
         assert!(parse_chord("Ctrl+Hyphen").is_err());
-        assert!(settings.space_shift);
+        assert!(settings.held_keys.contains(&(b' ' as u32)));
         assert_eq!(settings.chords[&parse_chord("Space+E").unwrap()], "き");
         assert_eq!(settings.chords[&parse_chord("Ctrl+J").unwrap()], "じ");
         assert!(parse_chord("Space+Space").is_err());
@@ -725,7 +721,7 @@ mod tests {
             external_bindings.bindings[&(parse_chord("Ctrl+J").unwrap(), Context::Input)],
             Command::Convert
         );
-        assert!(external_bindings.space_shift);
+        assert!(external_bindings.held_keys.contains(&(b' ' as u32)));
         fs::write(&path, "return {appearance={preedit={foreground='red'}}}").unwrap();
         assert!(load(&path, false).unwrap_err().contains("#RRGGBB"));
         fs::write(&path, "return {romaji = 'missing.lua'}").unwrap();

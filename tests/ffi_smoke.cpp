@@ -21,7 +21,7 @@ int main() {
         assert(result && result->status == 0 && result->consumed == 1);
         kakiume_result_destroy(result);
     }
-    KakiumeKeyEvent enter{KAKIUME_ENTER, 0, 0};
+    KakiumeKeyEvent enter{KAKIUME_KEY_DOWN, KAKIUME_KEY_ENTER, 0};
     KakiumeResult *result = kakiume_handle_key(context, &enter);
     assert(result && std::strcmp(result->preedit, "") == 0);
     assert(std::strcmp(result->commit, "こんにちは") == 0);

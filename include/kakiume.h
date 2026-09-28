@@ -15,11 +15,11 @@ typedef struct KakiumeContext KakiumeContext;
 
 enum {
     KAKIUME_TEXT = 0,       /* codepoint: Unicode scalar value */
-    KAKIUME_BACKSPACE = 1,
-    KAKIUME_ENTER = 2,
     KAKIUME_KEY_DOWN = 3, /* codepoint: A-Z, digit, layout-resolved Unicode symbol, or named key */
     KAKIUME_KEY_UP = 4
 };
+/* Enter and Backspace use KEY_DOWN/KEY_UP with the named key codes below;
+ * their actions come exclusively from Lua bindings (event kinds 1/2 are obsolete). */
 /* Symbol names refer to characters, not physical OEM key positions. */
 #define KAKIUME_KEY_INTL_BACKSLASH 0x110000u
 #define KAKIUME_KEY_ENTER 0x110001u
