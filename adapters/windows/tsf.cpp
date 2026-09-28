@@ -1,11 +1,11 @@
-// Minimal Windows TSF text service: romanization/preedit/commit only.
+// Windows TSF adapter for the shared input and conversion core.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 #include <msctf.h>
 #include <wrl/client.h>
 #include <string>
-#include <vector>
+#include <list>
 #include <new>
 #include <utility>
 #include <unordered_set>
@@ -183,22 +183,50 @@ public:
     }
 };
 
-class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, public ITfCompositionSink, public ITfDisplayAttributeProvider {
+class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, public ITfCompositionSink, public ITfDisplayAttributeProvider, public ITfThreadMgrEventSink {
     LONG refs_ = 1;
     ComPtr<ITfThreadMgr> manager_;
     TfClientId client_ = TF_CLIENTID_NULL;
     TfGuidAtom preedit_atom_ = 0;
     TfGuidAtom conversion_atom_ = 0;
+    DWORD thread_sink_cookie_ = TF_INVALID_COOKIE;
+    unsigned key_dispatch_depth_ = 0;
     HWND candidates_window_ = nullptr;
     struct Session {
         ComPtr<ITfContext> context;
         KakiumeContext* core;
         ComPtr<ITfComposition> composition;
         bool ending = false; // Our own EndComposition must not discard the core state.
+        bool retired = false; // OnPopContext can be called inside an edit session.
         std::unordered_set<WPARAM> captured_keys; // Consume matching key-up events too.
         std::unordered_map<WPARAM, uint32_t> captured_codes; // Stable identity if Shift changes before release.
     };
-    std::vector<Session> sessions_;
+    std::list<Session> sessions_; // Keep pointers stable during reentrant TSF callbacks.
+
+    void prune_sessions() {
+        if (key_dispatch_depth_) return;
+        for (auto it = sessions_.begin(); it != sessions_.end();) {
+            if (!it->retired) { ++it; continue; }
+            kakiume_context_destroy(it->core);
+            it = sessions_.erase(it);
+        }
+    }
+
+    void abort_edit(Session* current, TfEditCookie cookie) {
+        hide_candidates();
+        if (current->composition) {
+            ComPtr<ITfRange> range;
+            if (SUCCEEDED(current->composition->GetRange(&range))) range->SetText(cookie, 0, L"", 0);
+            current->ending = true;
+            current->composition->EndComposition(cookie); // Best effort if the host rejected this edit.
+            current->ending = false;
+            current->composition.Reset();
+        }
+        kakiume_context_destroy(current->core);
+        current->core = nullptr; // Recreate on the next key; never reuse partially advanced state.
+        current->captured_keys.clear();
+        current->captured_codes.clear();
+    }
 
     Session* session(ITfContext* context) {
         for (auto& item : sessions_) if (item.context.Get() == context) {
@@ -250,8 +278,9 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
             Session* current = service_->session(context_.Get());
             if (!current) return E_OUTOFMEMORY;
             KakiumeResult* output = kakiume_handle_key(current->core, &event_);
-            if (!output) return E_FAIL;
+            if (!output) { service_->abort_edit(current, cookie); return E_FAIL; }
             HRESULT hr = S_OK;
+            bool host_changed = false;
             consumed = output->consumed != 0;
             std::wstring commit = wide(output->commit);
             std::wstring preedit = wide(output->preedit);
@@ -261,7 +290,7 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
                     ComPtr<ITfRange> range;
                     hr = current->composition->GetRange(&range);
                     if (SUCCEEDED(hr)) hr = range->SetText(cookie, 0, commit.c_str(), static_cast<LONG>(commit.size()));
-                    if (SUCCEEDED(hr)) {
+                    if (SUCCEEDED(hr)) { host_changed = true;
                         ComPtr<ITfProperty> property;
                         if (SUCCEEDED(context_->GetProperty(GUID_PROP_ATTRIBUTE, &property)))
                             property->Clear(cookie, range.Get());
@@ -278,7 +307,7 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
                     hr = context_.As(&inserter);
                     ComPtr<ITfRange> inserted;
                     if (SUCCEEDED(hr)) hr = inserter->InsertTextAtSelection(cookie, 0, commit.c_str(), static_cast<LONG>(commit.size()), &inserted);
-                    if (SUCCEEDED(hr)) hr = move_caret_to_end(cookie, inserted.Get());
+                    if (SUCCEEDED(hr)) { host_changed = true; hr = move_caret_to_end(cookie, inserted.Get()); }
                 }
             }
             if (SUCCEEDED(hr) && !preedit.empty()) {
@@ -300,6 +329,7 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
                     if (SUCCEEDED(hr) && output->candidate_count)
                         service_->show_candidates(context_.Get(), cookie, range.Get(), output);
                     if (SUCCEEDED(hr)) hr = range->SetText(cookie, 0, preedit.c_str(), static_cast<LONG>(preedit.size()));
+                    if (SUCCEEDED(hr)) host_changed = true;
                     if (SUCCEEDED(hr)) hr = service_->apply_focused_style(context_.Get(), cookie, range.Get(), current->core, output, preedit);
                     if (SUCCEEDED(hr)) hr = move_caret_to_end(cookie, range.Get());
                 }
@@ -308,7 +338,7 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
                 ComPtr<ITfRange> range;
                 hr = current->composition->GetRange(&range);
                 if (SUCCEEDED(hr)) hr = range->SetText(cookie, 0, L"", 0);
-                if (SUCCEEDED(hr)) {
+                if (SUCCEEDED(hr)) { host_changed = true;
                     current->ending = true;
                     hr = current->composition->EndComposition(cookie);
                     current->ending = false;
@@ -317,7 +347,10 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
             }
             if (FAILED(hr) || output->candidate_count == 0 || preedit.empty()) service_->hide_candidates();
             kakiume_result_destroy(output);
-            if (FAILED(hr)) consumed = false;
+            if (FAILED(hr)) {
+                service_->abort_edit(current, cookie);
+                consumed = host_changed; // A partially written key must not also reach the host.
+            }
             return hr;
         }
     };
@@ -336,6 +369,7 @@ public:
         else if (id == IID_ITfKeyEventSink) *object = static_cast<ITfKeyEventSink*>(this);
         else if (id == IID_ITfCompositionSink) *object = static_cast<ITfCompositionSink*>(this);
         else if (id == IID_ITfDisplayAttributeProvider) *object = static_cast<ITfDisplayAttributeProvider*>(this);
+        else if (id == IID_ITfThreadMgrEventSink) *object = static_cast<ITfThreadMgrEventSink*>(this);
         else return E_NOINTERFACE;
         AddRef(); return S_OK;
     }
@@ -430,12 +464,24 @@ public:
         ComPtr<ITfKeystrokeMgr> keys;
         HRESULT hr = manager_.As(&keys);
         if (SUCCEEDED(hr)) hr = keys->AdviseKeyEventSink(client_, this, TRUE);
+        if (SUCCEEDED(hr)) {
+            ComPtr<ITfSource> source;
+            hr = manager_.As(&source);
+            if (SUCCEEDED(hr)) hr = source->AdviseSink(IID_ITfThreadMgrEventSink,
+                static_cast<ITfThreadMgrEventSink*>(this), &thread_sink_cookie_);
+            if (FAILED(hr)) keys->UnadviseKeyEventSink(client_);
+        }
         if (FAILED(hr)) { manager_.Reset(); client_ = TF_CLIENTID_NULL; }
         return hr;
     }
     STDMETHODIMP Deactivate() override {
         if (candidates_window_) { DestroyWindow(candidates_window_); candidates_window_ = nullptr; }
         if (manager_) {
+            if (thread_sink_cookie_ != TF_INVALID_COOKIE) {
+                ComPtr<ITfSource> source;
+                if (SUCCEEDED(manager_.As(&source))) source->UnadviseSink(thread_sink_cookie_);
+                thread_sink_cookie_ = TF_INVALID_COOKIE;
+            }
             ComPtr<ITfKeystrokeMgr> keys;
             if (SUCCEEDED(manager_.As(&keys))) keys->UnadviseKeyEventSink(client_);
             manager_.Reset();
@@ -448,6 +494,15 @@ public:
             item.core = nullptr;
         }
         sessions_.clear();
+        return S_OK;
+    }
+    STDMETHODIMP OnInitDocumentMgr(ITfDocumentMgr*) override { return S_OK; }
+    STDMETHODIMP OnUninitDocumentMgr(ITfDocumentMgr*) override { return S_OK; }
+    STDMETHODIMP OnSetFocus(ITfDocumentMgr*, ITfDocumentMgr*) override { return S_OK; }
+    STDMETHODIMP OnPushContext(ITfContext*) override { return S_OK; }
+    STDMETHODIMP OnPopContext(ITfContext* context) override {
+        for (auto& item : sessions_) if (item.context.Get() == context) item.retired = true;
+        prune_sessions();
         return S_OK;
     }
     STDMETHODIMP OnSetFocus(BOOL foreground) override { if (!foreground) hide_candidates(); return S_OK; }
@@ -490,8 +545,9 @@ public:
         Edit* edit = new (std::nothrow) Edit(this, context, event);
         if (!edit) return E_OUTOFMEMORY;
         HRESULT session_hr = E_FAIL;
+        ++key_dispatch_depth_;
         HRESULT hr = context->RequestEditSession(client_, edit, TF_ES_SYNC | TF_ES_READWRITE, &session_hr);
-        if (SUCCEEDED(hr) && SUCCEEDED(session_hr)) *eaten = edit->consumed ? TRUE : FALSE;
+        if (SUCCEEDED(hr) && (SUCCEEDED(session_hr) || edit->consumed)) *eaten = edit->consumed ? TRUE : FALSE;
         if (up) {
             if (current->captured_keys.erase(vk)) *eaten = TRUE;
             current->captured_codes.erase(vk);
@@ -500,6 +556,8 @@ public:
             current->captured_codes[vk] = event.codepoint;
         }
         edit->Release();
+        --key_dispatch_depth_;
+        prune_sessions();
         return S_OK; // A lock failure leaves the key to the application.
     }
     STDMETHODIMP OnTestKeyDown(ITfContext* context, WPARAM vk, LPARAM, BOOL* eaten) override { return test_key(context, vk, false, eaten); }

@@ -35,17 +35,14 @@ pub struct KakiumeContext {
     space_order: u64,
     next_order: u64,
     held_down: Vec<HeldKey>, // Press order; unmatched keys are deferred until release.
-    candidates: Vec<String>,
-    selected: usize,
-    conversion_reading: String,
     segments: Vec<ConversionSegment>,
     focused_segment: usize,
     ime_enabled: bool,
     settings: Arc<Settings>,
 }
 
-impl Default for KakiumeContext {
-    fn default() -> Self {
+impl KakiumeContext {
+    fn with_settings(settings: Arc<Settings>) -> Self {
         Self {
             raw: String::new(),
             kana: String::new(),
@@ -54,14 +51,19 @@ impl Default for KakiumeContext {
             space_order: 0,
             next_order: 0,
             held_down: Vec::new(),
-            candidates: Vec::new(),
-            selected: 0,
-            conversion_reading: String::new(),
             segments: Vec::new(),
             focused_segment: 0,
             ime_enabled: true,
-            settings: Arc::new(config::defaults().expect("bundled romaji.lua must be valid")),
+            settings,
         }
+    }
+}
+
+impl Default for KakiumeContext {
+    fn default() -> Self {
+        Self::with_settings(Arc::new(
+            config::defaults().expect("bundled romaji.lua must be valid"),
+        ))
     }
 }
 
@@ -94,6 +96,8 @@ pub struct KakiumeStyle {
     has_background: u8,
 }
 
+/// # Safety
+/// `context` must be null or a live context pointer, not concurrently mutated.
 #[no_mangle]
 pub unsafe extern "C" fn kakiume_get_style(
     context: *const KakiumeContext,
@@ -196,6 +200,22 @@ struct Output {
 }
 
 impl KakiumeContext {
+    fn in_conversion(&self) -> bool {
+        !self.segments.is_empty()
+    }
+
+    fn candidates(&self) -> &[String] {
+        self.segments
+            .get(self.focused_segment)
+            .map_or(&[], |segment| segment.candidates.as_slice())
+    }
+
+    fn selected(&self) -> usize {
+        self.segments
+            .get(self.focused_segment)
+            .map_or(0, |segment| segment.selected)
+    }
+
     fn conversion_text(&self) -> String {
         self.segments
             .iter()
@@ -204,7 +224,7 @@ impl KakiumeContext {
     }
 
     fn preedit(&self) -> String {
-        if !self.candidates.is_empty() {
+        if self.in_conversion() {
             return self.conversion_text();
         }
         let mut out = self.kana.clone();
@@ -213,15 +233,12 @@ impl KakiumeContext {
     }
 
     fn clear_conversion(&mut self) {
-        self.candidates.clear();
-        self.selected = 0;
-        self.conversion_reading.clear();
         self.segments.clear();
         self.focused_segment = 0;
     }
 
     fn focused_span(&self) -> (usize, usize) {
-        if self.candidates.is_empty() {
+        if !self.in_conversion() {
             return (0, 0);
         }
         let start = self.segments[..self.focused_segment]
@@ -322,7 +339,7 @@ impl KakiumeContext {
 
     fn emit_key(&mut self, key: u32, mods: u32, commit: &mut String) -> bool {
         if let Some(text) = self.bare_output(key, mods) {
-            if !self.candidates.is_empty() {
+            if self.in_conversion() {
                 commit.push_str(&self.conversion_text());
                 self.raw.clear();
                 self.kana.clear();
@@ -340,7 +357,7 @@ impl KakiumeContext {
         if mods != 0 && !shifted_symbol {
             return false;
         }
-        if self.candidates.is_empty()
+        if !self.in_conversion()
             && !self.settings.romaji.contains_key(&ch.to_string())
             && !ch.is_ascii_alphabetic()
             && !self.settings.accepts_symbol(&self.raw, ch)
@@ -349,7 +366,7 @@ impl KakiumeContext {
         {
             return false;
         }
-        if !self.candidates.is_empty() {
+        if self.in_conversion() {
             commit.push_str(&self.conversion_text());
             self.raw.clear();
             self.kana.clear();
@@ -392,18 +409,9 @@ impl KakiumeContext {
             && !self.held_down.is_empty()
             && !self.can_extend_held(event.codepoint, event.modifiers)
             && self.key_output(event.codepoint, event.modifiers).is_none()
-            && !self
-                .best_chord(
-                    self.settings
-                        .bindings
-                        .keys()
-                        .filter(|(_, c)| *c == self.context())
-                        .map(|(c, _)| c),
-                    event.codepoint,
-                    event.modifiers,
-                    true,
-                )
-                .is_some_and(|chord| chord.groups.iter().map(Vec::len).sum::<usize>() > 1)
+            && self
+                .binding_chord(event.codepoint, event.modifiers)
+                .is_none_or(|chord| chord.groups.iter().map(Vec::len).sum::<usize>() <= 1)
         {
             self.settle_held_match(&mut commit);
         }
@@ -419,16 +427,7 @@ impl KakiumeContext {
             // Space bindings still take precedence.
             let explicit_space_binding = key == b' ' as u32
                 && self
-                    .best_chord(
-                        self.settings
-                            .bindings
-                            .keys()
-                            .filter(|(_, c)| *c == self.context())
-                            .map(|(chord, _)| chord),
-                        key,
-                        event.modifiers,
-                        true,
-                    )
+                    .binding_chord(key, event.modifiers)
                     .is_some_and(|chord| {
                         self.settings
                             .user_bindings
@@ -439,40 +438,21 @@ impl KakiumeContext {
             let deferred_compound_binding = event.kind == KEY_DOWN
                 && self.can_extend_held(key, event.modifiers)
                 && self
-                    .best_chord(
-                        self.settings
-                            .bindings
-                            .keys()
-                            .filter(|(_, c)| *c == self.context())
-                            .map(|(chord, _)| chord),
-                        key,
-                        event.modifiers,
-                        true,
-                    )
+                    .binding_chord(key, event.modifiers)
                     .is_some_and(|chord| chord.groups.iter().map(Vec::len).sum::<usize>() > 1);
-            if !(key == b' ' as u32 && self.settings.space_shift && !explicit_space_binding)
-                && !deferred_compound_binding
+            if !(deferred_compound_binding
+                || key == b' ' as u32 && self.settings.space_shift && !explicit_space_binding)
             {
                 if let Some(command) = self.bound_command(key, event.modifiers) {
+                    // Capture before the command changes input/conversion context.
+                    let complete = self
+                        .binding_chord(key, event.modifiers)
+                        .is_some_and(|chord| chord.groups.iter().map(Vec::len).sum::<usize>() > 1);
                     if self.execute_command(command, &mut commit) {
                         if self.space_down && key != b' ' as u32 {
                             self.space_used = true;
                         }
                         // Bare commands (e.g. Backspace) do not consume held text keys.
-                        let complete = self
-                            .best_chord(
-                                self.settings
-                                    .bindings
-                                    .keys()
-                                    .filter(|(_, ctx)| *ctx == self.context())
-                                    .map(|(c, _)| c),
-                                key,
-                                event.modifiers,
-                                true,
-                            )
-                            .is_some_and(|chord| {
-                                chord.groups.iter().map(Vec::len).sum::<usize>() > 1
-                            });
                         if complete {
                             for held in &mut self.held_down {
                                 held.used = true;
@@ -488,7 +468,7 @@ impl KakiumeContext {
         }
         match event.kind {
             TEXT if event.modifiers == 0 => {
-                if !self.candidates.is_empty() {
+                if self.in_conversion() {
                     commit = self.conversion_text();
                     self.raw.clear();
                     self.kana.clear();
@@ -527,19 +507,7 @@ impl KakiumeContext {
                         && !self.can_extend_held(b' ' as u32, event.modifiers)
                     {
                         if let Some(text) = self.key_output(b' ' as u32, event.modifiers) {
-                            if !self.candidates.is_empty() {
-                                commit.push_str(&self.conversion_text());
-                                self.raw.clear();
-                                self.kana.clear();
-                                self.clear_conversion();
-                            }
-                            self.kana.push_str(&render(&self.raw, true, &self.settings));
-                            self.raw.clear();
-                            self.kana.push_str(&text);
-                            for held in &mut self.held_down {
-                                held.used = true;
-                            }
-                            self.space_used = true;
+                            self.append_chord_text(&text, &mut commit);
                         }
                     }
                 }
@@ -567,21 +535,7 @@ impl KakiumeContext {
                 }
                 if !consumed {
                     if let Some(text) = self.key_output(event.codepoint, event.modifiers) {
-                        if !self.candidates.is_empty() {
-                            commit.push_str(&self.conversion_text());
-                            self.raw.clear();
-                            self.kana.clear();
-                            self.clear_conversion();
-                        }
-                        self.kana.push_str(&render(&self.raw, true, &self.settings));
-                        self.raw.clear();
-                        self.kana.push_str(&text);
-                        for held in &mut self.held_down {
-                            held.used = true;
-                        }
-                        if self.space_down {
-                            self.space_used = true;
-                        }
+                        self.append_chord_text(&text, &mut commit);
                         consumed = true;
                     }
                 }
@@ -645,8 +599,8 @@ impl KakiumeContext {
             consumed,
             preedit: self.preedit(),
             commit,
-            candidates: self.candidates.clone(),
-            selected: self.selected,
+            candidates: self.candidates().to_vec(),
+            selected: self.selected(),
             segment: self.segment_label(),
             focus_start,
             focus_len,
@@ -709,7 +663,7 @@ impl KakiumeContext {
     }
 
     fn context(&self) -> Context {
-        if self.candidates.is_empty() {
+        if !self.in_conversion() {
             Context::Input
         } else {
             Context::Conversion
@@ -782,15 +736,8 @@ impl KakiumeContext {
             let Some(text) = output else {
                 return false;
             };
-            if !self.candidates.is_empty() {
-                commit.push_str(&self.conversion_text());
-                self.raw.clear();
-                self.kana.clear();
-                self.clear_conversion();
-            }
-            self.kana.push_str(&render(&self.raw, true, &self.settings));
-            self.raw.clear();
-            self.kana.push_str(&text);
+            self.append_chord_text(&text, commit);
+            return true;
         }
         for held in &mut self.held_down {
             held.used = true;
@@ -799,6 +746,24 @@ impl KakiumeContext {
             self.space_used = true;
         }
         true
+    }
+
+    fn append_chord_text(&mut self, text: &str, commit: &mut String) {
+        if self.in_conversion() {
+            commit.push_str(&self.conversion_text());
+            self.raw.clear();
+            self.kana.clear();
+            self.clear_conversion();
+        }
+        self.kana.push_str(&render(&self.raw, true, &self.settings));
+        self.raw.clear();
+        self.kana.push_str(text);
+        for held in &mut self.held_down {
+            held.used = true;
+        }
+        if self.space_down {
+            self.space_used = true;
+        }
     }
 
     fn can_extend_held(&self, key: u32, mods: u32) -> bool {
@@ -842,18 +807,22 @@ impl KakiumeContext {
             .map(|(_, text)| text.clone())
     }
 
-    fn bound_command(&self, key: u32, mods: u32) -> Option<Command> {
-        let context = self.context();
-        let matched = self.best_chord(
+    fn binding_chord(&self, key: u32, mods: u32) -> Option<&Chord> {
+        self.best_chord(
             self.settings
                 .bindings
                 .keys()
-                .filter(|(_, ctx)| *ctx == context)
-                .map(|(c, _)| c),
+                .filter(|(_, ctx)| *ctx == self.context())
+                .map(|(chord, _)| chord),
             key,
             mods,
             true,
-        );
+        )
+    }
+
+    fn bound_command(&self, key: u32, mods: u32) -> Option<Command> {
+        let context = self.context();
+        let matched = self.binding_chord(key, mods);
         // A bare binding remains active regardless of held keys or OS modifiers,
         // unless an explicitly modified binding matched first.
         let bare = self
@@ -913,11 +882,6 @@ impl KakiumeContext {
         self.segments[index].selected = 0;
     }
 
-    fn show_focused_segment(&mut self) {
-        self.candidates = self.segments[self.focused_segment].candidates.clone();
-        self.selected = self.segments[self.focused_segment].selected;
-    }
-
     fn move_focus(&mut self, right: bool) {
         if right && self.focused_segment + 1 < self.segments.len() {
             self.focused_segment += 1;
@@ -925,10 +889,15 @@ impl KakiumeContext {
         if !right && self.focused_segment > 0 {
             self.focused_segment -= 1;
         }
-        self.show_focused_segment();
     }
 
     fn resize_segment(&mut self, longer: bool) {
+        #[cfg(debug_assertions)]
+        let original: String = self
+            .segments
+            .iter()
+            .map(|segment| segment.reading.as_str())
+            .collect();
         let index = self.focused_segment;
         if longer {
             if index + 1 >= self.segments.len() {
@@ -959,25 +928,24 @@ impl KakiumeContext {
             self.refresh_segment(index + 1);
         }
         self.refresh_segment(index);
-        self.show_focused_segment();
+        #[cfg(debug_assertions)]
         debug_assert_eq!(
             self.segments
                 .iter()
                 .map(|s| s.reading.as_str())
                 .collect::<String>(),
-            self.conversion_reading
+            original
         );
     }
 
     fn execute_command(&mut self, command: Command, commit: &mut String) -> bool {
         match command {
-            Command::Convert if self.candidates.is_empty() => {
+            Command::Convert if !self.in_conversion() => {
                 let mut reading = self.kana.clone();
                 reading.push_str(&render(&self.raw, true, &self.settings));
                 if reading.is_empty() {
                     return false;
                 }
-                self.conversion_reading = reading.clone();
                 self.segments = vec![ConversionSegment {
                     reading,
                     candidates: Vec::new(),
@@ -985,21 +953,21 @@ impl KakiumeContext {
                 }];
                 self.focused_segment = 0;
                 self.refresh_segment(0);
-                self.show_focused_segment();
             }
-            Command::NextCandidate if !self.candidates.is_empty() => {
-                self.selected = (self.selected + 1) % self.candidates.len();
-                self.segments[self.focused_segment].selected = self.selected;
+            Command::NextCandidate if self.in_conversion() => {
+                let segment = &mut self.segments[self.focused_segment];
+                segment.selected = (segment.selected + 1) % segment.candidates.len();
             }
-            Command::PrevCandidate if !self.candidates.is_empty() => {
-                self.selected = (self.selected + self.candidates.len() - 1) % self.candidates.len();
-                self.segments[self.focused_segment].selected = self.selected;
+            Command::PrevCandidate if self.in_conversion() => {
+                let segment = &mut self.segments[self.focused_segment];
+                segment.selected =
+                    (segment.selected + segment.candidates.len() - 1) % segment.candidates.len();
             }
-            Command::SegmentShorter if !self.candidates.is_empty() => self.resize_segment(false),
-            Command::SegmentLonger if !self.candidates.is_empty() => self.resize_segment(true),
-            Command::FocusPrevious if !self.candidates.is_empty() => self.move_focus(false),
-            Command::FocusNext if !self.candidates.is_empty() => self.move_focus(true),
-            Command::DeleteChar if self.candidates.is_empty() => {
+            Command::SegmentShorter if self.in_conversion() => self.resize_segment(false),
+            Command::SegmentLonger if self.in_conversion() => self.resize_segment(true),
+            Command::FocusPrevious if self.in_conversion() => self.move_focus(false),
+            Command::FocusNext if self.in_conversion() => self.move_focus(true),
+            Command::DeleteChar if !self.in_conversion() => {
                 let mut visible = self.preedit();
                 if visible.pop().is_none() {
                     return false;
@@ -1007,22 +975,22 @@ impl KakiumeContext {
                 self.kana = visible;
                 self.raw.clear();
             }
-            Command::DeleteAll if self.candidates.is_empty() => {
+            Command::DeleteAll if !self.in_conversion() => {
                 if self.raw.is_empty() && self.kana.is_empty() {
                     return false;
                 }
                 self.raw.clear();
                 self.kana.clear();
             }
-            Command::ImeOff if self.candidates.is_empty() => {
+            Command::ImeOff if !self.in_conversion() => {
                 *commit = self.finish();
                 self.ime_enabled = false;
                 self.space_down = false;
                 self.space_used = false;
                 self.held_down.clear();
             }
-            Command::ImeOn if self.candidates.is_empty() => self.ime_enabled = true,
-            Command::Katakana if !self.candidates.is_empty() => {
+            Command::ImeOn if !self.in_conversion() => self.ime_enabled = true,
+            Command::Katakana if self.in_conversion() => {
                 let katakana: String = self.segments[self.focused_segment]
                     .reading
                     .chars()
@@ -1034,21 +1002,20 @@ impl KakiumeContext {
                         }
                     })
                     .collect();
-                if let Some(index) = self.candidates.iter().position(|s| s == &katakana) {
-                    self.selected = index;
+                let segment = &mut self.segments[self.focused_segment];
+                if let Some(index) = segment.candidates.iter().position(|s| s == &katakana) {
+                    segment.selected = index;
                 } else {
-                    self.candidates.insert(0, katakana);
-                    if self.candidates.len() > 9 {
-                        let last_non_kana = self.candidates.len() - 2;
-                        self.candidates.remove(last_non_kana);
+                    segment.candidates.insert(0, katakana);
+                    if segment.candidates.len() > 9 {
+                        let last_non_kana = segment.candidates.len() - 2;
+                        segment.candidates.remove(last_non_kana);
                     }
-                    self.selected = 0;
+                    segment.selected = 0;
                 }
-                self.segments[self.focused_segment].candidates = self.candidates.clone();
-                self.segments[self.focused_segment].selected = self.selected;
             }
             Command::Commit => {
-                if !self.candidates.is_empty() {
+                if self.in_conversion() {
                     *commit = self.conversion_text();
                     self.raw.clear();
                     self.kana.clear();
@@ -1059,7 +1026,7 @@ impl KakiumeContext {
                     return false;
                 }
             }
-            Command::Cancel if !self.candidates.is_empty() => self.clear_conversion(),
+            Command::Cancel if self.in_conversion() => self.clear_conversion(),
             _ => return false,
         }
         true
@@ -1105,22 +1072,7 @@ fn create(settings: Result<Arc<Settings>, String>) -> *mut KakiumeContext {
     match settings {
         Ok(settings) => {
             last_error("");
-            Box::into_raw(Box::new(KakiumeContext {
-                raw: String::new(),
-                kana: String::new(),
-                space_down: false,
-                space_used: false,
-                space_order: 0,
-                next_order: 0,
-                held_down: Vec::new(),
-                candidates: Vec::new(),
-                selected: 0,
-                conversion_reading: String::new(),
-                segments: Vec::new(),
-                focused_segment: 0,
-                ime_enabled: true,
-                settings,
-            }))
+            Box::into_raw(Box::new(KakiumeContext::with_settings(settings)))
         }
         Err(error) => {
             last_error(&error);
@@ -1382,7 +1334,7 @@ mod tests {
         ctx.settings = Arc::new(settings);
         assert_eq!(key(&mut ctx, "ka").preedit, "か");
         ctx.handle(&space);
-        assert!(ctx.candidates.is_empty()); // Wait for Space release, in case a chord follows.
+        assert!(ctx.candidates().is_empty()); // Wait for Space release, in case a chord follows.
         let up = KakiumeKeyEvent {
             kind: KEY_UP,
             codepoint: b' ' as u32,
@@ -1625,6 +1577,8 @@ mod tests {
         assert_eq!(ctx.handle(&down(b'J' as u32)).preedit, "か");
         let converted = ctx.handle(&down(b'K' as u32));
         assert_eq!(converted.candidates, vec!["か"]);
+        assert_eq!(ctx.handle(&up(b'H' as u32)).candidates, vec!["か"]);
+        assert_eq!(ctx.handle(&up(b'J' as u32)).preedit, "か");
         let mut ctx = KakiumeContext {
             settings,
             ..Default::default()
@@ -1821,7 +1775,7 @@ mod tests {
             assert_eq!(ctx.handle(&down(config::ESCAPE_KEY)).preedit, "か"); // Cancel conversion.
         }
         ctx.handle(&down(b' ' as u32));
-        assert!(ctx.candidates.is_empty());
+        assert!(ctx.candidates().is_empty());
         let deleted = ctx.handle(&down(config::BACKSPACE_KEY));
         assert_eq!(
             (deleted.preedit.as_str(), deleted.commit.as_str()),
@@ -1842,7 +1796,7 @@ mod tests {
         assert_eq!(key(&mut ctx, "ka").preedit, "か");
         ctx.handle(&down(b' ' as u32));
         ctx.handle(&up(b' ' as u32)); // Start conversion.
-        assert!(!ctx.candidates.is_empty());
+        assert!(!ctx.candidates().is_empty());
         ctx.handle(&down(b' ' as u32));
         let canceled = ctx.handle(&KakiumeKeyEvent {
             kind: KEY_DOWN,
@@ -2122,21 +2076,22 @@ mod tests {
 
     #[test]
     fn focused_span_uses_utf8_bytes() {
-        let mut ctx = KakiumeContext::default();
-        ctx.segments = vec![
-            ConversionSegment {
-                reading: "き".into(),
-                candidates: vec!["𠮷".into()],
-                selected: 0,
-            },
-            ConversionSegment {
-                reading: "あ".into(),
-                candidates: vec!["あ".into()],
-                selected: 0,
-            },
-        ];
-        ctx.focused_segment = 1;
-        ctx.show_focused_segment();
+        let ctx = KakiumeContext {
+            segments: vec![
+                ConversionSegment {
+                    reading: "き".into(),
+                    candidates: vec!["𠮷".into()],
+                    selected: 0,
+                },
+                ConversionSegment {
+                    reading: "あ".into(),
+                    candidates: vec!["あ".into()],
+                    selected: 0,
+                },
+            ],
+            focused_segment: 1,
+            ..Default::default()
+        };
         let out = ctx.output(false, String::new());
         assert_eq!(out.preedit, "𠮷あ");
         assert_eq!((out.focus_start, out.focus_len), ("𠮷".len(), "あ".len()));
@@ -2261,14 +2216,13 @@ mod tests {
             .status,
             1
         );
-        assert_eq!(
-            ctx.handle(&KakiumeKeyEvent {
+        assert!(
+            !ctx.handle(&KakiumeKeyEvent {
                 kind: ENTER,
                 codepoint: 0,
                 modifiers: 0
             })
-            .consumed,
-            false
+            .consumed
         );
     }
 }

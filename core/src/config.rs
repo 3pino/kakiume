@@ -355,6 +355,17 @@ fn parse_rule(value: Value, name: &str, key: &str) -> Result<RomajiRule, String>
     }
 }
 
+fn register_chord(result: &mut Settings, chord: &Chord) {
+    let keys = chord.groups.iter().flatten();
+    let count = chord.groups.iter().map(Vec::len).sum::<usize>();
+    if count > 1 {
+        result.space_shift |= chord.groups.iter().flatten().any(|key| *key == b' ' as u32);
+        result
+            .held_keys
+            .extend(keys.filter(|key| **key != b' ' as u32).copied());
+    }
+}
+
 fn apply_romaji(result: &mut Settings, root: &Table, name: &str, user: bool) -> Result<(), String> {
     let map = match root.get::<Value>("romaji").map_err(|e| e.to_string())? {
         Value::Table(t) => t,
@@ -387,18 +398,7 @@ fn apply_romaji(result: &mut Settings, root: &Table, name: &str, user: bool) -> 
             if !seen.insert(chord.clone()) {
                 return Err(format!("{name}: duplicate key: {key:?}"));
             }
-            result.space_shift |= chord.groups.iter().flatten().any(|k| *k == b' ' as u32)
-                && chord.groups.iter().map(Vec::len).sum::<usize>() > 1;
-            if chord.groups.iter().map(Vec::len).sum::<usize>() > 1 {
-                result.held_keys.extend(
-                    chord
-                        .groups
-                        .iter()
-                        .flatten()
-                        .filter(|k| **k != b' ' as u32)
-                        .copied(),
-                );
-            }
+            register_chord(result, &chord);
             if user {
                 result.user_chords.insert(chord.clone());
             }
@@ -406,10 +406,6 @@ fn apply_romaji(result: &mut Settings, root: &Table, name: &str, user: bool) -> 
         }
     }
     Ok(())
-}
-
-fn binding_key(name: &str) -> Result<Chord, String> {
-    parse_chord(name)
 }
 
 fn apply_bindings(
@@ -451,22 +447,11 @@ fn apply_bindings(
             Some("cancel") => Command::Cancel,
             _ => return Err(format!("{name}: invalid binding command for {key:?}")),
         };
-        let chord = binding_key(&key).map_err(|e| format!("{name}: {e}"))?;
+        let chord = parse_chord(&key).map_err(|e| format!("{name}: {e}"))?;
         if !seen.insert((chord.clone(), context)) {
             return Err(format!("{name}: duplicate binding: {key:?}"));
         }
-        result.space_shift |= chord.groups.iter().flatten().any(|k| *k == b' ' as u32)
-            && chord.groups.iter().map(Vec::len).sum::<usize>() > 1;
-        if chord.groups.iter().map(Vec::len).sum::<usize>() > 1 {
-            result.held_keys.extend(
-                chord
-                    .groups
-                    .iter()
-                    .flatten()
-                    .filter(|k| **k != b' ' as u32)
-                    .copied(),
-            );
-        }
+        register_chord(result, &chord);
         if user {
             result.user_bindings.insert((chord.clone(), context));
         }
@@ -687,7 +672,7 @@ mod tests {
         assert!(parse_chord("s+n+s").is_err());
         assert!(parse_chord("s+s+d").is_err());
         assert!(parse_chord("a+b+c+d+e+f+g+h+i").is_err());
-        assert_eq!(binding_key("a").unwrap().groups[0][0], b'A' as u32);
+        assert_eq!(parse_chord("a").unwrap().groups[0][0], b'A' as u32);
         assert_eq!(parse_chord("Henkan").unwrap().groups[0][0], HENKAN_KEY);
         assert!(parse_chord("Ctrl+Hyphen").is_err());
         assert!(settings.space_shift);
@@ -721,11 +706,11 @@ mod tests {
         fs::write(&path, "return {bindings = {{keyname='Space', context='input', command='commit'}, {keyname='Ctrl+Enter', context='conversion', command='cancel'}}, appearance={preedit={foreground='#123456', background='#F0F0F0'}}}").unwrap();
         let customized = load(&path, false).unwrap();
         assert_eq!(
-            customized.bindings[&(binding_key("Space").unwrap(), Context::Input)],
+            customized.bindings[&(parse_chord("Space").unwrap(), Context::Input)],
             Command::Commit
         );
         assert_eq!(
-            customized.bindings[&(binding_key("Ctrl+Enter").unwrap(), Context::Conversion)],
+            customized.bindings[&(parse_chord("Ctrl+Enter").unwrap(), Context::Conversion)],
             Command::Cancel
         );
         assert_eq!(customized.preedit_style.foreground, Some(0x123456));
@@ -737,7 +722,7 @@ mod tests {
         fs::write(&path, "return {bindings='bindings.lua'}").unwrap();
         let external_bindings = load(&path, false).unwrap();
         assert_eq!(
-            external_bindings.bindings[&(binding_key("Ctrl+J").unwrap(), Context::Input)],
+            external_bindings.bindings[&(parse_chord("Ctrl+J").unwrap(), Context::Input)],
             Command::Convert
         );
         assert!(external_bindings.space_shift);

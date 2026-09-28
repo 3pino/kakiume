@@ -56,9 +56,9 @@ Rust コアは `staticlib` と `cdylib` としてビルドできる。C++ テス
 2. 辞書検索、かな漢字変換、候補選択を追加する。
 3. fcitx5 と Windows TSF のアダプターを接続し、同じコア・設定で動作を検証する。
 
-### 現在の実装範囲（第1段階）
+### 現在の実装範囲
 
-標準のローマ字配列は `examples/romaji.lua` が唯一の定義で、コアへ同梱して読み込む。キー名は `romaji` と `bindings` で共通に解釈し、Windows TSF は現在の配列で入力された記号を Unicode に正規化して渡す。ユーザー指定の同時押し修飾キーは、使用の有無を判定するまで単独入力を保留する。`core/` はローマ字→ひらがな、Backspace、Enter による確定に加え、`KEY_DOWN` / `KEY_UP` による同時押し規則を実装している。従来の `TEXT`（Unicode のコードポイント）も利用可能。修飾キー付き `TEXT` は消費しない。利用可能なキー名は `docs/key-names.md` を参照。未変換のローマ字は未確定文字列にそのまま残る。`n` の確定や `kk` の促音も同じ Lua のローマ字表で制御する。Backspace は現段階では直前のローマ字入力1文字を戻す。
+標準のローマ字配列は `examples/romaji.lua` が唯一の定義で、コアへ同梱して読み込む。キー名は `romaji` と `bindings` で共通に解釈し、Windows TSF は現在の配列で入力された記号を Unicode に正規化して渡す。ユーザー指定の同時押し修飾キーは、使用の有無を判定するまで単独入力を保留する。`core/` はローマ字→ひらがな、Backspace、Enter による確定に加え、`KEY_DOWN` / `KEY_UP` による同時押し規則を実装している。従来の `TEXT`（Unicode のコードポイント）も利用可能。修飾キー付き `TEXT` は消費しない。利用可能なキー名は `docs/key-names.md` を参照。未変換のローマ字は未確定文字列にそのまま残る。`n` の確定や `kk` の促音も同じ Lua のローマ字表で制御する。Backspace は未確定入力の末尾1文字を削除する。
 
 ```sh
 cargo test --manifest-path core/Cargo.toml
@@ -67,4 +67,4 @@ c++ -std=c++17 -Iinclude tests/ffi_smoke.cpp core/target/debug/libkakiume_core.s
 /tmp/kakiume-ffi-smoke
 ```
 
-Windows TSF の試作アダプターを `adapters/windows/` に追加した。コアは MeCab IPADIC のUTF-8 CSVと接続行列から全文候補を生成し、キー操作は (keyname, context, command) 三つ組で設定可能。Windows アダプターに候補ポップアップとTSF表示属性を追加し、GUI上で動作確認済み。Windows ホストでのビルド・C++ からの FFI スモークテスト、TSF 登録と実機でのひらがな入力は確認済み。手順は `docs/windows.md` を参照。fcitx5 アダプター、文節編集や学習は未実装。IPADIC CSVまたはMozc OSSテキスト辞書＋接続行列から作るバージョン付きポータブル辞書のCLIを追加し、両OSのコアから読み込める。Mozc/IPADICの品詞IDとコストは混ぜず、現状は1モデルずつ使用する。Mozcモデルには互換 segmenter.dat を任意で同梱でき、境界フラグに応じた接頭・接尾ペナルティを全文候補のコストへ加える。`core/src/search.rs` は読みのラティスを構築し、前向きViterbi（位置ごとに上位64ノードへ枝刈り）と後ろ向きA*で異なる全文候補を列挙する。未知文字ノードは辞書語と並列に追加。CLI の `query-boundary` は指定位置をまたぐノードを除外し、Mozc境界データがあれば許可される品詞遷移だけを残す。IMEの文節編集では複数の読み区間ごとに独立した検索を行い、文節ごとの候補・選択・フォーカスを Rust コアが保持する。Rust の結果にはフォーカス中の文節のUTF-8バイト範囲を付け、Windows TSF はその部分だけ変換中の表示属性、それ以外は入力中の表示属性を付ける。文節間のコスト共有と自動分割は未実装。
+Windows TSF の試作アダプターを `adapters/windows/` に追加した。コアは MeCab IPADIC のUTF-8 CSVと接続行列から全文候補を生成し、キー操作は (keyname, context, command) 三つ組で設定可能。Windows アダプターに候補ポップアップとTSF表示属性を追加し、GUI上で動作確認済み。Windows ホストでのビルド・C++ からの FFI スモークテスト、TSF 登録と実機でのひらがな入力は確認済み。手順は `docs/windows.md` を参照。fcitx5 アダプター、自動文節分割や学習は未実装。IPADIC CSVまたはMozc OSSテキスト辞書＋接続行列から作るバージョン付きポータブル辞書のCLIを追加し、両OSのコアから読み込める。Mozc/IPADICの品詞IDとコストは混ぜず、現状は1モデルずつ使用する。Mozcモデルには互換 segmenter.dat を任意で同梱でき、境界フラグに応じた接頭・接尾ペナルティを全文候補のコストへ加える。`core/src/search.rs` は読みのラティスを構築し、前向きViterbi（位置ごとに上位64ノードへ枝刈り）と後ろ向きA*で異なる全文候補を列挙する。未知文字ノードは辞書語と並列に追加。CLI の `query-boundary` は指定位置をまたぐノードを除外し、Mozc境界データがあれば許可される品詞遷移だけを残す。IMEの文節編集では複数の読み区間ごとに独立した検索を行い、文節ごとの候補・選択・フォーカスを Rust コアが保持する。Rust の結果にはフォーカス中の文節のUTF-8バイト範囲を付け、Windows TSF はその部分だけ変換中の表示属性、それ以外は入力中の表示属性を付ける。文節間のコスト共有と自動分割は未実装。

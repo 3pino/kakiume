@@ -3,7 +3,7 @@
 //! word with the same right context has a cheaper partial text path.
 use crate::conversion::Dictionary;
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{BinaryHeap, HashSet};
 
 const BEAM: usize = 64;
 const MAX_STATES: usize = 150_000;
@@ -98,25 +98,15 @@ pub(super) fn candidates_with_boundary(
                 break;
             }
             if let Some(words) = dict.words.get(&reading[positions[start]..positions[end]]) {
-                // Identical surface and context IDs have the same outgoing costs.
-                let mut best = HashMap::new();
                 for word in words {
-                    let key = (word.surface.as_str(), word.left, word.right);
-                    best.entry(key)
-                        .and_modify(|cost: &mut i32| *cost = (*cost).min(word.cost))
-                        .or_insert(word.cost);
-                }
-                let mut best: Vec<_> = best.into_iter().collect();
-                best.sort_by(|a, b| a.0.cmp(&b.0));
-                for ((surface, left, right), cost) in best {
                     ending[end].push(nodes.len());
                     nodes.push(Node {
                         start,
                         end,
-                        surface: surface.into(),
-                        left,
-                        right,
-                        cost: i64::from(cost),
+                        surface: word.surface.clone(),
+                        left: word.left,
+                        right: word.right,
+                        cost: i64::from(word.cost),
                         forward: i64::MAX,
                     });
                 }
@@ -131,7 +121,7 @@ pub(super) fn candidates_with_boundary(
         {
             let mut end = start + 1;
             while end < length
-                && !split.is_some_and(|point| end == point)
+                && split.is_none_or(|point| end != point)
                 && reading[positions[end]..positions[end + 1]]
                     .bytes()
                     .all(|c| c.is_ascii_alphabetic())

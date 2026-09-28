@@ -1,5 +1,5 @@
-//! MeCab IPADIC CSV + matrix.def reader and reading-based Viterbi search.
-//! The index is shared between input contexts; no platform APIs are used here.
+//! Offline IPADIC/Mozc dictionary import and portable .kdict serialization.
+//! The shared reading-based search is implemented in search.rs.
 use crate::segmenter::Segmenter;
 use std::collections::HashMap;
 use std::fs;
@@ -86,6 +86,21 @@ fn hiragana(reading: &str) -> String {
 }
 
 impl Dictionary {
+    // Lattice arcs with the same surface and context IDs differ only in word cost.
+    // Normalize once at import/load time instead of rebuilding this map for every query.
+    fn normalize_words(&mut self) {
+        for words in self.words.values_mut() {
+            words.sort_unstable_by(|a, b| {
+                (&a.surface, a.left, a.right, a.cost).cmp(&(&b.surface, b.left, b.right, b.cost))
+            });
+            words.dedup_by(|next, first| {
+                next.surface == first.surface
+                    && next.left == first.left
+                    && next.right == first.right
+            });
+        }
+    }
+
     /// Mozc OSS sources: dictionary00..09.txt + connection_single_column.txt + id.def.
     /// IDs and costs belong to the same Mozc model; never combine them with IPADIC IDs.
     pub fn load_mozc_oss_with_segmenter(dir: &Path, segmenter: &Path) -> Result<Self, String> {
@@ -198,6 +213,7 @@ impl Dictionary {
                     });
             }
         }
+        dictionary.normalize_words();
         Ok(dictionary)
     }
 
@@ -264,7 +280,10 @@ impl Dictionary {
         };
         let mut files: Vec<_> = fs::read_dir(dir)
             .map_err(|e| format!("{}: {e}", dir.display()))?
-            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("{}: {e}", dir.display()))?
+            .into_iter()
             .filter(|path| path.extension().is_some_and(|s| s == "csv"))
             .collect();
         files.sort();
@@ -320,6 +339,7 @@ impl Dictionary {
                 });
             }
         }
+        dictionary.normalize_words();
         Ok(dictionary)
     }
 
@@ -398,7 +418,7 @@ fn put_text(bytes: &mut Vec<u8>, text: &str) -> Result<(), String> {
 impl Dictionary {
     pub fn write_compiled(&self, path: &Path) -> Result<(), String> {
         if self.left_count == 0
-            || self.matrix.len() % self.left_count != 0
+            || !self.matrix.len().is_multiple_of(self.left_count)
             || self.matrix.is_empty()
             || self.left_count > u16::MAX as usize
             || self.matrix.len() / self.left_count > u16::MAX as usize
@@ -555,6 +575,7 @@ impl Dictionary {
         if r.offset != source.len() {
             return Err("invalid dictionary size".into());
         }
+        dictionary.normalize_words();
         Ok(dictionary)
     }
 }
@@ -618,6 +639,61 @@ mod tests {
             .unwrap_err()
             .contains("incomplete"));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn duplicate_arcs_keep_cheapest_cost_on_import_and_load() {
+        let mut dictionary = Dictionary {
+            left_count: 1,
+            matrix: vec![0],
+            ..Default::default()
+        };
+        dictionary.words.insert(
+            "あ".into(),
+            vec![
+                Word {
+                    surface: "亜".into(),
+                    left: 0,
+                    right: 0,
+                    cost: 20,
+                },
+                Word {
+                    surface: "阿".into(),
+                    left: 0,
+                    right: 0,
+                    cost: 10,
+                },
+                Word {
+                    surface: "亜".into(),
+                    left: 0,
+                    right: 0,
+                    cost: 5,
+                },
+            ],
+        );
+        dictionary.normalize_words();
+        assert_eq!(dictionary.words["あ"].len(), 2);
+        assert_eq!(
+            dictionary.words["あ"]
+                .iter()
+                .find(|w| w.surface == "亜")
+                .unwrap()
+                .cost,
+            5
+        );
+        dictionary.words.get_mut("あ").unwrap().push(Word {
+            surface: "亜".into(),
+            left: 0,
+            right: 0,
+            cost: 20,
+        });
+        let path =
+            std::env::temp_dir().join(format!("kakiume-duplicate-{}.kdict", std::process::id()));
+        dictionary.write_compiled(&path).unwrap(); // Older .kdict may contain duplicates.
+        let loaded = Dictionary::load_compiled(&path).unwrap();
+        assert_eq!(loaded.words["あ"].len(), 2);
+        assert_eq!(loaded.candidates("あ", 3), vec!["亜", "阿", "あ"]);
+        fs::remove_file(path).unwrap();
     }
 
     #[test]
