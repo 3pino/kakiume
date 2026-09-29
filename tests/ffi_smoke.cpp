@@ -69,6 +69,35 @@ int main() {
     result = kakiume_handle_key(context, &enter);
     assert(result && std::strcmp(result->commit, "んあ") == 0);
     kakiume_result_destroy(result);
+    for (char ch : std::string("!?")) {
+        KakiumeKeyEvent symbol{KAKIUME_KEY_DOWN, static_cast<uint32_t>(ch), KAKIUME_MOD_SHIFT};
+        result = kakiume_handle_key(context, &symbol);
+        assert(result && result->consumed);
+        kakiume_result_destroy(result);
+    }
+    KakiumeKeyEvent symbol_space{KAKIUME_KEY_DOWN, ' ', 0};
+    result = kakiume_handle_key(context, &symbol_space);
+    assert(result && result->candidate_count >= 2);
+    assert(std::strcmp(result->candidates[0], "！？") == 0);
+    assert(std::strcmp(result->candidates[1], "⁉") == 0);
+    kakiume_result_destroy(result);
+    result = kakiume_handle_key(context, &symbol_space);
+    assert(result && std::strcmp(result->preedit, "⁉") == 0);
+    kakiume_result_destroy(result);
+    result = kakiume_handle_key(context, &enter);
+    assert(result && std::strcmp(result->commit, "⁉") == 0);
+    kakiume_result_destroy(result);
+    for (char ch : std::string("[]")) {
+        KakiumeKeyEvent symbol{KAKIUME_KEY_DOWN, static_cast<uint32_t>(ch), 0};
+        result = kakiume_handle_key(context, &symbol);
+        assert(result && result->consumed);
+        kakiume_result_destroy(result);
+    }
+    result = kakiume_handle_key(context, &symbol_space);
+    assert(result && result->candidate_count == 8);
+    assert(std::strcmp(result->candidates[0], "「」") == 0);
+    assert(std::strcmp(result->candidates[4], "【】") == 0);
+    kakiume_result_destroy(result);
     kakiume_context_destroy(context);
 
     std::ofstream(dir / "settings.lua") << "return { romaji = 'romaji.lua' }";

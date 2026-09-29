@@ -126,7 +126,9 @@ pub(crate) fn parse_chord(name: &str) -> Result<Chord, String> {
 pub enum RomajiRule {
     Output(String),
     Carry { output: String, pending: String },
-    Final(String), // Only at the end of the input, when committing.
+    Final(String),                // Only at the end of the input, when committing.
+    Candidates(Vec<String>), // First item is the preedit; remaining items are conversion choices.
+    Pairs(Vec<(String, String)>), // Corresponding opening/closing symbols.
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -310,10 +312,103 @@ fn rule_string(value: Value, name: &str, key: &str) -> Result<String, String> {
     Ok(text)
 }
 
+fn indexed_values(table: Table, name: &str, key: &str) -> Result<Vec<Value>, String> {
+    let mut values = Vec::new();
+    for entry in table.pairs::<Value, Value>() {
+        let (index, value) = entry.map_err(|e| e.to_string())?;
+        let Value::Integer(index) = index else {
+            return Err(format!("{name}: invalid list index for {key:?}"));
+        };
+        if !(1..=9).contains(&index) {
+            return Err(format!("{name}: invalid list index for {key:?}"));
+        }
+        values.push((index, value));
+    }
+    values.sort_by_key(|(index, _)| *index);
+    if values.is_empty()
+        || values
+            .iter()
+            .enumerate()
+            .any(|(i, (index, _))| *index != (i + 1) as i64)
+    {
+        return Err(format!(
+            "{name}: candidates/pairs for {key:?} must be a dense list of 1..9 entries"
+        ));
+    }
+    Ok(values.into_iter().map(|(_, value)| value).collect())
+}
+
 fn parse_rule(value: Value, name: &str, key: &str) -> Result<RomajiRule, String> {
     match value {
         Value::String(_) => Ok(RomajiRule::Output(rule_string(value, name, key)?)),
         Value::Table(table) => {
+            let pair_value = table.raw_get::<Value>("pairs").map_err(|e| e.to_string())?;
+            if let Value::Table(values) = pair_value {
+                if key.len() != 2 || !key.bytes().all(|ch| ch.is_ascii_punctuation()) {
+                    return Err(format!(
+                        "{name}: pairs require a two-symbol key for {key:?}"
+                    ));
+                }
+                for field in table.clone().pairs::<Value, Value>() {
+                    let (field, _) = field.map_err(|e| e.to_string())?;
+                    if !matches!(field, Value::String(ref s) if s.to_str().is_ok_and(|s| s == "pairs"))
+                    {
+                        return Err(format!("{name}: invalid pairs rule for {key:?}"));
+                    }
+                }
+                let mut pairs = Vec::new();
+                for pair in indexed_values(values, name, key)? {
+                    let Value::Table(pair) = pair else {
+                        return Err(format!(
+                            "{name}: pairs for {key:?} must contain two strings"
+                        ));
+                    };
+                    if pair.clone().pairs::<Value, Value>().count() != 2 {
+                        return Err(format!(
+                            "{name}: pairs for {key:?} must contain two strings"
+                        ));
+                    }
+                    let open = rule_string(
+                        pair.raw_get::<Value>(1).map_err(|e| e.to_string())?,
+                        name,
+                        key,
+                    )?;
+                    let close = rule_string(
+                        pair.raw_get::<Value>(2).map_err(|e| e.to_string())?,
+                        name,
+                        key,
+                    )?;
+                    pairs.push((open, close));
+                }
+                if pairs.iter().collect::<HashSet<_>>().len() != pairs.len() {
+                    return Err(format!("{name}: duplicate pairs for {key:?}"));
+                }
+                return Ok(RomajiRule::Pairs(pairs));
+            } else if !matches!(pair_value, Value::Nil) {
+                return Err(format!("{name}: pairs for {key:?} must be a list"));
+            }
+            let candidates = table
+                .raw_get::<Value>("candidates")
+                .map_err(|e| e.to_string())?;
+            if let Value::Table(values) = candidates {
+                for field in table.clone().pairs::<Value, Value>() {
+                    let (field, _) = field.map_err(|e| e.to_string())?;
+                    if !matches!(field, Value::String(ref s) if s.to_str().is_ok_and(|s| s == "candidates"))
+                    {
+                        return Err(format!("{name}: invalid candidates rule for {key:?}"));
+                    }
+                }
+                let choices: Vec<_> = indexed_values(values, name, key)?
+                    .into_iter()
+                    .map(|value| rule_string(value, name, key))
+                    .collect::<Result<_, _>>()?;
+                if choices.iter().collect::<HashSet<_>>().len() != choices.len() {
+                    return Err(format!("{name}: duplicate candidates for {key:?}"));
+                }
+                return Ok(RomajiRule::Candidates(choices));
+            } else if !matches!(candidates, Value::Nil) {
+                return Err(format!("{name}: candidates for {key:?} must be a list"));
+            }
             let final_value = table.raw_get::<Value>("final").map_err(|e| e.to_string())?;
             if !matches!(final_value, Value::Nil) {
                 for field in table.clone().pairs::<Value, Value>() {
@@ -370,6 +465,8 @@ fn apply_romaji(result: &mut Settings, root: &Table, name: &str, user: bool) -> 
     // Reject differently ordered spellings of the same chord within one file,
     // but permit user settings to override bundled defaults.
     let mut seen = HashSet::new();
+    let mut explicit = HashSet::new();
+    let mut configured_pairs = Vec::new();
     for entry in map.pairs::<Value, Value>() {
         let (key, value) = entry.map_err(|e| e.to_string())?;
         let Value::String(key) = key else {
@@ -377,7 +474,7 @@ fn apply_romaji(result: &mut Settings, root: &Table, name: &str, user: bool) -> 
         };
         let key = key.to_str().map_err(|e| e.to_string())?.to_owned();
         let sequential = !key.is_empty()
-            && (!key.contains('+') || key == "+")
+            && (!key.contains('+') || key == "+" || key == "+-")
             && (!key.contains('>') || key == ">")
             && key.len() <= 8
             && key.bytes().all(|b| {
@@ -387,6 +484,12 @@ fn apply_romaji(result: &mut Settings, root: &Table, name: &str, user: bool) -> 
             });
         if sequential {
             let rule = parse_rule(value, name, &key)?;
+            if user {
+                explicit.insert(key.clone());
+                if let RomajiRule::Pairs(ref pairs) = rule {
+                    configured_pairs.push((key.clone(), pairs.clone()));
+                }
+            }
             result.max_key_len = result.max_key_len.max(key.len());
             result.romaji.insert(key, rule);
         } else {
@@ -399,6 +502,25 @@ fn apply_romaji(result: &mut Settings, root: &Table, name: &str, user: bool) -> 
                 result.user_chords.insert(chord.clone());
             }
             result.chords.insert(chord, rule_string(value, name, &key)?);
+        }
+    }
+    // A custom pair also controls the standalone opening/closing symbols unless
+    // the same user file explicitly gives either symbol its own rule.
+    for (key, pairs) in configured_pairs {
+        for (symbol, opening) in key.chars().zip([true, false]) {
+            let symbol = symbol.to_string();
+            if !explicit.contains(&symbol) {
+                let mut choices = Vec::new();
+                for (open, close) in &pairs {
+                    let candidate = if opening { open } else { close };
+                    if !choices.contains(candidate) {
+                        choices.push(candidate.clone());
+                    }
+                }
+                result
+                    .romaji
+                    .insert(symbol, RomajiRule::Candidates(choices));
+            }
         }
     }
     Ok(())
@@ -585,7 +707,10 @@ mod tests {
         let bundled = defaults().unwrap();
         assert!(bundled.romaji.len() > 180); // Basic syllables and continuation rules live in Lua.
         assert_eq!(bundled.romaji["do"], RomajiRule::Output("ど".into()));
-        assert_eq!(bundled.romaji["-"], RomajiRule::Output("ー".into()));
+        assert_eq!(
+            bundled.romaji["-"],
+            RomajiRule::Candidates(vec!["ー".into(), "－".into()])
+        );
         assert_eq!(bundled.romaji["xtsu"], RomajiRule::Output("っ".into()));
         assert_eq!(bundled.romaji["n"], RomajiRule::Final("ん".into()));
         assert_eq!(
@@ -694,6 +819,39 @@ mod tests {
             (
                 "return {romaji = {['Ctrl+J'] = {'じ', 'j'}}}",
                 "expected string",
+            ),
+            (
+                "return {romaji = {['!'] = {candidates = {}}}}",
+                "candidates",
+            ),
+            (
+                "return {romaji = {['!'] = {candidates = {'！', '！'}}}}",
+                "duplicate candidates",
+            ),
+            (
+                "return {romaji = {['!'] = {candidates = {[2] = '！'}}}}",
+                "dense list",
+            ),
+            (
+                "return {romaji = {['!'] = {candidates = {'！'}, final = '!' }}}",
+                "invalid candidates rule",
+            ),
+            ("return {romaji = {['[]'] = {pairs = {}}}}", "dense list"),
+            (
+                "return {romaji = {['[]'] = {pairs = {{'「'}}}}}",
+                "two strings",
+            ),
+            (
+                "return {romaji = {['[]'] = {pairs = {{'「', '」', '余'}}}}}",
+                "two strings",
+            ),
+            (
+                "return {romaji = {['a'] = {pairs = {{'「', '」'}}}}}",
+                "two-symbol key",
+            ),
+            (
+                "return {romaji = {['[]'] = {pairs = {{'「', '」'}}, final = '？'}}}",
+                "invalid pairs rule",
             ),
         ] {
             fs::write(dir.join("romaji.lua"), source).unwrap();

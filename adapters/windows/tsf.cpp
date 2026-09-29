@@ -96,7 +96,9 @@ static bool event_for_key(WPARAM vk, bool up, KakiumeKeyEvent* event) {
                                     state, text, 8, 4, layout);
             if (count == 1 && text[0] >= L'!' && text[0] != 0x7f &&
                 !(vk >= '0' && vk <= '9' && text[0] >= L'0' && text[0] <= L'9'))
-                key = static_cast<uint32_t>(text[0]);
+                // Japanese layouts may report the yen glyph for the backslash key.
+                key = (text[0] == L'\u00A5' || text[0] == L'\uFFE5')
+                    ? static_cast<uint32_t>('\\') : static_cast<uint32_t>(text[0]);
         }
     }
     if (layout_only && !key) return false;

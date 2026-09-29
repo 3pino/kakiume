@@ -134,18 +134,42 @@ fn render(raw: &str, finalize: bool, settings: &Settings) -> String {
     while !pending.is_empty() {
         // Commit the shortest applicable rule first. A carry rule emits text, then
         // puts its remainder back in front of the unread input (kk + a -> っ + ka).
-        let found = (1..=pending.len().min(settings.max_key_len)).find_map(|len| {
-            let rule = settings.romaji.get(&pending[..len])?;
-            if matches!(rule, RomajiRule::Final(_)) && (!finalize || len != pending.len()) {
-                None
-            } else {
-                Some((len, rule))
-            }
+        // A paired bracket can render as a unit. Other sequences, including
+        // !? and ..., render their individual symbols until conversion.
+        let compound_symbol = settings
+            .romaji
+            .iter()
+            .filter(|(key, rule)| {
+                key.len() > 1
+                    && pending.starts_with(*key)
+                    && key.bytes().all(|b| b.is_ascii_punctuation())
+                    && matches!(rule, RomajiRule::Pairs(_))
+            })
+            .max_by_key(|(key, _)| key.len())
+            .map(|(key, rule)| (key.len(), rule));
+        let found = compound_symbol.or_else(|| {
+            (1..=pending.len().min(settings.max_key_len)).find_map(|len| {
+                let rule = settings.romaji.get(&pending[..len])?;
+                if matches!(rule, RomajiRule::Final(_)) && (!finalize || len != pending.len()) {
+                    None
+                } else {
+                    Some((len, rule))
+                }
+            })
         });
         if let Some((len, rule)) = found {
             match rule {
                 RomajiRule::Output(text) | RomajiRule::Final(text) => {
                     out.push_str(text);
+                    pending.drain(..len);
+                }
+                RomajiRule::Candidates(choices) => {
+                    out.push_str(&choices[0]);
+                    pending.drain(..len);
+                }
+                RomajiRule::Pairs(pairs) => {
+                    out.push_str(&pairs[0].0);
+                    out.push_str(&pairs[0].1);
                     pending.drain(..len);
                 }
                 RomajiRule::Carry {
@@ -830,10 +854,108 @@ impl KakiumeContext {
     }
 
     fn choices(&self, reading: &str) -> Vec<String> {
-        self.settings
+        let mut candidates = Vec::new();
+        let pairs: Vec<_> = self
+            .settings
+            .romaji
+            .values()
+            .filter_map(|rule| {
+                if let RomajiRule::Pairs(pairs) = rule {
+                    Some(pairs)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let matched_pair = pairs
+            .iter()
+            .filter_map(|pairs| {
+                let (open, close) = &pairs[0];
+                let before_close = reading.strip_suffix(close)?;
+                let start = before_close.rfind(open)?;
+                let inside = &before_close[start + open.len()..];
+                // Do not wrap an unmatched or nested bracket in mismatched alternatives.
+                if inside.contains(open) || inside.contains(close) {
+                    return None;
+                }
+                Some((start, inside, *pairs))
+            })
+            .max_by_key(|(start, _, _)| *start);
+        if let Some((start, inside, pairs)) = matched_pair {
+            let prefix = &reading[..start];
+            candidates.extend(
+                pairs
+                    .iter()
+                    .map(|(open, close)| format!("{prefix}{open}{inside}{close}")),
+            );
+        } else {
+            // If a closing symbol follows an opener, replacing only the closing
+            // half could produce invalid combinations such as 【」.
+            let unmatched_pair = pairs.iter().any(|group| {
+                let close = &group[0].1;
+                reading.strip_suffix(close).is_some_and(|before| {
+                    pairs
+                        .iter()
+                        .any(|other| other.iter().any(|(open, _)| before.contains(open)))
+                })
+            });
+            if !unmatched_pair {
+                // A multi-symbol rule describes conversion alternatives, not a
+                // replacement during input: !? reads ！？ and offers ⁉.
+                let compound = self
+                    .settings
+                    .romaji
+                    .iter()
+                    .filter_map(|(key, rule)| {
+                        let RomajiRule::Candidates(choices) = rule else {
+                            return None;
+                        };
+                        if key.len() <= 1 || !key.bytes().all(|b| b.is_ascii_punctuation()) {
+                            return None;
+                        }
+                        let visible = render(key, false, &self.settings);
+                        reading.ends_with(&visible).then_some((visible, choices))
+                    })
+                    .max_by_key(|(visible, _)| visible.len());
+                if let Some((visible, choices)) = compound {
+                    let prefix = &reading[..reading.len() - visible.len()];
+                    candidates.push(reading.to_owned());
+                    for choice in choices {
+                        let alternative = format!("{prefix}{choice}");
+                        if candidates.len() < 9 && !candidates.contains(&alternative) {
+                            candidates.push(alternative);
+                        }
+                    }
+                } else if let Some(choices) = self
+                    .settings
+                    .romaji
+                    .values()
+                    .filter_map(|rule| {
+                        if let RomajiRule::Candidates(choices) = rule {
+                            Some(choices)
+                        } else {
+                            None
+                        }
+                    })
+                    .filter(|choices| reading.ends_with(&choices[0]))
+                    .max_by_key(|choices| choices[0].len())
+                {
+                    let prefix = &reading[..reading.len() - choices[0].len()];
+                    candidates.extend(choices.iter().map(|choice| format!("{prefix}{choice}")));
+                }
+            }
+        }
+        let dictionary = self
+            .settings
             .dictionary
             .as_ref()
-            .map_or_else(|| vec![reading.to_owned()], |d| d.candidates(reading, 9))
+            .map_or_else(|| vec![reading.to_owned()], |d| d.candidates(reading, 9));
+        for choice in dictionary {
+            if !candidates.contains(&choice) && candidates.len() < 9 {
+                candidates.push(choice);
+            }
+        }
+        candidates
     }
 
     fn refresh_segment(&mut self, index: usize) {
@@ -2072,6 +2194,213 @@ mod tests {
     }
 
     #[test]
+    fn symbol_readings_and_conversion_candidates() {
+        let symbols: &[(&str, &[&str])] = &[
+            ("!", &["！", "‼", "❗"]),
+            ("?", &["？", "⁇", "❓"]),
+            ("!?", &["！？", "⁉"]),
+            ("?!", &["？！", "⁈"]),
+            ("\"", &["”", "“", "〟", "〝"]),
+            ("#", &["＃"]),
+            ("$", &["＄"]),
+            ("%", &["％"]),
+            ("&", &["＆"]),
+            ("'", &["’", "‘"]),
+            ("(", &["（", "｟", "〘", "〖"]),
+            (")", &["）", "｠", "〙", "〗"]),
+            ("-", &["ー", "－"]),
+            ("=", &["＝", "≠", "≒", "≡", "〓"]),
+            ("^", &["＾"]),
+            ("~", &["～"]),
+            ("\\", &["￥", "＼"]),
+            ("|", &["｜"]),
+            ("@", &["＠"]),
+            ("`", &["｀"]),
+            ("[", &["「", "｢", "『", "［", "【", "〔", "〘", "〖"]),
+            ("]", &["」", "｣", "』", "］", "】", "〕", "〙", "〗"]),
+            (
+                "[]",
+                &["「」", "｢｣", "『』", "［］", "【】", "〔〕", "〘〙", "〖〗"],
+            ),
+            ("()", &["（）", "｟｠", "〘〙", "〖〗"]),
+            ("{", &["｛"]),
+            ("}", &["｝"]),
+            (":", &["："]),
+            ("*", &["＊", "×", "※"]),
+            ("_", &["＿"]),
+            (";", &["；"]),
+            ("+", &["＋", "±"]),
+            ("+-", &["＋ー", "±"]),
+            ("/", &["／", "・", "÷"]),
+            (".", &["。", "｡", "…", "．"]),
+            ("...", &["。。。", "…"]),
+            (",", &["、", "､", "，"]),
+        ];
+        let mut ctx = KakiumeContext::default();
+        for &(input, expected) in symbols {
+            assert_eq!(key(&mut ctx, input).preedit, expected[0], "{input}");
+            let converted = ctx.handle(&KakiumeKeyEvent {
+                kind: KEY_DOWN,
+                codepoint: b' ' as u32,
+                modifiers: 0,
+            });
+            assert_eq!(converted.candidates, expected, "{input}");
+            ctx.finish();
+        }
+        assert_eq!(key(&mut ctx, "ka!?").preedit, "か！？");
+        let convert = KakiumeKeyEvent {
+            kind: KEY_DOWN,
+            codepoint: b' ' as u32,
+            modifiers: 0,
+        };
+        assert_eq!(ctx.handle(&convert).candidates, ["か！？", "か⁉"]);
+        assert_eq!(key(&mut ctx, "ka!").preedit, "か！");
+        let converted = ctx.handle(&KakiumeKeyEvent {
+            kind: KEY_DOWN,
+            codepoint: b' ' as u32,
+            modifiers: 0,
+        });
+        assert_eq!(converted.candidates, ["か！", "か‼", "か❗"]);
+        assert_eq!(
+            ctx.handle(&KakiumeKeyEvent {
+                kind: KEY_DOWN,
+                codepoint: b' ' as u32,
+                modifiers: 0
+            })
+            .preedit,
+            "か‼"
+        );
+        assert_eq!(
+            ctx.handle(&KakiumeKeyEvent {
+                kind: KEY_DOWN,
+                codepoint: config::ENTER_KEY,
+                modifiers: 0
+            })
+            .commit,
+            "か‼"
+        );
+        assert_eq!(key(&mut ctx, "....").preedit, "。。。。");
+        assert_eq!(key(&mut ctx, "ka+-").preedit, "か＋ー");
+        assert_eq!(key(&mut ctx, "[ka]").preedit, "「か」");
+        let convert = KakiumeKeyEvent {
+            kind: KEY_DOWN,
+            codepoint: b' ' as u32,
+            modifiers: 0,
+        };
+        assert_eq!(
+            ctx.handle(&convert).candidates,
+            [
+                "「か」",
+                "｢か｣",
+                "『か』",
+                "［か］",
+                "【か】",
+                "〔か〕",
+                "〘か〙",
+                "〖か〗"
+            ]
+        );
+        assert_eq!(key(&mut ctx, "ka[ka]").preedit, "か「か」");
+        assert_eq!(ctx.handle(&convert).candidates[4], "か【か】");
+        assert_eq!(key(&mut ctx, "[ka)").preedit, "「か）");
+        assert_eq!(ctx.handle(&convert).candidates, ["「か）"]); // No 【」 or 「｠.
+        assert_eq!(key(&mut ctx, "[ka]").preedit, "「か」");
+        assert!(!ctx
+            .handle(&convert)
+            .candidates
+            .iter()
+            .any(|candidate| candidate.contains("【」")));
+    }
+
+    #[test]
+    fn physical_symbol_sequences_with_held_space_show_candidates() {
+        let dir =
+            std::env::temp_dir().join(format!("kakiume-physical-symbols-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.lua"), "return {romaji='romaji.lua'}").unwrap();
+        std::fs::write(dir.join("romaji.lua"), "return {romaji={['Space>w']='わ'}}").unwrap();
+        let settings = config::load(&dir.join("settings.lua"), false).unwrap();
+        let mut ctx = KakiumeContext {
+            settings: Arc::new(settings),
+            ..Default::default()
+        };
+        let down = |key, modifiers| KakiumeKeyEvent {
+            kind: KEY_DOWN,
+            codepoint: key,
+            modifiers,
+        };
+        let up = |key| KakiumeKeyEvent {
+            kind: KEY_UP,
+            codepoint: key,
+            modifiers: 0,
+        };
+        for (input, reading, alternative) in [
+            ("!?", "！？", "⁉"),
+            ("?!", "？！", "⁈"),
+            ("+-", "＋ー", "±"),
+            ("...", "。。。", "…"),
+            ("[]", "「」", "【】"),
+            ("()", "（）", "｟｠"),
+        ] {
+            for ch in input.chars() {
+                let mods = if "!?+()".contains(ch) {
+                    config::SHIFT
+                } else {
+                    0
+                };
+                assert!(ctx.wants(&down(ch as u32, mods)), "{input}: {ch}");
+                ctx.handle(&down(ch as u32, mods));
+                ctx.handle(&up(ch as u32));
+            }
+            assert_eq!(ctx.preedit(), reading, "{input}");
+            let space_mods = if input == "!?" { config::SHIFT } else { 0 };
+            assert_eq!(ctx.handle(&down(b' ' as u32, space_mods)).preedit, reading);
+            let converted = ctx.handle(&KakiumeKeyEvent {
+                kind: KEY_UP,
+                codepoint: b' ' as u32,
+                modifiers: space_mods,
+            });
+            assert_eq!(converted.candidates[0], reading, "{input}");
+            assert!(
+                converted.candidates.contains(&alternative.into()),
+                "{input}"
+            );
+            ctx.finish();
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn user_symbol_override_replaces_default_candidates() {
+        let dir = std::env::temp_dir().join(format!("kakiume-symbols-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.lua"), "return {romaji='romaji.lua'}").unwrap();
+        std::fs::write(
+            dir.join("romaji.lua"),
+            "return {romaji={['!']='!', ['?']={candidates={'?', '¿'}}, ['[]']={pairs={{'〈', '〉'}, {'《', '》'}}}}}",
+        )
+        .unwrap();
+        let settings = config::load(&dir.join("settings.lua"), false).unwrap();
+        let mut ctx = KakiumeContext {
+            settings: Arc::new(settings),
+            ..Default::default()
+        };
+        assert_eq!(key(&mut ctx, "!").preedit, "!");
+        let convert = KakiumeKeyEvent {
+            kind: KEY_DOWN,
+            codepoint: b' ' as u32,
+            modifiers: 0,
+        };
+        assert_eq!(ctx.handle(&convert).candidates, ["!"]);
+        assert_eq!(key(&mut ctx, "?").preedit, "?");
+        assert_eq!(ctx.handle(&convert).candidates, ["?", "¿"]);
+        assert_eq!(key(&mut ctx, "[").preedit, "〈");
+        assert_eq!(key(&mut ctx, "[ka]").preedit, "〈か〉");
+        assert_eq!(ctx.handle(&convert).candidates, ["〈か〉", "《か》"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn punctuation_final_n_and_input_deletion() {
         let mut ctx = KakiumeContext::default();
         let press = |key| KakiumeKeyEvent {
@@ -2098,7 +2427,7 @@ mod tests {
                 modifiers: config::SHIFT
             })
             .preedit,
-            "1@"
+            "1＠"
         );
         assert_eq!(ctx.handle(&press(config::ESCAPE_KEY)).preedit, "");
         assert_eq!(key(&mut ctx, "an").preedit, "あn");
