@@ -44,6 +44,31 @@ return {
 
 パスは絶対パス、`~/...`、または `settings.lua` のあるフォルダーからの相対パスを指定できる。Lua はファイルごとに独立した実行環境を使い、`return` したテーブルを読む。ファイル操作・モジュール読み込み機能を公開せず、命令数・メモリ・ファイルサイズに制限を設ける。
 
+## 変換しない拡張入力
+
+連続入力・コード入力のどちらも `{text = "表記", convert = false}` で固定表記を挿入できる。同じ文字列を通常のローマ字で入力した場合には影響しない。任意の `reading` を付けて漢字の読みを保存できる。
+
+```lua
+return {
+  romaji = {
+    ["l>d"] = {text = "ない", convert = false},
+    ["l>k"] = {text = "感じ", reading = "かんじ", convert = false},
+    ["l>j"] = {text = "漢字", reading = "かんじ", convert = false},
+    zz = {text = "ない", convert = false}, -- z → z の連続入力でも同じ形式
+  },
+}
+```
+
+`l>d` は **l を保持して d を押す**順序付きコード（単に l を押して離してから d を押す連続入力とは別）。`examples/extended-romaji.lua` に最小の設定例がある。`text` は空でない UTF-8 文字列。`convert` の省略または `true` は従来の文字列指定と同じ通常変換。`reading` は `convert = false` のときだけ指定でき、空でない UTF-8 文字列とする。読みは現在、属性として保存するだけで、辞書検索・品詞判定・前後の接続コストには使わない。`text` 形式と `candidates` / `pairs` / `final` / 継続規則は同じ規則内で併用しない。不明なフィールドや型の違いは設定エラーとなる。
+
+固定表記は**その入力から生成された範囲だけ**に適用する。例えば「わから」＋固定「ない」は、前半を変換しても後半が「無い」「内」にはならない。入力時にアプリへ確定せず、Enter 等で全文を確定するまで編集できる。
+
+- 変換時は固定範囲を境界として通常部分を独立に辞書検索する。候補・カタカナ化の対象は通常部分だけ。Left / Right の文節フォーカスは固定範囲を飛ばす。
+- 文節長変更は固定範囲を取り込まない。通常文節を縮めて固定範囲の直前に別の通常文節を作ることはできる。
+- 固定部分だけなら Space の変換操作は表記を保つだけで、候補窓を開かない。
+- Escape による変換取消後も固定属性と読みを保持する。Backspace は従来どおり末尾1文字を削除し、固定範囲の残りも固定のまま。その表記を削った場合、対応が不明になる読みは取り除く。全文削除は属性も破棄する。
+- 固定範囲をまたぐ括弧は片側だけ変更しない。両端を一緒に置換できない場合、括弧の別表記候補を出さない。
+
 ## 変換辞書とキーバインド
 
 `examples/bindings.lua` が既定のキー設定。`bindings` にそのファイルのパス（`settings.lua` からの相対パス）、または三つ組の一覧を指定すると、同じ **(keyname, context)** の既定値を上書きする。
@@ -92,7 +117,7 @@ cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- query 
 cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- query-boundary ~/.kakiume/mozc.kdict きょうはいいてんきですね 3
 ```
 
-`segmenter.dat` は [JapaneseKeyboard](https://github.com/KazumaProject/JapaneseKeyboard) がMozcの `boundary.def` / `segmenter.def` と `id.def` から生成している MSGM v1形式。**辞書の `id.def` と生成元の `id.def` が一致することを確認する**（サイズだけでは判別できない）。同梱すると境界フラグに応じて単語の接頭・接尾ペナルティを加える。全文変換の候補列挙は前向きDP＋後ろ向きA*で行い、かな候補を最後に残す。変換直後は全文が1文節。`Shift+Left` でフォーカス中の文節を1文字縮めて右側を別文節に分割し、`Shift+Right` で右隣の文節から1文字取り込む（1文字文節を取り込むと結合）。`Left` / `Right` は文節間のフォーカス移動。Space / ↑ / ↓ / `Henkan` は**フォーカス中の文節の候補だけ**を選び、Enterで全文を確定する。候補窓はフォーカス中の文節の候補だけを表示する。未確定文字列では対象文節に `appearance.converting`、それ以外の文節に `appearance.preedit` の色を使う（入力先アプリがTSFの表示属性に対応する場合）。変更していない文節の選択は維持し、拡縮した文節は再検索する。Escapeで全文を変換前に戻す。各文節を個別に検索するため境界をまたぐ辞書語は使われないが、文節間の連接コストやMozcの境界フラグによる厳密な制約は**まだ共有しない**。文節の自動分割は未実装。既存の辞書（v1/v2）も読み込める。`settings.lua` の `dictionaries` を `{{format="kakiume-binary", path="mozc.kdict"}}` に変更してアプリを再起動する。Windowsでも `build/windows-x64/kakiume-dict.exe compile-mozc <Mozc辞書フォルダー> [segmenter.dat] <出力.kdict>` が使える。元データと参照実装のライセンス表記を確認し、生成ファイルと共に管理すること。
+`segmenter.dat` は [JapaneseKeyboard](https://github.com/KazumaProject/JapaneseKeyboard) がMozcの `boundary.def` / `segmenter.def` と `id.def` から生成している MSGM v1形式。**辞書の `id.def` と生成元の `id.def` が一致することを確認する**（サイズだけでは判別できない）。同梱すると境界フラグに応じて単語の接頭・接尾ペナルティを加える。全文変換の候補列挙は前向きDP＋後ろ向きA*で行い、かな候補を最後に残す。固定入力がなければ、変換直後は全文が1文節。固定範囲がある場合は、その前後を別の通常文節にする。`Shift+Left` でフォーカス中の文節を1文字縮めて右側を別文節に分割し、`Shift+Right` で右隣の文節から1文字取り込む（1文字文節を取り込むと結合）。`Left` / `Right` は文節間のフォーカス移動。Space / ↑ / ↓ / `Henkan` は**フォーカス中の文節の候補だけ**を選び、Enterで全文を確定する。候補窓はフォーカス中の文節の候補だけを表示する。未確定文字列では対象文節に `appearance.converting`、それ以外の文節に `appearance.preedit` の色を使う（入力先アプリがTSFの表示属性に対応する場合）。変更していない文節の選択は維持し、拡縮した文節は再検索する。Escapeで全文を変換前に戻す。各文節を個別に検索するため境界をまたぐ辞書語は使われないが、文節間の連接コストやMozcの境界フラグによる厳密な制約は**まだ共有しない**。文節の自動分割は未実装。既存の辞書（v1/v2）も読み込める。`settings.lua` の `dictionaries` を `{{format="kakiume-binary", path="mozc.kdict"}}` に変更してアプリを再起動する。Windowsでも `build/windows-x64/kakiume-dict.exe compile-mozc <Mozc辞書フォルダー> [segmenter.dat] <出力.kdict>` が使える。元データと参照実装のライセンス表記を確認し、生成ファイルと共に管理すること。
 
 従来のIPADICを使う場合、元データがEUC-JPなら**各CSVのみ** UTF-8へ変換し、`matrix.def` はそのままコピーする。Linuxの例（ライセンス条件を確認して入手したIPADICのディレクトリを `$src` に指定）:
 

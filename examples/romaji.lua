@@ -1,6 +1,7 @@
 -- 標準ローマ字配列の全定義。ビルド時にコアへ同梱されるデフォルトでもある。
 -- ~/.kakiume/romaji.lua にコピーして編集できる（settings.lua で指定）。
 -- {final = "ん"} は確定・変換開始時に末尾へ適用する。
+-- {text = "ない", convert = false} は変換しない表記。examples/extended-romaji.lua 参照。
 return {
   romaji = {
     a = "あ", i = "い", u = "う", e = "え", o = "お",

@@ -123,7 +123,31 @@ pub(crate) fn parse_chord(name: &str) -> Result<Chord, String> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextOutput {
+    pub text: String,
+    pub convert: bool,
+    pub reading: Option<String>,
+}
+
+impl From<String> for TextOutput {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            convert: true,
+            reading: None,
+        }
+    }
+}
+
+impl From<&str> for TextOutput {
+    fn from(text: &str) -> Self {
+        text.to_owned().into()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RomajiRule {
+    Text(TextOutput),
     Output(String),
     Carry { output: String, pending: String },
     Final(String),                // Only at the end of the input, when committing.
@@ -163,7 +187,7 @@ pub struct Style {
 #[derive(Default, Debug)]
 pub struct Settings {
     pub romaji: HashMap<String, RomajiRule>, // Bundled Lua entries with user overrides.
-    pub chords: HashMap<Chord, String>,
+    pub chords: HashMap<Chord, TextOutput>,
     pub held_keys: HashSet<u32>,
     pub user_chords: HashSet<Chord>,
     pub user_bindings: HashSet<(Chord, Context)>,
@@ -342,6 +366,41 @@ fn parse_rule(value: Value, name: &str, key: &str) -> Result<RomajiRule, String>
     match value {
         Value::String(_) => Ok(RomajiRule::Output(rule_string(value, name, key)?)),
         Value::Table(table) => {
+            let text = table.raw_get::<Value>("text").map_err(|e| e.to_string())?;
+            if !matches!(text, Value::Nil) {
+                for field in table.clone().pairs::<Value, Value>() {
+                    let (field, _) = field.map_err(|e| e.to_string())?;
+                    if !matches!(field, Value::String(ref s) if s.to_str().is_ok_and(|s| matches!(s.as_ref(), "text" | "convert" | "reading")))
+                    {
+                        return Err(format!("{name}: invalid text rule for {key:?}"));
+                    }
+                }
+                let convert = match table
+                    .raw_get::<Value>("convert")
+                    .map_err(|e| e.to_string())?
+                {
+                    Value::Nil => true,
+                    Value::Boolean(value) => value,
+                    _ => return Err(format!("{name}: convert for {key:?} must be a boolean")),
+                };
+                let reading = match table
+                    .raw_get::<Value>("reading")
+                    .map_err(|e| e.to_string())?
+                {
+                    Value::Nil => None,
+                    value => Some(rule_string(value, name, key)?),
+                };
+                if convert && reading.is_some() {
+                    return Err(format!(
+                        "{name}: reading for {key:?} requires convert = false"
+                    ));
+                }
+                return Ok(RomajiRule::Text(TextOutput {
+                    text: rule_string(text, name, key)?,
+                    convert,
+                    reading,
+                }));
+            }
             let pair_value = table.raw_get::<Value>("pairs").map_err(|e| e.to_string())?;
             if let Value::Table(values) = pair_value {
                 if key.len() != 2 || !key.bytes().all(|ch| ch.is_ascii_punctuation()) {
@@ -501,7 +560,16 @@ fn apply_romaji(result: &mut Settings, root: &Table, name: &str, user: bool) -> 
             if user {
                 result.user_chords.insert(chord.clone());
             }
-            result.chords.insert(chord, rule_string(value, name, &key)?);
+            let output = match parse_rule(value, name, &key)? {
+                RomajiRule::Output(text) => text.into(),
+                RomajiRule::Text(output) => output,
+                _ => {
+                    return Err(format!(
+                        "{name}: chords require a string or text rule for {key:?}"
+                    ))
+                }
+            };
+            result.chords.insert(chord, output);
         }
     }
     // A custom pair also controls the standalone opening/closing symbols unless
@@ -766,7 +834,10 @@ mod tests {
                 "missing {symbol}"
             );
         }
-        assert_eq!(settings.chords[&parse_chord("Space+Minus").unwrap()], "〜");
+        assert_eq!(
+            settings.chords[&parse_chord("Space+Minus").unwrap()].text,
+            "〜"
+        );
         assert_eq!(
             parse_chord("Ctrl+Period").unwrap().groups[0][0],
             b'.' as u32
@@ -797,8 +868,8 @@ mod tests {
         assert_eq!(parse_chord("Henkan").unwrap().groups[0][0], HENKAN_KEY);
         assert!(parse_chord("Ctrl+Hyphen").is_err());
         assert!(settings.held_keys.contains(&(b' ' as u32)));
-        assert_eq!(settings.chords[&parse_chord("Space+E").unwrap()], "き");
-        assert_eq!(settings.chords[&parse_chord("Ctrl+J").unwrap()], "じ");
+        assert_eq!(settings.chords[&parse_chord("Space+E").unwrap()].text, "き");
+        assert_eq!(settings.chords[&parse_chord("Ctrl+J").unwrap()].text, "じ");
         assert!(parse_chord("Space+Space").is_err());
         assert!(parse_chord("Ctrl+Foo").is_err());
         assert_eq!(
@@ -806,6 +877,38 @@ mod tests {
             parse_chord("Ctrl+Shift+J").unwrap()
         );
         for (source, error) in [
+            (
+                "return {romaji = {zz = {text = ''}}}",
+                "invalid romaji value",
+            ),
+            (
+                "return {romaji = {zz = {text = 'ない', convert = 'false'}}}",
+                "boolean",
+            ),
+            (
+                "return {romaji = {zz = {text = '漢字', reading = 'かんじ'}}}",
+                "requires convert = false",
+            ),
+            (
+                "return {romaji = {zz = {text = '漢字', convert = false, reading = ''}}}",
+                "invalid romaji value",
+            ),
+            (
+                "return {romaji = {zz = {text = '漢字', convert = false, reading = 42}}}",
+                "expected string",
+            ),
+            (
+                "return {romaji = {zz = {text = 'ない', candidates = {'無い'}}}}",
+                "invalid text rule",
+            ),
+            (
+                "return {romaji = {['l>d'] = {text = 'ない', final = '無い'}}}",
+                "invalid text rule",
+            ),
+            (
+                "return {romaji = {zz = {convert = false}}}",
+                "invalid carry rule",
+            ),
             ("return {romaji = {kk = {'っ', 'kk'}}}", "pending input"),
             ("return {romaji = {kk = {'っ', 'K'}}}", "pending input"),
             (
@@ -818,7 +921,7 @@ mod tests {
             ),
             (
                 "return {romaji = {['Ctrl+J'] = {'じ', 'j'}}}",
-                "expected string",
+                "chords require",
             ),
             (
                 "return {romaji = {['!'] = {candidates = {}}}}",

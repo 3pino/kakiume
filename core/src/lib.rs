@@ -4,7 +4,7 @@ mod search;
 mod segmenter;
 pub use conversion::Dictionary;
 
-use config::{printable, Chord, Command, Context, RomajiRule, Settings, ALL_MODS};
+use config::{printable, Chord, Command, Context, RomajiRule, Settings, TextOutput, ALL_MODS};
 use std::cell::RefCell;
 use std::ffi::{c_char, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -29,7 +29,7 @@ pub extern "C" fn kakiume_last_error() -> *const c_char {
 /// One context per focused input session. Calls to the same context must be serialized.
 pub struct KakiumeContext {
     raw: String,
-    kana: String,
+    kana: InputText,
     held_down: Vec<HeldKey>, // Press order; unmatched keys are deferred until release.
     segments: Vec<ConversionSegment>,
     focused_segment: usize,
@@ -41,7 +41,7 @@ impl KakiumeContext {
     fn with_settings(settings: Arc<Settings>) -> Self {
         Self {
             raw: String::new(),
-            kana: String::new(),
+            kana: InputText::default(),
             held_down: Vec::new(),
             segments: Vec::new(),
             focused_segment: 0,
@@ -128,8 +128,76 @@ fn typing_symbol(key: u32, mods: u32) -> bool {
     symbol && (mods == config::SHIFT || alt_gr)
 }
 
+// Keep provenance, not just the rendered string: identical surfaces can have
+// different conversion policies, and fixed spans must survive cancellation.
+#[derive(Clone, Default, Debug)]
+struct InputText(Vec<InputRun>);
+
+#[derive(Clone, Debug)]
+struct InputRun {
+    text: String,
+    fixed: bool,
+    reading: Option<String>,
+}
+
+impl InputText {
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+    fn text(&self) -> String {
+        self.0.iter().map(|run| run.text.as_str()).collect()
+    }
+    fn append(&mut self, run: InputRun) {
+        if run.text.is_empty() {
+            return;
+        }
+        if !run.fixed {
+            if let Some(last) = self.0.last_mut().filter(|last| !last.fixed) {
+                last.text.push_str(&run.text);
+                return;
+            }
+        }
+        self.0.push(run);
+    }
+    fn push_str(&mut self, text: &str) {
+        self.append(InputRun {
+            text: text.to_owned(),
+            fixed: false,
+            reading: None,
+        });
+    }
+    fn push_output(&mut self, output: &TextOutput) {
+        self.append(InputRun {
+            text: output.text.clone(),
+            fixed: !output.convert,
+            reading: output.reading.clone(),
+        });
+    }
+    fn extend(&mut self, other: Self) {
+        for run in other.0 {
+            self.append(run);
+        }
+    }
+    fn pop(&mut self) -> Option<char> {
+        let last = self.0.last_mut()?;
+        let ch = last.text.pop()?;
+        last.reading = None; // A shortened surface has no reliable reading.
+        if last.text.is_empty() {
+            self.0.pop();
+        }
+        Some(ch)
+    }
+}
+
 fn render(raw: &str, finalize: bool, settings: &Settings) -> String {
-    let mut out = String::new();
+    render_input(raw, finalize, settings).text()
+}
+
+fn render_input(raw: &str, finalize: bool, settings: &Settings) -> InputText {
+    let mut out = InputText::default();
     let mut pending = raw.to_owned();
     while !pending.is_empty() {
         // Commit the shortest applicable rule first. A carry rule emits text, then
@@ -159,6 +227,10 @@ fn render(raw: &str, finalize: bool, settings: &Settings) -> String {
         });
         if let Some((len, rule)) = found {
             match rule {
+                RomajiRule::Text(output) => {
+                    out.push_output(output);
+                    pending.drain(..len);
+                }
                 RomajiRule::Output(text) | RomajiRule::Final(text) => {
                     out.push_str(text);
                     pending.drain(..len);
@@ -182,7 +254,7 @@ fn render(raw: &str, finalize: bool, settings: &Settings) -> String {
             }
         } else {
             // Keep incomplete/unknown sequences visible and lossless.
-            out.push(pending.remove(0));
+            out.push_str(&pending.remove(0).to_string());
         }
     }
     out
@@ -195,6 +267,7 @@ struct HeldKey {
 }
 
 struct ConversionSegment {
+    fixed: bool,
     reading: String,
     candidates: Vec<String>,
     selected: usize,
@@ -220,6 +293,7 @@ impl KakiumeContext {
     fn candidates(&self) -> &[String] {
         self.segments
             .get(self.focused_segment)
+            .filter(|segment| !segment.fixed)
             .map_or(&[], |segment| segment.candidates.as_slice())
     }
 
@@ -240,7 +314,7 @@ impl KakiumeContext {
         if self.in_conversion() {
             return self.conversion_text();
         }
-        let mut out = self.kana.clone();
+        let mut out = self.kana.text();
         out.push_str(&render(&self.raw, false, &self.settings));
         out
     }
@@ -284,7 +358,7 @@ impl KakiumeContext {
 
     fn finish(&mut self) -> String {
         self.clear_conversion();
-        let mut out = std::mem::take(&mut self.kana);
+        let mut out = std::mem::take(&mut self.kana).text();
         out.push_str(&render(&self.raw, true, &self.settings));
         self.raw.clear();
         out
@@ -339,9 +413,10 @@ impl KakiumeContext {
                 self.kana.clear();
                 self.clear_conversion();
             }
-            self.kana.push_str(&render(&self.raw, true, &self.settings));
+            self.kana
+                .extend(render_input(&self.raw, true, &self.settings));
             self.raw.clear();
-            self.kana.push_str(&text);
+            self.kana.push_output(&text);
             return true;
         }
         let Some(ch) = char::from_u32(key) else {
@@ -705,16 +780,17 @@ impl KakiumeContext {
         true
     }
 
-    fn append_chord_text(&mut self, text: &str, commit: &mut String) {
+    fn append_chord_text(&mut self, text: &TextOutput, commit: &mut String) {
         if self.in_conversion() {
             commit.push_str(&self.conversion_text());
             self.raw.clear();
             self.kana.clear();
             self.clear_conversion();
         }
-        self.kana.push_str(&render(&self.raw, true, &self.settings));
+        self.kana
+            .extend(render_input(&self.raw, true, &self.settings));
         self.raw.clear();
-        self.kana.push_str(text);
+        self.kana.push_output(text);
         for held in &mut self.held_down {
             held.used = true;
         }
@@ -783,12 +859,12 @@ impl KakiumeContext {
         }
     }
 
-    fn key_output(&self, key: u32, mods: u32) -> Option<String> {
+    fn key_output(&self, key: u32, mods: u32) -> Option<TextOutput> {
         let chord = self.best_chord(self.settings.chords.keys(), key, mods, true)?;
         self.settings.chords.get(chord).cloned()
     }
 
-    fn bare_output(&self, key: u32, mods: u32) -> Option<String> {
+    fn bare_output(&self, key: u32, mods: u32) -> Option<TextOutput> {
         self.settings
             .chords
             .iter()
@@ -853,7 +929,7 @@ impl KakiumeContext {
         command
     }
 
-    fn choices(&self, reading: &str) -> Vec<String> {
+    fn choices(&self, reading: &str, protect_pair: bool) -> Vec<String> {
         let mut candidates = Vec::new();
         let pairs: Vec<_> = self
             .settings
@@ -899,7 +975,7 @@ impl KakiumeContext {
                         .any(|other| other.iter().any(|(open, _)| before.contains(open)))
                 })
             });
-            if !unmatched_pair {
+            if !unmatched_pair && !protect_pair {
                 // A multi-symbol rule describes conversion alternatives, not a
                 // replacement during input: !? reads ！？ and offers ⁉.
                 let compound = self
@@ -959,8 +1035,30 @@ impl KakiumeContext {
     }
 
     fn refresh_segment(&mut self, index: usize) {
+        if self.segments[index].fixed {
+            return;
+        }
         let reading = self.segments[index].reading.clone();
-        let mut candidates = self.choices(&reading);
+        // A bracket pair split by a fixed span (or manual segmentation) cannot
+        // be replaced at just one end. Leave those endpoints unchanged.
+        let before: String = self.segments[..index]
+            .iter()
+            .map(|s| s.reading.as_str())
+            .collect();
+        let after: String = self.segments[index + 1..]
+            .iter()
+            .map(|s| s.reading.as_str())
+            .collect();
+        let protect_pair = self.settings.romaji.values().any(|rule| {
+            let RomajiRule::Pairs(pairs) = rule else {
+                return false;
+            };
+            pairs.iter().any(|(open, close)| {
+                (reading.ends_with(close) && before.contains(open))
+                    || (reading.ends_with(open) && after.contains(close))
+            })
+        });
+        let mut candidates = self.choices(&reading, protect_pair);
         if candidates.is_empty() {
             candidates.push(reading);
         }
@@ -969,15 +1067,22 @@ impl KakiumeContext {
     }
 
     fn move_focus(&mut self, right: bool) {
-        if right && self.focused_segment + 1 < self.segments.len() {
-            self.focused_segment += 1;
-        }
-        if !right && self.focused_segment > 0 {
-            self.focused_segment -= 1;
+        let index = if right {
+            (self.focused_segment + 1..self.segments.len()).find(|i| !self.segments[*i].fixed)
+        } else {
+            (0..self.focused_segment)
+                .rev()
+                .find(|i| !self.segments[*i].fixed)
+        };
+        if let Some(index) = index {
+            self.focused_segment = index;
         }
     }
 
     fn resize_segment(&mut self, longer: bool) {
+        if self.segments[self.focused_segment].fixed {
+            return;
+        }
         #[cfg(debug_assertions)]
         let original: String = self
             .segments
@@ -986,7 +1091,7 @@ impl KakiumeContext {
             .collect();
         let index = self.focused_segment;
         if longer {
-            if index + 1 >= self.segments.len() {
+            if index + 1 >= self.segments.len() || self.segments[index + 1].fixed {
                 return;
             }
             let first = self.segments[index + 1].reading.chars().next().unwrap();
@@ -1002,12 +1107,16 @@ impl KakiumeContext {
                 return;
             }
             let last = self.segments[index].reading.pop().unwrap();
-            if index + 1 == self.segments.len() {
-                self.segments.push(ConversionSegment {
-                    reading: last.to_string(),
-                    candidates: Vec::new(),
-                    selected: 0,
-                });
+            if index + 1 == self.segments.len() || self.segments[index + 1].fixed {
+                self.segments.insert(
+                    index + 1,
+                    ConversionSegment {
+                        fixed: false,
+                        reading: last.to_string(),
+                        candidates: Vec::new(),
+                        selected: 0,
+                    },
+                );
             } else {
                 self.segments[index + 1].reading.insert(0, last);
             }
@@ -1027,24 +1136,43 @@ impl KakiumeContext {
     fn execute_command(&mut self, command: Command, commit: &mut String) -> bool {
         match command {
             Command::Convert if !self.in_conversion() => {
-                let mut reading = self.kana.clone();
-                reading.push_str(&render(&self.raw, true, &self.settings));
-                if reading.is_empty() {
+                let mut input = self.kana.clone();
+                input.extend(render_input(&self.raw, true, &self.settings));
+                if input.is_empty() {
                     return false;
                 }
-                self.segments = vec![ConversionSegment {
-                    reading,
-                    candidates: Vec::new(),
-                    selected: 0,
-                }];
-                self.focused_segment = 0;
-                self.refresh_segment(0);
+                // Fixed-only input stays editable without a conversion UI.
+                if input.0.iter().all(|run| run.fixed) {
+                    return true;
+                }
+                self.segments = input
+                    .0
+                    .into_iter()
+                    .map(|run| ConversionSegment {
+                        fixed: run.fixed,
+                        candidates: if run.fixed {
+                            vec![run.text.clone()]
+                        } else {
+                            Vec::new()
+                        },
+                        reading: run.text,
+                        selected: 0,
+                    })
+                    .collect();
+                self.focused_segment = self.segments.iter().position(|s| !s.fixed).unwrap();
+                for index in 0..self.segments.len() {
+                    self.refresh_segment(index);
+                }
             }
-            Command::NextCandidate if self.in_conversion() => {
+            Command::NextCandidate
+                if self.in_conversion() && !self.segments[self.focused_segment].fixed =>
+            {
                 let segment = &mut self.segments[self.focused_segment];
                 segment.selected = (segment.selected + 1) % segment.candidates.len();
             }
-            Command::PrevCandidate if self.in_conversion() => {
+            Command::PrevCandidate
+                if self.in_conversion() && !self.segments[self.focused_segment].fixed =>
+            {
                 let segment = &mut self.segments[self.focused_segment];
                 segment.selected =
                     (segment.selected + segment.candidates.len() - 1) % segment.candidates.len();
@@ -1054,11 +1182,12 @@ impl KakiumeContext {
             Command::FocusPrevious if self.in_conversion() => self.move_focus(false),
             Command::FocusNext if self.in_conversion() => self.move_focus(true),
             Command::DeleteChar if !self.in_conversion() => {
-                let mut visible = self.preedit();
-                if visible.pop().is_none() {
+                let mut input = self.kana.clone();
+                input.extend(render_input(&self.raw, false, &self.settings));
+                if input.pop().is_none() {
                     return false;
                 }
-                self.kana = visible;
+                self.kana = input;
                 self.raw.clear();
             }
             Command::DeleteAll if !self.in_conversion() => {
@@ -1074,7 +1203,9 @@ impl KakiumeContext {
                 self.held_down.clear();
             }
             Command::ImeOn if !self.in_conversion() => self.ime_enabled = true,
-            Command::Katakana if self.in_conversion() => {
+            Command::Katakana
+                if self.in_conversion() && !self.segments[self.focused_segment].fixed =>
+            {
                 let katakana: String = self.segments[self.focused_segment]
                     .reading
                     .chars()
@@ -1264,6 +1395,9 @@ pub unsafe extern "C" fn kakiume_result_destroy(result: *mut KakiumeResult) {
         }));
     }
 }
+
+#[cfg(test)]
+mod fixed_input_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2317,7 +2451,7 @@ mod tests {
         let mut settings = config::defaults().unwrap();
         settings
             .chords
-            .insert(config::parse_chord("Space+a").unwrap(), "え".to_owned());
+            .insert(config::parse_chord("Space+a").unwrap(), "え".into());
         settings.held_keys.insert(b' ' as u32);
         let mut ctx = KakiumeContext {
             settings: Arc::new(settings),
@@ -2589,11 +2723,13 @@ mod tests {
         let ctx = KakiumeContext {
             segments: vec![
                 ConversionSegment {
+                    fixed: false,
                     reading: "き".into(),
                     candidates: vec!["𠮷".into()],
                     selected: 0,
                 },
                 ConversionSegment {
+                    fixed: false,
                     reading: "あ".into(),
                     candidates: vec!["あ".into()],
                     selected: 0,

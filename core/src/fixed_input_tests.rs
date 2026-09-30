@@ -1,0 +1,332 @@
+use super::*;
+
+fn settings() -> Arc<Settings> {
+    static SETTINGS: OnceLock<Arc<Settings>> = OnceLock::new();
+    SETTINGS
+        .get_or_init(|| {
+            let dir =
+                std::env::temp_dir().join(format!("kakiume-fixed-input-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("settings.lua"), r#"return {romaji='romaji.lua'}"#).unwrap();
+            std::fs::write(
+                dir.join("romaji.lua"),
+                r#"return {romaji={
+            ['l>d']={text='ない', convert=false},
+            ['l>k']={text='感じ', reading='かんじ', convert=false},
+            ['l>j']={text='漢字', reading='かんじ', convert=false},
+            ['Ctrl+J']={text='ない', convert=false},
+            ['q>r']={text='ない', convert=false},
+            ['q>r>t']={text='漢字', reading='かんじ', convert=false},
+            zz={text='ない', convert=false},
+            zx={text='漢字', reading='かんじ', convert=false},
+            zv={text='𠮷ない', convert=false},
+            zb={text='「', convert=false},
+            zc={text='か', convert=true},
+        }}"#,
+            )
+            .unwrap();
+            let mut settings = config::load(&dir.join("settings.lua"), false).unwrap();
+            std::fs::remove_dir_all(dir).unwrap();
+            let mut dict = Dictionary::default();
+            dict.left_count = 2;
+            dict.matrix = vec![0; 4];
+            dict.max_reading = 6;
+            for (reading, surface, cost) in [
+                ("か", "蚊", 1),
+                ("あい", "愛", 1),
+                ("あ", "亜", 1),
+                ("い", "胃", 1),
+                ("ない", "無い", 1),
+                ("ない", "内", 2),
+                ("かんじ", "感じ", 1),
+                ("かんじ", "漢字", 2),
+                ("かない", "叶い", 1),
+            ] {
+                dict.words
+                    .entry(reading.into())
+                    .or_default()
+                    .push(conversion::Word {
+                        surface: surface.into(),
+                        left: 1,
+                        right: 1,
+                        cost,
+                    });
+            }
+            settings.dictionary = Some(dict);
+            Arc::new(settings)
+        })
+        .clone()
+}
+
+fn context() -> KakiumeContext {
+    KakiumeContext::with_settings(settings())
+}
+fn event(codepoint: u32) -> KakiumeKeyEvent {
+    KakiumeKeyEvent {
+        kind: KEY_DOWN,
+        codepoint,
+        modifiers: 0,
+    }
+}
+fn text(ctx: &mut KakiumeContext, text: &str) -> Output {
+    let mut output = ctx.output(false, String::new());
+    for ch in text.chars() {
+        output = ctx.handle(&KakiumeKeyEvent {
+            kind: TEXT,
+            codepoint: ch as u32,
+            modifiers: 0,
+        });
+        assert!(output.consumed);
+        assert!(output.commit.is_empty());
+    }
+    output
+}
+fn chord(ctx: &mut KakiumeContext, keys: &[u32]) -> Output {
+    for key in keys {
+        assert!(ctx.handle(&event(*key)).consumed);
+    }
+    let mut output = ctx.output(false, String::new());
+    for key in keys.iter().rev() {
+        output = ctx.handle(&KakiumeKeyEvent {
+            kind: KEY_UP,
+            codepoint: *key,
+            modifiers: 0,
+        });
+        assert!(output.commit.is_empty());
+    }
+    output
+}
+fn command(ctx: &mut KakiumeContext, cmd: Command) -> Output {
+    let mut commit = String::new();
+    assert!(ctx.execute_command(cmd, &mut commit));
+    ctx.output(true, commit)
+}
+
+#[test]
+fn sequential_and_ordered_chord_fixed_outputs_stay_editable() {
+    for (keys, expected) in [(b"LD", "ない"), (b"LK", "感じ"), (b"LJ", "漢字")] {
+        let mut ctx = context();
+        assert_eq!(
+            chord(
+                &mut ctx,
+                &keys.iter().map(|k| *k as u32).collect::<Vec<_>>()
+            )
+            .preedit,
+            expected
+        );
+        let fixed = &ctx.kana.0[0];
+        assert!(fixed.fixed);
+        if expected != "ない" {
+            assert_eq!(fixed.reading.as_deref(), Some("かんじ"));
+        }
+        assert!(command(&mut ctx, Command::Convert).candidates.is_empty());
+        assert!(!ctx.in_conversion());
+        assert_eq!(command(&mut ctx, Command::Commit).commit, expected);
+        assert!(ctx.kana.is_empty());
+    }
+    for (input, expected) in [("zz", "ない"), ("zx", "漢字")] {
+        let mut ctx = context();
+        assert_eq!(text(&mut ctx, input).preedit, expected);
+        assert!(command(&mut ctx, Command::Convert).candidates.is_empty());
+        assert_eq!(command(&mut ctx, Command::Commit).commit, expected);
+    }
+    let mut ctx = context();
+    let out = ctx.handle(&KakiumeKeyEvent {
+        kind: KEY_DOWN,
+        codepoint: b'J' as u32,
+        modifiers: config::CTRL,
+    });
+    assert_eq!(out.preedit, "ない");
+    assert!(out.commit.is_empty());
+    assert!(ctx.kana.0[0].fixed);
+}
+
+#[test]
+fn deferred_fixed_chords_keep_attributes_on_release_continuation_and_mismatch() {
+    let mut ctx = context();
+    ctx.handle(&event(b'Q' as u32));
+    assert_eq!(ctx.handle(&event(b'R' as u32)).preedit, "");
+    assert_eq!(
+        ctx.handle(&KakiumeKeyEvent {
+            kind: KEY_UP,
+            codepoint: b'R' as u32,
+            modifiers: 0
+        })
+        .preedit,
+        "ない"
+    );
+    assert!(ctx.kana.0[0].fixed);
+
+    let mut ctx = context();
+    assert_eq!(
+        chord(&mut ctx, &[b'Q' as u32, b'R' as u32, b'T' as u32]).preedit,
+        "漢字"
+    );
+    assert_eq!(ctx.kana.0[0].reading.as_deref(), Some("かんじ"));
+    assert!(ctx.kana.0[0].fixed);
+
+    let mut ctx = context();
+    ctx.handle(&event(b'Q' as u32));
+    ctx.handle(&event(b'R' as u32));
+    assert_eq!(ctx.handle(&event(b'E' as u32)).preedit, "ないえ");
+    assert!(ctx.kana.0[0].fixed);
+    command(&mut ctx, Command::Convert);
+    for _ in 0..12 {
+        assert!(command(&mut ctx, Command::NextCandidate)
+            .preedit
+            .starts_with("ない"));
+    }
+}
+
+#[test]
+fn physical_sequential_input_and_identical_surfaces_keep_separate_policies() {
+    let mut ctx = context();
+    for ch in "naizznai".chars() {
+        ctx.handle(&event(ch.to_ascii_uppercase() as u32));
+        ctx.handle(&KakiumeKeyEvent {
+            kind: KEY_UP,
+            codepoint: ch.to_ascii_uppercase() as u32,
+            modifiers: 0,
+        });
+    }
+    assert_eq!(ctx.preedit(), "ないないない");
+    assert_eq!(command(&mut ctx, Command::Convert).preedit, "無いない無い");
+    for _ in 0..12 {
+        command(&mut ctx, Command::NextCandidate);
+        assert_eq!(ctx.segments[1].candidates, vec!["ない"]);
+    }
+    command(&mut ctx, Command::Cancel);
+    assert_eq!(ctx.preedit(), "ないないない");
+    assert_eq!(command(&mut ctx, Command::Convert).preedit, "無いない無い");
+}
+
+#[test]
+fn ordinary_identical_surface_is_not_fixed_and_boundaries_are_enforced() {
+    let mut ctx = context();
+    text(&mut ctx, "nai");
+    let out = command(&mut ctx, Command::Convert);
+    assert!(out.candidates.contains(&"無い".to_owned()));
+    assert!(out.candidates.contains(&"内".to_owned()));
+    command(&mut ctx, Command::Commit);
+
+    text(&mut ctx, "kazzai");
+    let out = command(&mut ctx, Command::Convert);
+    assert_eq!(out.preedit, "蚊ない愛");
+    assert_eq!(ctx.segments.len(), 3);
+    assert!(ctx.segments[1].fixed);
+    assert!(!out.candidates.contains(&"叶い".to_owned()));
+    command(&mut ctx, Command::SegmentLonger);
+    assert_eq!(ctx.segments[0].reading, "か");
+    let out = command(&mut ctx, Command::FocusNext);
+    assert_eq!(ctx.focused_segment, 2); // Skip the fixed span.
+    assert_eq!(
+        (out.focus_start, out.focus_len),
+        ("蚊ない".len(), "愛".len())
+    );
+    command(&mut ctx, Command::Katakana);
+    assert_eq!(ctx.preedit(), "蚊ないアイ");
+    command(&mut ctx, Command::FocusPrevious);
+    command(&mut ctx, Command::Katakana);
+    assert_eq!(ctx.preedit(), "カないアイ");
+    assert_eq!(command(&mut ctx, Command::Commit).commit, "カないアイ");
+}
+
+#[test]
+fn cancellation_deletion_and_reconversion_keep_fixed_metadata() {
+    let mut ctx = context();
+    text(&mut ctx, "kazx");
+    command(&mut ctx, Command::Convert);
+    assert_eq!(ctx.preedit(), "蚊漢字");
+    assert_eq!(command(&mut ctx, Command::Cancel).preedit, "か漢字");
+    let rendered = render_input(&ctx.raw, false, &ctx.settings);
+    assert_eq!(rendered.0[1].reading.as_deref(), Some("かんじ"));
+    assert_eq!(command(&mut ctx, Command::DeleteChar).preedit, "か漢");
+    assert!(ctx.kana.0[1].fixed);
+    assert_eq!(ctx.kana.0[1].reading, None);
+    assert_eq!(command(&mut ctx, Command::Convert).preedit, "蚊漢");
+    command(&mut ctx, Command::Cancel);
+    command(&mut ctx, Command::DeleteChar);
+    text(&mut ctx, "nai");
+    assert!(command(&mut ctx, Command::Convert).preedit.contains("無い"));
+    command(&mut ctx, Command::Cancel);
+    command(&mut ctx, Command::DeleteAll);
+    assert!(ctx.kana.is_empty());
+    assert!(ctx.raw.is_empty());
+}
+
+#[test]
+fn fixed_runs_survive_raw_flush_adjacent_runs_and_unicode_deletion() {
+    let mut ctx = context();
+    text(&mut ctx, "zzn");
+    assert_eq!(
+        chord(&mut ctx, &[b'L' as u32, b'K' as u32]).preedit,
+        "ないん感じ"
+    );
+    assert!(ctx.kana.0[0].fixed);
+    assert!(!ctx.kana.0[1].fixed);
+    assert!(ctx.kana.0[2].fixed);
+    command(&mut ctx, Command::Convert);
+    command(&mut ctx, Command::Cancel);
+    assert_eq!(command(&mut ctx, Command::ImeOff).commit, "ないん感じ");
+    command(&mut ctx, Command::ImeOn);
+    text(&mut ctx, "zzzxzv");
+    assert_eq!(ctx.preedit(), "ない漢字𠮷ない");
+    command(&mut ctx, Command::DeleteChar);
+    command(&mut ctx, Command::DeleteChar);
+    assert_eq!(ctx.preedit(), "ない漢字𠮷");
+    command(&mut ctx, Command::DeleteChar);
+    assert_eq!(ctx.kana.0.len(), 2);
+    assert_eq!(ctx.kana.0[1].reading.as_deref(), Some("かんじ"));
+    assert_eq!(command(&mut ctx, Command::Commit).commit, "ない漢字");
+}
+
+#[test]
+fn splitting_before_fixed_span_inserts_normal_segment_without_absorbing_fixed() {
+    let mut ctx = context();
+    text(&mut ctx, "aizzka");
+    command(&mut ctx, Command::Convert);
+    let out = command(&mut ctx, Command::SegmentShorter);
+    assert_eq!(out.preedit, "亜胃ない蚊");
+    assert_eq!(ctx.segments.len(), 4);
+    command(&mut ctx, Command::FocusNext);
+    command(&mut ctx, Command::SegmentLonger);
+    assert_eq!(ctx.segments[1].reading, "い");
+    command(&mut ctx, Command::FocusNext);
+    assert_eq!(ctx.focused_segment, 3);
+    assert_eq!(command(&mut ctx, Command::Commit).commit, "亜胃ない蚊");
+}
+
+#[test]
+fn typing_during_conversion_commits_fixed_surface_and_starts_fresh_input() {
+    let mut ctx = context();
+    text(&mut ctx, "kazx");
+    command(&mut ctx, Command::Convert);
+    let out = ctx.handle(&KakiumeKeyEvent {
+        kind: TEXT,
+        codepoint: b'a' as u32,
+        modifiers: 0,
+    });
+    assert_eq!(out.commit, "蚊漢字");
+    assert_eq!(out.preedit, "あ");
+    assert!(ctx.kana.is_empty());
+    assert_eq!(command(&mut ctx, Command::Convert).preedit, "亜");
+}
+
+#[test]
+fn fixed_bracket_boundaries_never_offer_a_mismatched_pair() {
+    for input in ["[zz]", "zbka]"] {
+        let mut ctx = context();
+        let original = text(&mut ctx, input).preedit;
+        command(&mut ctx, Command::Convert);
+        command(&mut ctx, Command::FocusNext);
+        for candidate in ctx.candidates() {
+            assert!(!candidate.ends_with('】'));
+            assert!(!candidate.ends_with('』'));
+        }
+        command(&mut ctx, Command::Cancel);
+        assert_eq!(ctx.preedit(), original);
+    }
+    let mut ctx = context();
+    text(&mut ctx, "zc"); // Explicit convert=true is the ordinary output path.
+    assert_eq!(command(&mut ctx, Command::Convert).preedit, "蚊");
+}

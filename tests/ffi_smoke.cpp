@@ -365,6 +365,48 @@ int main() {
     assert(result && std::strcmp(result->preedit, "ゃひ？") == 0);
     kakiume_result_destroy(result);
     kakiume_context_destroy(context);
+    // Fixed surfaces share the ABI with ordinary text, but conversion operates
+    // only on the surrounding readings and cancellation keeps their provenance.
+    std::ofstream(dir / "romaji.lua") << "return {romaji={['l>d']={text='ない',convert=false}, "
+        "zz={text='感じ',reading='かんじ',convert=false}}}";
+    std::ofstream(dir / "settings.lua") << "return {romaji='romaji.lua', dictionaries={{format='mecab-ipadic',path='dict'}}}";
+    path = (dir / "settings.lua").u8string();
+    context = kakiume_context_create_with_settings(path.c_str());
+    assert(context);
+    for (const auto& key_event : {l_down, d, KakiumeKeyEvent{KAKIUME_KEY_UP, 'D', 0}, l_up}) {
+        result = kakiume_handle_key(context, &key_event);
+        assert(result && !*result->commit);
+        if (key_event.kind == KAKIUME_KEY_DOWN) assert(result->consumed);
+        kakiume_result_destroy(result);
+    }
+    result = kakiume_handle_key(context, &symbol_space);
+    assert(result && std::strcmp(result->preedit, "ない") == 0 && result->candidate_count == 0);
+    kakiume_result_destroy(result);
+    result = kakiume_handle_key(context, &enter);
+    assert(result && std::strcmp(result->commit, "ない") == 0);
+    kakiume_result_destroy(result);
+    for (char ch : std::string("zzkanji")) {
+        KakiumeKeyEvent key_event{KAKIUME_TEXT, static_cast<uint32_t>(ch), 0};
+        result = kakiume_handle_key(context, &key_event);
+        assert(result && result->consumed && !*result->commit);
+        kakiume_result_destroy(result);
+    }
+    result = kakiume_handle_key(context, &symbol_space);
+    assert(result && std::strcmp(result->preedit, "感じ漢字") == 0);
+    assert(result->focus_start == std::strlen("感じ"));
+    assert(result->focus_len == std::strlen("漢字"));
+    assert(result->candidate_count >= 3 && std::strcmp(result->candidates[0], "漢字") == 0);
+    kakiume_result_destroy(result);
+    result = kakiume_handle_key(context, &escape);
+    assert(result && std::strcmp(result->preedit, "感じかんじ") == 0);
+    kakiume_result_destroy(result);
+    result = kakiume_handle_key(context, &symbol_space);
+    assert(result && std::strcmp(result->preedit, "感じ漢字") == 0);
+    kakiume_result_destroy(result);
+    result = kakiume_handle_key(context, &enter);
+    assert(result && std::strcmp(result->commit, "感じ漢字") == 0);
+    kakiume_result_destroy(result);
+    kakiume_context_destroy(context);
     path = (dir / "missing.lua").u8string();
     assert(kakiume_context_create_with_settings(path.c_str()) == nullptr);
     assert(std::strstr(kakiume_last_error(), "missing.lua"));
