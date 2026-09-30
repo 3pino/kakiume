@@ -53,6 +53,87 @@ fn allowed_split(dict: &Dictionary, prev: &Node, next: &Node, split: Option<usiz
             .is_none_or(|seg| seg.boundary(prev.right, next.left))
 }
 
+/// A UI segment. Fixed parts have a reading for lookup but an immutable surface.
+pub(crate) struct ContextPart<'a> {
+    pub reading: &'a str,
+    pub fixed_surface: Option<&'a str>,
+}
+
+struct FixedRange<'a> {
+    start: usize,
+    end: usize,
+    surface: &'a str,
+}
+
+#[derive(Default)]
+struct Constraints<'a> {
+    cuts: Vec<usize>,
+    fixed: Vec<FixedRange<'a>>,
+    focus: Option<(usize, usize)>,
+}
+
+/// Rank a focused normal segment by the cheapest full path through surrounding
+/// segments and exact fixed words. Unsupported fixed words are hard barriers,
+/// not invented POS IDs. Other normal segments remain free during ranking.
+pub(crate) fn contextual_candidates(
+    dict: &Dictionary,
+    parts: &[ContextPart<'_>],
+    focus: usize,
+    limit: usize,
+) -> Option<Vec<String>> {
+    if focus >= parts.len() || parts[focus].fixed_surface.is_some() {
+        return None;
+    }
+    let supported = |part: &ContextPart<'_>| {
+        part.fixed_surface.is_none_or(|surface| {
+            dict.words
+                .get(part.reading)
+                .is_some_and(|words| words.iter().any(|w| w.surface == surface))
+        })
+    };
+    let begin = (0..focus)
+        .rev()
+        .find(|i| !supported(&parts[*i]))
+        .map_or(0, |i| i + 1);
+    let end = (focus + 1..parts.len())
+        .find(|i| !supported(&parts[*i]))
+        .unwrap_or(parts.len());
+    if !parts[begin..end]
+        .iter()
+        .any(|part| part.fixed_surface.is_some())
+    {
+        return None;
+    }
+    let mut reading = String::new();
+    let mut constraints = Constraints::default();
+    let mut offset = 0;
+    for (index, part) in parts.iter().enumerate().take(end).skip(begin) {
+        let next = offset + part.reading.chars().count();
+        if next == offset {
+            return None;
+        }
+        if index == focus {
+            constraints.focus = Some((offset, next));
+        }
+        if let Some(surface) = part.fixed_surface {
+            constraints.fixed.push(FixedRange {
+                start: offset,
+                end: next,
+                surface,
+            });
+        }
+        if offset > 0 {
+            constraints.cuts.push(offset);
+        }
+        reading.push_str(part.reading);
+        offset = next;
+    }
+    if offset > 256 {
+        return None;
+    }
+    Some(search(dict, &reading, limit, None, &constraints))
+}
+
 pub(super) fn candidates(dict: &Dictionary, reading: &str, limit: usize) -> Vec<String> {
     candidates_with_boundary(dict, reading, limit, None)
 }
@@ -65,19 +146,36 @@ pub(super) fn candidates_with_boundary(
     limit: usize,
     split: Option<usize>,
 ) -> Vec<String> {
+    search(dict, reading, limit, split, &Constraints::default())
+}
+
+fn search(
+    dict: &Dictionary,
+    reading: &str,
+    limit: usize,
+    split: Option<usize>,
+    constraints: &Constraints<'_>,
+) -> Vec<String> {
     if reading.is_empty() || limit == 0 {
         return Vec::new();
-    }
-    if limit == 1 {
-        return vec![reading.into()];
     }
     let mut positions: Vec<usize> = reading.char_indices().map(|(i, _)| i).collect();
     positions.push(reading.len());
     let length = positions.len() - 1;
-    let split = split.filter(|&point| point > 0 && point < length);
-    if length > 256 {
-        return vec![reading.into()];
+    let fallback = constraints.focus.map_or(reading, |(start, end)| {
+        &reading[positions[start]..positions[end]]
+    });
+    if limit == 1 || length > 256 {
+        return vec![fallback.into()];
     }
+    let split = split.filter(|&point| point > 0 && point < length);
+    let crosses_cut = |start, end| {
+        split.is_some_and(|point| start < point && end > point)
+            || constraints
+                .cuts
+                .iter()
+                .any(|point| start < *point && end > *point)
+    };
     let mut nodes = vec![Node {
         start: 0,
         end: 0,
@@ -90,8 +188,35 @@ pub(super) fn candidates_with_boundary(
     let mut ending: Vec<Vec<usize>> = vec![Vec::new(); length + 1];
     ending[0].push(0);
     for start in 0..length {
+        if let Some(fixed) = constraints
+            .fixed
+            .iter()
+            .find(|fixed| fixed.start <= start && start < fixed.end)
+        {
+            if start == fixed.start {
+                if let Some(words) = dict
+                    .words
+                    .get(&reading[positions[start]..positions[fixed.end]])
+                {
+                    for word in words.iter().filter(|word| word.surface == fixed.surface) {
+                        ending[fixed.end].push(nodes.len());
+                        nodes.push(Node {
+                            start,
+                            end: fixed.end,
+                            surface: fixed.surface.into(),
+                            left: word.left,
+                            right: word.right,
+                            cost: i64::from(word.cost),
+                            forward: i64::MAX,
+                        });
+                    }
+                }
+            }
+            // No dictionary alternative or unknown arc can change this span.
+            continue;
+        }
         for end in start + 1..=length {
-            if split.is_some_and(|point| start < point && end > point) {
+            if crosses_cut(start, end) {
                 break;
             }
             if positions[end] - positions[start] > dict.max_reading {
@@ -121,7 +246,7 @@ pub(super) fn candidates_with_boundary(
         {
             let mut end = start + 1;
             while end < length
-                && split.is_none_or(|point| end != point)
+                && !crosses_cut(start, end + 1)
                 && reading[positions[end]..positions[end + 1]]
                     .bytes()
                     .all(|c| c.is_ascii_alphabetic())
@@ -206,7 +331,7 @@ pub(super) fn candidates_with_boundary(
     {
         nodes[eos].forward = best;
     } else {
-        return vec![reading.into()];
+        return vec![fallback.into()];
     }
 
     // An A* state is one node and an already chosen suffix. Forward costs are
@@ -226,10 +351,16 @@ pub(super) fn candidates_with_boundary(
             let mut surface = String::new();
             let mut cursor = current.next;
             while let Some(id) = cursor {
-                surface.push_str(&nodes[states[id].node].surface);
+                let node = &nodes[states[id].node];
+                if constraints
+                    .focus
+                    .is_none_or(|(start, end)| node.start >= start && node.end <= end)
+                {
+                    surface.push_str(&node.surface);
+                }
                 cursor = states[id].next;
             }
-            if surface != reading && unique.insert(surface.clone()) {
+            if surface != fallback && unique.insert(surface.clone()) {
                 result.push(surface);
             }
             if result.len() >= limit.saturating_sub(1) {
@@ -267,8 +398,8 @@ pub(super) fn candidates_with_boundary(
             }
         }
     }
-    if unique.insert(reading.into()) {
-        result.push(reading.into());
+    if unique.insert(fallback.into()) {
+        result.push(fallback.into());
     }
     result
 }

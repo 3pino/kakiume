@@ -268,6 +268,9 @@ struct HeldKey {
 
 struct ConversionSegment {
     fixed: bool,
+    // Fixed surface stays in `reading` for labels; this separate lookup reading
+    // must never be used as the displayed or committed text.
+    fixed_reading: Option<String>,
     reading: String,
     candidates: Vec<String>,
     selected: usize,
@@ -929,7 +932,7 @@ impl KakiumeContext {
         command
     }
 
-    fn choices(&self, reading: &str, protect_pair: bool) -> Vec<String> {
+    fn choices(&self, reading: &str, protect_pair: bool, index: usize) -> Vec<String> {
         let mut candidates = Vec::new();
         let pairs: Vec<_> = self
             .settings
@@ -1021,11 +1024,25 @@ impl KakiumeContext {
                 }
             }
         }
-        let dictionary = self
-            .settings
-            .dictionary
-            .as_ref()
-            .map_or_else(|| vec![reading.to_owned()], |d| d.candidates(reading, 9));
+        let dictionary = self.settings.dictionary.as_ref().map_or_else(
+            || vec![reading.to_owned()],
+            |dict| {
+                let parts: Vec<_> = self
+                    .segments
+                    .iter()
+                    .map(|segment| search::ContextPart {
+                        reading: if segment.fixed {
+                            segment.fixed_reading.as_deref().unwrap_or("")
+                        } else {
+                            &segment.reading
+                        },
+                        fixed_surface: segment.fixed.then_some(segment.reading.as_str()),
+                    })
+                    .collect();
+                search::contextual_candidates(dict, &parts, index, 9)
+                    .unwrap_or_else(|| dict.candidates(reading, 9))
+            },
+        );
         for choice in dictionary {
             if !candidates.contains(&choice) && candidates.len() < 9 {
                 candidates.push(choice);
@@ -1058,7 +1075,7 @@ impl KakiumeContext {
                     || (reading.ends_with(open) && after.contains(close))
             })
         });
-        let mut candidates = self.choices(&reading, protect_pair);
+        let mut candidates = self.choices(&reading, protect_pair, index);
         if candidates.is_empty() {
             candidates.push(reading);
         }
@@ -1112,6 +1129,7 @@ impl KakiumeContext {
                     index + 1,
                     ConversionSegment {
                         fixed: false,
+                        fixed_reading: None,
                         reading: last.to_string(),
                         candidates: Vec::new(),
                         selected: 0,
@@ -1150,6 +1168,19 @@ impl KakiumeContext {
                     .into_iter()
                     .map(|run| ConversionSegment {
                         fixed: run.fixed,
+                        fixed_reading: if run.fixed {
+                            run.reading.or_else(|| {
+                                run.text
+                                    .chars()
+                                    .all(|ch| {
+                                        ('ぁ'..='ゖ').contains(&ch)
+                                            || matches!(ch, 'ゝ' | 'ゞ' | 'ー')
+                                    })
+                                    .then(|| run.text.clone())
+                            })
+                        } else {
+                            None
+                        },
                         candidates: if run.fixed {
                             vec![run.text.clone()]
                         } else {
@@ -1398,6 +1429,8 @@ pub unsafe extern "C" fn kakiume_result_destroy(result: *mut KakiumeResult) {
 
 #[cfg(test)]
 mod fixed_input_tests;
+#[cfg(test)]
+mod real_dictionary_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2724,12 +2757,14 @@ mod tests {
             segments: vec![
                 ConversionSegment {
                     fixed: false,
+                    fixed_reading: None,
                     reading: "き".into(),
                     candidates: vec!["𠮷".into()],
                     selected: 0,
                 },
                 ConversionSegment {
                     fixed: false,
+                    fixed_reading: None,
                     reading: "あ".into(),
                     candidates: vec!["あ".into()],
                     selected: 0,
