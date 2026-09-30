@@ -10,8 +10,11 @@
 #include <utility>
 #include <unordered_set>
 #include <unordered_map>
+#include <vector>
 #include <cwchar>
+#include <cstring>
 #include <cstdio>
+#include <cstdarg>
 #include "kakiume.h"
 
 using Microsoft::WRL::ComPtr;
@@ -27,6 +30,34 @@ static volatile LONG g_locks = 0;
 static volatile LONG g_config_error_reported = 0;
 
 static void report_config_error();
+
+// Explicit opt-in: KAKIUME_TRACE must be an absolute file path. Never write
+// preedit or committed text; virtual keys and codepoints are still sensitive.
+static void trace(const char* format, ...) {
+    static HANDLE file = [] {
+        wchar_t path[MAX_PATH]{};
+        DWORD n = GetEnvironmentVariableW(L"KAKIUME_TRACE", path, MAX_PATH);
+        if (!n || n >= MAX_PATH || !(path[1] == L':' || (path[0] == L'\\' && path[1] == L'\\')))
+            return INVALID_HANDLE_VALUE;
+        return CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                           OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    }();
+    if (file == INVALID_HANDLE_VALUE) return;
+    char line[512]{};
+    int prefix = std::snprintf(line, sizeof(line), "%llu pid=%lu tid=%lu ",
+        static_cast<unsigned long long>(GetTickCount64()), GetCurrentProcessId(), GetCurrentThreadId());
+    if (prefix < 0 || prefix >= static_cast<int>(sizeof(line))) return;
+    va_list args;
+    va_start(args, format);
+    int n = std::vsnprintf(line + prefix, sizeof(line) - prefix - 2, format, args);
+    va_end(args);
+    if (n < 0) return;
+    size_t used = static_cast<size_t>(prefix) + static_cast<size_t>(n);
+    if (used > sizeof(line) - 2) used = sizeof(line) - 2;
+    line[used++] = '\n';
+    DWORD written = 0;
+    WriteFile(file, line, static_cast<DWORD>(used), &written, nullptr);
+}
 
 static std::wstring wide(const char* utf8) {
     if (!utf8 || !*utf8) return {};
@@ -215,6 +246,7 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
     }
 
     void abort_edit(Session* current, TfEditCookie cookie) {
+        trace("abort session=%p composition=%d", current, current->composition ? 1 : 0);
         hide_candidates();
         if (current->composition) {
             ComPtr<ITfRange> range;
@@ -277,10 +309,14 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
         STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&refs_); }
         STDMETHODIMP_(ULONG) Release() override { ULONG n = InterlockedDecrement(&refs_); if (!n) delete this; return n; }
         STDMETHODIMP DoEditSession(TfEditCookie cookie) override {
+            ULONGLONG started = GetTickCount64();
             Session* current = service_->session(context_.Get());
             if (!current) return E_OUTOFMEMORY;
             KakiumeResult* output = kakiume_handle_key(current->core, &event_);
             if (!output) { service_->abort_edit(current, cookie); return E_FAIL; }
+            trace("core session=%p kind=%u code=%u mods=%u status=%u consumed=%u preedit_bytes=%zu commit_bytes=%zu choices=%zu composition=%d",
+                current, event_.kind, event_.codepoint, event_.modifiers, output->status, output->consumed,
+                std::strlen(output->preedit), std::strlen(output->commit), output->candidate_count, current->composition ? 1 : 0);
             HRESULT hr = S_OK;
             bool host_changed = false;
             consumed = output->consumed != 0;
@@ -350,8 +386,15 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
             if (FAILED(hr) || output->candidate_count == 0 || preedit.empty()) service_->hide_candidates();
             kakiume_result_destroy(output);
             if (FAILED(hr)) {
+                trace("edit_failed session=%p hr=%08lx host_changed=%d ms=%llu", current,
+                    static_cast<unsigned long>(hr), host_changed ? 1 : 0,
+                    static_cast<unsigned long long>(GetTickCount64() - started));
                 service_->abort_edit(current, cookie);
                 consumed = host_changed; // A partially written key must not also reach the host.
+            } else {
+                trace("edit_done session=%p consumed=%d host_changed=%d ms=%llu", current,
+                    consumed ? 1 : 0, host_changed ? 1 : 0,
+                    static_cast<unsigned long long>(GetTickCount64() - started));
             }
             return hr;
         }
@@ -456,6 +499,7 @@ public:
         kakiume_context_destroy(check);
         manager_ = manager;
         client_ = client;
+        trace("activate service=%p", this);
         ComPtr<ITfCategoryMgr> category;
         if (SUCCEEDED(CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&category)))) {
             // Also migrate installations updated via -Update (which skips DllRegisterServer).
@@ -477,6 +521,7 @@ public:
         return hr;
     }
     STDMETHODIMP Deactivate() override {
+        trace("deactivate service=%p", this);
         if (candidates_window_) { DestroyWindow(candidates_window_); candidates_window_ = nullptr; }
         if (manager_) {
             if (thread_sink_cookie_ != TF_INVALID_COOKIE) {
@@ -503,66 +548,134 @@ public:
     STDMETHODIMP OnSetFocus(ITfDocumentMgr*, ITfDocumentMgr*) override { return S_OK; }
     STDMETHODIMP OnPushContext(ITfContext*) override { return S_OK; }
     STDMETHODIMP OnPopContext(ITfContext* context) override {
+        trace("pop_context context=%p", context);
         for (auto& item : sessions_) if (item.context.Get() == context) item.retired = true;
         prune_sessions();
         return S_OK;
     }
-    STDMETHODIMP OnSetFocus(BOOL foreground) override { if (!foreground) hide_candidates(); return S_OK; }
+    STDMETHODIMP OnSetFocus(BOOL foreground) override {
+        trace("key_focus foreground=%d", foreground ? 1 : 0);
+        if (!foreground) hide_candidates();
+        return S_OK;
+    }
+    // A layout-only key may no longer translate after Shift is released. For an
+    // intercepted key-up, use the identity recorded on key-down regardless of
+    // the current layout/modifier state.
+    bool captured_event(Session* current, WPARAM vk, bool up, KakiumeKeyEvent* event) {
+        if (up && current) {
+            auto it = current->captured_codes.find(vk);
+            if (it != current->captured_codes.end()) {
+                *event = {KAKIUME_KEY_UP, it->second, 0};
+                return true;
+            }
+        }
+        return event_for_key(vk, up, event);
+    }
     HRESULT test_key(ITfContext* context, WPARAM vk, bool up, BOOL* eaten) {
         if (!eaten) return E_POINTER;
         *eaten = FALSE;
         KakiumeKeyEvent event{};
-        if (context && event_for_key(vk, up, &event)) {
+        SHORT physical = 0;
+        if (context && (event_for_key(vk, up, &event) || up)) {
             Session* current = session(context);
-            if (current && up) {
-                auto it = current->captured_codes.find(vk);
-                if (it != current->captured_codes.end()) event.codepoint = it->second;
+            if (current && captured_event(current, vk, up, &event) &&
+                (kakiume_would_consume(current->core, &event) ||
+                 (up && current->captured_keys.count(vk)))) *eaten = TRUE;
+            if (up && current && current->captured_keys.count(vk)) {
+                physical = GetAsyncKeyState(static_cast<int>(vk));
+                // Some hosts (notably WezTerm) call OnTestKeyUp but never
+                // OnKeyUp. Only settle a captured key when it is physically up;
+                // if OnKeyUp follows, handling it again is a no-op.
+                if (!(physical & 0x8000)) {
+                    BOOL released = FALSE;
+                    handle_key(context, vk, true, &released);
+                    *eaten = TRUE;
+                }
             }
-            if (current && (kakiume_would_consume(current->core, &event) ||
-                            (up && current->captured_keys.count(vk)))) *eaten = TRUE;
         }
+        trace("test up=%d vk=%lu context=%p code=%u mods=%u eaten=%d physical=%04x", up ? 1 : 0,
+            static_cast<unsigned long>(vk), context, event.codepoint, event.modifiers, *eaten ? 1 : 0,
+            static_cast<unsigned>(static_cast<unsigned short>(physical)));
         return S_OK;
     }
-    HRESULT handle_key(ITfContext* context, WPARAM vk, bool up, BOOL* eaten) {
+    HRESULT handle_key(ITfContext* context, WPARAM vk, bool up, BOOL* eaten, LPARAM flags = 0) {
         if (!eaten) return E_POINTER;
         *eaten = FALSE;
-        KakiumeKeyEvent event{};
-        if (!context || !event_for_key(vk, up, &event)) return S_OK;
+        trace("dispatch up=%d vk=%lu flags=%08llx context=%p", up ? 1 : 0,
+            static_cast<unsigned long>(vk), static_cast<unsigned long long>(flags), context);
+        if (!context) return S_OK;
+        if (!up) {
+            // TSF can miss a key-up (focus switches and intercepted shortcuts).
+            // Reconcile *all* previously captured keys before interpreting the
+            // next press. Bit 30 distinguishes a fresh press of the same key
+            // from autorepeat, for which the physical key is still down.
+            Session* pending = session(context);
+            if (!pending) return S_OK;
+            std::vector<WPARAM> released;
+            for (const auto& entry : pending->captured_codes) {
+                SHORT physical = GetAsyncKeyState(static_cast<int>(entry.first));
+                bool fresh = entry.first == vk && !(flags & (1LL << 30));
+                trace("held_check session=%p vk=%lu code=%u physical=%04x fresh=%d",
+                    pending, static_cast<unsigned long>(entry.first), entry.second,
+                    static_cast<unsigned>(static_cast<unsigned short>(physical)), fresh ? 1 : 0);
+                if (fresh || !(physical & 0x8000)) released.push_back(entry.first);
+            }
+            for (WPARAM key : released) {
+                trace("synth_release context=%p vk=%lu", context, static_cast<unsigned long>(key));
+                BOOL ignored = FALSE;
+                handle_key(context, key, true, &ignored);
+            }
+        }
         Session* current = session(context);
-        if (!current) return S_OK;
-        if (up) {
-            auto it = current->captured_codes.find(vk);
-            if (it != current->captured_codes.end()) event.codepoint = it->second;
+        KakiumeKeyEvent event{};
+        if (!current || !captured_event(current, vk, up, &event)) {
+            trace("unmapped up=%d vk=%lu context=%p", up ? 1 : 0, static_cast<unsigned long>(vk), context);
+            return S_OK;
         }
         if (!kakiume_would_consume(current->core, &event)) {
+            trace("pass session=%p up=%d vk=%lu code=%u mods=%u", current, up ? 1 : 0,
+                static_cast<unsigned long>(vk), event.codepoint, event.modifiers);
             if (up && current->captured_keys.erase(vk)) *eaten = TRUE;
             if (up) current->captured_codes.erase(vk);
             return S_OK;
         }
+        trace("request session=%p up=%d vk=%lu code=%u mods=%u", current, up ? 1 : 0,
+            static_cast<unsigned long>(vk), event.codepoint, event.modifiers);
         Edit* edit = new (std::nothrow) Edit(this, context, event);
         if (!edit) return E_OUTOFMEMORY;
         HRESULT session_hr = E_FAIL;
         ++key_dispatch_depth_;
+        ULONGLONG requested = GetTickCount64();
         HRESULT hr = context->RequestEditSession(client_, edit, TF_ES_SYNC | TF_ES_READWRITE, &session_hr);
         if (SUCCEEDED(hr) && (SUCCEEDED(session_hr) || edit->consumed)) *eaten = edit->consumed ? TRUE : FALSE;
         if (up) {
-            if (current->captured_keys.erase(vk)) *eaten = TRUE;
-            current->captured_codes.erase(vk);
+            if (current->captured_keys.count(vk)) *eaten = TRUE;
+            // Keep tracking the press if the host denied the edit lock. The
+            // next key-down will retry its release rather than leaving it held.
+            if (SUCCEEDED(hr) && SUCCEEDED(session_hr)) {
+                current->captured_keys.erase(vk);
+                current->captured_codes.erase(vk);
+            }
         } else if (*eaten) {
             current->captured_keys.insert(vk);
             current->captured_codes[vk] = event.codepoint;
         }
+        trace("request_done session=%p up=%d vk=%lu hr=%08lx edit_hr=%08lx consumed=%d eaten=%d request_ms=%llu",
+            current, up ? 1 : 0, static_cast<unsigned long>(vk), static_cast<unsigned long>(hr),
+            static_cast<unsigned long>(session_hr), edit->consumed ? 1 : 0, *eaten ? 1 : 0,
+            static_cast<unsigned long long>(GetTickCount64() - requested));
         edit->Release();
         --key_dispatch_depth_;
         prune_sessions();
         return S_OK; // A lock failure leaves the key to the application.
     }
     STDMETHODIMP OnTestKeyDown(ITfContext* context, WPARAM vk, LPARAM, BOOL* eaten) override { return test_key(context, vk, false, eaten); }
-    STDMETHODIMP OnKeyDown(ITfContext* context, WPARAM vk, LPARAM, BOOL* eaten) override { return handle_key(context, vk, false, eaten); }
+    STDMETHODIMP OnKeyDown(ITfContext* context, WPARAM vk, LPARAM flags, BOOL* eaten) override { return handle_key(context, vk, false, eaten, flags); }
     STDMETHODIMP OnTestKeyUp(ITfContext* context, WPARAM vk, LPARAM, BOOL* eaten) override { return test_key(context, vk, true, eaten); }
     STDMETHODIMP OnKeyUp(ITfContext* context, WPARAM vk, LPARAM, BOOL* eaten) override { return handle_key(context, vk, true, eaten); }
     STDMETHODIMP OnPreservedKey(ITfContext*, REFGUID, BOOL* eaten) override { if (!eaten) return E_POINTER; *eaten = FALSE; return S_OK; }
     STDMETHODIMP OnCompositionTerminated(TfEditCookie, ITfComposition* composition) override {
+        trace("composition_terminated composition=%p", composition);
         hide_candidates();
         for (auto& item : sessions_) if (item.composition.Get() == composition) {
             if (!item.ending) {

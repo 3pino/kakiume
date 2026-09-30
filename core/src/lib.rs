@@ -2313,6 +2313,35 @@ mod tests {
     }
 
     #[test]
+    fn recovered_key_release_does_not_extend_an_old_chord() {
+        let mut settings = config::defaults().unwrap();
+        settings
+            .chords
+            .insert(config::parse_chord("Space+a").unwrap(), "え".to_owned());
+        settings.held_keys.insert(b' ' as u32);
+        let mut ctx = KakiumeContext {
+            settings: Arc::new(settings),
+            ..Default::default()
+        };
+        let down = |key| KakiumeKeyEvent {
+            kind: KEY_DOWN,
+            codepoint: key,
+            modifiers: 0,
+        };
+        let up = |key| KakiumeKeyEvent {
+            kind: KEY_UP,
+            codepoint: key,
+            modifiers: 0,
+        };
+        assert_eq!(ctx.handle(&down(b' ' as u32)).preedit, "");
+        // The TSF adapter synthesizes this if Windows did not deliver OnKeyUp.
+        assert_eq!(ctx.handle(&up(b' ' as u32)).preedit, "");
+        assert_eq!(ctx.handle(&down(b'A' as u32)).preedit, "あ");
+        assert_eq!(ctx.handle(&down(b' ' as u32)).preedit, "あ");
+        assert_eq!(ctx.handle(&down(b'A' as u32)).preedit, "あえ");
+    }
+
+    #[test]
     fn physical_symbol_sequences_with_held_space_show_candidates() {
         let dir =
             std::env::temp_dir().join(format!("kakiume-physical-symbols-{}", std::process::id()));
