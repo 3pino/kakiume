@@ -412,7 +412,7 @@ int main() {
         "assert(history[1].key=='K' and pending_text=='k'); "
         "return {{delete=1},{romaji='ka'},{text='ない',convert=false}} end, "
         "bad=function() return {{delete=1},{delete=256}} end}}";
-    std::ofstream(dir / "romaji2.lua") << "return {romaji={CommaA='ぁ'}}";
+    std::ofstream(dir / "romaji2.lua") << "return {romaji={CommaA='ぁ',[\"Y>Q\"]={parts={{alternatives={'かえり','かえ'}},{text='たい',convert=false}}}}}";
     std::ofstream(dir / "settings.lua") << "return {romaji={'romaji.lua','romaji2.lua'}}";
     path = (dir / "settings.lua").u8string();
     context = kakiume_context_create_with_settings(path.c_str());
@@ -455,6 +455,37 @@ int main() {
     kakiume_result_destroy(result);
     y_macro.kind = KAKIUME_KEY_UP;
     result = kakiume_handle_key(context, &y_macro); kakiume_result_destroy(result);
+    result = kakiume_handle_key(context, &enter); kakiume_result_destroy(result);
+    auto insert_or = [&] {
+        for (const auto& event : {KakiumeKeyEvent{KAKIUME_KEY_DOWN, 'Y', 0},
+                                 KakiumeKeyEvent{KAKIUME_KEY_DOWN, 'Q', 0},
+                                 KakiumeKeyEvent{KAKIUME_KEY_UP, 'Q', 0},
+                                 KakiumeKeyEvent{KAKIUME_KEY_UP, 'Y', 0}}) {
+            result = kakiume_handle_key(context, &event);
+            assert(result && !*result->commit);
+            kakiume_result_destroy(result);
+        }
+    };
+    insert_or();
+    result = kakiume_handle_key(context, &symbol_space);
+    assert(result && std::strcmp(result->preedit, "かえりたい") == 0 && result->candidate_count == 2);
+    kakiume_result_destroy(result);
+    result = kakiume_handle_key(context, &symbol_space);
+    assert(result && std::strcmp(result->preedit, "かえたい") == 0 && result->focus_len == std::strlen("かえ"));
+    kakiume_result_destroy(result);
+    result = kakiume_handle_key(context, &enter);
+    assert(result && std::strcmp(result->commit, "かえたい") == 0);
+    kakiume_result_destroy(result);
+    insert_or();
+    result = kakiume_handle_key(context, &enter);
+    assert(result && std::strcmp(result->commit, "かえりたい") == 0);
+    kakiume_result_destroy(result);
+    insert_or();
+    for (const char* preedit : {"かえりた", "かえり", ""}) {
+        result = kakiume_handle_key(context, &delete_char);
+        assert(result && std::strcmp(result->preedit, preedit) == 0);
+        kakiume_result_destroy(result);
+    }
     kakiume_context_destroy(context);
     path = (dir / "missing.lua").u8string();
     assert(kakiume_context_create_with_settings(path.c_str()) == nullptr);

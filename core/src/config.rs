@@ -246,6 +246,7 @@ pub struct TextOutput {
     pub text: String,
     pub convert: bool,
     pub reading: Option<String>,
+    pub alternatives: Vec<String>,
 }
 
 impl From<String> for TextOutput {
@@ -254,6 +255,7 @@ impl From<String> for TextOutput {
             text,
             convert: true,
             reading: None,
+            alternatives: Vec::new(),
         }
     }
 }
@@ -267,6 +269,7 @@ impl From<&str> for TextOutput {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyOutput {
     Text(TextOutput),
+    Parts(Vec<TextOutput>),
     Macro(String),
 }
 impl From<&str> for KeyOutput {
@@ -285,6 +288,7 @@ pub struct MacroDefinition {
 pub enum RomajiRule {
     Macro(String),
     Text(TextOutput),
+    Parts(Vec<TextOutput>),
     Output(String),
     Carry { output: String, pending: String },
     Final(String),                // Only at the end of the input, when committing.
@@ -521,10 +525,74 @@ fn indexed_values(table: Table, name: &str, key: &str) -> Result<Vec<Value>, Str
     Ok(values.into_iter().map(|(_, value)| value).collect())
 }
 
+pub(crate) fn parse_alternatives(value: Value) -> Result<TextOutput, String> {
+    let Value::Table(table) = value else {
+        return Err("alternatives must be a list".into());
+    };
+    let mut alternatives = Vec::new();
+    for value in indexed_values(table, "alternatives", "alternatives")? {
+        let text = rule_string(value, "alternatives", "alternatives")?;
+        if text.len() > 16 * 1024 {
+            return Err("alternative exceeds 16 KiB".into());
+        }
+        if alternatives.contains(&text) {
+            return Err("duplicate alternative".into());
+        }
+        alternatives.push(text);
+    }
+    if alternatives.len() < 2 {
+        return Err("alternatives requires 2..9 readings".into());
+    }
+    Ok(TextOutput {
+        text: alternatives[0].clone(),
+        convert: true,
+        reading: None,
+        alternatives,
+    })
+}
+
+pub(crate) fn parse_parts(value: Value) -> Result<Vec<TextOutput>, String> {
+    let Value::Table(table) = value else {
+        return Err("parts must be a list".into());
+    };
+    indexed_values(table, "parts", "parts")?
+        .into_iter()
+        .map(|value| {
+            if let Value::Table(table) = &value {
+                if !matches!(
+                    table.raw_get::<Value>("parts").map_err(|e| e.to_string())?,
+                    Value::Nil
+                ) {
+                    return Err("nested parts are not supported".into());
+                }
+            }
+            match parse_rule(value, "parts", "parts")? {
+                RomajiRule::Output(text) => Ok(text.into()),
+                RomajiRule::Text(text) => Ok(text),
+                _ => Err("parts accepts only strings, text, or alternatives".into()),
+            }
+        })
+        .collect()
+}
+
 fn parse_rule(value: Value, name: &str, key: &str) -> Result<RomajiRule, String> {
     match value {
         Value::String(_) => Ok(RomajiRule::Output(rule_string(value, name, key)?)),
         Value::Table(table) => {
+            for field in ["alternatives", "parts"] {
+                let value = table.raw_get::<Value>(field).map_err(|e| e.to_string())?;
+                if !matches!(value, Value::Nil) {
+                    if table.clone().pairs::<Value, Value>().count() != 1 {
+                        return Err(format!("{name}: {field} accepts only its own field; use parts to combine fixed text"));
+                    }
+                    return if field == "alternatives" {
+                        parse_alternatives(value).map(RomajiRule::Text)
+                    } else {
+                        parse_parts(value).map(RomajiRule::Parts)
+                    }
+                    .map_err(|e| format!("{name}: {key:?}: {e}"));
+                }
+            }
             let macro_name = table.raw_get::<Value>("macro").map_err(|e| e.to_string())?;
             if !matches!(macro_name, Value::Nil) {
                 if table.clone().pairs::<Value, Value>().count() != 1 {
@@ -565,6 +633,7 @@ fn parse_rule(value: Value, name: &str, key: &str) -> Result<RomajiRule, String>
                     text: rule_string(text, name, key)?,
                     convert,
                     reading,
+                    alternatives: Vec::new(),
                 }));
             }
             let pair_value = table.raw_get::<Value>("pairs").map_err(|e| e.to_string())?;
@@ -740,6 +809,7 @@ fn apply_romaji(result: &mut Settings, root: &Table, name: &str, user: bool) -> 
             let output = match parse_rule(value, name, &key)? {
                 RomajiRule::Output(text) => KeyOutput::Text(text.into()),
                 RomajiRule::Text(output) => KeyOutput::Text(output),
+                RomajiRule::Parts(parts) => KeyOutput::Parts(parts),
                 RomajiRule::Macro(name) => KeyOutput::Macro(name),
                 _ => {
                     return Err(format!(
@@ -1190,7 +1260,8 @@ mod tests {
             KeyOutput::Text(TextOutput {
                 text: "変更".into(),
                 convert: false,
-                reading: None
+                reading: None,
+                alternatives: Vec::new()
             })
         );
         for name in ["Y>E", "Y>W+E"] {

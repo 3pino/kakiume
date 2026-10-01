@@ -145,6 +145,7 @@ struct InputRun {
     text: String,
     fixed: bool,
     reading: Option<String>,
+    alternatives: Vec<String>,
 }
 
 impl InputText {
@@ -161,8 +162,12 @@ impl InputText {
         if run.text.is_empty() {
             return;
         }
-        if !run.fixed {
-            if let Some(last) = self.0.last_mut().filter(|last| !last.fixed) {
+        if !run.fixed && run.alternatives.is_empty() {
+            if let Some(last) = self
+                .0
+                .last_mut()
+                .filter(|last| !last.fixed && last.alternatives.is_empty())
+            {
                 last.text.push_str(&run.text);
                 return;
             }
@@ -174,6 +179,7 @@ impl InputText {
             text: text.to_owned(),
             fixed: false,
             reading: None,
+            alternatives: Vec::new(),
         });
     }
     fn push_output(&mut self, output: &TextOutput) {
@@ -181,7 +187,19 @@ impl InputText {
             text: output.text.clone(),
             fixed: !output.convert,
             reading: output.reading.clone(),
+            alternatives: output.alternatives.clone(),
         });
+    }
+    fn push_key_output(&mut self, output: &KeyOutput) {
+        match output {
+            KeyOutput::Text(text) => self.push_output(text),
+            KeyOutput::Parts(parts) => {
+                for part in parts {
+                    self.push_output(part);
+                }
+            }
+            KeyOutput::Macro(_) => unreachable!(),
+        }
     }
     fn extend(&mut self, other: Self) {
         for run in other.0 {
@@ -190,6 +208,11 @@ impl InputText {
     }
     fn pop(&mut self) -> Option<char> {
         let last = self.0.last_mut()?;
+        if !last.alternatives.is_empty() {
+            let ch = last.text.chars().last();
+            self.0.pop();
+            return ch;
+        }
         let ch = last.text.pop()?;
         last.reading = None; // A shortened surface has no reliable reading.
         if last.text.is_empty() {
@@ -258,6 +281,12 @@ fn render_with_pending(raw: &str, finalize: bool, settings: &Settings) -> (Input
                     out.push_output(output);
                     pending.drain(..len);
                 }
+                RomajiRule::Parts(parts) => {
+                    for part in parts {
+                        out.push_output(part);
+                    }
+                    pending.drain(..len);
+                }
                 RomajiRule::Output(text) | RomajiRule::Final(text) => {
                     out.push_str(text);
                     pending.drain(..len);
@@ -300,6 +329,7 @@ struct ConversionSegment {
     // Fixed surface stays in `reading` for labels; this separate lookup reading
     // must never be used as the displayed or committed text.
     fixed_reading: Option<String>,
+    alternatives: Vec<String>,
     reading: String,
     candidates: Vec<String>,
     selected: usize,
@@ -440,12 +470,12 @@ impl KakiumeContext {
 
     fn emit_key(&mut self, key: u32, mods: u32, commit: &mut String) -> bool {
         if let Some(output) = self.bare_output(key, mods) {
-            let text = match output {
+            let output = match output {
                 KeyOutput::Macro(name) => {
                     self.run_macro(&name, &[key]);
                     return true;
                 }
-                KeyOutput::Text(text) => text,
+                output => output,
             };
             if self.in_conversion() {
                 self.history.clear();
@@ -457,7 +487,7 @@ impl KakiumeContext {
             self.kana
                 .extend(render_input(&self.raw, true, &self.settings));
             self.raw.clear();
-            self.kana.push_output(&text);
+            self.kana.push_key_output(&output);
             self.record_input(&[key], false);
             return true;
         }
@@ -728,6 +758,13 @@ impl KakiumeContext {
                             raw.clear();
                             kana.push_output(&output);
                         }
+                        Some(macros::Insertion::Parts(parts)) => {
+                            kana.extend(render_input(&raw, true, &self.settings));
+                            raw.clear();
+                            for part in parts {
+                                kana.push_output(&part);
+                            }
+                        }
                         None => (),
                     }
                 }
@@ -934,9 +971,6 @@ impl KakiumeContext {
             }
             return;
         }
-        let KeyOutput::Text(text) = output else {
-            unreachable!()
-        };
         if self.in_conversion() {
             self.history.clear();
             commit.push_str(&self.conversion_text());
@@ -947,7 +981,7 @@ impl KakiumeContext {
         self.kana
             .extend(render_input(&self.raw, true, &self.settings));
         self.raw.clear();
-        self.kana.push_output(text);
+        self.kana.push_key_output(output);
         self.record_input(keys, true);
         for held in &mut self.held_down {
             held.used = true;
@@ -1185,9 +1219,12 @@ impl KakiumeContext {
                 let parts: Vec<_> = self
                     .segments
                     .iter()
-                    .map(|segment| search::ContextPart {
+                    .enumerate()
+                    .map(|(part_index, segment)| search::ContextPart {
                         reading: if segment.fixed {
                             segment.fixed_reading.as_deref().unwrap_or("")
+                        } else if part_index == index {
+                            reading
                         } else {
                             &segment.reading
                         },
@@ -1230,7 +1267,28 @@ impl KakiumeContext {
                     || (reading.ends_with(open) && after.contains(close))
             })
         });
-        let mut candidates = self.choices(&reading, protect_pair, index);
+        let alternatives = &self.segments[index].alternatives;
+        let mut candidates = if alternatives.is_empty() {
+            self.choices(&reading, protect_pair, index)
+        } else {
+            let branches: Vec<_> = alternatives
+                .iter()
+                .map(|reading| self.choices(reading, protect_pair, index))
+                .collect();
+            let mut choices = Vec::new();
+            // Interleave ranks, so later readings are not crowded out by nine
+            // candidates from the first reading. Configuration order breaks ties.
+            for rank in 0..9 {
+                for branch in &branches {
+                    if let Some(choice) = branch.get(rank) {
+                        if choices.len() < 9 && !choices.contains(choice) {
+                            choices.push(choice.clone());
+                        }
+                    }
+                }
+            }
+            choices
+        };
         if candidates.is_empty() {
             candidates.push(reading);
         }
@@ -1252,7 +1310,9 @@ impl KakiumeContext {
     }
 
     fn resize_segment(&mut self, longer: bool) {
-        if self.segments[self.focused_segment].fixed {
+        if self.segments[self.focused_segment].fixed
+            || !self.segments[self.focused_segment].alternatives.is_empty()
+        {
             return;
         }
         #[cfg(debug_assertions)]
@@ -1263,7 +1323,10 @@ impl KakiumeContext {
             .collect();
         let index = self.focused_segment;
         if longer {
-            if index + 1 >= self.segments.len() || self.segments[index + 1].fixed {
+            if index + 1 >= self.segments.len()
+                || self.segments[index + 1].fixed
+                || !self.segments[index + 1].alternatives.is_empty()
+            {
                 return;
             }
             let first = self.segments[index + 1].reading.chars().next().unwrap();
@@ -1279,12 +1342,16 @@ impl KakiumeContext {
                 return;
             }
             let last = self.segments[index].reading.pop().unwrap();
-            if index + 1 == self.segments.len() || self.segments[index + 1].fixed {
+            if index + 1 == self.segments.len()
+                || self.segments[index + 1].fixed
+                || !self.segments[index + 1].alternatives.is_empty()
+            {
                 self.segments.insert(
                     index + 1,
                     ConversionSegment {
                         fixed: false,
                         fixed_reading: None,
+                        alternatives: Vec::new(),
                         reading: last.to_string(),
                         candidates: Vec::new(),
                         selected: 0,
@@ -1342,6 +1409,7 @@ impl KakiumeContext {
                             Vec::new()
                         },
                         reading: run.text,
+                        alternatives: run.alternatives,
                         selected: 0,
                     })
                     .collect();
@@ -1588,6 +1656,8 @@ pub unsafe extern "C" fn kakiume_result_destroy(result: *mut KakiumeResult) {
 mod fixed_input_tests;
 #[cfg(test)]
 mod macro_tests;
+#[cfg(test)]
+mod or_input_tests;
 #[cfg(test)]
 mod real_dictionary_tests;
 
@@ -2921,6 +2991,7 @@ mod tests {
                 ConversionSegment {
                     fixed: false,
                     fixed_reading: None,
+                    alternatives: Vec::new(),
                     reading: "き".into(),
                     candidates: vec!["𠮷".into()],
                     selected: 0,
@@ -2928,6 +2999,7 @@ mod tests {
                 ConversionSegment {
                     fixed: false,
                     fixed_reading: None,
+                    alternatives: Vec::new(),
                     reading: "あ".into(),
                     candidates: vec!["あ".into()],
                     selected: 0,

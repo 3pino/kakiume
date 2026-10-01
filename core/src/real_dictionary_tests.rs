@@ -3,6 +3,50 @@ use super::*;
 
 #[test]
 #[ignore = "set KAKIUME_TEST_DICTIONARY to an existing Mozc .kdict"]
+fn or_readings_with_real_dictionary() {
+    let path = std::env::var_os("KAKIUME_TEST_DICTIONARY")
+        .expect("KAKIUME_TEST_DICTIONARY must point to an existing .kdict");
+    let dict = Dictionary::load_compiled(Path::new(&path)).unwrap();
+    let dir = std::env::temp_dir().join(format!("kakiume-real-or-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("settings.lua"), "return {romaji='romaji.lua'}").unwrap();
+    std::fs::write(dir.join("romaji.lua"), "return {romaji={Q={alternatives={'かえりたい','かえたい'}},W={parts={{alternatives={'かえり','かえ'}},{text='たい',convert=false}}}}}").unwrap();
+    let mut settings = config::load(&dir.join("settings.lua"), false).unwrap();
+    settings.dictionary = Some(dict);
+    let settings = Arc::new(settings);
+    for input in ['q', 'w'] {
+        let mut ctx = KakiumeContext::with_settings(settings.clone());
+        ctx.handle(&KakiumeKeyEvent {
+            kind: TEXT,
+            codepoint: input as u32,
+            modifiers: 0,
+        });
+        assert_eq!(ctx.preedit(), "かえりたい");
+        let mut commit = String::new();
+        ctx.execute_command(Command::Convert, &mut commit);
+        let suffix = if input == 'w' { "たい" } else { "" };
+        let phrases: Vec<_> = ctx
+            .candidates()
+            .iter()
+            .map(|choice| format!("{choice}{suffix}"))
+            .collect();
+        println!("OR {input}: {phrases:?}");
+        for phrase in ["帰りたい", "変えたい"] {
+            let selected = phrases
+                .iter()
+                .position(|choice| choice == phrase)
+                .expect("both readings must offer the requested real-dictionary phrase");
+            ctx.segments[0].selected = selected;
+            assert_eq!(ctx.conversion_text(), phrase);
+        }
+        ctx.execute_command(Command::Cancel, &mut commit);
+        assert_eq!(ctx.preedit(), "かえりたい");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+#[ignore = "set KAKIUME_TEST_DICTIONARY to an existing Mozc .kdict"]
 fn fixed_context_with_real_dictionary() {
     let path = std::env::var_os("KAKIUME_TEST_DICTIONARY")
         .expect("KAKIUME_TEST_DICTIONARY must point to an existing .kdict");
@@ -68,6 +112,7 @@ fn fixed_context_with_real_dictionary() {
             text: "漢字".into(),
             reading: Some("かんじ".into()),
             convert: false,
+            alternatives: Vec::new(),
         }),
     );
     settings.max_key_len = settings.max_key_len.max(2);

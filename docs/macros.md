@@ -63,13 +63,15 @@
 
 | フィールド | 型 | 動作・制約 |
 | --- | --- | --- |
-| `delete` | integer | 表示上の末尾をUnicode文字数で削除。0..256、省略時0。 |
+| `delete` | integer | 末尾を削除。通常部分はUnicode1文字、OR範囲は全体を1単位として数える。0..256、省略時0。 |
 | `romaji` | string | 小文字ASCII英数字・記号を既存の入力規則に通す。 |
 | `text` | string | 表記を直接追加。省略時、追加しない。 |
 | `convert` | boolean | `text` を変換対象にするか。省略時 `true`、`false` なら固定入力。 |
 | `reading` | string | 固定表記の読み。`text` と `convert = false` が必要。 |
+| `alternatives` | list | 優先順の読みを2～9件。先頭を表示し、変換時には全読みから候補を作る。 |
+| `parts` | list | 文字列・`text`・`alternatives` を1～9個順に挿入する。入れ子不可。 |
 
-`romaji` と `text` は同じ操作内で併用しない。`reading` / `convert` は `text` にだけ使える。文字列は空・NULを禁止し、各16 KiBまで。空の操作テーブルではなく、何もしない場合は `nil` を返す。不明なフィールドはエラー。
+`romaji`・`text`・`alternatives`・`parts` は同じ操作内で併用しない（`delete` は併用できる）。`reading` / `convert` は `text` にだけ使える。文字列は空・NULを禁止し、各16 KiBまで。空の操作テーブルではなく、何もしない場合は `nil` を返す。不明なフィールドはエラー。
 
 1つの操作に削除と追加を指定した場合は、先に削除する。
 
@@ -87,6 +89,18 @@ return {
 ```
 
 `text` の前に残っていたローマ字は末尾確定規則も適用して表記にする。削除はBackspaceと同じで、固定範囲の残りも固定を維持し、削った表記の読みは外す。固定表記と辞書変換の詳細は [`configuration.md`](configuration.md#変換しない拡張入力)。
+
+OR入力と固定部分は、操作の一覧または `parts` で組み合わせる。
+
+```lua
+return {
+  {alternatives = {"かえり", "かえ"}},
+  {text = "たい", convert = false},
+}
+-- 同じ挿入を return {parts = {...}} と書くこともできる。
+```
+
+OR範囲を末尾から削除するには `return {delete = 1}`。代表の読みの文字数を指定する必要はなく、OR範囲を途中まで削ることはできない。詳しくは [`configuration.md`](configuration.md#複数の読みから変換するor入力)。
 
 ## 実行タイミング・制限・エラー
 

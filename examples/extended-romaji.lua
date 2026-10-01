@@ -6,7 +6,14 @@ return {
     ["L>D"] = {text = "ない", convert = false},
     ["L>K"] = {text = "感じ", reading = "かんじ", convert = false},
     ["L>J"] = {text = "漢字", reading = "かんじ", convert = false},
+    ["L>R"] = {alternatives = {"かえりたい", "かえたい"}},
+    ["L>T"] = {
+      parts = {
+        {alternatives = {"かえり", "かえ"}},
+        {text = "たい", convert = false},
+      },
+    },
     -- 連続入力にも同じ形式を使える：
-    -- zz = {text = "ない", convert = false},
+    -- ZZ = {text = "ない", convert = false},
   },
 }

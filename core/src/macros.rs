@@ -28,6 +28,7 @@ pub(crate) struct Snapshot {
 }
 
 pub(crate) enum Insertion {
+    Parts(Vec<TextOutput>),
     Romaji(String),
     Text(TextOutput),
 }
@@ -98,7 +99,7 @@ fn string(value: Value) -> Result<String, String> {
 fn parse_action(table: Table) -> Result<Action, String> {
     for field in table.clone().pairs::<Value, Value>() {
         let (key, _) = field.map_err(|error| error.to_string())?;
-        if !matches!(key, Value::String(ref key) if key.to_str().is_ok_and(|key| matches!(key.as_ref(), "delete" | "romaji" | "text" | "reading" | "convert")))
+        if !matches!(key, Value::String(ref key) if key.to_str().is_ok_and(|key| matches!(key.as_ref(), "delete" | "romaji" | "text" | "reading" | "convert" | "alternatives" | "parts")))
         {
             return Err("unknown action field".into());
         }
@@ -117,7 +118,38 @@ fn parse_action(table: Table) -> Result<Action, String> {
     let text = get("text")?;
     let reading = get("reading")?;
     let convert = get("convert")?;
-    let insertion = if !matches!(romaji, Value::Nil) {
+    let alternatives = get("alternatives")?;
+    let parts = get("parts")?;
+    let insertion = if !matches!(alternatives, Value::Nil) || !matches!(parts, Value::Nil) {
+        if !matches!(romaji, Value::Nil)
+            || !matches!(text, Value::Nil)
+            || !matches!(reading, Value::Nil)
+            || !matches!(convert, Value::Nil)
+        {
+            return Err(
+                "alternatives/parts cannot be combined with romaji, text, reading, or convert"
+                    .into(),
+            );
+        }
+        if !matches!(alternatives, Value::Nil) && !matches!(parts, Value::Nil) {
+            return Err("alternatives and parts cannot be combined".into());
+        }
+        if !matches!(alternatives, Value::Nil) {
+            Some(Insertion::Text(config::parse_alternatives(alternatives)?))
+        } else {
+            let parts = config::parse_parts(parts)?;
+            if parts.iter().any(|part| {
+                part.text.len() > 16 * 1024
+                    || part
+                        .reading
+                        .as_ref()
+                        .is_some_and(|reading| reading.len() > 16 * 1024)
+            }) {
+                return Err("output exceeds 16 KiB".into());
+            }
+            Some(Insertion::Parts(parts))
+        }
+    } else if !matches!(romaji, Value::Nil) {
         if !matches!(text, Value::Nil)
             || !matches!(reading, Value::Nil)
             || !matches!(convert, Value::Nil)
@@ -149,6 +181,7 @@ fn parse_action(table: Table) -> Result<Action, String> {
             text: string(text)?,
             convert,
             reading,
+            alternatives: Vec::new(),
         }))
     } else {
         if !matches!(reading, Value::Nil) || !matches!(convert, Value::Nil) {
