@@ -16,16 +16,16 @@ assert(input == nil and state == nil and previous_input == nil and matched_keys 
 local count = 0
 return {
   romaji = {
-    ['l>d'] = {macro='negative'},
-    ['l>h'] = {macro='past'},
-    ['q>r'] = {macro='count'},
-    ['q>r>t'] = {macro='long'},
-    ['Ctrl+J'] = {macro='count'},
-    ['l>x'] = {macro='bad'},
-    ['l>v'] = {macro='overflow'},
-    ['l>b'] = {macro='loop'},
-    ['l>c'] = {macro='throw'},
-    ['l>f'] = {macro='fixed'},
+    ["L>D"] = {macro='negative'},
+    ["L>H"] = {macro='past'},
+    ["Q>R"] = {macro='count'},
+    ["Q>R>T"] = {macro='long'},
+    ["Ctrl+J"] = {macro='count'},
+    ["L>X"] = {macro='bad'},
+    ["L>V"] = {macro='overflow'},
+    ["L>B"] = {macro='loop'},
+    ["L>C"] = {macro='throw'},
+    ["L>F"] = {macro='fixed'},
   },
   macros = {
     negative = function(...)

@@ -11,17 +11,17 @@ fn settings() -> Arc<Settings> {
             std::fs::write(
                 dir.join("romaji.lua"),
                 r#"return {romaji={
-            ['l>d']={text='ない', convert=false},
-            ['l>k']={text='感じ', reading='かんじ', convert=false},
-            ['l>j']={text='漢字', reading='かんじ', convert=false},
-            ['Ctrl+J']={text='ない', convert=false},
-            ['q>r']={text='ない', convert=false},
-            ['q>r>t']={text='漢字', reading='かんじ', convert=false},
-            zz={text='ない', convert=false},
-            zx={text='漢字', reading='かんじ', convert=false},
-            zv={text='𠮷ない', convert=false},
-            zb={text='「', convert=false},
-            zc={text='か', convert=true},
+            ["L>D"]={text='ない', convert=false},
+            ["L>K"]={text='感じ', reading='かんじ', convert=false},
+            ["L>J"]={text='漢字', reading='かんじ', convert=false},
+            ["Ctrl+J"]={text='ない', convert=false},
+            ["Q>R"]={text='ない', convert=false},
+            ["Q>R>T"]={text='漢字', reading='かんじ', convert=false},
+            ZZ={text='ない', convert=false},
+            ZX={text='漢字', reading='かんじ', convert=false},
+            ZV={text='𠮷ない', convert=false},
+            ZB={text='「', convert=false},
+            ZC={text='か', convert=true},
         }}"#,
             )
             .unwrap();

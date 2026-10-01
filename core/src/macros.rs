@@ -4,37 +4,7 @@ use mlua::{Lua, Table, Value};
 use std::collections::HashMap;
 
 pub(crate) fn key_name(key: u32) -> String {
-    let name = match key {
-        32 => "Space",
-        45 => "Minus",
-        61 => "Equal",
-        44 => "Comma",
-        46 => "Period",
-        47 => "Slash",
-        59 => "Semicolon",
-        39 => "Quote",
-        91 => "BracketLeft",
-        93 => "BracketRight",
-        92 => "Backslash",
-        96 => "Backquote",
-        43 => "Plus",
-        config::INTL_BACKSLASH => "IntlBackslash",
-        config::ENTER_KEY => "Enter",
-        config::BACKSPACE_KEY => "Backspace",
-        config::ESCAPE_KEY => "Escape",
-        config::UP_KEY => "Up",
-        config::DOWN_KEY => "Down",
-        config::LEFT_KEY => "Left",
-        config::RIGHT_KEY => "Right",
-        config::HENKAN_KEY => "Henkan",
-        config::MUHENKAN_KEY => "Muhenkan",
-        _ => {
-            return char::from_u32(key)
-                .map(|ch| ch.to_ascii_uppercase().to_string())
-                .unwrap_or_else(|| key.to_string())
-        }
-    };
-    name.into()
+    config::key_name(key)
 }
 
 #[derive(Default)]

@@ -227,16 +227,29 @@ fn render_with_pending(raw: &str, finalize: bool, settings: &Settings) -> (Input
             })
             .max_by_key(|(key, _)| key.len())
             .map(|(key, rule)| (key.len(), rule));
-        let found = compound_symbol.or_else(|| {
+        let find_rule = |custom_only: bool| {
             (1..=pending.len().min(settings.max_key_len)).find_map(|len| {
-                let rule = settings.romaji.get(&pending[..len])?;
-                if matches!(rule, RomajiRule::Final(_)) && (!finalize || len != pending.len()) {
+                let key = &pending[..len];
+                if custom_only && !settings.user_romaji.contains(key) {
+                    return None;
+                }
+                let rule = settings.romaji.get(key)?;
+                if (matches!(rule, RomajiRule::Final(_)) && (!finalize || len != pending.len()))
+                    || (len > 1
+                        && key.bytes().all(|b| b.is_ascii_punctuation())
+                        && matches!(rule, RomajiRule::Candidates(_)))
+                {
                     None
                 } else {
                     Some((len, rule))
                 }
             })
-        });
+        };
+        // Custom sequences can extend a bundled symbol rule (CommaA), while
+        // shortest matching still applies within the user and default layers.
+        let found = compound_symbol
+            .or_else(|| find_rule(true))
+            .or_else(|| find_rule(false));
         if let Some((len, rule)) = found {
             tail.clear();
             match rule {
@@ -1603,10 +1616,10 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("kakiume-bound-modifier-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("settings.lua"), "return {romaji='romaji.lua', bindings={{keyname='q',context='input',command='convert'}, {keyname='Shift+q',context='input',command='delete_all'}}}").unwrap();
+        std::fs::write(dir.join("settings.lua"), "return {romaji='romaji.lua', bindings={{keyname=\"Q\",context='input',command='convert'}, {keyname=\"Shift+Q\",context='input',command='delete_all'}}}").unwrap();
         std::fs::write(
             dir.join("romaji.lua"),
-            "return {romaji={q='く', ['q>d']='ぐ', ['d>q']='ぎ'}}",
+            "return {romaji={Q='く', [\"Q>D\"]='ぐ', [\"D>Q\"]='ぎ'}}",
         )
         .unwrap();
         let settings = Arc::new(config::load(&dir.join("settings.lua"), false).unwrap());
@@ -1673,7 +1686,7 @@ mod tests {
         std::fs::write(dir.join("settings.lua"), "return {romaji='romaji.lua'}").unwrap();
         std::fs::write(
             dir.join("romaji.lua"),
-            "return {romaji={['Backspace+E']='戻', ['Enter+E']='進'}}",
+            "return {romaji={[\"Backspace+E\"]='戻', [\"Enter+E\"]='進'}}",
         )
         .unwrap();
         let settings = Arc::new(config::load(&dir.join("settings.lua"), false).unwrap());
@@ -1857,7 +1870,7 @@ mod tests {
         std::fs::write(dir.join("settings.lua"), "return {romaji = 'romaji.lua'}").unwrap();
         std::fs::write(
             dir.join("romaji.lua"),
-            "return {romaji = {l = 'ー', kk = {'促', 'k'}, nk = {'継', 'k'}, nn = 'N', n = {final = '終'}, [\"k'\"] = '印'}}",
+            "return {romaji = {L = 'ー', KK = {'促', 'k'}, NK = {'継', 'k'}, NN = 'N', N = {final = '終'}, [\"KQuote\"] = '印'}}",
         )
         .unwrap();
         let settings = config::load(&dir.join("settings.lua"), false).unwrap();
@@ -1937,8 +1950,8 @@ mod tests {
     fn multiple_held_keys_and_prefix_fallback() {
         let dir = std::env::temp_dir().join(format!("kakiume-multichord-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("settings.lua"), "return {romaji='romaji.lua', bindings={{keyname='h+j+k',context='input',command='delete_all'}}}").unwrap();
-        std::fs::write(dir.join("romaji.lua"), "return {romaji={['s+n+d']='座', ['j+k+l+f']='よ', ['Space+w']='わ', ['Space+s+n+g']='が', ['Ctrl+s+n+d']='字', ['s+n+?']='？'}}").unwrap();
+        std::fs::write(dir.join("settings.lua"), "return {romaji='romaji.lua', bindings={{keyname=\"H+J+K\",context='input',command='delete_all'}}}").unwrap();
+        std::fs::write(dir.join("romaji.lua"), "return {romaji={[\"S+N+D\"]='座', [\"J+K+L+F\"]='よ', [\"Space+W\"]='わ', [\"Space+S+N+G\"]='が', [\"Ctrl+S+N+D\"]='字', [\"S+N+Question\"]='？'}}").unwrap();
         let settings = config::load(&dir.join("settings.lua"), false).unwrap();
         let mut ctx = KakiumeContext {
             settings: Arc::new(settings),
@@ -2074,7 +2087,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kakiume-chord-prefix-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("settings.lua"), "return {romaji='romaji.lua'}").unwrap();
-        std::fs::write(dir.join("romaji.lua"), "return {romaji={s='し', n='な', c='か', a='あ', ['s>n']='じ', ['s>n>c']='じゃ', ['s>n>c>a']='ジャ'}}").unwrap();
+        std::fs::write(dir.join("romaji.lua"), "return {romaji={S='し', N='な', C='か', A='あ', [\"S>N\"]='じ', [\"S>N>C\"]='じゃ', [\"S>N>C>A\"]='ジャ'}}").unwrap();
         let settings = Arc::new(config::load(&dir.join("settings.lua"), false).unwrap());
         let down = |key: u8| KakiumeKeyEvent {
             kind: KEY_DOWN,
@@ -2142,7 +2155,7 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("kakiume-binding-prefix-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("settings.lua"), "return {bindings={{keyname='h>j',context='input',command='delete_all'}, {keyname='h>j>k',context='input',command='convert'}}}").unwrap();
+        std::fs::write(dir.join("settings.lua"), "return {bindings={{keyname=\"H>J\",context='input',command='delete_all'}, {keyname=\"H>J>K\",context='input',command='convert'}}}").unwrap();
         let settings = Arc::new(config::load(&dir.join("settings.lua"), false).unwrap());
         let down = |key| KakiumeKeyEvent {
             kind: KEY_DOWN,
@@ -2183,7 +2196,7 @@ mod tests {
         std::fs::write(dir.join("settings.lua"), "return {romaji='romaji.lua'}").unwrap();
         std::fs::write(
             dir.join("romaji.lua"),
-            "return {romaji={['Space+d']='よ', ['Space+d+n']='ゆ'}}",
+            "return {romaji={[\"Space+D\"]='よ', [\"Space+D+N\"]='ゆ'}}",
         )
         .unwrap();
         let settings = Arc::new(config::load(&dir.join("settings.lua"), false).unwrap());
@@ -2233,14 +2246,14 @@ mod tests {
         std::fs::write(dir.join("settings.lua"), "return {romaji='romaji.lua'}").unwrap();
         std::fs::write(
             dir.join("romaji.lua"),
-            "return {romaji={w='す', x='く', ['w>n']='ず', ['s>n>d']='じょ', ['>']='〉'}}",
+            "return {romaji={W='す', X='く', [\"W>N\"]='ず', [\"S>N>D\"]='じょ', [\"Gt\"]='〉'}}",
         )
         .unwrap();
         let settings = config::load(&dir.join("settings.lua"), false).unwrap();
         assert!(settings.held_keys.contains(&(b'W' as u32)));
         assert!(settings
             .chords
-            .contains_key(&config::parse_chord("w>n").unwrap()));
+            .contains_key(&config::parse_chord("W>N").unwrap()));
         assert!(!settings.romaji.contains_key("w>n"));
         assert!(!settings.romaji.contains_key("s>n>d"));
         assert_eq!(settings.romaji[">"], RomajiRule::Output("〉".into()));
@@ -2283,7 +2296,7 @@ mod tests {
         std::fs::write(dir.join("settings.lua"), "return {romaji='romaji.lua'}").unwrap();
         std::fs::write(
             dir.join("romaji.lua"),
-            "return {romaji={d='こ', ['Space>d']='よ'}}",
+            "return {romaji={D='こ', [\"Space>D\"]='よ'}}",
         )
         .unwrap();
         let settings = config::load(&dir.join("settings.lua"), false).unwrap();
@@ -2323,7 +2336,7 @@ mod tests {
         settings.held_keys.insert(b'D' as u32);
         settings
             .chords
-            .insert(config::parse_chord("Space+d").unwrap(), "よ".into());
+            .insert(config::parse_chord("Space+D").unwrap(), "よ".into());
         let mut ctx = KakiumeContext {
             settings: Arc::new(settings),
             ..Default::default()
@@ -2404,9 +2417,9 @@ mod tests {
         std::fs::write(dir.join("settings.lua"), "return {romaji='romaji.lua'}").unwrap();
         let permutations = ["snd", "sdn", "nsd", "nds", "dsn", "dns"];
         for (pattern, valid) in [
-            ("s+n+d", &["snd", "sdn", "nsd", "nds", "dsn", "dns"][..]),
-            ("s>n+d", &["snd", "sdn"][..]),
-            ("s+n>d", &["snd", "nsd"][..]),
+            ("S+N+D", &["snd", "sdn", "nsd", "nds", "dsn", "dns"][..]),
+            ("S>N+D", &["snd", "sdn"][..]),
+            ("S+N>D", &["snd", "nsd"][..]),
         ] {
             std::fs::write(
                 dir.join("romaji.lua"),
@@ -2453,8 +2466,8 @@ mod tests {
     fn arbitrary_held_key_symbols_and_shared_key_names() {
         let dir = std::env::temp_dir().join(format!("kakiume-keys-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("settings.lua"), "return {romaji='romaji.lua', bindings={{keyname='a',context='input',command='delete_all'}, {keyname='l+b',context='input',command='delete_all'}}}").unwrap();
-        std::fs::write(dir.join("romaji.lua"), "return {romaji={['l+a']='ゃ', Henkan='ひ', Backspace='戻', Space='空', ['?']='？', ['2']='②', ['@']='＠', Plus='＋', ['￥']='円'}}").unwrap();
+        std::fs::write(dir.join("settings.lua"), "return {romaji='romaji.lua', bindings={{keyname=\"A\",context='input',command='delete_all'}, {keyname=\"L+B\",context='input',command='delete_all'}}}").unwrap();
+        std::fs::write(dir.join("romaji.lua"), "return {romaji={[\"L+A\"]='ゃ', Henkan='ひ', Backspace='戻', Space='空', [\"Question\"]='？', [\"2\"]='②', [\"At\"]='＠', Plus='＋', [\"Backslash\"]='円'}}").unwrap();
         let settings = config::load(&dir.join("settings.lua"), false).unwrap();
         let mut ctx = KakiumeContext {
             settings: Arc::new(settings),
@@ -2496,7 +2509,7 @@ mod tests {
         ctx.finish();
         assert_eq!(ctx.handle(&down(b' ' as u32, 0)).preedit, "空"); // Space may also output text.
         ctx.finish();
-        assert_eq!(ctx.handle(&down('￥' as u32, 0)).preedit, "円");
+        assert_eq!(ctx.handle(&down(b'\\' as u32, 0)).preedit, "円");
         ctx.finish();
         ctx.handle(&down(b'A' as u32, 0));
         assert_eq!(ctx.handle(&up(b'A' as u32)).preedit, "あ");
@@ -2630,7 +2643,7 @@ mod tests {
         let mut settings = config::defaults().unwrap();
         settings
             .chords
-            .insert(config::parse_chord("Space+a").unwrap(), "え".into());
+            .insert(config::parse_chord("Space+A").unwrap(), "え".into());
         settings.held_keys.insert(b' ' as u32);
         let mut ctx = KakiumeContext {
             settings: Arc::new(settings),
@@ -2660,7 +2673,11 @@ mod tests {
             std::env::temp_dir().join(format!("kakiume-physical-symbols-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("settings.lua"), "return {romaji='romaji.lua'}").unwrap();
-        std::fs::write(dir.join("romaji.lua"), "return {romaji={['Space>w']='わ'}}").unwrap();
+        std::fs::write(
+            dir.join("romaji.lua"),
+            "return {romaji={[\"Space>W\"]='わ'}}",
+        )
+        .unwrap();
         let settings = config::load(&dir.join("settings.lua"), false).unwrap();
         let mut ctx = KakiumeContext {
             settings: Arc::new(settings),
@@ -2719,7 +2736,7 @@ mod tests {
         std::fs::write(dir.join("settings.lua"), "return {romaji='romaji.lua'}").unwrap();
         std::fs::write(
             dir.join("romaji.lua"),
-            "return {romaji={['!']='!', ['?']={candidates={'?', '¿'}}, ['[]']={pairs={{'〈', '〉'}, {'《', '》'}}}}}",
+            "return {romaji={[\"Exclam\"]='!', [\"Question\"]={candidates={'?', '¿'}}, [\"LbracketRbracket\"]={pairs={{'〈', '〉'}, {'《', '》'}}}}}",
         )
         .unwrap();
         let settings = config::load(&dir.join("settings.lua"), false).unwrap();

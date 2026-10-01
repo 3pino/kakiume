@@ -36,43 +36,114 @@ pub struct Chord {
     pub groups: Vec<Vec<u32>>,
 }
 
+// Canonical names start with exactly one capital; concatenation is unambiguous.
+pub(crate) const KEY_NAMES: &[(&str, u32)] = &[
+    ("Space", 32),
+    ("Exclam", 33),
+    ("Dquote", 34),
+    ("Hash", 35),
+    ("Dollar", 36),
+    ("Percent", 37),
+    ("Ampersand", 38),
+    ("Quote", 39),
+    ("Lparen", 40),
+    ("Rparen", 41),
+    ("Asterisk", 42),
+    ("Plus", 43),
+    ("Comma", 44),
+    ("Minus", 45),
+    ("Period", 46),
+    ("Slash", 47),
+    ("Colon", 58),
+    ("Semicolon", 59),
+    ("Lt", 60),
+    ("Equal", 61),
+    ("Gt", 62),
+    ("Question", 63),
+    ("At", 64),
+    ("Lbracket", 91),
+    ("Backslash", 92),
+    ("Rbracket", 93),
+    ("Caret", 94),
+    ("Underscore", 95),
+    ("Backquote", 96),
+    ("Lbrace", 123),
+    ("Pipe", 124),
+    ("Rbrace", 125),
+    ("Tilde", 126),
+    ("Intlbackslash", INTL_BACKSLASH),
+    ("Enter", ENTER_KEY),
+    ("Backspace", BACKSPACE_KEY),
+    ("Escape", ESCAPE_KEY),
+    ("Up", UP_KEY),
+    ("Down", DOWN_KEY),
+    ("Left", LEFT_KEY),
+    ("Right", RIGHT_KEY),
+    ("Henkan", HENKAN_KEY),
+    ("Muhenkan", MUHENKAN_KEY),
+];
+
 fn key_code(name: &str) -> Result<u32, String> {
-    let code = match name {
-        "Space" => ' ' as u32,
-        "Minus" => '-' as u32,
-        "Equal" => '=' as u32,
-        "Comma" => ',' as u32,
-        "Period" => '.' as u32,
-        "Slash" => '/' as u32,
-        "Semicolon" => ';' as u32,
-        "Quote" => '\'' as u32,
-        "BracketLeft" => '[' as u32,
-        "BracketRight" => ']' as u32,
-        "Backslash" => '\\' as u32,
-        "Backquote" => '`' as u32,
-        "Plus" => '+' as u32,
-        "IntlBackslash" => INTL_BACKSLASH,
-        "Enter" => ENTER_KEY,
-        "Backspace" => BACKSPACE_KEY,
-        "Escape" => ESCAPE_KEY,
-        "Up" => UP_KEY,
-        "Down" => DOWN_KEY,
-        "Left" => LEFT_KEY,
-        "Right" => RIGHT_KEY,
-        "Henkan" => HENKAN_KEY,
-        "Muhenkan" => MUHENKAN_KEY,
-        _ => {
-            let mut chars = name.chars();
-            let Some(ch) = chars.next() else {
-                return Err("empty key name".into());
-            };
-            if chars.next().is_some() || ch.is_control() || ch == ' ' || ch == '+' {
-                return Err(format!("unsupported key name: {name:?}"));
-            }
-            ch.to_ascii_uppercase() as u32
+    if let Some((_, code)) = KEY_NAMES.iter().find(|(key, _)| *key == name) {
+        return Ok(*code);
+    }
+    if name.len() == 1
+        && (name.as_bytes()[0].is_ascii_uppercase() || name.as_bytes()[0].is_ascii_digit())
+    {
+        return Ok(u32::from(name.as_bytes()[0]));
+    }
+    Err(format!(
+        "unsupported key name: {name:?}; use canonical names (A-Z, Plus, Gt, etc.)"
+    ))
+}
+
+pub(crate) fn key_name(key: u32) -> String {
+    if let Some((name, _)) = KEY_NAMES.iter().find(|(_, code)| *code == key) {
+        return (*name).into();
+    }
+    char::from_u32(key)
+        .map(|ch| ch.to_ascii_uppercase().to_string())
+        .unwrap_or_else(|| key.to_string())
+}
+
+fn sequential_key(name: &str) -> Result<Option<String>, String> {
+    if name.contains('+') || name.contains('>') {
+        return Ok(None);
+    }
+    let mut keys = Vec::new();
+    let bytes = name.as_bytes();
+    let mut start = 0;
+    while start < bytes.len() {
+        if !bytes[start].is_ascii_uppercase() && !bytes[start].is_ascii_digit() {
+            return Err(format!(
+                "invalid key sequence {name:?}; use canonical names such as KA or CommaA"
+            ));
         }
-    };
-    Ok(code)
+        let mut end = start + 1;
+        if bytes[start].is_ascii_uppercase() {
+            while end < bytes.len() && bytes[end].is_ascii_lowercase() {
+                end += 1;
+            }
+        }
+        keys.push(key_code(&name[start..end])?);
+        start = end;
+    }
+    if keys.is_empty() || keys.len() > 8 {
+        return Err(format!("key sequence {name:?} requires 1..8 keys"));
+    }
+    if keys.len() == 1 && !printable(keys[0]) {
+        return Ok(None);
+    }
+    if keys.iter().any(|key| !printable(*key)) {
+        return Err(format!(
+            "non-printable keys in {name:?} require + or > chords"
+        ));
+    }
+    Ok(Some(
+        keys.into_iter()
+            .map(|key| char::from_u32(key).unwrap().to_ascii_lowercase())
+            .collect(),
+    ))
 }
 
 pub(crate) fn parse_chord(name: &str) -> Result<Chord, String> {
@@ -211,6 +282,7 @@ pub struct Settings {
     pub user_chords: HashSet<Chord>,
     pub user_bindings: HashSet<(Chord, Context)>,
     pub max_key_len: usize,
+    pub user_romaji: HashSet<String>,
     pub bindings: HashMap<(Chord, Context), Command>,
     pub dictionary: Option<Dictionary>,
     pub preedit_style: Style,
@@ -578,27 +650,31 @@ fn apply_romaji(result: &mut Settings, root: &Table, name: &str, user: bool) -> 
             return Err(format!("{name}: romaji keys must be strings"));
         };
         let key = key.to_str().map_err(|e| e.to_string())?.to_owned();
-        let sequential = !key.is_empty()
-            && (!key.contains('+') || key == "+" || key == "+-")
-            && (!key.contains('>') || key == ">")
-            && key.len() <= 8
-            && key.bytes().all(|b| {
-                b.is_ascii_lowercase()
-                    || b.is_ascii_digit()
-                    || (b.is_ascii_graphic() && !b.is_ascii_uppercase())
-            });
-        if sequential {
+        let sequential = sequential_key(&key).map_err(|error| format!("{name}: {error}"))?;
+        // A single named printable key can call a macro; normal outputs use the
+        // sequential path, so KA and CommaA retain shortest-rule matching.
+        let is_macro = matches!(&value, Value::Table(table) if table.raw_get::<Value>("macro").is_ok_and(|value| !matches!(value, Value::Nil)));
+        if let Some(key) = sequential.filter(|raw| !is_macro || raw.len() > 1) {
             let rule = parse_rule(value, name, &key)?;
             if matches!(rule, RomajiRule::Macro(_)) {
                 return Err(format!(
-                    "{name}: macros require a named key or chord, not sequential romaji {key:?}"
+                    "{name}: macros require a single key or chord, not sequential romaji {key:?}"
                 ));
+            }
+            if user && key.len() == 1 {
+                result.user_chords.insert(Chord {
+                    mods: 0,
+                    groups: vec![vec![key.as_bytes()[0].to_ascii_uppercase() as u32]],
+                });
             }
             if user {
                 explicit.insert(key.clone());
                 if let RomajiRule::Pairs(ref pairs) = rule {
                     configured_pairs.push((key.clone(), pairs.clone()));
                 }
+            }
+            if user && result.romaji.get(&key) != Some(&rule) {
+                result.user_romaji.insert(key.clone());
             }
             result.max_key_len = result.max_key_len.max(key.len());
             result.romaji.insert(key, rule);
@@ -860,6 +936,60 @@ mod tests {
     use super::*;
 
     #[test]
+    fn canonical_key_names_and_concatenated_sequences() {
+        assert_eq!(sequential_key("KA").unwrap().as_deref(), Some("ka"));
+        assert_eq!(sequential_key("CommaA").unwrap().as_deref(), Some(",a"));
+        assert_eq!(sequential_key("GtPlusA").unwrap().as_deref(), Some(">+a"));
+        assert_eq!(
+            sequential_key("LbracketRbracket").unwrap().as_deref(),
+            Some("[]")
+        );
+        assert_eq!(sequential_key("A12").unwrap().as_deref(), Some("a12"));
+        for (name, code) in KEY_NAMES {
+            assert_eq!(key_code(name).unwrap(), *code);
+            assert!(name.as_bytes()[0].is_ascii_uppercase());
+            assert!(name.as_bytes()[1..].iter().all(u8::is_ascii_lowercase));
+            assert_eq!(key_name(*code), *name);
+        }
+        for symbol in 33u8..=126 {
+            if symbol.is_ascii_alphanumeric() {
+                continue;
+            }
+            let name = key_name(u32::from(symbol));
+            assert_eq!(
+                sequential_key(&name).unwrap(),
+                Some((symbol as char).to_string())
+            );
+            assert_eq!(
+                parse_chord(&name).unwrap().groups,
+                vec![vec![u32::from(symbol)]]
+            );
+            assert!(key_code(&(symbol as char).to_string()).is_err());
+        }
+        for bad in [
+            "a",
+            "ka",
+            "Commaa",
+            "BracketLeft",
+            "IntlBackslash",
+            "Foo",
+            "Comma A",
+        ] {
+            assert!(sequential_key(bad).is_err(), "{bad}");
+        }
+        for bad in ["a", "Space+a", "Shift+?", ">", "+", "L>>D", "Gt+gt"] {
+            assert!(parse_chord(bad).is_err(), "{bad}");
+        }
+        assert!(sequential_key("EnterA").is_err());
+        let lua = execute_source(b"return {romaji={KA='ka', CommaA='small'}}", "names").unwrap();
+        let mut settings = defaults().unwrap();
+        apply_romaji(&mut settings, &returned_table(&lua).unwrap(), "names", true).unwrap();
+        assert_eq!(crate::render(",", false, &settings), "、");
+        assert_eq!(crate::render(",a", false, &settings), "small");
+        assert_eq!(crate::render("ka", false, &settings), "ka");
+    }
+
+    #[test]
     fn settings_and_errors() {
         let bundled = defaults().unwrap();
         assert!(bundled.romaji.len() > 180); // Basic syllables and continuation rules live in Lua.
@@ -898,7 +1028,7 @@ mod tests {
         assert!(load(&dir.join("absent.lua"), false).is_err());
         fs::write(
             dir.join("romaji.lua"),
-            "return {romaji = {ka = 'カ', nya = 'にゃ', ['.'] = '。', ['Space+E'] = 'き', ['Ctrl+J'] = 'じ', ['Space+Minus'] = '〜'}}",
+            "return {romaji = {KA = 'カ', NYA = 'にゃ', [\"Period\"] = '。', [\"Space+E\"] = 'き', [\"Ctrl+J\"] = 'じ', [\"Space+Minus\"] = '〜'}}",
         )
         .unwrap();
         let path = dir.join("settings.lua");
@@ -931,29 +1061,29 @@ mod tests {
             parse_chord("Ctrl+Period").unwrap().groups[0][0],
             b'.' as u32
         );
-        assert_eq!(parse_chord("Ctrl+-").unwrap().groups[0][0], b'-' as u32);
+        assert_eq!(parse_chord("Ctrl+Minus").unwrap().groups[0][0], b'-' as u32);
         assert_eq!(
-            parse_chord("l+a").unwrap().groups,
+            parse_chord("L+A").unwrap().groups,
             vec![vec![b'A' as u32, b'L' as u32]]
         );
-        assert_eq!(parse_chord("s+n+d").unwrap(), parse_chord("n+s+d").unwrap());
-        assert_eq!(parse_chord("s>n+d").unwrap(), parse_chord("s>d+n").unwrap());
-        assert!(parse_chord("Space>d").unwrap().groups[0].contains(&(b' ' as u32)));
-        assert_ne!(parse_chord("s+n+d").unwrap(), parse_chord("s+n>d").unwrap());
+        assert_eq!(parse_chord("S+N+D").unwrap(), parse_chord("N+S+D").unwrap());
+        assert_eq!(parse_chord("S>N+D").unwrap(), parse_chord("S>D+N").unwrap());
+        assert!(parse_chord("Space>D").unwrap().groups[0].contains(&(b' ' as u32)));
+        assert_ne!(parse_chord("S+N+D").unwrap(), parse_chord("S+N>D").unwrap());
         for bad in ["s>>d", ">s", "s>", "s+>d", "s>Ctrl", "s+n>s"] {
             assert!(parse_chord(bad).is_err(), "{bad}");
         }
         assert_eq!(
-            parse_chord("Space+s+n>d").unwrap().groups,
+            parse_chord("Space+S+N>D").unwrap().groups,
             vec![
                 vec![b' ' as u32, b'N' as u32, b'S' as u32],
                 vec![b'D' as u32]
             ]
         );
-        assert!(parse_chord("s+n+s").is_err());
-        assert!(parse_chord("s+s+d").is_err());
-        assert!(parse_chord("a+b+c+d+e+f+g+h+i").is_err());
-        assert_eq!(parse_chord("a").unwrap().groups[0][0], b'A' as u32);
+        assert!(parse_chord("S+N+S").is_err());
+        assert!(parse_chord("S+S+D").is_err());
+        assert!(parse_chord("A+B+C+D+E+F+G+H+I").is_err());
+        assert_eq!(parse_chord("A").unwrap().groups[0][0], b'A' as u32);
         assert_eq!(parse_chord("Henkan").unwrap().groups[0][0], HENKAN_KEY);
         assert!(parse_chord("Ctrl+Hyphen").is_err());
         assert!(settings.held_keys.contains(&(b' ' as u32)));
@@ -972,94 +1102,94 @@ mod tests {
             parse_chord("Ctrl+Shift+J").unwrap()
         );
         for (source, error) in [
-            ("return {romaji = {['l>d'] = {macro = 'missing'}}}", "undefined macro"),
-            ("return {romaji = {['l>d'] = {macro = 'x', text = 'ない'}}}", "only macro"),
-            ("return {romaji = {zz = {macro = 'x'}}, macros = {x = function() return 'ない' end}}", "not sequential romaji"),
+            ("return {romaji = {[\"L>D\"] = {macro = 'missing'}}}", "undefined macro"),
+            ("return {romaji = {[\"L>D\"] = {macro = 'x', text = 'ない'}}}", "only macro"),
+            ("return {romaji = {ZZ = {macro = 'x'}}, macros = {x = function() return 'ない' end}}", "not sequential romaji"),
             ("return {romaji = {}, macros = {x = 'not a function'}}", "must be a function"),
             (
-                "return {romaji = {zz = {text = ''}}}",
+                "return {romaji = {ZZ = {text = ''}}}",
                 "invalid romaji value",
             ),
             (
-                "return {romaji = {zz = {text = 'ない', convert = 'false'}}}",
+                "return {romaji = {ZZ = {text = 'ない', convert = 'false'}}}",
                 "boolean",
             ),
             (
-                "return {romaji = {zz = {text = '漢字', reading = 'かんじ'}}}",
+                "return {romaji = {ZZ = {text = '漢字', reading = 'かんじ'}}}",
                 "requires convert = false",
             ),
             (
-                "return {romaji = {zz = {text = '漢字', convert = false, reading = ''}}}",
+                "return {romaji = {ZZ = {text = '漢字', convert = false, reading = ''}}}",
                 "invalid romaji value",
             ),
             (
-                "return {romaji = {zz = {text = '漢字', convert = false, reading = 42}}}",
+                "return {romaji = {ZZ = {text = '漢字', convert = false, reading = 42}}}",
                 "expected string",
             ),
             (
-                "return {romaji = {zz = {text = 'ない', candidates = {'無い'}}}}",
+                "return {romaji = {ZZ = {text = 'ない', candidates = {'無い'}}}}",
                 "invalid text rule",
             ),
             (
-                "return {romaji = {['l>d'] = {text = 'ない', final = '無い'}}}",
+                "return {romaji = {[\"L>D\"] = {text = 'ない', final = '無い'}}}",
                 "invalid text rule",
             ),
             (
-                "return {romaji = {zz = {convert = false}}}",
+                "return {romaji = {ZZ = {convert = false}}}",
                 "invalid carry rule",
             ),
-            ("return {romaji = {kk = {'っ', 'kk'}}}", "pending input"),
-            ("return {romaji = {kk = {'っ', 'K'}}}", "pending input"),
+            ("return {romaji = {KK = {'っ', 'kk'}}}", "pending input"),
+            ("return {romaji = {KK = {'っ', 'K'}}}", "pending input"),
             (
-                "return {romaji = {kk = {'っ', 'k', 'extra'}}}",
+                "return {romaji = {KK = {'っ', 'k', 'extra'}}}",
                 "carry rule",
             ),
             (
-                "return {romaji = {n = {final = 'ん', extra = 'x'}}}",
+                "return {romaji = {N = {final = 'ん', extra = 'x'}}}",
                 "final rule",
             ),
             (
-                "return {romaji = {['Ctrl+J'] = {'じ', 'j'}}}",
+                "return {romaji = {[\"Ctrl+J\"] = {'じ', 'j'}}}",
                 "chords require",
             ),
             (
-                "return {romaji = {['!'] = {candidates = {}}}}",
+                "return {romaji = {[\"Exclam\"] = {candidates = {}}}}",
                 "candidates",
             ),
             (
-                "return {romaji = {['!'] = {candidates = {'！', '！'}}}}",
+                "return {romaji = {[\"Exclam\"] = {candidates = {'！', '！'}}}}",
                 "duplicate candidates",
             ),
             (
-                "return {romaji = {['!'] = {candidates = {[2] = '！'}}}}",
+                "return {romaji = {[\"Exclam\"] = {candidates = {[2] = '！'}}}}",
                 "dense list",
             ),
             (
-                "return {romaji = {['!'] = {candidates = {'！'}, final = '!' }}}",
+                "return {romaji = {[\"Exclam\"] = {candidates = {'！'}, final = '!' }}}",
                 "invalid candidates rule",
             ),
-            ("return {romaji = {['[]'] = {pairs = {}}}}", "dense list"),
+            ("return {romaji = {[\"LbracketRbracket\"] = {pairs = {}}}}", "dense list"),
             (
-                "return {romaji = {['[]'] = {pairs = {{'「'}}}}}",
+                "return {romaji = {[\"LbracketRbracket\"] = {pairs = {{'「'}}}}}",
                 "two strings",
             ),
             (
-                "return {romaji = {['[]'] = {pairs = {{'「', '」', '余'}}}}}",
+                "return {romaji = {[\"LbracketRbracket\"] = {pairs = {{'「', '」', '余'}}}}}",
                 "two strings",
             ),
             (
-                "return {romaji = {['a'] = {pairs = {{'「', '」'}}}}}",
+                "return {romaji = {[\"A\"] = {pairs = {{'「', '」'}}}}}",
                 "two-symbol key",
             ),
             (
-                "return {romaji = {['[]'] = {pairs = {{'「', '」'}}, final = '？'}}}",
+                "return {romaji = {[\"LbracketRbracket\"] = {pairs = {{'「', '」'}}, final = '？'}}}",
                 "invalid pairs rule",
             ),
         ] {
             fs::write(dir.join("romaji.lua"), source).unwrap();
             assert!(load(&path, false).unwrap_err().contains(error), "{source}");
         }
-        fs::write(&path, "return {bindings = {{keyname='Space', context='input', command='commit'}, {keyname='Ctrl+Enter', context='conversion', command='cancel'}}, appearance={preedit={foreground='#123456', background='#F0F0F0'}}}").unwrap();
+        fs::write(&path, "return {bindings = {{keyname=\"Space\", context='input', command='commit'}, {keyname=\"Ctrl+Enter\", context='conversion', command='cancel'}}, appearance={preedit={foreground='#123456', background='#F0F0F0'}}}").unwrap();
         let customized = load(&path, false).unwrap();
         assert_eq!(
             customized.bindings[&(parse_chord("Space").unwrap(), Context::Input)],
@@ -1072,7 +1202,7 @@ mod tests {
         assert_eq!(customized.preedit_style.foreground, Some(0x123456));
         fs::write(
             dir.join("bindings.lua"),
-            "return {bindings={{keyname='Ctrl+J',context='input',command='convert'}, {keyname='Space+E',context='input',command='convert'}}}",
+            "return {bindings={{keyname=\"Ctrl+J\",context='input',command='convert'}, {keyname=\"Space+E\",context='input',command='convert'}}}",
         )
         .unwrap();
         fs::write(&path, "return {bindings='bindings.lua'}").unwrap();

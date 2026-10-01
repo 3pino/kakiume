@@ -3,9 +3,9 @@
 -- l>d は l を保持したまま d を押す（l を離してから d ではない）。
 return {
   romaji = {
-    ["l>d"] = {text = "ない", convert = false},
-    ["l>k"] = {text = "感じ", reading = "かんじ", convert = false},
-    ["l>j"] = {text = "漢字", reading = "かんじ", convert = false},
+    ["L>D"] = {text = "ない", convert = false},
+    ["L>K"] = {text = "感じ", reading = "かんじ", convert = false},
+    ["L>J"] = {text = "漢字", reading = "かんじ", convert = false},
     -- 連続入力にも同じ形式を使える：
     -- zz = {text = "ない", convert = false},
   },

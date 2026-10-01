@@ -101,7 +101,7 @@ int main() {
     kakiume_context_destroy(context);
 
     std::ofstream(dir / "settings.lua") << "return { romaji = 'romaji.lua' }";
-    std::ofstream(dir / "romaji.lua") << "return { romaji = { ka = 'カ', w = 'す', ['w>n'] = 'ず', l = 'ー', nk = {'ン', 'k'}, ['.'] = '。', ['Space+E'] = 'き', ['Space+w'] = 'わ', ['Ctrl+J'] = 'じ', ['s+n+d'] = 'ざ', ['s>n'] = 'じ', ['s>n>c'] = 'じゃ' } }";
+    std::ofstream(dir / "romaji.lua") << "return { romaji = { KA = 'カ', W = 'す', [\"W>N\"] = 'ず', L = 'ー', NK = {'ン', 'k'}, [\"Period\"] = '。', [\"Space+E\"] = 'き', [\"Space+W\"] = 'わ', [\"Ctrl+J\"] = 'じ', [\"S+N+D\"] = 'ざ', [\"S>N\"] = 'じ', [\"S>N>C\"] = 'じゃ' } }";
     auto path = (dir / "settings.lua").u8string();
     context = kakiume_context_create_with_settings(path.c_str());
     assert(context && std::strlen(kakiume_last_error()) == 0);
@@ -258,7 +258,7 @@ int main() {
         << "漢字,1,1,10,名詞,一般,*,*,*,*,漢字,カンジ,カンジ\n"
         << "感じ,1,1,20,名詞,一般,*,*,*,*,感じ,カンジ,カンジ\n";
     std::ofstream(dir / "settings.lua") << "return { dictionaries={{format='mecab-ipadic',path='dict'}}, "
-        "bindings={{keyname='Up',context='input',command='convert'}}, "
+        "bindings={{keyname=\"Up\",context='input',command='convert'}}, "
         "appearance={preedit={foreground='#112233',background='#ABCDEF'}} }";
     path = (dir / "settings.lua").u8string();
     context = kakiume_context_create_with_settings(path.c_str());
@@ -341,7 +341,7 @@ int main() {
     assert(result && result->consumed && std::strcmp(result->preedit, "、") == 0 && !*result->commit);
     kakiume_result_destroy(result);
     kakiume_context_destroy(context);
-    std::ofstream(dir / "romaji.lua") << "return {romaji={['l+a']='ゃ', ['?']='？', Henkan='ひ'}}";
+    std::ofstream(dir / "romaji.lua") << "return {romaji={[\"L+A\"]='ゃ', [\"Question\"]='？', Henkan='ひ'}}";
     std::ofstream(dir / "settings.lua") << "return {romaji='romaji.lua'}";
     path = (dir / "settings.lua").u8string();
     context = kakiume_context_create_with_settings(path.c_str());
@@ -367,8 +367,8 @@ int main() {
     kakiume_context_destroy(context);
     // Fixed surfaces share the ABI with ordinary text, but conversion operates
     // only on the surrounding readings and cancellation keeps their provenance.
-    std::ofstream(dir / "romaji.lua") << "return {romaji={['l>d']={text='ない',convert=false}, "
-        "zz={text='感じ',reading='かんじ',convert=false}}}";
+    std::ofstream(dir / "romaji.lua") << "return {romaji={[\"L>D\"]={text='ない',convert=false}, "
+        "ZZ={text='感じ',reading='かんじ',convert=false}}}";
     std::ofstream(dir / "settings.lua") << "return {romaji='romaji.lua', dictionaries={{format='mecab-ipadic',path='dict'}}}";
     path = (dir / "settings.lua").u8string();
     context = kakiume_context_create_with_settings(path.c_str());
@@ -407,7 +407,7 @@ int main() {
     assert(result && std::strcmp(result->commit, "感じ漢字") == 0);
     kakiume_result_destroy(result);
     kakiume_context_destroy(context);
-    std::ofstream(dir / "romaji.lua") << "return {romaji={['l>d']={macro='negative'},['l>x']={macro='bad'}},macros={"
+    std::ofstream(dir / "romaji.lua") << "return {romaji={CommaA='ぁ',[\"L>D\"]={macro='negative'},[\"L>X\"]={macro='bad'}},macros={"
         "negative=function(...) assert(select('#',...)==0); assert(input==nil and state==nil); "
         "assert(history[1].key=='K' and pending_text=='k'); "
         "return {{delete=1},{romaji='ka'},{text='ない',convert=false}} end, "
@@ -433,6 +433,12 @@ int main() {
     result = kakiume_handle_key(context, &l_up); kakiume_result_destroy(result);
     result = kakiume_handle_key(context, &enter);
     assert(result && std::strcmp(result->commit, "かない") == 0);
+    kakiume_result_destroy(result);
+    result = kakiume_handle_key(context, &comma);
+    assert(result && std::strcmp(result->preedit, "、") == 0);
+    kakiume_result_destroy(result);
+    result = kakiume_handle_key(context, &a);
+    assert(result && std::strcmp(result->preedit, "ぁ") == 0);
     kakiume_result_destroy(result);
     kakiume_context_destroy(context);
     path = (dir / "missing.lua").u8string();

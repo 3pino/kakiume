@@ -4,7 +4,7 @@
 
 return {
   romaji = {
-    ["l>d"] = {macro = "negative"},
+    ["L>D"] = {macro = "negative"},
   },
   macros = {
     negative = function()
