@@ -58,6 +58,46 @@ fn subset_alias_macros_behave_like_explicit_chords() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[test]
+fn macros_merge_across_files_with_later_definitions_and_isolated_locals() {
+    let dir = std::env::temp_dir().join(format!("kakiume-macro-files-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("settings.lua");
+    std::fs::write(&path, "return {romaji={'first.lua','second.lua'}}").unwrap();
+    std::fs::write(dir.join("first.lua"), "local count=0; return {romaji={Q={macro='shared'},M={macro='later'},N={macro='first_only'},X={macro='unused'},Z='古'},macros={shared=function() return '旧' end,first_only=function() count=count+1; return '前'..count end}}").unwrap();
+    std::fs::write(dir.join("second.lua"), "local count=0; return {romaji={X='新',Z={macro='shared'}},macros={shared=function() count=count+1; return '後'..count end,later=function() return '追加' end}}").unwrap();
+    let settings = Arc::new(config::load(&path, false).unwrap());
+    let mut ctx = KakiumeContext::with_settings(settings.clone());
+    for (key, expected) in [
+        ('Q', "後1"),
+        ('Z', "後2"),
+        ('N', "前1"),
+        ('M', "追加"),
+        ('Q', "後3"),
+        ('N', "前2"),
+        ('X', "新"),
+    ] {
+        assert_eq!(ctx.handle(&down(key as u32)).preedit, expected);
+        ctx.handle(&KakiumeKeyEvent {
+            kind: KEY_UP,
+            codepoint: key as u32,
+            modifiers: 0,
+        });
+        ctx.finish();
+    }
+    let mut other = KakiumeContext::with_settings(settings);
+    assert_eq!(other.handle(&down('Q' as u32)).preedit, "後1");
+    std::fs::write(
+        &path,
+        "return {romaji={'first.lua','second.lua'},macros={shared=function() return '設定' end}}",
+    )
+    .unwrap();
+    let mut final_override =
+        KakiumeContext::with_settings(Arc::new(config::load(&path, false).unwrap()));
+    assert_eq!(final_override.handle(&down('Q' as u32)).preedit, "設定");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn settings() -> Arc<Settings> {
     static SETTINGS: OnceLock<Arc<Settings>> = OnceLock::new();
     SETTINGS

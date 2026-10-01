@@ -407,12 +407,13 @@ int main() {
     assert(result && std::strcmp(result->commit, "感じ漢字") == 0);
     kakiume_result_destroy(result);
     kakiume_context_destroy(context);
-    std::ofstream(dir / "romaji.lua") << "return {romaji={CommaA='ぁ',[\"L>D\"]={macro='negative'},[\"Y>W|E|R\"]={macro='negative'},[\"L>X\"]={macro='bad'}},macros={"
+    std::ofstream(dir / "romaji.lua") << "return {romaji={CommaA='旧',[\"L>D\"]={macro='negative'},[\"Y>W|E|R\"]={macro='negative'},[\"L>X\"]={macro='bad'}},macros={"
         "negative=function(...) assert(select('#',...)==0); assert(input==nil and state==nil); "
         "assert(history[1].key=='K' and pending_text=='k'); "
         "return {{delete=1},{romaji='ka'},{text='ない',convert=false}} end, "
         "bad=function() return {{delete=1},{delete=256}} end}}";
-    std::ofstream(dir / "settings.lua") << "return {romaji='romaji.lua'}";
+    std::ofstream(dir / "romaji2.lua") << "return {romaji={CommaA='ぁ'}}";
+    std::ofstream(dir / "settings.lua") << "return {romaji={'romaji.lua','romaji2.lua'}}";
     path = (dir / "settings.lua").u8string();
     context = kakiume_context_create_with_settings(path.c_str());
     assert(context);

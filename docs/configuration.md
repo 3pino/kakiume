@@ -12,6 +12,22 @@ return {
 }
 ```
 
+複数ファイルはパスの一覧で指定できる。単一パスの指定も引き続き使える。
+
+```lua
+-- ~/.kakiume/settings.lua
+return {
+  romaji = {"romaji.lua", "romaji2.lua", "macros.lua"},
+  -- bindings = {"bindings.lua", "bindings2.lua"},
+}
+```
+
+同梱の標準規則に、一覧の左から順に各ファイルの規則を重ねる。**同じ入力規則・マクロ名は後のファイルが上書き**し、それ以外の規則は残る。例えば両方に `KA` があれば `romaji2.lua` の値を使う。コードは正規化・`|` 展開後のキー単位で上書きするので、後の `Y>W` だけで先の `Y>W|E|R` の一部を置き換えられる。同一ファイル内の重複は引き続きエラー。
+
+各ファイルの `macros` も結合する。先のファイルの `{macro="negative"}` は、後のファイルが同名関数を定義すればその関数を呼ぶ。未定義マクロの検査は全ファイルの結合後に行う。`settings.lua` 自身の `macros` は最後に上書きする。Luaのソース文字列を連結するのではなく返却された規則を結合するため、ファイルごとのLuaローカル変数・実行環境は独立したまま。
+
+すべての相対パスは `settings.lua` のあるフォルダーが基準。一覧は文字列だけの連続した配列とし、空の一覧は追加設定なしとして扱う。1つでも読めないファイルや不正な設定があれば初期化を失敗させ、一部だけを適用して起動しない。
+
 ```lua
 -- ~/.kakiume/romaji.lua
 return {
@@ -89,7 +105,7 @@ KAKIUME_TEST_DICTIONARY=/path/to/mozc.kdict cargo test --manifest-path core/Carg
 
 ## 変換辞書とキーバインド
 
-`examples/bindings.lua` が既定のキー設定。`bindings` にそのファイルのパス（`settings.lua` からの相対パス）、または三つ組の一覧を指定すると、同じ **(keyname, context)** の既定値を上書きする。
+`examples/bindings.lua` が既定のキー設定。`bindings` にそのファイルのパス（`settings.lua` からの相対パス）、パスの一覧（後のファイルで上書き）、または三つ組の一覧を指定すると、同じ **(keyname, context)** の既定値を上書きする。
 
 ```lua
 -- settings.lua の return {...} の中

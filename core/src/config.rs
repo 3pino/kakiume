@@ -717,6 +717,9 @@ fn apply_romaji(result: &mut Settings, root: &Table, name: &str, user: bool) -> 
                 if !seen.insert(chord.clone()) {
                     return Err(format!("{name}: duplicate key after expansion: {key:?}"));
                 }
+                // A later text rule replaces an earlier single-key macro or
+                // an alias's single-key output, not just the sequential map.
+                result.chords.remove(&chord);
                 if user {
                     result.user_chords.insert(chord);
                 }
@@ -886,7 +889,10 @@ pub fn load(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
     let lua = execute(path)?;
     let settings = returned_table(&lua)?;
     let base = path.parent().unwrap_or_else(|| Path::new("."));
-    if let Some(romaji) = field_string(&settings, "romaji")? {
+    for romaji in file_paths(
+        settings.get::<Value>("romaji").map_err(|e| e.to_string())?,
+        "romaji",
+    )? {
         let path = resolve(&romaji, base)?;
         let romaji_lua = execute(&path)?;
         apply_romaji(
@@ -897,24 +903,31 @@ pub fn load(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
         )?;
         collect_macros(&mut result, &romaji_lua, &path.display().to_string())?;
     }
-    match settings
+    let bindings = settings
         .get::<Value>("bindings")
-        .map_err(|e| e.to_string())?
-    {
-        Value::String(path) => {
-            let path = resolve(path.to_str().map_err(|e| e.to_string())?.as_ref(), base)?;
-            let lua = execute(&path)?;
+        .map_err(|e| e.to_string())?;
+    let binding_paths = match &bindings {
+        Value::String(_) => true,
+        Value::Table(table) => table
+            .clone()
+            .pairs::<Value, Value>()
+            .any(|entry| matches!(entry, Ok((_, Value::String(_))))),
+        Value::Nil => false,
+        _ => return Err("bindings must be bindings, a path, or a list of paths".into()),
+    };
+    if binding_paths {
+        for file in file_paths(bindings, "bindings")? {
+            let file = resolve(&file, base)?;
+            let lua = execute(&file)?;
             apply_bindings(
                 &mut result,
                 &returned_table(&lua)?,
-                &path.display().to_string(),
+                &file.display().to_string(),
                 true,
             )?;
         }
-        Value::Table(_) | Value::Nil => {
-            apply_bindings(&mut result, &settings, &path.display().to_string(), true)?
-        }
-        _ => return Err("bindings must be a list or path".into()),
+    } else {
+        apply_bindings(&mut result, &settings, &path.display().to_string(), true)?;
     }
     match settings
         .get::<Value>("appearance")
@@ -960,6 +973,45 @@ pub fn load(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
         }
     }
     Ok(result)
+}
+
+fn file_paths(value: Value, field: &str) -> Result<Vec<String>, String> {
+    let values = match value {
+        Value::Nil => return Ok(Vec::new()),
+        Value::String(path) => vec![Value::String(path)],
+        Value::Table(table) => {
+            let len = table.raw_len();
+            let mut count = 0;
+            for entry in table.pairs::<Value, Value>() {
+                let (key, _) = entry.map_err(|e| e.to_string())?;
+                if !matches!(key, Value::Integer(index) if index > 0 && (index as u64) <= len as u64)
+                {
+                    return Err(format!("{field}: file paths must be a dense list"));
+                }
+                count += 1;
+            }
+            if count != len {
+                return Err(format!("{field}: file paths must be a dense list"));
+            }
+            (1..=len)
+                .map(|index| table.raw_get::<Value>(index).map_err(|e| e.to_string()))
+                .collect::<Result<Vec<_>, _>>()?
+        }
+        _ => return Err(format!("{field}: expected a path or list of paths")),
+    };
+    values
+        .into_iter()
+        .map(|value| {
+            let Value::String(path) = value else {
+                return Err(format!("{field}: file paths must be strings"));
+            };
+            let path = path.to_str().map_err(|e| e.to_string())?.to_owned();
+            if path.is_empty() || path.contains('\0') {
+                return Err(format!("{field}: file paths must be nonempty and NUL-free"));
+            }
+            Ok(path)
+        })
+        .collect()
 }
 
 fn collect_macros(result: &mut Settings, lua: &Lua, name: &str) -> Result<(), String> {
@@ -1107,6 +1159,84 @@ mod tests {
         assert_eq!(crate::render(",", false, &settings), "、");
         assert_eq!(crate::render(",a", false, &settings), "small");
         assert_eq!(crate::render("ka", false, &settings), "ka");
+    }
+
+    #[test]
+    fn multiple_mapping_and_binding_files_override_in_order() {
+        let dir =
+            std::env::temp_dir().join(format!("kakiume-multiple-files-{}", std::process::id()));
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        let path = dir.join("settings.lua");
+        fs::write(dir.join("first.lua"), "return {romaji={KA='甲',SA='左',A={macro='old'},B='旧',['Y>W|E']={macro='shared'}},macros={old=function() return '古' end,shared=function() return '一' end}}").unwrap();
+        fs::write(dir.join("sub/second.lua"), "return {romaji={KA='乙',A='新',B={macro='shared'},['Y>W']={text='変更',convert=false}},macros={shared=function() return '二' end}}").unwrap();
+        fs::write(dir.join("bindings.lua"), "return {bindings={{keyname='Enter',context='input',command='delete_all'},{keyname='Left',context='input',command='delete_char'}}}").unwrap();
+        fs::write(
+            dir.join("bindings2.lua"),
+            "return {bindings={{keyname='Enter',context='input',command='convert'}}}",
+        )
+        .unwrap();
+        fs::write(&path, "return {romaji={'first.lua','sub/second.lua'},bindings={'bindings.lua','bindings2.lua'}}").unwrap();
+        let settings = load(&path, false).unwrap();
+        assert_eq!(crate::render("ka", false, &settings), "乙");
+        assert_eq!(crate::render("sa", false, &settings), "左");
+        assert_eq!(crate::render("a", false, &settings), "新");
+        assert!(!settings.chords.contains_key(&parse_chord("A").unwrap()));
+        assert_eq!(
+            settings.chords[&parse_chord("B").unwrap()],
+            KeyOutput::Macro("shared".into())
+        );
+        assert_eq!(
+            settings.chords[&parse_chord("Y>W").unwrap()],
+            KeyOutput::Text(TextOutput {
+                text: "変更".into(),
+                convert: false,
+                reading: None
+            })
+        );
+        for name in ["Y>E", "Y>W+E"] {
+            assert_eq!(
+                settings.chords[&parse_chord(name).unwrap()],
+                KeyOutput::Macro("shared".into())
+            );
+        }
+        assert!(settings.macros["shared"]
+            .source_name
+            .ends_with("sub/second.lua"));
+        assert!(settings.macros["old"].source_name.ends_with("first.lua"));
+        assert_eq!(
+            settings.bindings[&(parse_chord("Enter").unwrap(), Context::Input)],
+            Command::Convert
+        );
+        assert_eq!(
+            settings.bindings[&(parse_chord("Left").unwrap(), Context::Input)],
+            Command::DeleteChar
+        );
+        fs::write(&path, "return {romaji={'sub/second.lua','first.lua'}}").unwrap();
+        let reversed = load(&path, false).unwrap();
+        assert_eq!(crate::render("ka", false, &reversed), "甲");
+        assert_eq!(
+            reversed.chords[&parse_chord("A").unwrap()],
+            KeyOutput::Macro("old".into())
+        );
+        for source in [
+            "return {romaji={'first.lua',17}}",
+            "return {romaji={[1]='first.lua',[3]='sub/second.lua'}}",
+            "return {romaji={extra='first.lua'}}",
+            "return {romaji={''}}",
+            "return {bindings={'bindings.lua', {keyname='Enter'}}}",
+            "return {bindings={[2]='bindings.lua'}}",
+        ] {
+            fs::write(&path, source).unwrap();
+            assert!(load(&path, false).is_err(), "{source}");
+        }
+        fs::write(&path, "return {romaji={'first.lua','missing.lua'}}").unwrap();
+        assert!(load(&path, false).unwrap_err().contains("missing.lua"));
+        fs::write(&path, "return {romaji={}}").unwrap();
+        assert_eq!(
+            crate::render("ka", false, &load(&path, false).unwrap()),
+            "か"
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
