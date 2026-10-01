@@ -107,7 +107,7 @@ pub(crate) fn key_name(key: u32) -> String {
 }
 
 fn sequential_key(name: &str) -> Result<Option<String>, String> {
-    if name.contains('+') || name.contains('>') {
+    if name.contains('+') || name.contains('>') || name.contains('|') {
         return Ok(None);
     }
     let mut keys = Vec::new();
@@ -191,6 +191,54 @@ pub(crate) fn parse_chord(name: &str) -> Result<Chord, String> {
         return Err(format!("invalid key count in {name:?} (maximum 8)"));
     }
     Ok(Chord { mods, groups })
+}
+
+// Each | stage expands into all nonempty subsets. Parse the union first so
+// duplicate keys and the eight-key limit are checked before allocating subsets.
+fn expand_chords(name: &str) -> Result<Vec<Chord>, String> {
+    if !name.contains('|') {
+        return parse_chord(name).map(|chord| vec![chord]);
+    }
+    parse_chord(&name.replace('|', "+"))?;
+    let mut expanded = vec![String::new()];
+    for stage in name.split('>') {
+        let choices = if stage.contains('|') {
+            if stage.contains('+') {
+                return Err(format!("cannot mix + and | in one stage: {name:?}"));
+            }
+            let keys: Vec<_> = stage.split('|').collect();
+            for key in &keys {
+                key_code(key)?; // OS modifiers cannot be optional alternatives.
+            }
+            (1usize..(1usize << keys.len()))
+                .map(|mask| {
+                    keys.iter()
+                        .enumerate()
+                        .filter_map(|(i, key)| (mask & (1 << i) != 0).then_some(*key))
+                        .collect::<Vec<_>>()
+                        .join("+")
+                })
+                .collect::<Vec<_>>()
+        } else {
+            vec![stage.to_owned()]
+        };
+        expanded = expanded
+            .iter()
+            .flat_map(|prefix| {
+                choices.iter().map(move |choice| {
+                    if prefix.is_empty() {
+                        choice.clone()
+                    } else {
+                        format!("{prefix}>{choice}")
+                    }
+                })
+            })
+            .collect();
+    }
+    expanded
+        .iter()
+        .map(|pattern| parse_chord(pattern))
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -661,11 +709,17 @@ fn apply_romaji(result: &mut Settings, root: &Table, name: &str, user: bool) -> 
                     "{name}: macros require a single key or chord, not sequential romaji {key:?}"
                 ));
             }
-            if user && key.len() == 1 {
-                result.user_chords.insert(Chord {
+            if key.len() == 1 {
+                let chord = Chord {
                     mods: 0,
                     groups: vec![vec![key.as_bytes()[0].to_ascii_uppercase() as u32]],
-                });
+                };
+                if !seen.insert(chord.clone()) {
+                    return Err(format!("{name}: duplicate key after expansion: {key:?}"));
+                }
+                if user {
+                    result.user_chords.insert(chord);
+                }
             }
             if user {
                 explicit.insert(key.clone());
@@ -679,14 +733,7 @@ fn apply_romaji(result: &mut Settings, root: &Table, name: &str, user: bool) -> 
             result.max_key_len = result.max_key_len.max(key.len());
             result.romaji.insert(key, rule);
         } else {
-            let chord = parse_chord(&key).map_err(|e| format!("{name}: {e}"))?;
-            if !seen.insert(chord.clone()) {
-                return Err(format!("{name}: duplicate key: {key:?}"));
-            }
-            register_chord(result, &chord);
-            if user {
-                result.user_chords.insert(chord.clone());
-            }
+            let chords = expand_chords(&key).map_err(|e| format!("{name}: {e}"))?;
             let output = match parse_rule(value, name, &key)? {
                 RomajiRule::Output(text) => KeyOutput::Text(text.into()),
                 RomajiRule::Text(output) => KeyOutput::Text(output),
@@ -697,7 +744,16 @@ fn apply_romaji(result: &mut Settings, root: &Table, name: &str, user: bool) -> 
                     ))
                 }
             };
-            result.chords.insert(chord, output);
+            for chord in chords {
+                if !seen.insert(chord.clone()) {
+                    return Err(format!("{name}: duplicate key after expansion: {key:?}"));
+                }
+                register_chord(result, &chord);
+                if user {
+                    result.user_chords.insert(chord.clone());
+                }
+                result.chords.insert(chord, output.clone());
+            }
         }
     }
     // A custom pair also controls the standalone opening/closing symbols unless
@@ -761,15 +817,18 @@ fn apply_bindings(
             Some("cancel") => Command::Cancel,
             _ => return Err(format!("{name}: invalid binding command for {key:?}")),
         };
-        let chord = parse_chord(&key).map_err(|e| format!("{name}: {e}"))?;
-        if !seen.insert((chord.clone(), context)) {
-            return Err(format!("{name}: duplicate binding: {key:?}"));
+        for chord in expand_chords(&key).map_err(|e| format!("{name}: {e}"))? {
+            if !seen.insert((chord.clone(), context)) {
+                return Err(format!(
+                    "{name}: duplicate binding after expansion: {key:?}"
+                ));
+            }
+            register_chord(result, &chord);
+            if user {
+                result.user_bindings.insert((chord.clone(), context));
+            }
+            result.bindings.insert((chord, context), command);
         }
-        register_chord(result, &chord);
-        if user {
-            result.user_bindings.insert((chord.clone(), context));
-        }
-        result.bindings.insert((chord, context), command);
     }
     Ok(())
 }
@@ -934,6 +993,67 @@ fn collect_macros(result: &mut Settings, lua: &Lua, name: &str) -> Result<(), St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subset_alias_expansion() {
+        let actual: HashSet<_> = expand_chords("Y>W|E|R").unwrap().into_iter().collect();
+        let expected: HashSet<_> = ["Y>W", "Y>E", "Y>R", "Y>W+E", "Y>W+R", "Y>E+R", "Y>W+E+R"]
+            .into_iter()
+            .map(|name| parse_chord(name).unwrap())
+            .collect();
+        assert_eq!(actual, expected);
+        assert_eq!(expand_chords("W|E>R|T").unwrap().len(), 9);
+        assert_eq!(expand_chords("A|B|C|D|E|F|G|H").unwrap().len(), 255);
+        assert_eq!(
+            expand_chords("Pipe").unwrap(),
+            vec![parse_chord("Pipe").unwrap()]
+        );
+        assert!(expand_chords("Ctrl+Y>W|E")
+            .unwrap()
+            .iter()
+            .all(|chord| chord.mods == CTRL));
+        for bad in [
+            "Y>W|",
+            "Y>|W",
+            "Y>W||E",
+            "Y>W|W",
+            "Y>Y|W",
+            "Y>W|e",
+            "Y>Ctrl|W",
+            "Y>W|E+R",
+            "A|B|C|D|E|F|G|H|I",
+        ] {
+            assert!(expand_chords(bad).is_err(), "{bad}");
+        }
+        for source in [
+            "return {romaji={['Y>W|E']='a', ['Y>W']='b'}}",
+            "return {romaji={W='a', ['W|E']='b'}}",
+        ] {
+            let lua = execute_source(source.as_bytes(), "alias").unwrap();
+            assert!(apply_romaji(
+                &mut defaults().unwrap(),
+                &returned_table(&lua).unwrap(),
+                "alias",
+                true
+            )
+            .unwrap_err()
+            .contains("duplicate key"));
+        }
+        let lua = execute_source(
+            b"return {bindings={{keyname='Y>W|E|R',context='input',command='delete_all'}}}",
+            "alias",
+        )
+        .unwrap();
+        let mut settings = defaults().unwrap();
+        apply_bindings(&mut settings, &returned_table(&lua).unwrap(), "alias", true).unwrap();
+        for chord in expected {
+            assert_eq!(
+                settings.bindings[&(chord.clone(), Context::Input)],
+                Command::DeleteAll
+            );
+            assert!(settings.user_bindings.contains(&(chord, Context::Input)));
+        }
+    }
 
     #[test]
     fn canonical_key_names_and_concatenated_sequences() {

@@ -1,5 +1,63 @@
 use super::*;
 
+#[test]
+fn subset_alias_macros_behave_like_explicit_chords() {
+    let dir = std::env::temp_dir().join(format!("kakiume-subset-alias-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("settings.lua"), "return {romaji='romaji.lua'}").unwrap();
+    let load = |rules: &str| {
+        std::fs::write(dir.join("romaji.lua"), format!("return {{romaji={{{rules}}},macros={{negative=function() return {{text='ない',convert=false}} end}}}}")).unwrap();
+        Arc::new(config::load(&dir.join("settings.lua"), false).unwrap())
+    };
+    let alias = load("['Y>W|E|R']={macro='negative'}");
+    let explicit = load(
+        &["Y>W", "Y>E", "Y>R", "Y>W+E", "Y>W+R", "Y>E+R", "Y>W+E+R"]
+            .iter()
+            .map(|pattern| format!("['{pattern}']={{macro='negative'}}"))
+            .collect::<Vec<_>>()
+            .join(","),
+    );
+    assert_eq!(alias.chords, explicit.chords);
+    assert_eq!(alias.user_chords, explicit.user_chords);
+    for keys in [
+        "W", "E", "R", "WE", "EW", "WR", "RW", "ER", "RE", "WER", "WRE", "EWR", "ERW", "RWE", "REW",
+    ] {
+        for reverse_release in [false, true] {
+            let mut a = KakiumeContext::with_settings(alias.clone());
+            let mut b = KakiumeContext::with_settings(explicit.clone());
+            let presses: Vec<_> = format!("Y{keys}").bytes().map(u32::from).collect();
+            let mut releases = presses.clone();
+            if reverse_release {
+                releases.reverse();
+            }
+            for event in presses
+                .iter()
+                .map(|key| down(*key))
+                .chain(releases.into_iter().map(|codepoint| KakiumeKeyEvent {
+                    kind: KEY_UP,
+                    codepoint,
+                    modifiers: 0,
+                }))
+            {
+                let x = a.handle(&event);
+                let y = b.handle(&event);
+                assert_eq!(
+                    (x.status, x.consumed, &x.preedit, &x.commit, &x.candidates),
+                    (y.status, y.consumed, &y.preedit, &y.commit, &y.candidates),
+                    "{keys}"
+                );
+                assert!(x.commit.is_empty());
+            }
+            assert_eq!(a.preedit(), "ない", "{keys}");
+            assert_eq!(
+                a.history.last().unwrap().keys,
+                b.history.last().unwrap().keys
+            );
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn settings() -> Arc<Settings> {
     static SETTINGS: OnceLock<Arc<Settings>> = OnceLock::new();
     SETTINGS

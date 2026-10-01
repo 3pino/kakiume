@@ -407,7 +407,7 @@ int main() {
     assert(result && std::strcmp(result->commit, "感じ漢字") == 0);
     kakiume_result_destroy(result);
     kakiume_context_destroy(context);
-    std::ofstream(dir / "romaji.lua") << "return {romaji={CommaA='ぁ',[\"L>D\"]={macro='negative'},[\"L>X\"]={macro='bad'}},macros={"
+    std::ofstream(dir / "romaji.lua") << "return {romaji={CommaA='ぁ',[\"L>D\"]={macro='negative'},[\"Y>W|E|R\"]={macro='negative'},[\"L>X\"]={macro='bad'}},macros={"
         "negative=function(...) assert(select('#',...)==0); assert(input==nil and state==nil); "
         "assert(history[1].key=='K' and pending_text=='k'); "
         "return {{delete=1},{romaji='ka'},{text='ない',convert=false}} end, "
@@ -440,6 +440,20 @@ int main() {
     result = kakiume_handle_key(context, &a);
     assert(result && std::strcmp(result->preedit, "ぁ") == 0);
     kakiume_result_destroy(result);
+    result = kakiume_handle_key(context, &enter); kakiume_result_destroy(result);
+    result = kakiume_handle_key(context, &k_macro); kakiume_result_destroy(result);
+    KakiumeKeyEvent y_macro{KAKIUME_KEY_DOWN, 'Y', 0};
+    KakiumeKeyEvent w_macro{KAKIUME_KEY_DOWN, 'W', 0};
+    result = kakiume_handle_key(context, &y_macro); kakiume_result_destroy(result);
+    result = kakiume_handle_key(context, &w_macro);
+    assert(result && std::strcmp(result->preedit, "k") == 0); // Longer subset chords are still possible.
+    kakiume_result_destroy(result);
+    w_macro.kind = KAKIUME_KEY_UP;
+    result = kakiume_handle_key(context, &w_macro);
+    assert(result && result->status == 0 && !*result->commit && std::strcmp(result->preedit, "かない") == 0);
+    kakiume_result_destroy(result);
+    y_macro.kind = KAKIUME_KEY_UP;
+    result = kakiume_handle_key(context, &y_macro); kakiume_result_destroy(result);
     kakiume_context_destroy(context);
     path = (dir / "missing.lua").u8string();
     assert(kakiume_context_create_with_settings(path.c_str()) == nullptr);

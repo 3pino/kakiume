@@ -5,6 +5,7 @@
 return {
   romaji = {
     ["L>D"] = {macro = "negative"},
+    ["Y>W|E|R"] = {macro = "negative"}, -- Yの後、W/E/Rの任意の非空部分集合
   },
   macros = {
     negative = function()
