@@ -81,6 +81,12 @@ return {
 KAKIUME_TEST_DICTIONARY=/path/to/mozc.kdict cargo test --manifest-path core/Cargo.toml fixed_context_with_real_dictionary -- --ignored --nocapture
 ```
 
+## 名前付き入力マクロ
+
+状態に応じた速記は `macros` の引数なし関数として定義し、`romaji` の名前付きキー／コードから `{macro = "名前"}` で呼び出せる。`preedit_text` / `raw_text` / `pending_text` / `context` / `history` / `held_keys` をグローバル変数として自動で用意する。直前の入力は `history[1]` で参照でき、準備コードは不要。
+
+使える変数・履歴・戻り値・制限は **[macros.md](macros.md)** にまとめている。コピーできる設定例は [`examples/macros.lua`](../examples/macros.lua)。
+
 ## 変換辞書とキーバインド
 
 `examples/bindings.lua` が既定のキー設定。`bindings` にそのファイルのパス（`settings.lua` からの相対パス）、または三つ組の一覧を指定すると、同じ **(keyname, context)** の既定値を上書きする。
@@ -144,4 +150,4 @@ cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- query 
 
 Windowsでは `build/windows-x64/kakiume-dict.exe compile <UTF-8 CSVフォルダー> <出力.kdict>` を使用できる。生成した `.kdict` は同じ形式でWindows/Ubuntuの双方から読み込める。`settings.lua` の `dictionaries` を上記の `kakiume-binary` 指定に変更してアプリを再起動する。辞書ファイルと元辞書のライセンス表記は自身で管理すること（辞書はリポジトリに同梱しない）。破損・未対応バージョンのバイナリはエラーとして拒否する。
 
-C ABI では `kakiume_context_create_with_settings(path)` に UTF-8 の明示的な設定パスを渡せる（未存在ならエラー）。`kakiume_last_error()` はコンテキスト生成失敗時のエラー文字列を返す。
+C ABI では `kakiume_context_create_with_settings(path)` に UTF-8 の明示的な設定パスを渡せる（未存在ならエラー）。`kakiume_last_error()` はコンテキスト生成失敗やマクロ実行失敗の、呼び出しスレッドでのエラー文字列を返す。

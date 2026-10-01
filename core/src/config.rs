@@ -146,7 +146,25 @@ impl From<&str> for TextOutput {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyOutput {
+    Text(TextOutput),
+    Macro(String),
+}
+impl From<&str> for KeyOutput {
+    fn from(text: &str) -> Self {
+        Self::Text(text.into())
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct MacroDefinition {
+    pub source: Arc<[u8]>,
+    pub source_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RomajiRule {
+    Macro(String),
     Text(TextOutput),
     Output(String),
     Carry { output: String, pending: String },
@@ -187,7 +205,8 @@ pub struct Style {
 #[derive(Default, Debug)]
 pub struct Settings {
     pub romaji: HashMap<String, RomajiRule>, // Bundled Lua entries with user overrides.
-    pub chords: HashMap<Chord, TextOutput>,
+    pub chords: HashMap<Chord, KeyOutput>,
+    pub macros: HashMap<String, MacroDefinition>,
     pub held_keys: HashSet<u32>,
     pub user_chords: HashSet<Chord>,
     pub user_bindings: HashSet<(Chord, Context)>,
@@ -251,7 +270,23 @@ fn resolve(path: &str, base: &Path) -> Result<PathBuf, String> {
 const DEFAULT_ROMAJI: &str = include_str!("../../examples/romaji.lua");
 const DEFAULT_BINDINGS: &str = include_str!("../../examples/bindings.lua");
 
-fn execute_source(source: &[u8], name: &str) -> Result<Lua, String> {
+pub(crate) fn reset_instruction_limit(lua: &Lua) -> Result<(), String> {
+    let ticks = Arc::new(AtomicUsize::new(0));
+    lua.set_hook(
+        HookTriggers::new().every_nth_instruction(1000),
+        move |_, _| {
+            if ticks.fetch_add(1, Ordering::Relaxed) > 100 {
+                return Err(mlua::Error::RuntimeError(
+                    "Lua instruction limit exceeded".into(),
+                ));
+            }
+            Ok(VmState::Continue)
+        },
+    )
+    .map_err(|e| e.to_string())
+}
+
+pub(crate) fn execute_source(source: &[u8], name: &str) -> Result<Lua, String> {
     if source.len() > 1024 * 1024 {
         return Err(format!("{name}: Lua file exceeds 1 MiB"));
     }
@@ -271,19 +306,18 @@ fn execute_source(source: &[u8], name: &str) -> Result<Lua, String> {
     }
     lua.set_memory_limit(8 * 1024 * 1024)
         .map_err(|e| e.to_string())?;
-    let ticks = Arc::new(AtomicUsize::new(0));
-    lua.set_hook(
-        HookTriggers::new().every_nth_instruction(1000),
-        move |_, _| {
-            if ticks.fetch_add(1, Ordering::Relaxed) > 100 {
-                return Err(mlua::Error::RuntimeError(
-                    "Lua instruction limit exceeded".into(),
-                ));
-            }
-            Ok(VmState::Continue)
-        },
-    )
-    .map_err(|e| e.to_string())?;
+    reset_instruction_limit(&lua)?;
+    // Snapshot globals exist at load time; refresh them before each macro call.
+    let globals = lua.globals();
+    for field in ["preedit_text", "raw_text", "pending_text"] {
+        globals.set(field, "").map_err(|e| e.to_string())?;
+    }
+    globals.set("context", "input").map_err(|e| e.to_string())?;
+    for field in ["history", "held_keys"] {
+        globals
+            .set(field, lua.create_table().map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+    }
     let value: Value = lua
         .load(source)
         .set_name(name)
@@ -296,6 +330,11 @@ fn execute_source(source: &[u8], name: &str) -> Result<Lua, String> {
     // Store the returned table for use after execute(). The Lua instance owns its values.
     lua.set_named_registry_value("kakiume_config", value)
         .map_err(|e| e.to_string())?;
+    lua.set_named_registry_value(
+        "kakiume_source",
+        lua.create_string(source).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
     Ok(lua)
 }
 
@@ -304,7 +343,7 @@ fn execute(path: &Path) -> Result<Lua, String> {
     execute_source(&source, &path.display().to_string())
 }
 
-fn returned_table(lua: &Lua) -> Result<Table, String> {
+pub(crate) fn returned_table(lua: &Lua) -> Result<Table, String> {
     lua.named_registry_value("kakiume_config")
         .map_err(|e| e.to_string())
 }
@@ -366,6 +405,13 @@ fn parse_rule(value: Value, name: &str, key: &str) -> Result<RomajiRule, String>
     match value {
         Value::String(_) => Ok(RomajiRule::Output(rule_string(value, name, key)?)),
         Value::Table(table) => {
+            let macro_name = table.raw_get::<Value>("macro").map_err(|e| e.to_string())?;
+            if !matches!(macro_name, Value::Nil) {
+                if table.clone().pairs::<Value, Value>().count() != 1 {
+                    return Err(format!("{name}: macro rule for {key:?} accepts only macro"));
+                }
+                return Ok(RomajiRule::Macro(rule_string(macro_name, name, key)?));
+            }
             let text = table.raw_get::<Value>("text").map_err(|e| e.to_string())?;
             if !matches!(text, Value::Nil) {
                 for field in table.clone().pairs::<Value, Value>() {
@@ -543,6 +589,11 @@ fn apply_romaji(result: &mut Settings, root: &Table, name: &str, user: bool) -> 
             });
         if sequential {
             let rule = parse_rule(value, name, &key)?;
+            if matches!(rule, RomajiRule::Macro(_)) {
+                return Err(format!(
+                    "{name}: macros require a named key or chord, not sequential romaji {key:?}"
+                ));
+            }
             if user {
                 explicit.insert(key.clone());
                 if let RomajiRule::Pairs(ref pairs) = rule {
@@ -561,8 +612,9 @@ fn apply_romaji(result: &mut Settings, root: &Table, name: &str, user: bool) -> 
                 result.user_chords.insert(chord.clone());
             }
             let output = match parse_rule(value, name, &key)? {
-                RomajiRule::Output(text) => text.into(),
-                RomajiRule::Text(output) => output,
+                RomajiRule::Output(text) => KeyOutput::Text(text.into()),
+                RomajiRule::Text(output) => KeyOutput::Text(output),
+                RomajiRule::Macro(name) => KeyOutput::Macro(name),
                 _ => {
                     return Err(format!(
                         "{name}: chords require a string or text rule for {key:?}"
@@ -708,6 +760,7 @@ pub fn load(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
             &path.display().to_string(),
             true,
         )?;
+        collect_macros(&mut result, &romaji_lua, &path.display().to_string())?;
     }
     match settings
         .get::<Value>("bindings")
@@ -763,7 +816,43 @@ pub fn load(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
         }
         _ => return Err("dictionaries must be a list".into()),
     }
+    collect_macros(&mut result, &lua, &path.display().to_string())?;
+    for output in result.chords.values() {
+        if let KeyOutput::Macro(name) = output {
+            if !result.macros.contains_key(name) {
+                return Err(format!("undefined macro {name:?}"));
+            }
+        }
+    }
     Ok(result)
+}
+
+fn collect_macros(result: &mut Settings, lua: &Lua, name: &str) -> Result<(), String> {
+    let root = returned_table(lua)?;
+    let macros = match root.raw_get::<Value>("macros").map_err(|e| e.to_string())? {
+        Value::Nil => return Ok(()),
+        Value::Table(table) => table,
+        _ => return Err(format!("{name}: macros must be a table")),
+    };
+    let source: mlua::LuaString = lua
+        .named_registry_value("kakiume_source")
+        .map_err(|e| e.to_string())?;
+    let source: Arc<[u8]> = Arc::from(source.as_bytes().as_ref());
+    for entry in macros.pairs::<Value, Value>() {
+        let (key, value) = entry.map_err(|e| e.to_string())?;
+        let key = rule_string(key, name, "macros")?;
+        if !matches!(value, Value::Function(_)) {
+            return Err(format!("{name}: macro {key:?} must be a function"));
+        }
+        result.macros.insert(
+            key,
+            MacroDefinition {
+                source: source.clone(),
+                source_name: name.to_owned(),
+            },
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -835,8 +924,8 @@ mod tests {
             );
         }
         assert_eq!(
-            settings.chords[&parse_chord("Space+Minus").unwrap()].text,
-            "〜"
+            settings.chords[&parse_chord("Space+Minus").unwrap()],
+            KeyOutput::from("〜")
         );
         assert_eq!(
             parse_chord("Ctrl+Period").unwrap().groups[0][0],
@@ -868,8 +957,14 @@ mod tests {
         assert_eq!(parse_chord("Henkan").unwrap().groups[0][0], HENKAN_KEY);
         assert!(parse_chord("Ctrl+Hyphen").is_err());
         assert!(settings.held_keys.contains(&(b' ' as u32)));
-        assert_eq!(settings.chords[&parse_chord("Space+E").unwrap()].text, "き");
-        assert_eq!(settings.chords[&parse_chord("Ctrl+J").unwrap()].text, "じ");
+        assert_eq!(
+            settings.chords[&parse_chord("Space+E").unwrap()],
+            KeyOutput::from("き")
+        );
+        assert_eq!(
+            settings.chords[&parse_chord("Ctrl+J").unwrap()],
+            KeyOutput::from("じ")
+        );
         assert!(parse_chord("Space+Space").is_err());
         assert!(parse_chord("Ctrl+Foo").is_err());
         assert_eq!(
@@ -877,6 +972,10 @@ mod tests {
             parse_chord("Ctrl+Shift+J").unwrap()
         );
         for (source, error) in [
+            ("return {romaji = {['l>d'] = {macro = 'missing'}}}", "undefined macro"),
+            ("return {romaji = {['l>d'] = {macro = 'x', text = 'ない'}}}", "only macro"),
+            ("return {romaji = {zz = {macro = 'x'}}, macros = {x = function() return 'ない' end}}", "not sequential romaji"),
+            ("return {romaji = {}, macros = {x = 'not a function'}}", "must be a function"),
             (
                 "return {romaji = {zz = {text = ''}}}",
                 "invalid romaji value",

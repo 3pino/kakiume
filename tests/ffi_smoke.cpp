@@ -407,6 +407,34 @@ int main() {
     assert(result && std::strcmp(result->commit, "感じ漢字") == 0);
     kakiume_result_destroy(result);
     kakiume_context_destroy(context);
+    std::ofstream(dir / "romaji.lua") << "return {romaji={['l>d']={macro='negative'},['l>x']={macro='bad'}},macros={"
+        "negative=function(...) assert(select('#',...)==0); assert(input==nil and state==nil); "
+        "assert(history[1].key=='K' and pending_text=='k'); "
+        "return {{delete=1},{romaji='ka'},{text='ない',convert=false}} end, "
+        "bad=function() return {{delete=1},{delete=256}} end}}";
+    std::ofstream(dir / "settings.lua") << "return {romaji='romaji.lua'}";
+    path = (dir / "settings.lua").u8string();
+    context = kakiume_context_create_with_settings(path.c_str());
+    assert(context);
+    KakiumeKeyEvent k_macro{KAKIUME_KEY_DOWN, 'K', 0};
+    result = kakiume_handle_key(context, &k_macro); kakiume_result_destroy(result);
+    result = kakiume_handle_key(context, &l_down); kakiume_result_destroy(result);
+    for (int i = 0; i < 10; ++i) assert(kakiume_would_consume(context, &d));
+    result = kakiume_handle_key(context, &d);
+    assert(result && result->status == 0 && !*result->commit && std::strcmp(result->preedit, "かない") == 0);
+    kakiume_result_destroy(result);
+    result = kakiume_handle_key(context, &l_up); kakiume_result_destroy(result);
+    result = kakiume_handle_key(context, &l_down); kakiume_result_destroy(result);
+    KakiumeKeyEvent x_macro{KAKIUME_KEY_DOWN, 'X', 0};
+    result = kakiume_handle_key(context, &x_macro);
+    assert(result && result->status == 0 && !*result->commit && std::strcmp(result->preedit, "かない") == 0);
+    assert(std::strstr(kakiume_last_error(), "deletion exceeds"));
+    kakiume_result_destroy(result);
+    result = kakiume_handle_key(context, &l_up); kakiume_result_destroy(result);
+    result = kakiume_handle_key(context, &enter);
+    assert(result && std::strcmp(result->commit, "かない") == 0);
+    kakiume_result_destroy(result);
+    kakiume_context_destroy(context);
     path = (dir / "missing.lua").u8string();
     assert(kakiume_context_create_with_settings(path.c_str()) == nullptr);
     assert(std::strstr(kakiume_last_error(), "missing.lua"));

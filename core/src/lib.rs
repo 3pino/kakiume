@@ -1,10 +1,13 @@
 mod config;
 mod conversion;
+mod macros;
 mod search;
 mod segmenter;
 pub use conversion::Dictionary;
 
-use config::{printable, Chord, Command, Context, RomajiRule, Settings, TextOutput, ALL_MODS};
+use config::{
+    printable, Chord, Command, Context, KeyOutput, RomajiRule, Settings, TextOutput, ALL_MODS,
+};
 use std::cell::RefCell;
 use std::ffi::{c_char, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -20,7 +23,7 @@ fn last_error(message: &str) {
     });
 }
 
-/// The pointer is valid until the next context creation on the calling thread.
+/// The pointer is valid until the next context creation or macro call on this thread.
 #[no_mangle]
 pub extern "C" fn kakiume_last_error() -> *const c_char {
     LAST_ERROR.with(|error| error.borrow().as_ptr())
@@ -35,6 +38,8 @@ pub struct KakiumeContext {
     focused_segment: usize,
     ime_enabled: bool,
     settings: Arc<Settings>,
+    macro_runtime: macros::Runtime,
+    history: Vec<macros::HistoryEntry>,
 }
 
 impl KakiumeContext {
@@ -47,6 +52,8 @@ impl KakiumeContext {
             focused_segment: 0,
             ime_enabled: true,
             settings,
+            macro_runtime: macros::Runtime::default(),
+            history: Vec::new(),
         }
     }
 }
@@ -197,7 +204,12 @@ fn render(raw: &str, finalize: bool, settings: &Settings) -> String {
 }
 
 fn render_input(raw: &str, finalize: bool, settings: &Settings) -> InputText {
+    render_with_pending(raw, finalize, settings).0
+}
+
+fn render_with_pending(raw: &str, finalize: bool, settings: &Settings) -> (InputText, String) {
     let mut out = InputText::default();
+    let mut tail = String::new();
     let mut pending = raw.to_owned();
     while !pending.is_empty() {
         // Commit the shortest applicable rule first. A carry rule emits text, then
@@ -226,7 +238,9 @@ fn render_input(raw: &str, finalize: bool, settings: &Settings) -> InputText {
             })
         });
         if let Some((len, rule)) = found {
+            tail.clear();
             match rule {
+                RomajiRule::Macro(_) => unreachable!("macros are not sequential romaji rules"),
                 RomajiRule::Text(output) => {
                     out.push_output(output);
                     pending.drain(..len);
@@ -254,10 +268,12 @@ fn render_input(raw: &str, finalize: bool, settings: &Settings) -> InputText {
             }
         } else {
             // Keep incomplete/unknown sequences visible and lossless.
-            out.push_str(&pending.remove(0).to_string());
+            let ch = pending.remove(0);
+            tail.push(ch);
+            out.push_str(&ch.to_string());
         }
     }
-    out
+    (out, tail)
 }
 
 struct HeldKey {
@@ -360,6 +376,7 @@ impl KakiumeContext {
     }
 
     fn finish(&mut self) -> String {
+        self.history.clear();
         self.clear_conversion();
         let mut out = std::mem::take(&mut self.kana).text();
         out.push_str(&render(&self.raw, true, &self.settings));
@@ -409,8 +426,16 @@ impl KakiumeContext {
     }
 
     fn emit_key(&mut self, key: u32, mods: u32, commit: &mut String) -> bool {
-        if let Some(text) = self.bare_output(key, mods) {
+        if let Some(output) = self.bare_output(key, mods) {
+            let text = match output {
+                KeyOutput::Macro(name) => {
+                    self.run_macro(&name, &[key]);
+                    return true;
+                }
+                KeyOutput::Text(text) => text,
+            };
             if self.in_conversion() {
+                self.history.clear();
                 commit.push_str(&self.conversion_text());
                 self.raw.clear();
                 self.kana.clear();
@@ -420,6 +445,7 @@ impl KakiumeContext {
                 .extend(render_input(&self.raw, true, &self.settings));
             self.raw.clear();
             self.kana.push_output(&text);
+            self.record_input(&[key], false);
             return true;
         }
         let Some(ch) = char::from_u32(key) else {
@@ -439,6 +465,7 @@ impl KakiumeContext {
             return false;
         }
         if self.in_conversion() {
+            self.history.clear();
             commit.push_str(&self.conversion_text());
             self.raw.clear();
             self.kana.clear();
@@ -449,6 +476,7 @@ impl KakiumeContext {
             || (ch.is_ascii() && self.settings.accepts_symbol(&self.raw, plain))
         {
             self.raw.push(plain);
+            self.record_input(&[key], false);
         } else if !ch.is_control() {
             commit.push_str(&self.finish());
             commit.push(ch);
@@ -508,6 +536,7 @@ impl KakiumeContext {
         match event.kind {
             TEXT if event.modifiers == 0 => {
                 if self.in_conversion() {
+                    self.history.clear();
                     commit = self.conversion_text();
                     self.raw.clear();
                     self.kana.clear();
@@ -522,6 +551,7 @@ impl KakiumeContext {
                             && self.settings.accepts_symbol(&self.raw, ch))
                     {
                         self.raw.push(ch);
+                        self.record_input(&[ch.to_ascii_uppercase() as u32], false);
                         consumed = true;
                     } else if !ch.is_control() {
                         commit.push_str(&self.finish());
@@ -554,7 +584,21 @@ impl KakiumeContext {
                 }
                 if !consumed {
                     if let Some(text) = self.key_output(event.codepoint, event.modifiers) {
-                        self.append_chord_text(&text, &mut commit);
+                        let keys = self
+                            .best_chord(
+                                self.settings.chords.keys(),
+                                event.codepoint,
+                                event.modifiers,
+                                true,
+                            )
+                            .map(|chord| {
+                                self.pressed_keys(Some(event.codepoint))
+                                    .into_iter()
+                                    .filter(|key| chord.groups.iter().flatten().any(|k| k == key))
+                                    .collect::<Vec<_>>()
+                            })
+                            .unwrap_or_default();
+                        self.append_chord_output(&text, &mut commit, &keys);
                         consumed = true;
                     }
                 }
@@ -606,6 +650,84 @@ impl KakiumeContext {
             segment: self.segment_label(),
             focus_start,
             focus_len,
+        }
+    }
+
+    fn record_input(&mut self, keys: &[u32], chord: bool) {
+        self.history.insert(
+            0,
+            macros::HistoryEntry {
+                keys: keys.iter().map(|key| macros::key_name(*key)).collect(),
+                chord,
+            },
+        );
+        self.history.truncate(10);
+    }
+
+    fn run_macro(&mut self, name: &str, keys: &[u32]) {
+        let Some(definition) = self.settings.macros.get(name).cloned() else {
+            last_error(&format!("undefined macro {name:?}"));
+            return;
+        };
+        let mut held = self.pressed_keys(None);
+        for key in keys {
+            if !held.contains(key) {
+                held.push(*key);
+            }
+        }
+        let snapshot = macros::Snapshot {
+            preedit_text: self.preedit(),
+            raw_text: self.raw.clone(),
+            pending_text: render_with_pending(&self.raw, false, &self.settings).1,
+            context: if self.in_conversion() {
+                "conversion"
+            } else {
+                "input"
+            },
+            history: self.history.clone(),
+            held_keys: held.iter().map(|key| macros::key_name(*key)).collect(),
+        };
+        let result = self
+            .macro_runtime
+            .call(name, &definition, snapshot)
+            .and_then(|actions| {
+                if self.in_conversion() && !actions.is_empty() {
+                    return Err("macro editing is only supported in input context".into());
+                }
+                // Validate and apply on a private copy. A bad return value, exception,
+                // or excessive deletion never partially edits the live preedit.
+                let mut kana = self.kana.clone();
+                let mut raw = self.raw.clone();
+                for action in actions {
+                    if action.delete > 0 {
+                        kana.extend(render_input(&raw, false, &self.settings));
+                        raw.clear();
+                        for _ in 0..action.delete {
+                            if kana.pop().is_none() {
+                                return Err("macro deletion exceeds preedit length".into());
+                            }
+                        }
+                    }
+                    match action.insertion {
+                        Some(macros::Insertion::Romaji(text)) => raw.push_str(&text),
+                        Some(macros::Insertion::Text(output)) => {
+                            kana.extend(render_input(&raw, true, &self.settings));
+                            raw.clear();
+                            kana.push_output(&output);
+                        }
+                        None => (),
+                    }
+                }
+                self.kana = kana;
+                self.raw = raw;
+                Ok(())
+            });
+        match result {
+            Ok(()) => {
+                last_error("");
+                self.record_input(keys, true);
+            }
+            Err(error) => last_error(&format!("macro {name:?}: {error}")),
         }
     }
 
@@ -758,8 +880,16 @@ impl KakiumeContext {
             });
         let output = self
             .best_pressed(self.settings.chords.keys(), &pressed, mods, true)
-            .and_then(|chord| self.settings.chords.get(chord))
-            .cloned();
+            .and_then(|chord| {
+                self.settings.chords.get(chord).cloned().map(|output| {
+                    let keys = pressed
+                        .iter()
+                        .copied()
+                        .filter(|key| chord.groups.iter().flatten().any(|k| k == key))
+                        .collect::<Vec<_>>();
+                    (output, keys)
+                })
+            });
         let binding = binding.or_else(|| {
             (self.held_down.len() == 1)
                 .then(|| self.bound_command(self.held_down[0].key, self.held_down[0].mods))
@@ -771,10 +901,10 @@ impl KakiumeContext {
             false
         };
         if !applied {
-            let Some(text) = output else {
+            let Some((text, keys)) = output else {
                 return false;
             };
-            self.append_chord_text(&text, commit);
+            self.append_chord_output(&text, commit, &keys);
             return true;
         }
         for held in &mut self.held_down {
@@ -783,8 +913,19 @@ impl KakiumeContext {
         true
     }
 
-    fn append_chord_text(&mut self, text: &TextOutput, commit: &mut String) {
+    fn append_chord_output(&mut self, output: &KeyOutput, commit: &mut String, keys: &[u32]) {
+        if let KeyOutput::Macro(name) = output {
+            self.run_macro(name, keys);
+            for held in &mut self.held_down {
+                held.used = true;
+            }
+            return;
+        }
+        let KeyOutput::Text(text) = output else {
+            unreachable!()
+        };
         if self.in_conversion() {
+            self.history.clear();
             commit.push_str(&self.conversion_text());
             self.raw.clear();
             self.kana.clear();
@@ -794,6 +935,7 @@ impl KakiumeContext {
             .extend(render_input(&self.raw, true, &self.settings));
         self.raw.clear();
         self.kana.push_output(text);
+        self.record_input(keys, true);
         for held in &mut self.held_down {
             held.used = true;
         }
@@ -862,12 +1004,12 @@ impl KakiumeContext {
         }
     }
 
-    fn key_output(&self, key: u32, mods: u32) -> Option<TextOutput> {
+    fn key_output(&self, key: u32, mods: u32) -> Option<KeyOutput> {
         let chord = self.best_chord(self.settings.chords.keys(), key, mods, true)?;
         self.settings.chords.get(chord).cloned()
     }
 
-    fn bare_output(&self, key: u32, mods: u32) -> Option<TextOutput> {
+    fn bare_output(&self, key: u32, mods: u32) -> Option<KeyOutput> {
         self.settings
             .chords
             .iter()
@@ -1227,6 +1369,7 @@ impl KakiumeContext {
                 }
                 self.raw.clear();
                 self.kana.clear();
+                self.history.clear();
             }
             Command::ImeOff if !self.in_conversion() => {
                 *commit = self.finish();
@@ -1263,6 +1406,7 @@ impl KakiumeContext {
             Command::Commit => {
                 if self.in_conversion() {
                     *commit = self.conversion_text();
+                    self.history.clear();
                     self.raw.clear();
                     self.kana.clear();
                     self.clear_conversion();
@@ -1429,6 +1573,8 @@ pub unsafe extern "C" fn kakiume_result_destroy(result: *mut KakiumeResult) {
 
 #[cfg(test)]
 mod fixed_input_tests;
+#[cfg(test)]
+mod macro_tests;
 #[cfg(test)]
 mod real_dictionary_tests;
 

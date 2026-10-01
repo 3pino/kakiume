@@ -73,8 +73,8 @@ KakiumeStyle kakiume_get_style(const KakiumeContext *context, uint8_t converting
 KakiumeContext *kakiume_context_create(void);
 /* Explicit UTF-8 settings path; missing file is an error. */
 KakiumeContext *kakiume_context_create_with_settings(const char *path);
-/* UTF-8 error text for failed context creation, valid until the next creation
- * on the calling thread. Empty on success; caller must not free it.
+/* UTF-8 error text for failed context creation or macro execution, valid until
+ * the next creation or macro call on this thread. Empty on success; do not free.
  */
 const char *kakiume_last_error(void);
 void kakiume_context_destroy(KakiumeContext *context);
