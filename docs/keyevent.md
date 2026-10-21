@@ -1,0 +1,215 @@
+# Lua によるキー制御
+
+通常の文字変換表は `romaji.lua`、キー制御は `keyevent` スクリプトに分離する。
+
+```lua
+-- ~/.kakiume/settings.lua
+return {
+    romaji = "romaji.lua",
+    keyevent = "keyevent.lua", -- settings.lua からの相対パス
+}
+```
+
+`keyevent` 未指定時は [`examples/keyevent.lua`](../examples/keyevent.lua) の同梱版を使う。独自制御は `keyevent` に任意のファイル名を指定する。制御スクリプトにはグローバルな `keyevent()` と、必要に応じて `bindings` / フックを定義する。[`examples/macros2.lua`](../examples/macros2.lua) は独自制御のサンプル。
+
+## 標準の bindings
+
+以下は同梱スクリプトの割り当て。独自の `bindings` を定義すれば置き換わる。
+
+| context | キー | コマンド |
+|---|---|---|
+| `input` | `Space` | `convert` |
+| `input` | `Muhenkan` | `ime_off` |
+| `input` | `Enter` | `commit` |
+| `input` | `Backspace` | `delete_char` |
+| `input` | `Escape` | `delete_all` |
+| `imeoff` | `Henkan` | `ime_on` |
+| `conversion` | `Space` | `candidate_next` |
+| `conversion` | `Down` | `candidate_next` |
+| `conversion` | `Up` | `candidate_prev` |
+| `conversion` | `Henkan` | `katakana` |
+| `conversion` | `Left` | `focus_prev` |
+| `conversion` | `Right` | `focus_next` |
+| `conversion` | `Shift>Left` | `segment_shorter` |
+| `conversion` | `Shift>Right` | `segment_longer` |
+| `conversion` | `Enter` | `commit` |
+| `conversion` | `Escape` | `cancel` |
+| `conversion` | `Backspace` | `cancel` |
+
+## bindings と前後フック
+
+以下は独自制御の例。この表を指定すると、上記の標準割り当ても含めて全体を置き換える。
+
+```lua
+bindings = {
+    input = {
+        Space = "convert", Enter = "commit", Backspace = "delete_char",
+        Muhenkan = "ime_off",
+    },
+    imeoff = {["F>G"] = "ime_on"},
+    conversion = {
+        Space = "candidate_next", Enter = "commit", Escape = "cancel",
+        ["Shift>Left"] = "segment_shorter",
+    },
+}
+
+local mode = ""
+function before_bindings()
+    -- binding_command は、この時点ですでに照合した候補名。
+end
+function after_bindings()
+    if binding_command == "commit" and binding_executed then
+        mode = ""
+    end
+end
+function keyevent()
+    if ime_enabled and key == "C" and modifiers.L then
+        insert {text = "行く", reading = "いく", convert = false}
+    else
+        default()
+    end
+end
+```
+
+1. 論理入力に対して、その時点のコンテキストで bindings を照合する。
+2. `binding_command` を設定して `before_bindings()` を呼ぶ。
+3. 候補コマンドを適用できるか確認し、適用できれば実行する。
+4. `binding_executed` を更新し、`after_bindings()` を呼ぶ。
+5. 実行済みなら終了。通常入力では、登録済みで適用不可なら `default()`、未登録なら `keyevent()` を呼ぶ。リピートの停止条件は後述。
+
+前後フックは省略可能。IMEオン中は未登録でも前後フックを呼ぶ。`binding_command` は照合結果であり、適用不可でも名前が残る。before が編集しても照合候補は固定し、その候補の適用可否だけを再確認する。Lua 内で直接呼ぶ `command()` は `binding_command` / `binding_executed` を上書きしない。`binding_executed = true` はコマンドの受付を表す。端でのフォーカス移動・文節拡縮などは無変化でも受け付ける。
+
+bindings はファイル読み込み時に確定する。設定検証時と各コンテキストの読み込み時で同じ表を定義する必要があり、実行中の書き換えは反映しない。状態依存の動作はフックや `keyevent()` に書く。`bindings` を省略すると既定値を使い、指定すると全体を置き換える。
+
+`+` は順不同、`>` は段階順。`A+B` と `B+A` 等、異なる表記が同じ組へ正規化されて重複するとエラー。同じ文字列キーをLuaテーブル内に二度書いた場合は、Lua自身が後の値で上書きする。
+
+## 参照するグローバル変数
+
+| 名前 | 内容 |
+|---|---|
+| `key` | 主キーの正規名。英字は大文字、例：`C`、`Shift` |
+| `modifiers` | 修飾キーの連想配列。例：`{L=true, Shift=true}`。 |
+| `modifierslr` | 左右を区別した集合。例：`modifierslr.LShift` / `RShift` |
+| `binding_command` | 照合したコマンド名。未登録なら `nil` |
+| `binding_executed` | binding を実行できたか。before では `false` |
+| `is_repeat` | OSリピートによる binding 処理か。適用不可の試行も含む |
+| `context` | `"input"`（入力中・ライブプレビュー）、`"conversion"`（文節編集中）、`"imeoff"`（IMEオフ） |
+| `ime_enabled` | コアのIMEオン状態 |
+| `preedit_text` | 表示中の未確定文字列。変換中は選択表記 |
+| `raw_text` | 現在保持しているローマ字バッファ |
+| `pending_text` | 未完・未認識のローマ字末尾 |
+
+集合の参照には `modifiers.L`、列挙には `pairs(modifiers)` を使う。入力元から左右情報が渡らない場合は、`modifierslr` にも `Ctrl` 等の統合名を使う。
+
+参照値は**各関数の呼び出し開始時のスナップショット**。同じ関数内で `insert()` を呼んでも、その関数内の `preedit_text` は更新されない。操作を適用した後の次のフックでは更新する。参照値へ代入してもコア状態は変更されない。
+
+## 操作関数
+
+```lua
+default() -- 今回の論理入力を標準処理に渡す。
+romaji("ka") -- ローマ字表に渡す文字列を追加
+-- preedit の文字列を追加
+insert("ない")
+insert {text="行く", reading="いく"} -- 読み付きの固定表記
+insert {text="ないといけない", reading="ないといけない", restruct=true}
+insert {alternatives={"かえり","かえ"}}             -- OR入力
+command("delete_char") -- 編集・変換コマンドを実行
+```
+
+before / after / keyevent のいずれからも呼べる。呼び出しは操作を予約し、各Lua関数が正常終了した後で順に適用する。操作関数の戻り値は `nil` であり、`command()` の戻り値で成否を判定するAPIはない。ファイル読み込み時には呼べない。
+
+`insert` は保持中のローマ字を確定読みへ展開し、未確定文字列を追加する。
+
+`convert` は表記の変換可否で、`{text=...}` 形式では省略時 `false`。通常変換には `convert=true` を指定する。文字列形式の `insert("…")` は変換対象になる。`restruct` は内部分割・前後との結合を許可するかを指定する。`restruct` の既定値は `convert` と同じ。通常の文字列挿入は再構成可能、固定表記は一つの編集単位として保持する。
+
+`convert=false, restruct=true` は、挿入した表記を保ったまま辞書で区切りを解析する。前の動詞と「ない」が同じ単語・文節になる場合も、変換を制限するのは「ない」の部分だけ。カナ化・候補選択・文節の伸縮でも固定部分の表記を保つ。読みと表記が異なる範囲は辞書の一致経路から対応を取り、対応不明の内部は一まとまりで保持する。区切りの位置を強制する指定ではない。
+
+OR入力は不可分であり、`restruct` を併用しない。
+
+`insert` / `romaji` で変換中に新規入力した場合は、選択中の表記を確定してから新しい入力を始める。
+
+コールバックの戻り値は `nil` とする。`return` は追加操作なしで終了する。捕捉したキーは、`default()` を呼ばなければ通常入力や再送を行わない。先に透過したOSイベントは取り消せない。
+
+### default()
+
+今回の入力を通常処理する。文字は自分で定義したromaji表で処理し、IMEオフ中のキーやOSショートカット等はアプリへ渡す。bindingsとLuaコールバックは再実行しない。
+
+通常処理は1回だけ。例えばLを保持してCのLua処理で文字を挿入した後、Lを離してもLの通常入力を追加しない。同じ入力で `default()` を複数回呼んだ場合も出力は1回。
+
+## コマンドとリピート
+
+### 入力・変換前 (input)
+
+`convert`:     変換を開始。固定部分だけなら表記を維持
+`delete_char`: 元の入力を末尾から1文字削除。OR範囲は丸ごと削除
+`delete_all`:  未確定入力を全消去
+`ime_off`:     未確定入力を全消去し、英語モードにする。
+
+### 文節編集中 (conversion)
+
+`candidate_next`:  次の候補を選ぶ
+`candidate_prev`:  前の候補を選ぶ 
+`segment_shorter`: 文節を1文字短くする。
+`segment_longer`:  文節を1文字長くする。
+`focus_prev`:      前の文節に移動
+`focus_next`:      次の文節に移動
+`katakana`:        読みをカタカナ候補にして選ぶ
+`hiragana`:        読みをひらがな候補にして選ぶ
+
+`convert` は表示中のライブ表記を維持して文節編集へ入る。文節候補を評価しても選択表記は自動変更せず、候補列の先頭に保持する。
+
+文節移動時は、再構成を許可していない固定文節をスキップする。候補窓はフォーカス文節の評価・並べ替えが終わってから表示する。表示後の候補列は固定し、他の文節から戻っても再評価しない。評価中に候補選択やカナ化を行うと評価を打ち切り、手動選択として保持する。
+
+### IME Off時 (imeoff)
+
+`ime_on`: 日本語モードに移行する
+
+### 共通
+
+`commit`: 未確定入力・選択表記・ライブプレビューを確定
+`cancel`: 文節編集・ライブプレビュー・変換待機を取り消す。ライブ変換を再開し、同じ入力での再変換には編集した文節区切りを使う
+`modifiers_pass`: 修飾キー候補の配送方針を変更
+`modifiers_hold`: 修飾キー候補の配送方針を変更
+
+コマンドの適用条件は編集状態で決まり、bindingsは現在のcontextの表から選ぶ。
+
+入力が空の `delete_char` / `delete_all` / `commit` / `convert` 等は適用不可。文節の端や変更不可の固定・OR範囲では、移動・拡縮コマンドが無変化でも `binding_executed = true` になる場合がある。
+
+### リピート
+
+一部のコマンドは長押し時にリピート。
+対象: `delete_char`、`candidate_next`、`candidate_prev`、`focus_prev`、`focus_next`、`segment_shorter`、`segment_longer`。
+
+短押しは解放時に1回。長押しはOSの最初のリピート通知から実行する。最初からIME入力が空で適用不可なら標準処理へ戻し、アプリ側のキー操作として配送する。初回押下直後には実行しない。修飾使用済みならリピートせず、リピートを始めたキーは後から修飾へ転用しない。リピート開始時の binding を固定し、コンテキスト等が変わって不成立になったら停止する。削除し尽くした後に、アプリ本文の削除へ切り替えて継続しない。
+
+IMEコマンドのリピート試行時も前後フックを呼ぶが、`keyevent()` を先行実行してコマンドを予測しない。最初にアプリへ委譲した長押しの以後の配送はLuaフックを通さない。Lua の `command("delete_char")` の場合自動リピートを開始しない。
+
+## IMEオフ中の扱い
+
+入力の開始時に `context = "imeoff"` なら、その表のbindingsを照合し、該当コマンドを実行する。未登録・適用不可のキーはアプリへ配送する。`before_bindings()` / `after_bindings()` / `keyevent()` は呼ばない。オンへ戻る入力もこの経路で処理する。
+
+標準では `Henkan = "ime_on"` で日本語モードへ戻る。`input` の `ime_off` は未確定入力と属性・保留中の変換を全消去し、確定文字列を出さずに英語モードへ移る。物理キーの観測・修飾キー候補の配送方針は継続する。
+
+## 修飾キー候補の配送
+
+```lua
+command("modifiers_pass")
+command("modifiers_hold")
+```
+
+モディファイアを押した直後にそれをアプリに伝える or 伝えない を制御する。モディファイアは、bindings に定義されているモディファイアを使う。
+`pass` 時: Ctrl キーなどを押した直後に、その情報を他アプリに伝える。
+  メリット: 長押しや、Ctrl>クリック等をアプリが認識できる。
+`hold` 時: Ctrl キーなどを押した直後はアプリに伝えず、もし bindings が拾わないと気づいたときにのみ、まとめて伝える。
+  メリット: bindingsが発動したとき、Ctrl 単押しで発動する機能を、アプリが発動しなくなる。
+
+アダプター実装用のC APIは [architecture.md](architecture.md#アダプターの入力配送) を参照。
+
+## 状態と制限
+
+Lua VMとローカル変数は入力コンテキストごとに保持する。物理的な押下・リピートはフォーカス喪失時に終了し、同じコンテキストのLua変数は保持する。
+
+一つの論理入力全体で、Luaから予約する操作は合計32個まで（自動実行するbindingは別）。`romaji` / `insert` の文字列は非空・NULなしで各16 KiBまで、OR入力は2～9件。Luaソースは1 MiBまで、VMは8 MiB、命令数制限も適用する。`io` / `os` / `require` / `dofile` 等は提供しない。
+
+例外・不正な操作は、before / binding / after / 後続処理をまとめてロールバックする。アプリへの確定・再送も成功後に行う。Lua自身の変数更新と、すでに透過したOSイベントは巻き戻さない。エラーは `kakiume_last_error()` から取得できる。Lua実行エラーでも結果の `status` は0のままで、捕捉したキーを自動でアプリへ流し直さない。`status = 1` は不正な入力イベントを表す。
+

@@ -1,13 +1,42 @@
 //! Whole-reading lattice search: forward Viterbi costs and backward A* N-best.
 //! Each word is one node; alternatives are never discarded just because another
 //! word with the same right context has a cheaper partial text path.
-use crate::conversion::Dictionary;
+use crate::dictionary::Dictionary;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet};
 
 const BEAM: usize = 64;
 const MAX_STATES: usize = 150_000;
 const UNKNOWN_COST: i64 = 10_000;
+
+/// A dictionary-interpretable result. Reading offsets count Unicode characters.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Piece {
+    pub start: usize,
+    pub end: usize,
+    pub text: String,
+    pub boundary_before: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Candidate {
+    pub text: String,
+    pub pieces: Vec<Piece>,
+}
+
+impl Candidate {
+    fn literal(reading: &str) -> Self {
+        Self {
+            text: reading.into(),
+            pieces: vec![Piece {
+                start: 0,
+                end: reading.chars().count(),
+                text: reading.into(),
+                boundary_before: true,
+            }],
+        }
+    }
+}
 
 struct Node {
     start: usize,
@@ -70,6 +99,8 @@ struct Constraints<'a> {
     cuts: Vec<usize>,
     fixed: Vec<FixedRange<'a>>,
     focus: Option<(usize, usize)>,
+    protected: Option<&'a crate::restructure::Prepared>,
+    exact: bool,
 }
 
 /// Rank a focused normal segment by the cheapest full path through surrounding
@@ -156,17 +187,102 @@ fn search(
     split: Option<usize>,
     constraints: &Constraints<'_>,
 ) -> Vec<String> {
+    search_paths(dict, reading, limit, split, constraints, None)
+        .into_iter()
+        .map(|candidate| candidate.text)
+        .collect()
+}
+
+pub(crate) fn paths(dict: &Dictionary, reading: &str, limit: usize) -> Vec<Candidate> {
+    search_paths(dict, reading, limit, None, &Constraints::default(), None)
+}
+
+/// Search the product of the reading lattice and a byte-prefix automaton.
+/// Bytes, rather than chars, also support a BPE token ending inside UTF-8.
+pub(crate) fn with_prefix(dict: &Dictionary, reading: &str, prefix: &[u8]) -> Option<Candidate> {
+    search_paths(
+        dict,
+        reading,
+        2,
+        None,
+        &Constraints::default(),
+        Some(prefix),
+    )
+    .into_iter()
+    .next()
+}
+
+pub(crate) fn exact_path(dict: &Dictionary, reading: &str, surface: &str) -> Option<Candidate> {
+    let constraints = Constraints {
+        exact: true,
+        ..Default::default()
+    };
+    search_paths(
+        dict,
+        reading,
+        2,
+        None,
+        &constraints,
+        Some(surface.as_bytes()),
+    )
+    .into_iter()
+    .next()
+}
+
+pub(crate) fn protected_paths(
+    dict: &Dictionary,
+    input: &crate::restructure::Prepared,
+    limit: usize,
+    prefix: Option<&[u8]>,
+) -> Vec<Candidate> {
+    let constraints = Constraints {
+        protected: Some(input),
+        ..Default::default()
+    };
+    search_paths(dict, &input.reading, limit, None, &constraints, prefix)
+}
+
+fn search_paths(
+    dict: &Dictionary,
+    reading: &str,
+    limit: usize,
+    split: Option<usize>,
+    constraints: &Constraints<'_>,
+    prefix: Option<&[u8]>,
+) -> Vec<Candidate> {
     if reading.is_empty() || limit == 0 {
         return Vec::new();
     }
     let mut positions: Vec<usize> = reading.char_indices().map(|(i, _)| i).collect();
     positions.push(reading.len());
     let length = positions.len() - 1;
-    let fallback = constraints.focus.map_or(reading, |(start, end)| {
-        &reading[positions[start]..positions[end]]
-    });
+    let fallback = constraints.protected.map_or_else(
+        || {
+            constraints.focus.map_or(reading, |(start, end)| {
+                &reading[positions[start]..positions[end]]
+            })
+        },
+        |input| input.literal(),
+    );
+    let literal = || {
+        let mut candidate = Candidate::literal(fallback);
+        if constraints.protected.is_some() {
+            candidate.pieces[0].end = length;
+        }
+        candidate
+    };
     if limit == 1 || length > 256 {
-        return vec![fallback.into()];
+        return if prefix.is_none_or(|prefix| {
+            if constraints.exact {
+                fallback.as_bytes() == prefix
+            } else {
+                fallback.as_bytes().starts_with(prefix)
+            }
+        }) {
+            vec![literal()]
+        } else {
+            Vec::new()
+        };
     }
     let split = split.filter(|&point| point > 0 && point < length);
     let crosses_cut = |start, end| {
@@ -270,6 +386,30 @@ fn search(
             });
         }
     }
+    if let Some(input) = constraints.protected {
+        for (start, end, surface) in input.fixed_arcs() {
+            ending[end].push(nodes.len());
+            nodes.push(Node {
+                start,
+                end,
+                surface: surface.to_owned(),
+                left: 0,
+                right: 0,
+                cost: UNKNOWN_COST,
+                forward: i64::MAX,
+            });
+        }
+        for entries in &mut ending {
+            entries.retain(|&id| {
+                id == 0 || input.accepts(nodes[id].start, nodes[id].end, &nodes[id].surface)
+            });
+        }
+    }
+    if let Some(prefix) = prefix {
+        return prefix_path(dict, &nodes, &ending, prefix, constraints.exact)
+            .into_iter()
+            .collect();
+    }
     // Forward Viterbi. Beam-prune nodes at each end position but keep a
     // single-char unknown arc so a missing word never disconnects the lattice.
     for end in 1..=length {
@@ -331,7 +471,7 @@ fn search(
     {
         nodes[eos].forward = best;
     } else {
-        return vec![fallback.into()];
+        return vec![literal()];
     }
 
     // An A* state is one node and an already chosen suffix. Forward costs are
@@ -349,6 +489,8 @@ fn search(
         let current = &states[state_id];
         if current.node == 0 {
             let mut surface = String::new();
+            let mut pieces = Vec::new();
+            let mut previous = 0;
             let mut cursor = current.next;
             while let Some(id) = cursor {
                 let node = &nodes[states[id].node];
@@ -357,11 +499,29 @@ fn search(
                     .is_none_or(|(start, end)| node.start >= start && node.end <= end)
                 {
                     surface.push_str(&node.surface);
+                    if node.end > node.start {
+                        let base = constraints.focus.map_or(0, |(start, _)| start);
+                        pieces.push(Piece {
+                            start: node.start - base,
+                            end: node.end - base,
+                            text: node.surface.clone(),
+                            boundary_before: dict
+                                .segmenter
+                                .as_ref()
+                                .is_none_or(|seg| seg.boundary(nodes[previous].right, node.left)),
+                        });
+                    }
                 }
+                previous = states[id].node;
                 cursor = states[id].next;
             }
-            if surface != fallback && unique.insert(surface.clone()) {
-                result.push(surface);
+            if (surface != fallback || constraints.protected.is_some())
+                && unique.insert(surface.clone())
+            {
+                result.push(Candidate {
+                    text: surface,
+                    pieces,
+                });
             }
             if result.len() >= limit.saturating_sub(1) {
                 break;
@@ -399,15 +559,115 @@ fn search(
         }
     }
     if unique.insert(fallback.into()) {
-        result.push(fallback.into());
+        result.push(literal());
     }
     result
+}
+
+fn prefix_path(
+    dict: &Dictionary,
+    nodes: &[Node],
+    ending: &[Vec<usize>],
+    prefix: &[u8],
+    exact: bool,
+) -> Option<Candidate> {
+    use std::collections::HashMap;
+    struct Step {
+        node: usize,
+        matched: usize,
+        cost: i64,
+        prev: Option<usize>,
+    }
+    let mut steps = vec![Step {
+        node: 0,
+        matched: 0,
+        cost: 0,
+        prev: None,
+    }];
+    let mut at = vec![Vec::new(); ending.len()];
+    at[0].push(0);
+    for end in 1..ending.len() {
+        let mut best: HashMap<(usize, usize), usize> = HashMap::new();
+        for &node_id in &ending[end] {
+            let node = &nodes[node_id];
+            for &prev_id in &at[node.start] {
+                let prev = &steps[prev_id];
+                if exact && node.surface.len() > prefix.len() - prev.matched {
+                    continue;
+                }
+                let count = (prefix.len() - prev.matched).min(node.surface.len());
+                if prefix[prev.matched..prev.matched + count] != node.surface.as_bytes()[..count] {
+                    continue;
+                }
+                let matched = prev.matched + count;
+                let cost = prev.cost + node.cost + edge(dict, &nodes[prev.node], node, false);
+                let key = (node_id, matched);
+                if best.get(&key).is_some_and(|&id| steps[id].cost <= cost) {
+                    continue;
+                }
+                if steps.len() >= MAX_STATES {
+                    return None;
+                }
+                let id = steps.len();
+                steps.push(Step {
+                    node: node_id,
+                    matched,
+                    cost,
+                    prev: Some(prev_id),
+                });
+                best.insert(key, id);
+            }
+        }
+        let mut ranked: Vec<_> = best.into_values().collect();
+        ranked.sort_by_key(|&id| (steps[id].cost, steps[id].node, steps[id].matched));
+        let mut counts = HashMap::<usize, usize>::new();
+        ranked.retain(|&id| {
+            let count = counts.entry(steps[id].matched).or_default();
+            *count += 1;
+            *count <= BEAM
+        });
+        at[end] = ranked;
+    }
+    let eos = Node {
+        start: ending.len() - 1,
+        end: ending.len() - 1,
+        surface: String::new(),
+        left: 0,
+        right: 0,
+        cost: 0,
+        forward: 0,
+    };
+    let mut cursor = at
+        .last()?
+        .iter()
+        .copied()
+        .filter(|&id| steps[id].matched == prefix.len())
+        .min_by_key(|&id| steps[id].cost + edge(dict, &nodes[steps[id].node], &eos, true))?;
+    let mut pieces = Vec::new();
+    while let Some(prev) = steps[cursor].prev {
+        let node = &nodes[steps[cursor].node];
+        pieces.push(Piece {
+            start: node.start,
+            end: node.end,
+            text: node.surface.clone(),
+            boundary_before: dict
+                .segmenter
+                .as_ref()
+                .is_none_or(|seg| seg.boundary(nodes[steps[prev].node].right, node.left)),
+        });
+        cursor = prev;
+    }
+    pieces.reverse();
+    Some(Candidate {
+        text: pieces.iter().map(|piece| piece.text.as_str()).collect(),
+        pieces,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conversion::Word;
+    use crate::dictionary::Word;
     use crate::segmenter::Segmenter;
 
     #[test]

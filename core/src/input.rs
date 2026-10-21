@@ -1,0 +1,197 @@
+//! Attributed input and romaji rendering; independent of the conversion backend.
+use crate::config::{KeyOutput, RomajiRule, Settings, TextOutput};
+
+// Keep provenance, not just the rendered string: identical surfaces can have
+// different conversion policies, and fixed spans must survive cancellation.
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub(crate) struct InputText(pub(crate) Vec<InputRun>);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct InputRun {
+    pub(crate) text: String,
+    pub(crate) fixed: bool,
+    pub(crate) restruct: bool,
+    pub(crate) reading: Option<String>,
+    pub(crate) alternatives: Vec<String>,
+}
+
+impl InputText {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    pub(crate) fn clear(&mut self) {
+        self.0.clear();
+    }
+    pub(crate) fn text(&self) -> String {
+        self.0.iter().map(|run| run.text.as_str()).collect()
+    }
+    // Only reuse a displayed prefix when its input provenance is unchanged.
+    pub(crate) fn suffix_after(&self, prefix: &Self) -> Option<String> {
+        if prefix.0.len() > self.0.len() {
+            return None;
+        }
+        let mut suffix = String::new();
+        for (index, old) in prefix.0.iter().enumerate() {
+            let new = &self.0[index];
+            if index + 1 == prefix.0.len()
+                && !old.fixed
+                && old.restruct == new.restruct
+                && old.alternatives.is_empty()
+                && !new.fixed
+                && new.alternatives.is_empty()
+                && old.reading == new.reading
+            {
+                suffix.push_str(new.text.strip_prefix(&old.text)?);
+            } else if old != new {
+                return None;
+            }
+        }
+        suffix.extend(self.0[prefix.0.len()..].iter().map(|run| run.text.as_str()));
+        Some(suffix)
+    }
+
+    pub(crate) fn append(&mut self, run: InputRun) {
+        if run.text.is_empty() {
+            return;
+        }
+        if !run.fixed && run.alternatives.is_empty() {
+            if let Some(last) = self.0.last_mut().filter(|last| {
+                !last.fixed && last.restruct && run.restruct && last.alternatives.is_empty()
+            }) {
+                last.text.push_str(&run.text);
+                return;
+            }
+        }
+        self.0.push(run);
+    }
+    pub(crate) fn push_str(&mut self, text: &str) {
+        self.append(InputRun {
+            text: text.to_owned(),
+            fixed: false,
+            restruct: true,
+            reading: None,
+            alternatives: Vec::new(),
+        });
+    }
+    pub(crate) fn push_output(&mut self, output: &TextOutput) {
+        self.append(InputRun {
+            text: output.text.clone(),
+            fixed: !output.convert,
+            restruct: output.restruct,
+            reading: output.reading.clone(),
+            alternatives: output.alternatives.clone(),
+        });
+    }
+    pub(crate) fn push_key_output(&mut self, output: &KeyOutput) {
+        match output {
+            KeyOutput::Text(text) => self.push_output(text),
+        }
+    }
+    pub(crate) fn extend(&mut self, other: Self) {
+        for run in other.0 {
+            self.append(run);
+        }
+    }
+    pub(crate) fn pop(&mut self) -> Option<char> {
+        let last = self.0.last_mut()?;
+        if !last.alternatives.is_empty() {
+            let ch = last.text.chars().last();
+            self.0.pop();
+            return ch;
+        }
+        let ch = last.text.pop()?;
+        last.reading = None; // A shortened surface has no reliable reading.
+        if last.text.is_empty() {
+            self.0.pop();
+        }
+        Some(ch)
+    }
+}
+
+pub(crate) fn render(raw: &str, finalize: bool, settings: &Settings) -> String {
+    render_input(raw, finalize, settings).text()
+}
+
+pub(crate) fn render_input(raw: &str, finalize: bool, settings: &Settings) -> InputText {
+    render_with_pending(raw, finalize, settings).0
+}
+
+pub(crate) fn render_with_pending(
+    raw: &str,
+    finalize: bool,
+    settings: &Settings,
+) -> (InputText, String) {
+    let mut out = InputText::default();
+    let mut tail = String::new();
+    let mut pending = raw.to_owned();
+    while !pending.is_empty() {
+        // Use the longest applicable rule. A carry rule emits text, then
+        // puts its remainder back in front of the unread input (kk + a -> っ + ka).
+        // A paired bracket can render as a unit. Other sequences, including
+        // !? and ..., render their individual symbols until conversion.
+        let compound_symbol = settings
+            .romaji
+            .iter()
+            .filter(|(key, rule)| {
+                key.len() > 1
+                    && pending.starts_with(*key)
+                    && key.bytes().all(|b| b.is_ascii_punctuation())
+                    && matches!(rule, RomajiRule::Pairs(_))
+            })
+            .max_by_key(|(key, _)| key.len())
+            .map(|(key, rule)| (key.len(), rule));
+        let find_rule = || {
+            (1..=pending.len().min(settings.max_key_len))
+                .rev()
+                .find_map(|len| {
+                    let key = &pending[..len];
+                    let rule = settings.romaji.get(key)?;
+                    if (matches!(rule, RomajiRule::Final(_)) && (!finalize || len != pending.len()))
+                        || (len > 1
+                            && key.bytes().all(|b| b.is_ascii_punctuation())
+                            && matches!(rule, RomajiRule::Candidates(_)))
+                    {
+                        None
+                    } else {
+                        Some((len, rule))
+                    }
+                })
+        };
+        let found = compound_symbol.or_else(find_rule);
+        if let Some((len, rule)) = found {
+            tail.clear();
+            match rule {
+                RomajiRule::Text(output) => {
+                    out.push_output(output);
+                    pending.drain(..len);
+                }
+                RomajiRule::Output(text) | RomajiRule::Final(text) => {
+                    out.push_str(text);
+                    pending.drain(..len);
+                }
+                RomajiRule::Candidates(choices) => {
+                    out.push_str(&choices[0]);
+                    pending.drain(..len);
+                }
+                RomajiRule::Pairs(pairs) => {
+                    out.push_str(&pairs[0].0);
+                    out.push_str(&pairs[0].1);
+                    pending.drain(..len);
+                }
+                RomajiRule::Carry {
+                    output,
+                    pending: carry,
+                } => {
+                    out.push_str(output);
+                    pending.replace_range(..len, carry);
+                }
+            }
+        } else {
+            // Keep incomplete/unknown sequences visible and lossless.
+            let ch = pending.remove(0);
+            tail.push(ch);
+            out.push_str(&ch.to_string());
+        }
+    }
+    (out, tail)
+}

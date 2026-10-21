@@ -1,0 +1,246 @@
+//! zenz-v3 GGUF inference using the pinned llama.cpp tokenizer and CPU backend.
+//! No downloads, network, input logging, or free-form generated output.
+use super::*;
+use llama_cpp_2::context::{params::LlamaContextParams, LlamaContext};
+use llama_cpp_2::gguf::GgufContext;
+use llama_cpp_2::llama_backend::LlamaBackend;
+use llama_cpp_2::llama_batch::LlamaBatch;
+use llama_cpp_2::model::{
+    params::{kv_overrides::ParamOverrideValue, LlamaModelParams},
+    LlamaModel,
+};
+use llama_cpp_2::token::LlamaToken;
+use std::num::NonZeroU32;
+
+const CONTEXT: usize = 512;
+static BACKEND: OnceLock<Result<LlamaBackend, String>> = OnceLock::new();
+
+pub(super) fn run(settings: Arc<Settings>, receiver: mpsc::Receiver<Weak<Mutex<Mailbox>>>) {
+    if settings.conversion.backend == Backend::Dictionary {
+        run_queue(&settings, receiver, Box::new(Unavailable(String::new())));
+        return;
+    }
+    let loaded = (|| {
+        let path = &settings.conversion.model;
+        if !path.is_file() {
+            return Err(format!(
+                "zenz model not found: {}; using dictionary conversion",
+                path.display()
+            ));
+        }
+        let backend = BACKEND
+            .get_or_init(|| {
+                let mut backend = LlamaBackend::init().map_err(|error| error.to_string())?;
+                backend.void_logs();
+                Ok(backend)
+            })
+            .as_ref()
+            .map_err(Clone::clone)?;
+        let params = LlamaModelParams::default().with_n_gpu_layers(settings.conversion.gpu_layers);
+        let mut params = Box::pin(params);
+        let metadata = GgufContext::from_file(path).ok_or("invalid zenz GGUF metadata")?;
+        let key = metadata.find_key("tokenizer.ggml.pre");
+        // azooKey's llama.cpp fork maps this name to the same GPT-2 BPE
+        // regex. Upstream does not know the alias. Override only this exact
+        // metadata value, without rewriting the file or changing token IDs.
+        if key >= 0
+            && metadata.kv_type(key) == 8
+            && metadata.val_str(key) == Some("gpt2-small-japanese-char")
+        {
+            let mut alias = [0; 128];
+            for (dest, source) in alias.iter_mut().zip(b"gpt-2") {
+                *dest = *source as std::ffi::c_char;
+            }
+            params
+                .as_mut()
+                .append_kv_override(c"tokenizer.ggml.pre", ParamOverrideValue::Str(alias));
+        }
+        let model = LlamaModel::load_from_file(backend, path, params.as_ref().get_ref())
+            .map_err(|error| error.to_string())?;
+        Ok((backend, model))
+    })();
+    let (backend, model) = match loaded {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            run_queue(&settings, receiver, Box::new(Unavailable(error)));
+            return;
+        }
+    };
+    let params = LlamaContextParams::default()
+        .with_n_ctx(NonZeroU32::new(CONTEXT as u32))
+        .with_n_batch(CONTEXT as u32)
+        .with_n_ubatch(CONTEXT as u32)
+        .with_n_threads(settings.conversion.threads)
+        .with_n_threads_batch(settings.conversion.threads);
+    match model.new_context(backend, params) {
+        Ok(context) => run_queue(
+            &settings,
+            receiver,
+            Box::new(Native {
+                model: &model,
+                context,
+                right_context: settings.conversion.right_context,
+            }),
+        ),
+        Err(error) => run_queue(
+            &settings,
+            receiver,
+            Box::new(Unavailable(error.to_string())),
+        ),
+    };
+}
+
+fn context_text(text: &str, tail: bool) -> String {
+    let chars: Vec<_> = text
+        .chars()
+        .filter(|ch| !('\u{ee00}'..='\u{ee07}').contains(ch) && !matches!(*ch, '\0' | '\n' | '\r'))
+        .map(|ch| if ch == ' ' { '\u{3000}' } else { ch })
+        .collect();
+    if tail {
+        chars[chars.len().saturating_sub(128)..].iter().collect()
+    } else {
+        chars.iter().take(128).collect()
+    }
+}
+fn prompt(reading: &str, left: &str, right: &str, use_right: bool) -> String {
+    let mut prompt = String::new();
+    if !left.is_empty() {
+        prompt.push('\u{ee02}');
+        prompt.push_str(&context_text(left, true));
+    }
+    if use_right && !right.is_empty() {
+        prompt.push('\u{ee07}');
+        prompt.push_str(&context_text(right, false));
+    }
+    prompt.push('\u{ee00}');
+    prompt.extend(reading.chars().map(|ch| {
+        if ('ぁ'..='ゖ').contains(&ch) || ('ゝ'..='ゞ').contains(&ch) {
+            char::from_u32(ch as u32 + 0x60).unwrap()
+        } else {
+            ch
+        }
+    }));
+    prompt.push('\u{ee01}');
+    prompt
+}
+
+struct Native<'a> {
+    model: &'a LlamaModel,
+    context: LlamaContext<'a>,
+    right_context: bool,
+}
+impl Evaluator for Native<'_> {
+    fn evaluate(
+        &mut self,
+        reading: &str,
+        left: &str,
+        right: &str,
+        text: &str,
+    ) -> Result<Evaluation, String> {
+        let vocab = self.model.vocab();
+        let prompt = prompt(reading, left, right, self.right_context);
+        // zenz GPT-2 uses no BOS. Tokenize output separately to keep its boundary
+        // exact; never interpret text supplied by the user as tokenizer controls.
+        let prompt = prompt.replace(' ', "\u{3000}").replace(['\n', '\r'], "");
+        let input = vocab.tokenize(prompt.as_bytes(), false, false);
+        // Match zenz's training preprocessing without changing the UI surface.
+        // A non-injective normalization cannot safely supply a byte-prefix repair.
+        let normalized = text.replace(' ', "\u{3000}").replace(['\n', '\r'], "");
+        let repairable = normalized == text;
+        let mut output = vocab.tokenize(normalized.as_bytes(), false, false);
+        if input.is_empty() || output.is_empty() || input.len() + output.len() + 1 > CONTEXT {
+            return Err("zenz context limit exceeded; using dictionary conversion".into());
+        }
+        if vocab.detokenize(&output, false, false) != normalized.as_bytes() {
+            return Err("zenz tokenizer does not round-trip output".into());
+        }
+        let eos = vocab.eos();
+        if eos.0 < 0 {
+            return Err("zenz model has no EOS token".into());
+        }
+        output.push(eos);
+        self.context.clear_kv_cache();
+        let mut batch = LlamaBatch::new(CONTEXT, 1);
+        for (position, &token) in input
+            .iter()
+            .chain(output[..output.len() - 1].iter())
+            .enumerate()
+        {
+            batch
+                .add(token, position as i32, &[0], position + 1 >= input.len())
+                .map_err(|error| error.to_string())?;
+        }
+        self.context
+            .decode(&mut batch)
+            .map_err(|error| error.to_string())?;
+        let mut score = 0.0;
+        let mut correction = None;
+        // get_logits_ith indexes batch positions, not the compact output rows.
+        for (index, &expected) in output.iter().enumerate() {
+            let logits = self
+                .context
+                .get_logits_ith((input.len() - 1 + index) as i32);
+            let (best, &max) = logits
+                .iter()
+                .enumerate()
+                .max_by(|a, b| a.1.total_cmp(b.1))
+                .ok_or("empty zenz logits")?;
+            if !max.is_finite() || expected.0 < 0 || expected.0 as usize >= logits.len() {
+                return Err("invalid zenz logits".into());
+            }
+            let normalizer: f64 = logits
+                .iter()
+                .map(|&logit| ((logit - max) as f64).exp())
+                .sum();
+            score += (logits[expected.0 as usize] - max) as f64 - normalizer.ln();
+            if correction.is_none() && best != expected.0 as usize {
+                let token = LlamaToken(best as i32);
+                // An EOS disagreement cannot be represented by a prefix alone.
+                // Do not silently truncate the reading or invent a completion.
+                if repairable && !vocab.is_eog(token) && !vocab.is_control(token) {
+                    let mut prefix = vocab.detokenize(&output[..index], false, false);
+                    prefix.extend(vocab.token_to_piece(token, false, None));
+                    if !prefix.is_empty() {
+                        correction = Some(prefix);
+                    }
+                }
+                // Only the first disagreement is meaningful for this draft.
+                // Score all remaining positions, but don't form a later repair.
+                let mut rest_score = 0.0;
+                for (later, &expected) in output.iter().enumerate().skip(index + 1) {
+                    let logits = self
+                        .context
+                        .get_logits_ith((input.len() - 1 + later) as i32);
+                    let max = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                    let z: f64 = logits
+                        .iter()
+                        .map(|&logit| ((logit - max) as f64).exp())
+                        .sum();
+                    rest_score += (logits[expected.0 as usize] - max) as f64 - z.ln();
+                }
+                score += rest_score;
+                break;
+            }
+        }
+        if !score.is_finite() {
+            return Err("non-finite zenz score".into());
+        }
+        Ok(Evaluation { score, correction })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn v3_prompt_is_katakana_and_context_markers_are_not_injected() {
+        assert_eq!(
+            prompt("かな", "左\u{ee00}", "右", false),
+            "\u{ee02}左\u{ee00}カナ\u{ee01}"
+        );
+        assert_eq!(
+            prompt("かな", "左", "右", true),
+            "\u{ee02}左\u{ee07}右\u{ee00}カナ\u{ee01}"
+        );
+    }
+}

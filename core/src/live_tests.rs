@@ -1,0 +1,538 @@
+use super::*;
+use crate::dictionary::Word;
+use crate::input::InputRun;
+use crate::neural::{Evaluation, Evaluator};
+use std::sync::{mpsc, Mutex};
+use std::time::{Duration, Instant};
+
+type Calls = Arc<Mutex<Vec<(String, String, String, String)>>>;
+struct Mock {
+    calls: Calls,
+    gate: Option<(mpsc::SyncSender<()>, mpsc::Receiver<()>)>,
+    fail: bool,
+}
+impl Evaluator for Mock {
+    fn evaluate(
+        &mut self,
+        reading: &str,
+        left: &str,
+        right: &str,
+        text: &str,
+    ) -> Result<Evaluation, String> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((reading.into(), left.into(), right.into(), text.into()));
+        if let Some((started, release)) = self.gate.take() {
+            started.send(()).unwrap();
+            release.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+        if self.fail {
+            return Err("test backend unavailable".into());
+        }
+        Ok(Evaluation {
+            score: if text.contains('橋') { 100.0 } else { -10.0 },
+            correction: (reading.starts_with("はし") && !text.starts_with('橋'))
+                .then(|| "橋".as_bytes().to_vec()),
+        })
+    }
+}
+fn dictionary() -> Dictionary {
+    let mut dict = Dictionary::default();
+    dict.left_count = 2;
+    dict.matrix = vec![0; 4];
+    for (reading, surfaces) in [
+        ("はし", vec!["箸", "橋"]),
+        ("を", vec!["を"]),
+        ("わたる", vec!["渡る"]),
+    ] {
+        dict.max_reading = dict.max_reading.max(reading.len());
+        dict.words.insert(
+            reading.into(),
+            surfaces
+                .into_iter()
+                .enumerate()
+                .map(|(cost, text)| Word {
+                    surface: text.into(),
+                    left: 1,
+                    right: 1,
+                    cost: cost as i32,
+                })
+                .collect(),
+        );
+    }
+    dict
+}
+fn context(
+    gate: Option<(mpsc::SyncSender<()>, mpsc::Receiver<()>)>,
+    fail: bool,
+) -> (KakiumeContext, Calls) {
+    context_with_settings(config::test_settings().unwrap(), gate, fail)
+}
+fn context_with_settings(
+    mut settings: Settings,
+    gate: Option<(mpsc::SyncSender<()>, mpsc::Receiver<()>)>,
+    fail: bool,
+) -> (KakiumeContext, Calls) {
+    let calls = Calls::default();
+    settings.dictionary = Some(dictionary());
+    let settings = Arc::new(settings);
+    let mut ctx = KakiumeContext::with_settings(settings.clone());
+    ctx.neural = neural::Client::with_evaluator(
+        settings,
+        Box::new(Mock {
+            calls: calls.clone(),
+            gate,
+            fail,
+        }),
+    );
+    (ctx, calls)
+}
+fn text(ctx: &mut KakiumeContext, input: &str) {
+    for ch in input.chars() {
+        ctx.handle(&KakiumeKeyEvent {
+            kind: TEXT,
+            codepoint: ch as u32,
+            modifiers: 0,
+        });
+    }
+}
+fn command(ctx: &mut KakiumeContext, codepoint: u32, modifiers: u32) -> Output {
+    ctx.handle(&KakiumeKeyEvent {
+        kind: KEY_DOWN,
+        codepoint,
+        modifiers,
+    });
+    ctx.handle(&KakiumeKeyEvent {
+        kind: KEY_UP,
+        codepoint,
+        modifiers,
+    })
+}
+fn drain(ctx: &mut KakiumeContext) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ctx.neural.pending() {
+        assert!(Instant::now() < deadline, "worker timed out");
+        if let Some(update) = ctx.poll_neural() {
+            assert!(!update.consumed);
+            assert!(update.commit.is_empty());
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn live_preview_and_commit_keep_pending_romaji_out_of_model() {
+    let (mut ctx, calls) = context(None, false);
+    text(&mut ctx, "hashiwowataru");
+    drain(&mut ctx);
+    assert_eq!(ctx.preedit(), "橋を渡る");
+    assert!(ctx.segments.is_empty());
+    assert!(ctx.candidates().is_empty());
+    let count = calls.lock().unwrap().len();
+    text(&mut ctx, "k");
+    drain(&mut ctx);
+    assert_eq!(ctx.preedit(), "橋を渡るk");
+    assert_eq!(calls.lock().unwrap().len(), count);
+    assert!(calls
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|entry| !entry.0.contains('k')));
+    assert_eq!(command(&mut ctx, config::ENTER_KEY, 0).commit, "橋を渡るk");
+    drain(&mut ctx);
+    assert_eq!(ctx.preedit(), "");
+}
+
+#[test]
+fn space_adopts_aligned_segments_and_manual_choice_survives_late_reply() {
+    let (mut ctx, _) = context(None, false);
+    text(&mut ctx, "hashiwowataru");
+    drain(&mut ctx);
+    let (started_tx, started_rx) = mpsc::sync_channel(1);
+    let (release_tx, release_rx) = mpsc::channel();
+    ctx.neural = neural::Client::with_evaluator(
+        ctx.settings.clone(),
+        Box::new(Mock {
+            calls: Calls::default(),
+            gate: Some((started_tx, release_rx)),
+            fail: false,
+        }),
+    );
+    let out = command(&mut ctx, b' ' as u32, 0);
+    started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(out.preedit, "橋を渡る");
+    assert!(
+        out.candidates.is_empty(),
+        "do not publish an unevaluated list"
+    );
+    assert_eq!(
+        ctx.segments
+            .iter()
+            .map(|part| part.reading.as_str())
+            .collect::<Vec<_>>(),
+        ["はし", "を", "わたる"]
+    );
+    assert_eq!((out.focus_start, out.focus_len), (0, "橋".len()));
+    command(&mut ctx, b' ' as u32, 0);
+    let selected = ctx.preedit();
+    assert!(ctx.segments[0].manual);
+    release_tx.send(()).unwrap();
+    drain(&mut ctx);
+    assert_eq!(ctx.preedit(), selected);
+    let neighbours = ctx.segments[2..]
+        .iter()
+        .map(|part| part.candidates[part.selected].clone())
+        .collect::<Vec<_>>();
+    command(&mut ctx, config::LEFT_KEY, config::SHIFT);
+    drain(&mut ctx);
+    assert_eq!(ctx.segments[0].reading, "は");
+    assert_eq!(ctx.segments[1].reading, "しを");
+    assert_eq!(
+        ctx.segments[2..]
+            .iter()
+            .map(|part| part.candidates[part.selected].clone())
+            .collect::<Vec<_>>(),
+        neighbours
+    );
+    command(&mut ctx, config::ESCAPE_KEY, 0);
+    drain(&mut ctx);
+    assert_eq!(ctx.preedit(), "橋を渡る");
+    assert!(!ctx.neural.pending());
+}
+
+#[test]
+fn every_commit_route_keeps_the_selection_and_discards_old_inference() {
+    for route in 0..5 {
+        let mut settings = config::test_settings().unwrap();
+        settings.chords.insert(
+            config::parse_chord("Ctrl>B").unwrap(),
+            KeyOutput::from("後"),
+        );
+        let (mut ctx, _) = context_with_settings(settings, None, false);
+        text(&mut ctx, "hashiwowataru");
+        drain(&mut ctx);
+        let (started_tx, started_rx) = mpsc::sync_channel(1);
+        let (release_tx, release_rx) = mpsc::channel();
+        ctx.neural = neural::Client::with_evaluator(
+            ctx.settings.clone(),
+            Box::new(Mock {
+                calls: Calls::default(),
+                gate: Some((started_tx, release_rx)),
+                fail: false,
+            }),
+        );
+        command(&mut ctx, b' ' as u32, 0);
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let mut commit = String::new();
+        assert!(ctx.execute_command(Command::CandidateNext, &mut commit));
+        let selected = ctx.preedit();
+        let next = match route {
+            0 => {
+                assert!(ctx.emit_key(b'K' as u32, 0, &mut commit));
+                "k"
+            }
+            1 => {
+                ctx.append_output(&KeyOutput::from("後"), &mut commit);
+                "後"
+            }
+            2 => {
+                ctx.append_output(&KeyOutput::from("後"), &mut commit);
+                "後"
+            }
+            3 => {
+                assert!(ctx.execute_command(Command::Commit, &mut commit));
+                ""
+            }
+            _ => {
+                commit = ctx.finish();
+                ""
+            }
+        };
+        assert_eq!(commit, selected, "route {route}");
+        assert!(!ctx.in_conversion());
+        assert!(ctx.live_preview.is_none());
+        assert!(ctx.conversion_layout.is_none());
+        release_tx.send(()).unwrap();
+        drain(&mut ctx);
+        assert_eq!(ctx.preedit(), next, "route {route}");
+        assert!(ctx.poll_neural().is_none());
+    }
+}
+
+#[test]
+fn revisions_coalesce_and_commit_suspend_delete_discard_old_work() {
+    let (started_tx, started_rx) = mpsc::sync_channel(1);
+    let (release_tx, release_rx) = mpsc::channel();
+    let (mut ctx, calls) = context(Some((started_tx, release_rx)), false);
+    text(&mut ctx, "ha");
+    started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    text(&mut ctx, "shiwowataru");
+    assert!(ctx.poll_neural().is_none());
+    release_tx.send(()).unwrap();
+    drain(&mut ctx);
+    assert_eq!(ctx.preedit(), "橋を渡る");
+    assert!(
+        calls.lock().unwrap().len() <= 2,
+        "waiting inputs must be coalesced"
+    );
+
+    let (started_tx, started_rx) = mpsc::sync_channel(1);
+    let (release_tx, release_rx) = mpsc::channel();
+    let (mut ctx, _) = context(Some((started_tx, release_rx)), false);
+    text(&mut ctx, "hashi");
+    started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(command(&mut ctx, config::ENTER_KEY, 0).commit, "はし");
+    unsafe {
+        kakiume_suspend(&mut ctx);
+    }
+    release_tx.send(()).unwrap();
+    drain(&mut ctx);
+    assert!(ctx.preedit().is_empty());
+    assert!(ctx.live_preview.is_none());
+}
+
+#[test]
+fn fixed_and_or_provenance_survive_live_conversion_and_cancel() {
+    let (mut ctx, calls) = context(None, false);
+    ctx.kana = InputText(vec![
+        InputRun {
+            text: "Rust".into(),
+            fixed: true,
+            restruct: false,
+            reading: None,
+            alternatives: vec![],
+        },
+        InputRun {
+            text: "はし".into(),
+            fixed: false,
+            restruct: false,
+            reading: None,
+            alternatives: vec!["はし".into(), "ばし".into()],
+        },
+        InputRun {
+            text: "はし".into(),
+            fixed: false,
+            restruct: false,
+            reading: None,
+            alternatives: vec![],
+        },
+    ]);
+    let original = ctx.kana.clone();
+    ctx.sync_neural();
+    drain(&mut ctx);
+    assert_eq!(ctx.preedit(), "Rustはし橋");
+    assert!(calls
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|call| call.1 == "Rustはし"));
+    command(&mut ctx, b' ' as u32, 0);
+    assert!(ctx.segments[0].fixed);
+    assert_eq!(ctx.segments[1].alternatives, ["はし", "ばし"]);
+    command(&mut ctx, config::ESCAPE_KEY, 0);
+    drain(&mut ctx);
+    assert_eq!(ctx.kana, original);
+    assert_eq!(ctx.preedit(), "Rustはし橋");
+}
+
+#[test]
+fn unavailable_backend_is_dictionary_fallback_not_input_failure() {
+    let (mut ctx, _) = context(None, true);
+    text(&mut ctx, "hashi");
+    drain(&mut ctx);
+    assert_eq!(ctx.preedit(), "箸");
+    assert_eq!(ctx.neural.error, "test backend unavailable");
+    command(&mut ctx, b' ' as u32, 0);
+    drain(&mut ctx);
+    assert_eq!(ctx.preedit(), "箸");
+    assert_eq!(command(&mut ctx, config::ENTER_KEY, 0).commit, "箸");
+}
+
+#[test]
+fn suspend_without_commit_invalidates_a_running_reply() {
+    let (started_tx, started_rx) = mpsc::sync_channel(1);
+    let (release_tx, release_rx) = mpsc::channel();
+    let (mut ctx, _) = context(Some((started_tx, release_rx)), false);
+    text(&mut ctx, "hashi");
+    started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    unsafe {
+        kakiume_suspend(&mut ctx);
+    }
+    release_tx.send(()).unwrap();
+    drain(&mut ctx);
+    assert_eq!(ctx.preedit(), "はし");
+    assert!(ctx.live_preview.is_none());
+    text(&mut ctx, "wo");
+    drain(&mut ctx);
+    assert_eq!(ctx.preedit(), "橋を");
+}
+
+#[test]
+fn live_cancel_and_delete_restore_reading_and_final_n_is_lossless() {
+    let (mut ctx, _) = context(None, false);
+    text(&mut ctx, "hashi");
+    drain(&mut ctx);
+    assert_eq!(ctx.preedit(), "橋");
+    let mut commit = String::new();
+    assert!(ctx.execute_command(Command::Cancel, &mut commit));
+    ctx.sync_neural();
+    drain(&mut ctx);
+    assert_eq!(ctx.preedit(), "橋");
+    text(&mut ctx, "n");
+    assert_eq!(command(&mut ctx, config::ENTER_KEY, 0).commit, "橋ん");
+    text(&mut ctx, "hashi");
+    drain(&mut ctx);
+    assert_eq!(ctx.preedit(), "橋");
+    command(&mut ctx, config::BACKSPACE_KEY, 0);
+    drain(&mut ctx);
+    assert_eq!(ctx.preedit(), "は");
+    command(&mut ctx, config::ESCAPE_KEY, 0);
+    drain(&mut ctx);
+    assert_eq!(ctx.preedit(), "");
+    assert!(ctx.live_preview.is_none());
+}
+
+#[cfg(feature = "zenz")]
+#[test]
+#[ignore = "set KAKIUME_ZENZ_MODEL to an explicitly downloaded zenz-v3-small GGUF"]
+fn real_zenz_model_live_and_partial_conversion() {
+    let mut settings = config::test_settings().unwrap();
+    settings.dictionary = Some(dictionary());
+    settings.conversion.model = std::env::var_os("KAKIUME_ZENZ_MODEL")
+        .expect("set KAKIUME_ZENZ_MODEL")
+        .into();
+    let mut ctx = KakiumeContext::with_settings(Arc::new(settings));
+    text(&mut ctx, "hashiwowataru");
+    drain(&mut ctx);
+    assert_eq!(
+        ctx.neural.error, "",
+        "real inference must not silently fall back"
+    );
+    assert!(ctx.live_preview.is_some());
+    assert_eq!(ctx.preedit(), "橋を渡る");
+    assert_eq!(ctx.live_input().0.text(), "はしをわたる");
+    command(&mut ctx, b' ' as u32, 0);
+    drain(&mut ctx);
+    assert_eq!(ctx.neural.error, "");
+    let before = ctx.preedit();
+    command(&mut ctx, b' ' as u32, 0);
+    let chosen = ctx.preedit();
+    assert_ne!(before, chosen);
+    drain(&mut ctx);
+    assert_eq!(ctx.preedit(), chosen);
+    assert_eq!(command(&mut ctx, config::ENTER_KEY, 0).commit, chosen);
+}
+
+#[test]
+fn prefix_repair_can_find_candidates_outside_n_best_and_partial_utf8() {
+    let mut dict = dictionary();
+    let words = dict.words.get_mut("はし").unwrap();
+    words[1].cost = 100;
+    for i in 0..12 {
+        words.push(Word {
+            surface: format!("箸{i}"),
+            left: 1,
+            right: 1,
+            cost: i,
+        });
+    }
+    assert!(!dict.candidates("はし", 9).contains(&"橋".to_owned()));
+    let path = search::with_prefix(&dict, "はしをわたる", "橋".as_bytes()).unwrap();
+    assert_eq!(path.text, "橋を渡る");
+    assert_eq!(
+        path.pieces
+            .iter()
+            .map(|piece| (piece.start, piece.end))
+            .collect::<Vec<_>>(),
+        [(0, 2), (2, 3), (3, 6)]
+    );
+    assert_eq!(
+        search::with_prefix(&dict, "はし", &"橋".as_bytes()[..2])
+            .unwrap()
+            .text,
+        "橋"
+    );
+    assert!(search::with_prefix(&dict, "はし", "東京".as_bytes()).is_none());
+
+    let mut settings = config::test_settings().unwrap();
+    settings.dictionary = Some(dict);
+    let settings = Arc::new(settings);
+    let mut ctx = KakiumeContext::with_settings(settings.clone());
+    ctx.neural = neural::Client::with_evaluator(
+        settings,
+        Box::new(Mock {
+            calls: Calls::default(),
+            gate: None,
+            fail: false,
+        }),
+    );
+    text(&mut ctx, "hashi");
+    command(&mut ctx, b' ' as u32, 0);
+    assert!(!ctx.candidates().contains(&"橋".to_owned()));
+    drain(&mut ctx);
+    assert_eq!(ctx.candidates()[0], "橋");
+    assert_eq!(ctx.candidates().len(), 9);
+    assert!(ctx.candidates().contains(&"はし".to_owned()));
+}
+
+#[test]
+fn convert_waits_for_the_exact_live_result_without_blocking_input() {
+    let (started_tx, started_rx) = mpsc::sync_channel(1);
+    let (release_tx, release_rx) = mpsc::channel();
+    let (mut ctx, _) = context(Some((started_tx, release_rx)), false);
+    text(&mut ctx, "hashiwowataru");
+    started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    let start = Instant::now();
+    command(&mut ctx, b' ' as u32, 0);
+    assert!(start.elapsed() < Duration::from_millis(200));
+    assert!(!ctx.in_conversion());
+    assert!(ctx.candidates().is_empty());
+    assert!(ctx.pending_conversion.is_some());
+    release_tx.send(()).unwrap();
+    drain(&mut ctx);
+    assert!(ctx.in_conversion());
+    assert!(ctx.pending_conversion.is_none());
+    assert_eq!(ctx.conversion_text(), "橋を渡る");
+    assert_eq!(
+        ctx.segments
+            .iter()
+            .map(|s| s.reading.as_str())
+            .collect::<Vec<_>>(),
+        ["はし", "を", "わたる"]
+    );
+}
+
+#[test]
+fn edits_commit_cancel_and_focus_loss_invalidate_conversion_waiting() {
+    for action in ["edit", "commit", "cancel", "suspend"] {
+        let (started_tx, started_rx) = mpsc::sync_channel(1);
+        let (release_tx, release_rx) = mpsc::channel();
+        let (mut ctx, _) = context(Some((started_tx, release_rx)), false);
+        text(&mut ctx, "hashin");
+        started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        command(&mut ctx, b' ' as u32, 0);
+        assert_eq!(ctx.pending_conversion.as_ref().unwrap().text(), "はしん");
+        match action {
+            "edit" => text(&mut ctx, "a"),
+            "commit" => {
+                assert_eq!(command(&mut ctx, config::ENTER_KEY, 0).commit, "はしん");
+            }
+            "cancel" => {
+                assert!(ctx.execute_command(Command::Cancel, &mut String::new()));
+                ctx.sync_neural();
+            }
+            "suspend" => unsafe { kakiume_suspend(&mut ctx) },
+            _ => unreachable!(),
+        }
+        assert!(ctx.pending_conversion.is_none(), "{action}");
+        release_tx.send(()).unwrap();
+        drain(&mut ctx);
+        assert!(!ctx.in_conversion(), "{action}");
+    }
+}
+
+#[path = "cancel_backspace_tests.rs"]
+mod cancel_backspace_tests;
+#[path = "publication_tests.rs"]
+mod publication_tests;

@@ -1,5 +1,6 @@
 //! Opt-in checks against an existing compiled dictionary, never a generated fixture.
 use super::*;
+use crate::config::{RomajiRule, TextOutput};
 
 #[test]
 #[ignore = "set KAKIUME_TEST_DICTIONARY to an existing Mozc .kdict"]
@@ -9,8 +10,17 @@ fn or_readings_with_real_dictionary() {
     let dict = Dictionary::load_compiled(Path::new(&path)).unwrap();
     let dir = std::env::temp_dir().join(format!("kakiume-real-or-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("settings.lua"), "return {romaji='romaji.lua'}").unwrap();
-    std::fs::write(dir.join("romaji.lua"), "return {romaji={Q={alternatives={'かえりたい','かえたい'}},W={parts={{alternatives={'かえり','かえ'}},{text='たい',convert=false}}}}}").unwrap();
+    std::fs::write(
+        dir.join("settings.lua"),
+        "return {romaji='romaji.lua',keyevent='keys.lua'}",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("romaji.lua"),
+        "return {romaji={Q={alternatives={'かえりたい','かえたい'}}}}",
+    )
+    .unwrap();
+    std::fs::write(dir.join("keys.lua"), "function keyevent() if key=='W' then insert{alternatives={'かえり','かえ'}}; insert{text='たい',convert=false} else default() end end").unwrap();
     let mut settings = config::load(&dir.join("settings.lua"), false).unwrap();
     settings.dictionary = Some(dict);
     let settings = Arc::new(settings);
@@ -24,6 +34,7 @@ fn or_readings_with_real_dictionary() {
         assert_eq!(ctx.preedit(), "かえりたい");
         let mut commit = String::new();
         ctx.execute_command(Command::Convert, &mut commit);
+        settle_conversion(&mut ctx);
         let suffix = if input == 'w' { "たい" } else { "" };
         let phrases: Vec<_> = ctx
             .candidates()
@@ -104,7 +115,7 @@ fn fixed_context_with_real_dictionary() {
     ];
     assert!(search::contextual_candidates(&dict, &unsupported, 0, 9).is_none());
 
-    let mut settings = config::defaults().unwrap();
+    let mut settings = config::test_settings().unwrap();
     settings.dictionary = Some(dict);
     settings.romaji.insert(
         "zz".into(),
@@ -112,6 +123,7 @@ fn fixed_context_with_real_dictionary() {
             text: "漢字".into(),
             reading: Some("かんじ".into()),
             convert: false,
+            restruct: false,
             alternatives: Vec::new(),
         }),
     );
@@ -126,12 +138,14 @@ fn fixed_context_with_real_dictionary() {
     }
     let mut commit = String::new();
     assert!(ctx.execute_command(Command::Convert, &mut commit));
+    settle_conversion(&mut ctx);
     assert!(commit.is_empty());
-    assert_eq!(ctx.segments[1].reading, "漢字");
-    assert_eq!(ctx.segments[1].fixed_reading.as_deref(), Some("かんじ"));
+    let fixed = ctx.segments.iter().find(|s| s.fixed).unwrap();
+    assert_eq!(fixed.reading, "漢字");
+    assert_eq!(fixed.fixed_reading.as_deref(), Some("かんじ"));
     for cmd in [
-        Command::NextCandidate,
-        Command::PrevCandidate,
+        Command::CandidateNext,
+        Command::CandidatePrev,
         Command::FocusNext,
         Command::Katakana,
         Command::SegmentShorter,

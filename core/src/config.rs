@@ -1,4 +1,4 @@
-use crate::conversion::Dictionary;
+use crate::dictionary::Dictionary;
 use mlua::chunk::ChunkMode;
 use mlua::{HookTriggers, Lua, LuaOptions, StdLib, Table, Value, VmState};
 use std::collections::{HashMap, HashSet};
@@ -24,6 +24,26 @@ pub const LEFT_KEY: u32 = 0x11_0006;
 pub const RIGHT_KEY: u32 = 0x11_0007;
 pub const MUHENKAN_KEY: u32 = 0x11_0008;
 pub const HENKAN_KEY: u32 = 0x11_0009;
+pub const TAB_KEY: u32 = 0x11_000a;
+pub const DELETE_KEY: u32 = 0x11_000b;
+pub const HOME_KEY: u32 = 0x11_000c;
+pub const END_KEY: u32 = 0x11_000d;
+pub const PAGEUP_KEY: u32 = 0x11_000e;
+pub const PAGEDOWN_KEY: u32 = 0x11_000f;
+pub const INSERT_KEY: u32 = 0x11_0010;
+pub const SHIFT_KEY: u32 = 0x11_0020;
+pub const CTRL_KEY: u32 = 0x11_0021;
+pub const ALT_KEY: u32 = 0x11_0022;
+pub const WIN_KEY: u32 = 0x11_0023;
+pub const LSHIFT_KEY: u32 = 0x11_0024;
+pub const RSHIFT_KEY: u32 = 0x11_0025;
+pub const LCTRL_KEY: u32 = 0x11_0026;
+pub const RCTRL_KEY: u32 = 0x11_0027;
+pub const LALT_KEY: u32 = 0x11_0028;
+pub const RALT_KEY: u32 = 0x11_0029;
+pub const LWIN_KEY: u32 = 0x11_002a;
+pub const RWIN_KEY: u32 = 0x11_002b;
+pub const F1_KEY: u32 = 0x11_0100;
 
 pub fn printable(key: u32) -> bool {
     char::from_u32(key).is_some_and(|ch| !ch.is_control() && ch != ' ')
@@ -31,12 +51,11 @@ pub fn printable(key: u32) -> bool {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Chord {
-    pub mods: u32,
     // Ordered stages. Keys within a stage can be pressed in any order.
     pub groups: Vec<Vec<u32>>,
 }
 
-// Canonical names start with exactly one capital; concatenation is unambiguous.
+// Canonical printable names can be concatenated; side-specific modifiers are explicit.
 pub(crate) const KEY_NAMES: &[(&str, u32)] = &[
     ("Space", 32),
     ("Exclam", 33),
@@ -81,15 +100,42 @@ pub(crate) const KEY_NAMES: &[(&str, u32)] = &[
     ("Right", RIGHT_KEY),
     ("Henkan", HENKAN_KEY),
     ("Muhenkan", MUHENKAN_KEY),
+    ("Tab", TAB_KEY),
+    ("Delete", DELETE_KEY),
+    ("Home", HOME_KEY),
+    ("End", END_KEY),
+    ("Pageup", PAGEUP_KEY),
+    ("Pagedown", PAGEDOWN_KEY),
+    ("Insert", INSERT_KEY),
+    ("Shift", SHIFT_KEY),
+    ("Ctrl", CTRL_KEY),
+    ("Alt", ALT_KEY),
+    ("Win", WIN_KEY),
+    ("LShift", LSHIFT_KEY),
+    ("RShift", RSHIFT_KEY),
+    ("LCtrl", LCTRL_KEY),
+    ("RCtrl", RCTRL_KEY),
+    ("LAlt", LALT_KEY),
+    ("RAlt", RALT_KEY),
+    ("LWin", LWIN_KEY),
+    ("RWin", RWIN_KEY),
 ];
 
 fn key_code(name: &str) -> Result<u32, String> {
+    if let Some(n) = name
+        .strip_prefix('F')
+        .and_then(|n| n.parse::<u32>().ok())
+        .filter(|n| (1..=24).contains(n))
+    {
+        return Ok(F1_KEY + n - 1);
+    }
     if let Some((_, code)) = KEY_NAMES.iter().find(|(key, _)| *key == name) {
         return Ok(*code);
     }
-    if name.len() == 1
-        && (name.as_bytes()[0].is_ascii_uppercase() || name.as_bytes()[0].is_ascii_digit())
-    {
+    if name.len() == 2 && name.starts_with('N') && name.as_bytes()[1].is_ascii_digit() {
+        return Ok(u32::from(name.as_bytes()[1]));
+    }
+    if name.len() == 1 && name.as_bytes()[0].is_ascii_uppercase() {
         return Ok(u32::from(name.as_bytes()[0]));
     }
     Err(format!(
@@ -98,29 +144,41 @@ fn key_code(name: &str) -> Result<u32, String> {
 }
 
 pub(crate) fn key_name(key: u32) -> String {
+    if (F1_KEY..F1_KEY + 24).contains(&key) {
+        return format!("F{}", key - F1_KEY + 1);
+    }
     if let Some((name, _)) = KEY_NAMES.iter().find(|(_, code)| *code == key) {
         return (*name).into();
+    }
+    if (b'0' as u32..=b'9' as u32).contains(&key) {
+        return format!("N{}", char::from_u32(key).unwrap());
     }
     char::from_u32(key)
         .map(|ch| ch.to_ascii_uppercase().to_string())
         .unwrap_or_else(|| key.to_string())
 }
 
-fn sequential_key(name: &str) -> Result<Option<String>, String> {
-    if name.contains('+') || name.contains('>') || name.contains('|') {
+fn sequential_keys(name: &str) -> Result<Option<Vec<u32>>, String> {
+    if name.contains(['+', '>', '|']) {
         return Ok(None);
     }
-    let mut keys = Vec::new();
     let bytes = name.as_bytes();
+    let mut keys = Vec::new();
     let mut start = 0;
     while start < bytes.len() {
-        if !bytes[start].is_ascii_uppercase() && !bytes[start].is_ascii_digit() {
-            return Err(format!(
-                "invalid key sequence {name:?}; use canonical names such as KA or CommaA"
-            ));
+        if !bytes[start].is_ascii_uppercase() {
+            return Err(format!("invalid key sequence: {name}"));
         }
         let mut end = start + 1;
-        if bytes[start].is_ascii_uppercase() {
+        if matches!(bytes[start], b'F' | b'N') && end < bytes.len() && bytes[end].is_ascii_digit() {
+            if bytes[start] == b'N' {
+                end += 1;
+            } else {
+                while end < bytes.len() && bytes[end].is_ascii_digit() {
+                    end += 1;
+                }
+            }
+        } else {
             while end < bytes.len() && bytes[end].is_ascii_lowercase() {
                 end += 1;
             }
@@ -129,15 +187,16 @@ fn sequential_key(name: &str) -> Result<Option<String>, String> {
         start = end;
     }
     if keys.is_empty() || keys.len() > 8 {
-        return Err(format!("key sequence {name:?} requires 1..8 keys"));
+        return Err("sequences require 1..8 keys".into());
     }
-    if keys.len() == 1 && !printable(keys[0]) {
+    Ok(Some(keys))
+}
+fn sequential_key(name: &str) -> Result<Option<String>, String> {
+    let Some(keys) = sequential_keys(name)? else {
         return Ok(None);
-    }
+    };
     if keys.iter().any(|key| !printable(*key)) {
-        return Err(format!(
-            "non-printable keys in {name:?} require + or > chords"
-        ));
+        return Ok(None);
     }
     Ok(Some(
         keys.into_iter()
@@ -147,7 +206,19 @@ fn sequential_key(name: &str) -> Result<Option<String>, String> {
 }
 
 pub(crate) fn parse_chord(name: &str) -> Result<Chord, String> {
-    let mut mods = 0;
+    if name.contains('|') {
+        return Err(
+            "the | subset syntax has been removed; define each combination explicitly".into(),
+        );
+    }
+    if let Some((_, code)) = KEY_NAMES
+        .iter()
+        .find(|(n, _)| *n == name && matches!(*n, "Shift" | "Ctrl" | "Alt" | "Win"))
+    {
+        return Ok(Chord {
+            groups: vec![vec![*code]],
+        });
+    }
     let mut groups = Vec::new();
     let mut seen = HashSet::new();
     for stage in name.split('>') {
@@ -159,25 +230,30 @@ pub(crate) fn parse_chord(name: &str) -> Result<Chord, String> {
             if token.is_empty() {
                 return Err(format!("invalid key combination: {name:?}; use Plus for +"));
             }
-            let bit = match token {
-                "Shift" => SHIFT,
-                "Ctrl" => CTRL,
-                "Alt" => ALT,
-                "Win" => WIN,
-                _ => 0,
-            };
-            if bit != 0 {
-                if mods & bit != 0 {
-                    return Err(format!("duplicate modifier in {name:?}"));
-                }
-                mods |= bit;
-            } else {
-                let key = key_code(token)?;
-                if !seen.insert(key) {
-                    return Err(format!("duplicate key in {name:?}"));
-                }
-                group.push(key);
+            if stage.contains('+')
+                && matches!(
+                    token,
+                    "Shift"
+                        | "Ctrl"
+                        | "Alt"
+                        | "Win"
+                        | "LShift"
+                        | "RShift"
+                        | "LCtrl"
+                        | "RCtrl"
+                        | "LAlt"
+                        | "RAlt"
+                        | "LWin"
+                        | "RWin"
+                )
+            {
+                return Err("use > for OS modifiers".into());
             }
+            let key = key_code(token)?;
+            if !seen.insert(key) {
+                return Err(format!("duplicate key in {name:?}"));
+            }
+            group.push(key);
         }
         if !group.is_empty() {
             group.sort_unstable();
@@ -190,61 +266,14 @@ pub(crate) fn parse_chord(name: &str) -> Result<Chord, String> {
     if total == 0 || total > 8 {
         return Err(format!("invalid key count in {name:?} (maximum 8)"));
     }
-    Ok(Chord { mods, groups })
-}
-
-// Each | stage expands into all nonempty subsets. Parse the union first so
-// duplicate keys and the eight-key limit are checked before allocating subsets.
-fn expand_chords(name: &str) -> Result<Vec<Chord>, String> {
-    if !name.contains('|') {
-        return parse_chord(name).map(|chord| vec![chord]);
-    }
-    parse_chord(&name.replace('|', "+"))?;
-    let mut expanded = vec![String::new()];
-    for stage in name.split('>') {
-        let choices = if stage.contains('|') {
-            if stage.contains('+') {
-                return Err(format!("cannot mix + and | in one stage: {name:?}"));
-            }
-            let keys: Vec<_> = stage.split('|').collect();
-            for key in &keys {
-                key_code(key)?; // OS modifiers cannot be optional alternatives.
-            }
-            (1usize..(1usize << keys.len()))
-                .map(|mask| {
-                    keys.iter()
-                        .enumerate()
-                        .filter_map(|(i, key)| (mask & (1 << i) != 0).then_some(*key))
-                        .collect::<Vec<_>>()
-                        .join("+")
-                })
-                .collect::<Vec<_>>()
-        } else {
-            vec![stage.to_owned()]
-        };
-        expanded = expanded
-            .iter()
-            .flat_map(|prefix| {
-                choices.iter().map(move |choice| {
-                    if prefix.is_empty() {
-                        choice.clone()
-                    } else {
-                        format!("{prefix}>{choice}")
-                    }
-                })
-            })
-            .collect();
-    }
-    expanded
-        .iter()
-        .map(|pattern| parse_chord(pattern))
-        .collect()
+    Ok(Chord { groups })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextOutput {
     pub text: String,
     pub convert: bool,
+    pub restruct: bool,
     pub reading: Option<String>,
     pub alternatives: Vec<String>,
 }
@@ -254,6 +283,7 @@ impl From<String> for TextOutput {
         Self {
             text,
             convert: true,
+            restruct: true,
             reading: None,
             alternatives: Vec::new(),
         }
@@ -269,8 +299,6 @@ impl From<&str> for TextOutput {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyOutput {
     Text(TextOutput),
-    Parts(Vec<TextOutput>),
-    Macro(String),
 }
 impl From<&str> for KeyOutput {
     fn from(text: &str) -> Self {
@@ -279,16 +307,14 @@ impl From<&str> for KeyOutput {
 }
 
 #[derive(Debug, Clone)]
-pub struct MacroDefinition {
+pub struct KeyScript {
     pub source: Arc<[u8]>,
     pub source_name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RomajiRule {
-    Macro(String),
     Text(TextOutput),
-    Parts(Vec<TextOutput>),
     Output(String),
     Carry { output: String, pending: String },
     Final(String),                // Only at the end of the input, when committing.
@@ -300,43 +326,111 @@ pub enum RomajiRule {
 pub enum Context {
     Input,
     Conversion,
+    ImeOff,
+}
+impl Context {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Input => "input",
+            Self::Conversion => "conversion",
+            Self::ImeOff => "imeoff",
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     Convert,
-    NextCandidate,
-    PrevCandidate,
+    CandidateNext,
+    CandidatePrev,
     SegmentShorter,
     SegmentLonger,
-    FocusPrevious,
+    FocusPrev,
     FocusNext,
     DeleteChar,
     DeleteAll,
     ImeOff,
     ImeOn,
     Katakana,
+    Hiragana,
     Commit,
     Cancel,
+    ModifiersPass,
+    ModifiersHold,
+}
+
+impl Command {
+    pub(crate) const ALL: &'static [(Self, &'static str)] = &[
+        (Self::Convert, "convert"),
+        (Self::CandidateNext, "candidate_next"),
+        (Self::CandidatePrev, "candidate_prev"),
+        (Self::SegmentShorter, "segment_shorter"),
+        (Self::SegmentLonger, "segment_longer"),
+        (Self::FocusPrev, "focus_prev"),
+        (Self::FocusNext, "focus_next"),
+        (Self::DeleteChar, "delete_char"),
+        (Self::DeleteAll, "delete_all"),
+        (Self::ImeOff, "ime_off"),
+        (Self::ImeOn, "ime_on"),
+        (Self::Katakana, "katakana"),
+        (Self::Hiragana, "hiragana"),
+        (Self::Commit, "commit"),
+        (Self::Cancel, "cancel"),
+        (Self::ModifiersPass, "modifiers_pass"),
+        (Self::ModifiersHold, "modifiers_hold"),
+    ];
+    pub(crate) fn parse(name: &str) -> Result<Self, String> {
+        Self::ALL
+            .iter()
+            .find(|(_, n)| *n == name)
+            .map(|(c, _)| *c)
+            .ok_or_else(|| format!("unknown command: {name:?}"))
+    }
+    pub(crate) fn name(self) -> &'static str {
+        Self::ALL.iter().find(|(c, _)| *c == self).unwrap().1
+    }
+    pub(crate) fn repeatable(self) -> bool {
+        matches!(
+            self,
+            Self::DeleteChar
+                | Self::CandidateNext
+                | Self::CandidatePrev
+                | Self::FocusPrev
+                | Self::FocusNext
+                | Self::SegmentShorter
+                | Self::SegmentLonger
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Underline {
+    #[default]
+    None = 0,
+    Solid = 1,
+    Dotted = 2,
+    Bold = 3,
+    Wavy = 4,
+    BoldWavy = 5,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Style {
     pub foreground: Option<u32>,
     pub background: Option<u32>,
+    pub underline: Underline,
 }
 
 #[derive(Default, Debug)]
 pub struct Settings {
-    pub romaji: HashMap<String, RomajiRule>, // Bundled Lua entries with user overrides.
+    pub romaji: HashMap<String, RomajiRule>,
+    pub sequences: HashMap<Vec<u32>, KeyOutput>,
     pub chords: HashMap<Chord, KeyOutput>,
-    pub macros: HashMap<String, MacroDefinition>,
-    pub held_keys: HashSet<u32>,
-    pub user_chords: HashSet<Chord>,
-    pub user_bindings: HashSet<(Chord, Context)>,
+    pub key_script: Option<KeyScript>,
     pub max_key_len: usize,
-    pub user_romaji: HashSet<String>,
     pub bindings: HashMap<(Chord, Context), Command>,
     pub dictionary: Option<Dictionary>,
+    pub conversion: crate::neural::Options,
     pub preedit_style: Style,
     pub converting_style: Style,
 }
@@ -391,8 +485,8 @@ fn resolve(path: &str, base: &Path) -> Result<PathBuf, String> {
 }
 
 // The shipped Lua file is the single source of truth for the standard layout.
+#[cfg(test)]
 const DEFAULT_ROMAJI: &str = include_str!("../../examples/romaji.lua");
-const DEFAULT_BINDINGS: &str = include_str!("../../examples/bindings.lua");
 
 pub(crate) fn reset_instruction_limit(lua: &Lua) -> Result<(), String> {
     let ticks = Arc::new(AtomicUsize::new(0));
@@ -410,11 +504,8 @@ pub(crate) fn reset_instruction_limit(lua: &Lua) -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
-pub(crate) fn execute_source(source: &[u8], name: &str) -> Result<Lua, String> {
-    if source.len() > 1024 * 1024 {
-        return Err(format!("{name}: Lua file exceeds 1 MiB"));
-    }
-    // No io, os, package, debug or native modules. Config should not access the filesystem itself.
+pub(crate) fn sandbox() -> Result<Lua, String> {
+    // No io, os, package, debug or native modules.
     let lua = Lua::new_with(
         StdLib::TABLE | StdLib::STRING | StdLib::MATH,
         LuaOptions::default(),
@@ -431,17 +522,14 @@ pub(crate) fn execute_source(source: &[u8], name: &str) -> Result<Lua, String> {
     lua.set_memory_limit(8 * 1024 * 1024)
         .map_err(|e| e.to_string())?;
     reset_instruction_limit(&lua)?;
-    // Snapshot globals exist at load time; refresh them before each macro call.
-    let globals = lua.globals();
-    for field in ["preedit_text", "raw_text", "pending_text"] {
-        globals.set(field, "").map_err(|e| e.to_string())?;
+    Ok(lua)
+}
+
+pub(crate) fn execute_source(source: &[u8], name: &str) -> Result<Lua, String> {
+    if source.len() > 1024 * 1024 {
+        return Err(format!("{name}: Lua file exceeds 1 MiB"));
     }
-    globals.set("context", "input").map_err(|e| e.to_string())?;
-    for field in ["history", "held_keys"] {
-        globals
-            .set(field, lua.create_table().map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
-    }
+    let lua = sandbox()?;
     let value: Value = lua
         .load(source)
         .set_name(name)
@@ -454,11 +542,6 @@ pub(crate) fn execute_source(source: &[u8], name: &str) -> Result<Lua, String> {
     // Store the returned table for use after execute(). The Lua instance owns its values.
     lua.set_named_registry_value("kakiume_config", value)
         .map_err(|e| e.to_string())?;
-    lua.set_named_registry_value(
-        "kakiume_source",
-        lua.create_string(source).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
     Ok(lua)
 }
 
@@ -546,65 +629,34 @@ pub(crate) fn parse_alternatives(value: Value) -> Result<TextOutput, String> {
     Ok(TextOutput {
         text: alternatives[0].clone(),
         convert: true,
+        restruct: false,
         reading: None,
         alternatives,
     })
 }
 
-pub(crate) fn parse_parts(value: Value) -> Result<Vec<TextOutput>, String> {
-    let Value::Table(table) = value else {
-        return Err("parts must be a list".into());
-    };
-    indexed_values(table, "parts", "parts")?
-        .into_iter()
-        .map(|value| {
-            if let Value::Table(table) = &value {
-                if !matches!(
-                    table.raw_get::<Value>("parts").map_err(|e| e.to_string())?,
-                    Value::Nil
-                ) {
-                    return Err("nested parts are not supported".into());
-                }
-            }
-            match parse_rule(value, "parts", "parts")? {
-                RomajiRule::Output(text) => Ok(text.into()),
-                RomajiRule::Text(text) => Ok(text),
-                _ => Err("parts accepts only strings, text, or alternatives".into()),
-            }
-        })
-        .collect()
-}
-
-fn parse_rule(value: Value, name: &str, key: &str) -> Result<RomajiRule, String> {
+pub(crate) fn parse_rule(value: Value, name: &str, key: &str) -> Result<RomajiRule, String> {
     match value {
         Value::String(_) => Ok(RomajiRule::Output(rule_string(value, name, key)?)),
         Value::Table(table) => {
-            for field in ["alternatives", "parts"] {
-                let value = table.raw_get::<Value>(field).map_err(|e| e.to_string())?;
-                if !matches!(value, Value::Nil) {
-                    if table.clone().pairs::<Value, Value>().count() != 1 {
-                        return Err(format!("{name}: {field} accepts only its own field; use parts to combine fixed text"));
-                    }
-                    return if field == "alternatives" {
-                        parse_alternatives(value).map(RomajiRule::Text)
-                    } else {
-                        parse_parts(value).map(RomajiRule::Parts)
-                    }
-                    .map_err(|e| format!("{name}: {key:?}: {e}"));
+            let alternatives = table
+                .raw_get::<Value>("alternatives")
+                .map_err(|e| e.to_string())?;
+            if !matches!(alternatives, Value::Nil) {
+                if table.clone().pairs::<Value, Value>().count() != 1 {
+                    return Err("alternatives accepts only its own field".into());
                 }
+                return parse_alternatives(alternatives).map(RomajiRule::Text);
             }
             let macro_name = table.raw_get::<Value>("macro").map_err(|e| e.to_string())?;
             if !matches!(macro_name, Value::Nil) {
-                if table.clone().pairs::<Value, Value>().count() != 1 {
-                    return Err(format!("{name}: macro rule for {key:?} accepts only macro"));
-                }
-                return Ok(RomajiRule::Macro(rule_string(macro_name, name, key)?));
+                return Err("macro is unsupported".into());
             }
             let text = table.raw_get::<Value>("text").map_err(|e| e.to_string())?;
             if !matches!(text, Value::Nil) {
                 for field in table.clone().pairs::<Value, Value>() {
                     let (field, _) = field.map_err(|e| e.to_string())?;
-                    if !matches!(field, Value::String(ref s) if s.to_str().is_ok_and(|s| matches!(s.as_ref(), "text" | "convert" | "reading")))
+                    if !matches!(field, Value::String(ref s) if s.to_str().is_ok_and(|s| matches!(s.as_ref(), "text" | "convert" | "reading" | "restruct")))
                     {
                         return Err(format!("{name}: invalid text rule for {key:?}"));
                     }
@@ -613,9 +665,17 @@ fn parse_rule(value: Value, name: &str, key: &str) -> Result<RomajiRule, String>
                     .raw_get::<Value>("convert")
                     .map_err(|e| e.to_string())?
                 {
-                    Value::Nil => true,
+                    Value::Nil => false,
                     Value::Boolean(value) => value,
                     _ => return Err(format!("{name}: convert for {key:?} must be a boolean")),
+                };
+                let restruct = match table
+                    .raw_get::<Value>("restruct")
+                    .map_err(|e| e.to_string())?
+                {
+                    Value::Nil => convert,
+                    Value::Boolean(value) => value,
+                    _ => return Err(format!("{name}: restruct for {key:?} must be a boolean")),
                 };
                 let reading = match table
                     .raw_get::<Value>("reading")
@@ -632,6 +692,7 @@ fn parse_rule(value: Value, name: &str, key: &str) -> Result<RomajiRule, String>
                 return Ok(RomajiRule::Text(TextOutput {
                     text: rule_string(text, name, key)?,
                     convert,
+                    restruct,
                     reading,
                     alternatives: Vec::new(),
                 }));
@@ -743,21 +804,15 @@ fn parse_rule(value: Value, name: &str, key: &str) -> Result<RomajiRule, String>
     }
 }
 
-fn register_chord(result: &mut Settings, chord: &Chord) {
-    if chord.groups.iter().map(Vec::len).sum::<usize>() > 1 {
-        result
-            .held_keys
-            .extend(chord.groups.iter().flatten().copied());
-    }
-}
-
-fn apply_romaji(result: &mut Settings, root: &Table, name: &str, user: bool) -> Result<(), String> {
+fn apply_romaji(result: &mut Settings, root: &Table, name: &str) -> Result<(), String> {
     let map = match root.get::<Value>("romaji").map_err(|e| e.to_string())? {
         Value::Table(t) => t,
         _ => return Err(format!("{name}: expected `return {{ romaji = {{...}} }}`")),
     };
-    // Reject differently ordered spellings of the same chord within one file,
-    // but permit user settings to override bundled defaults.
+    result.romaji.clear();
+    result.chords.clear();
+    result.sequences.clear();
+    result.max_key_len = 0;
     let mut seen = HashSet::new();
     let mut explicit = HashSet::new();
     let mut configured_pairs = Vec::new();
@@ -768,65 +823,48 @@ fn apply_romaji(result: &mut Settings, root: &Table, name: &str, user: bool) -> 
         };
         let key = key.to_str().map_err(|e| e.to_string())?.to_owned();
         let sequential = sequential_key(&key).map_err(|error| format!("{name}: {error}"))?;
-        // A single named printable key can call a macro; normal outputs use the
-        // sequential path, so KA and CommaA retain shortest-rule matching.
-        let is_macro = matches!(&value, Value::Table(table) if table.raw_get::<Value>("macro").is_ok_and(|value| !matches!(value, Value::Nil)));
-        if let Some(key) = sequential.filter(|raw| !is_macro || raw.len() > 1) {
+        if let Some(key) = sequential {
             let rule = parse_rule(value, name, &key)?;
-            if matches!(rule, RomajiRule::Macro(_)) {
-                return Err(format!(
-                    "{name}: macros require a single key or chord, not sequential romaji {key:?}"
-                ));
-            }
             if key.len() == 1 {
                 let chord = Chord {
-                    mods: 0,
                     groups: vec![vec![key.as_bytes()[0].to_ascii_uppercase() as u32]],
                 };
                 if !seen.insert(chord.clone()) {
-                    return Err(format!("{name}: duplicate key after expansion: {key:?}"));
+                    return Err(format!("{name}: duplicate key: {key:?}"));
                 }
-                // A later text rule replaces an earlier single-key macro or
-                // an alias's single-key output, not just the sequential map.
+                // Replace an earlier single-key output as well as the sequential map.
                 result.chords.remove(&chord);
-                if user {
-                    result.user_chords.insert(chord);
-                }
             }
-            if user {
-                explicit.insert(key.clone());
-                if let RomajiRule::Pairs(ref pairs) = rule {
-                    configured_pairs.push((key.clone(), pairs.clone()));
-                }
-            }
-            if user && result.romaji.get(&key) != Some(&rule) {
-                result.user_romaji.insert(key.clone());
+            explicit.insert(key.clone());
+            if let RomajiRule::Pairs(ref pairs) = rule {
+                configured_pairs.push((key.clone(), pairs.clone()));
             }
             result.max_key_len = result.max_key_len.max(key.len());
             result.romaji.insert(key, rule);
         } else {
-            let chords = expand_chords(&key).map_err(|e| format!("{name}: {e}"))?;
+            let sequence = sequential_keys(&key)?;
             let output = match parse_rule(value, name, &key)? {
                 RomajiRule::Output(text) => KeyOutput::Text(text.into()),
                 RomajiRule::Text(output) => KeyOutput::Text(output),
-                RomajiRule::Parts(parts) => KeyOutput::Parts(parts),
-                RomajiRule::Macro(name) => KeyOutput::Macro(name),
                 _ => {
                     return Err(format!(
                         "{name}: chords require a string or text rule for {key:?}"
                     ))
                 }
             };
-            for chord in chords {
-                if !seen.insert(chord.clone()) {
-                    return Err(format!("{name}: duplicate key after expansion: {key:?}"));
+            if let Some(sequence) = sequence {
+                if sequence.len() > 1 {
+                    if result.sequences.insert(sequence, output).is_some() {
+                        return Err("duplicate sequence".into());
+                    }
+                    continue;
                 }
-                register_chord(result, &chord);
-                if user {
-                    result.user_chords.insert(chord.clone());
-                }
-                result.chords.insert(chord, output.clone());
             }
+            let chord = parse_chord(&key).map_err(|e| format!("{name}: {e}"))?;
+            if !seen.insert(chord.clone()) {
+                return Err(format!("{name}: duplicate key: {key:?}"));
+            }
+            result.chords.insert(chord, output);
         }
     }
     // A custom pair also controls the standalone opening/closing symbols unless
@@ -851,61 +889,6 @@ fn apply_romaji(result: &mut Settings, root: &Table, name: &str, user: bool) -> 
     Ok(())
 }
 
-fn apply_bindings(
-    result: &mut Settings,
-    root: &Table,
-    name: &str,
-    user: bool,
-) -> Result<(), String> {
-    let Some(table) = (match root.get::<Value>("bindings").map_err(|e| e.to_string())? {
-        Value::Nil => None,
-        Value::Table(t) => Some(t),
-        _ => return Err(format!("{name}: bindings must be a list")),
-    }) else {
-        return Ok(());
-    };
-    let mut seen = HashSet::new();
-    for item in table.sequence_values::<Table>() {
-        let item = item.map_err(|e| format!("{name}: {e}"))?;
-        let key = field_string(&item, "keyname")?.ok_or("bindings: missing keyname")?;
-        let context = match field_string(&item, "context")?.as_deref() {
-            Some("input") => Context::Input,
-            Some("conversion") => Context::Conversion,
-            _ => return Err(format!("{name}: invalid binding context for {key:?}")),
-        };
-        let command = match field_string(&item, "command")?.as_deref() {
-            Some("convert") => Command::Convert,
-            Some("next_candidate") => Command::NextCandidate,
-            Some("prev_candidate") => Command::PrevCandidate,
-            Some("segment_shorter") => Command::SegmentShorter,
-            Some("segment_longer") => Command::SegmentLonger,
-            Some("focus_previous") => Command::FocusPrevious,
-            Some("focus_next") => Command::FocusNext,
-            Some("delete_char") => Command::DeleteChar,
-            Some("delete_all") => Command::DeleteAll,
-            Some("ime_off") => Command::ImeOff,
-            Some("ime_on") => Command::ImeOn,
-            Some("katakana") => Command::Katakana,
-            Some("commit") => Command::Commit,
-            Some("cancel") => Command::Cancel,
-            _ => return Err(format!("{name}: invalid binding command for {key:?}")),
-        };
-        for chord in expand_chords(&key).map_err(|e| format!("{name}: {e}"))? {
-            if !seen.insert((chord.clone(), context)) {
-                return Err(format!(
-                    "{name}: duplicate binding after expansion: {key:?}"
-                ));
-            }
-            register_chord(result, &chord);
-            if user {
-                result.user_bindings.insert((chord.clone(), context));
-            }
-            result.bindings.insert((chord, context), command);
-        }
-    }
-    Ok(())
-}
-
 fn color(table: &Table, field: &str) -> Result<Option<u32>, String> {
     let Some(value) = field_string(table, field)? else {
         return Ok(None);
@@ -921,30 +904,115 @@ fn color(table: &Table, field: &str) -> Result<Option<u32>, String> {
     ))
 }
 
-fn parse_style(root: &Table, field: &str) -> Result<Style, String> {
+fn parse_style(root: &Table, field: &str, default: Style) -> Result<Style, String> {
     match root.get::<Value>(field).map_err(|e| e.to_string())? {
-        Value::Nil => Ok(Style::default()),
-        Value::Table(t) => Ok(Style {
-            foreground: color(&t, "foreground")?,
-            background: color(&t, "background")?,
-        }),
+        Value::Nil => Ok(default),
+        Value::Table(t) => {
+            let underline = match field_string(&t, "underline")
+                .map_err(|error| format!("appearance.{field}: {error}"))?.as_deref() {
+                None => default.underline,
+                Some("none") => Underline::None,
+                Some("solid") => Underline::Solid,
+                Some("dotted") => Underline::Dotted,
+                Some("bold") => Underline::Bold,
+                Some("wavy") => Underline::Wavy,
+                Some("bold_wavy") => Underline::BoldWavy,
+                Some(_) => return Err(format!("appearance.{field}.underline must be none, solid, dotted, bold, wavy or bold_wavy")),
+            };
+            Ok(Style {
+                foreground: color(&t, "foreground")?,
+                background: color(&t, "background")?,
+                underline,
+            })
+        }
         _ => Err(format!("appearance.{field} must be a table")),
     }
 }
 
+fn parse_conversion(
+    options: &mut crate::neural::Options,
+    settings: &Table,
+    base: &Path,
+) -> Result<(), String> {
+    let table = match settings
+        .get::<Value>("conversion")
+        .map_err(|e| e.to_string())?
+    {
+        Value::Nil => return Ok(()),
+        Value::Table(table) => table,
+        _ => return Err("conversion must be a table".into()),
+    };
+    for field in table.clone().pairs::<Value, Value>() {
+        let (key, _) = field.map_err(|e| e.to_string())?;
+        if !matches!(key, Value::String(ref key) if key.to_str().is_ok_and(|key| matches!(key.as_ref(), "backend" | "model" | "model_version" | "inference_limit" | "threads" | "gpu_layers")))
+        {
+            return Err("unknown conversion field".into());
+        }
+    }
+    if let Some(backend) = field_string(&table, "backend")? {
+        options.backend = match backend.as_str() {
+            "zenz" => crate::neural::Backend::Zenz,
+            "dictionary" => crate::neural::Backend::Dictionary,
+            _ => return Err("conversion.backend must be zenz or dictionary".into()),
+        };
+    }
+    if let Some(model) = field_string(&table, "model")? {
+        if model.contains('\0') {
+            return Err("conversion.model contains NUL".into());
+        }
+        options.model = resolve(&model, base)?;
+    }
+    if let Some(version) = field_string(&table, "model_version")? {
+        options.right_context = match version.as_str() {
+            "v3" => false,
+            "v3.2" => true,
+            _ => return Err("conversion.model_version must be v3 or v3.2".into()),
+        };
+    }
+    let integer = |field: &str, default: i64, min, max| -> Result<i64, String> {
+        match table.get::<Value>(field).map_err(|e| e.to_string())? {
+            Value::Nil => Ok(default),
+            Value::Integer(value) if (min..=max).contains(&value) => Ok(value),
+            _ => Err(format!(
+                "conversion.{field} must be an integer in {min}..{max}"
+            )),
+        }
+    };
+    options.inference_limit =
+        integer("inference_limit", options.inference_limit as i64, 1, 8)? as usize;
+    options.threads = integer("threads", options.threads as i64, 1, 64)? as i32;
+    options.gpu_layers = integer("gpu_layers", options.gpu_layers as i64, 0, 999)? as u32;
+    Ok(())
+}
+
 pub fn defaults() -> Result<Settings, String> {
-    let lua = execute_source(DEFAULT_ROMAJI.as_bytes(), "examples/romaji.lua")?;
-    let root = returned_table(&lua)?;
     let mut result = Settings::default();
-    apply_romaji(&mut result, &root, "examples/romaji.lua", false)?;
-    let lua = execute_source(DEFAULT_BINDINGS.as_bytes(), "examples/bindings.lua")?;
-    apply_bindings(
-        &mut result,
-        &returned_table(&lua)?,
-        "examples/bindings.lua",
-        false,
-    )?;
+    result.preedit_style.underline = Underline::Solid;
+    result.converting_style.underline = Underline::Bold;
+    result.conversion.model = home()?.join(".kakiume/models/zenz-v3-small-Q5_K_M.gguf");
+    let script = KeyScript {
+        source: Arc::from(include_bytes!("../../examples/keyevent.lua").as_slice()),
+        source_name: "examples/keyevent.lua".into(),
+    };
+    result.bindings = crate::keyscript::Runtime::load(&script)?
+        .bindings()
+        .cloned()
+        .ok_or("missing default bindings")?;
+    result.key_script = Some(script);
     Ok(result)
+}
+
+#[cfg(test)]
+pub(crate) fn test_romaji(extra: &str) -> String {
+    format!("local base=(function() {DEFAULT_ROMAJI} end)(); local extra=(function() {extra} end)(); for k,v in pairs(extra.romaji) do base.romaji[k]=v end; return base")
+}
+
+#[cfg(test)]
+pub(crate) fn test_settings() -> Result<Settings, String> {
+    let mut settings = defaults()?;
+    let lua = execute_source(DEFAULT_ROMAJI.as_bytes(), "test romaji.lua")?;
+    apply_romaji(&mut settings, &returned_table(&lua)?, "test romaji.lua")?;
+    Ok(settings)
 }
 
 pub fn load(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
@@ -952,52 +1020,33 @@ pub fn load(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
     if missing_is_default {
         match fs::metadata(path) {
             Ok(_) => (),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(result),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err("settings.lua with romaji is required".into())
+            }
             Err(error) => return Err(format!("{}: {error}", path.display())),
         }
     }
     let lua = execute(path)?;
     let settings = returned_table(&lua)?;
     let base = path.parent().unwrap_or_else(|| Path::new("."));
-    for romaji in file_paths(
-        settings.get::<Value>("romaji").map_err(|e| e.to_string())?,
-        "romaji",
-    )? {
-        let path = resolve(&romaji, base)?;
-        let romaji_lua = execute(&path)?;
-        apply_romaji(
-            &mut result,
-            &returned_table(&romaji_lua)?,
-            &path.display().to_string(),
-            true,
-        )?;
-        collect_macros(&mut result, &romaji_lua, &path.display().to_string())?;
-    }
-    let bindings = settings
-        .get::<Value>("bindings")
-        .map_err(|e| e.to_string())?;
-    let binding_paths = match &bindings {
-        Value::String(_) => true,
-        Value::Table(table) => table
-            .clone()
-            .pairs::<Value, Value>()
-            .any(|entry| matches!(entry, Ok((_, Value::String(_))))),
-        Value::Nil => false,
-        _ => return Err("bindings must be bindings, a path, or a list of paths".into()),
-    };
-    if binding_paths {
-        for file in file_paths(bindings, "bindings")? {
-            let file = resolve(&file, base)?;
-            let lua = execute(&file)?;
-            apply_bindings(
-                &mut result,
-                &returned_table(&lua)?,
-                &file.display().to_string(),
-                true,
-            )?;
+    match settings.get::<Value>("romaji").map_err(|e| e.to_string())? {
+        Value::String(file) => {
+            let path = resolve(&file.to_str().map_err(|e| e.to_string())?, base)?;
+            let romaji_lua = execute(&path)?;
+            let root = returned_table(&romaji_lua)?;
+            apply_romaji(&mut result, &root, &path.display().to_string())?;
+            reject_macros(&root)?;
         }
-    } else {
-        apply_bindings(&mut result, &settings, &path.display().to_string(), true)?;
+        Value::Table(_) => apply_romaji(&mut result, &settings, &path.display().to_string())?,
+        _ => return Err("romaji must be a table or a file path".into()),
+    }
+    if !matches!(
+        settings
+            .raw_get::<Value>("bindings")
+            .map_err(|e| e.to_string())?,
+        Value::Nil
+    ) {
+        return Err("put bindings in the keyevent script".into());
     }
     match settings
         .get::<Value>("appearance")
@@ -1005,8 +1054,8 @@ pub fn load(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
     {
         Value::Nil => (),
         Value::Table(t) => {
-            result.preedit_style = parse_style(&t, "preedit")?;
-            result.converting_style = parse_style(&t, "converting")?;
+            result.preedit_style = parse_style(&t, "preedit", result.preedit_style)?;
+            result.converting_style = parse_style(&t, "converting", result.converting_style)?;
         }
         _ => return Err("appearance must be a table".into()),
     }
@@ -1034,148 +1083,75 @@ pub fn load(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
         }
         _ => return Err("dictionaries must be a list".into()),
     }
-    collect_macros(&mut result, &lua, &path.display().to_string())?;
-    for output in result.chords.values() {
-        if let KeyOutput::Macro(name) = output {
-            if !result.macros.contains_key(name) {
-                return Err(format!("undefined macro {name:?}"));
-            }
+    parse_conversion(&mut result.conversion, &settings, base)?;
+    reject_macros(&settings)?;
+    if let Some(file) = field_string(&settings, "keyevent")? {
+        let file = resolve(&file, base)?;
+        let script = KeyScript {
+            source: Arc::from(fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?),
+            source_name: file.display().to_string(),
+        };
+        let runtime = crate::keyscript::Runtime::load(&script)?;
+        if let Some(bindings) = runtime.bindings() {
+            result.bindings = bindings.clone();
         }
+        result.key_script = Some(script);
     }
     Ok(result)
 }
 
-fn file_paths(value: Value, field: &str) -> Result<Vec<String>, String> {
-    let values = match value {
-        Value::Nil => return Ok(Vec::new()),
-        Value::String(path) => vec![Value::String(path)],
-        Value::Table(table) => {
-            let len = table.raw_len();
-            let mut count = 0;
-            for entry in table.pairs::<Value, Value>() {
-                let (key, _) = entry.map_err(|e| e.to_string())?;
-                if !matches!(key, Value::Integer(index) if index > 0 && (index as u64) <= len as u64)
-                {
-                    return Err(format!("{field}: file paths must be a dense list"));
-                }
-                count += 1;
-            }
-            if count != len {
-                return Err(format!("{field}: file paths must be a dense list"));
-            }
-            (1..=len)
-                .map(|index| table.raw_get::<Value>(index).map_err(|e| e.to_string()))
-                .collect::<Result<Vec<_>, _>>()?
-        }
-        _ => return Err(format!("{field}: expected a path or list of paths")),
-    };
-    values
-        .into_iter()
-        .map(|value| {
-            let Value::String(path) = value else {
-                return Err(format!("{field}: file paths must be strings"));
-            };
-            let path = path.to_str().map_err(|e| e.to_string())?.to_owned();
-            if path.is_empty() || path.contains('\0') {
-                return Err(format!("{field}: file paths must be nonempty and NUL-free"));
-            }
-            Ok(path)
-        })
-        .collect()
-}
-
-fn collect_macros(result: &mut Settings, lua: &Lua, name: &str) -> Result<(), String> {
-    let root = returned_table(lua)?;
-    let macros = match root.raw_get::<Value>("macros").map_err(|e| e.to_string())? {
-        Value::Nil => return Ok(()),
-        Value::Table(table) => table,
-        _ => return Err(format!("{name}: macros must be a table")),
-    };
-    let source: mlua::LuaString = lua
-        .named_registry_value("kakiume_source")
-        .map_err(|e| e.to_string())?;
-    let source: Arc<[u8]> = Arc::from(source.as_bytes().as_ref());
-    for entry in macros.pairs::<Value, Value>() {
-        let (key, value) = entry.map_err(|e| e.to_string())?;
-        let key = rule_string(key, name, "macros")?;
-        if !matches!(value, Value::Function(_)) {
-            return Err(format!("{name}: macro {key:?} must be a function"));
-        }
-        result.macros.insert(
-            key,
-            MacroDefinition {
-                source: source.clone(),
-                source_name: name.to_owned(),
-            },
-        );
+fn reject_macros(root: &Table) -> Result<(), String> {
+    if !matches!(
+        root.raw_get::<Value>("macros").map_err(|e| e.to_string())?,
+        Value::Nil
+    ) {
+        return Err("macros has been removed; use keyevent = 'keyevent.lua'".into());
     }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
-    fn subset_alias_expansion() {
-        let actual: HashSet<_> = expand_chords("Y>W|E|R").unwrap().into_iter().collect();
-        let expected: HashSet<_> = ["Y>W", "Y>E", "Y>R", "Y>W+E", "Y>W+R", "Y>E+R", "Y>W+E+R"]
-            .into_iter()
-            .map(|name| parse_chord(name).unwrap())
-            .collect();
-        assert_eq!(actual, expected);
-        assert_eq!(expand_chords("W|E>R|T").unwrap().len(), 9);
-        assert_eq!(expand_chords("A|B|C|D|E|F|G|H").unwrap().len(), 255);
-        assert_eq!(
-            expand_chords("Pipe").unwrap(),
-            vec![parse_chord("Pipe").unwrap()]
-        );
-        assert!(expand_chords("Ctrl+Y>W|E")
-            .unwrap()
-            .iter()
-            .all(|chord| chord.mods == CTRL));
-        for bad in [
-            "Y>W|",
-            "Y>|W",
-            "Y>W||E",
-            "Y>W|W",
-            "Y>Y|W",
-            "Y>W|e",
-            "Y>Ctrl|W",
-            "Y>W|E+R",
-            "A|B|C|D|E|F|G|H|I",
-        ] {
-            assert!(expand_chords(bad).is_err(), "{bad}");
-        }
-        for source in [
-            "return {romaji={['Y>W|E']='a', ['Y>W']='b'}}",
-            "return {romaji={W='a', ['W|E']='b'}}",
-        ] {
-            let lua = execute_source(source.as_bytes(), "alias").unwrap();
-            assert!(apply_romaji(
-                &mut defaults().unwrap(),
-                &returned_table(&lua).unwrap(),
-                "alias",
-                true
-            )
-            .unwrap_err()
-            .contains("duplicate key"));
-        }
-        let lua = execute_source(
-            b"return {bindings={{keyname='Y>W|E|R',context='input',command='delete_all'}}}",
-            "alias",
+    fn conversion_options_are_strict_and_paths_are_portable() {
+        use super::*;
+        let defaults = defaults().unwrap();
+        assert_eq!(defaults.conversion.backend, crate::neural::Backend::Zenz);
+        let lua = execute_source(br#"return {conversion={backend='zenz',model='models/test.gguf',model_version='v3.2',inference_limit=3,threads=4,gpu_layers=10}}"#, "test").unwrap();
+        let mut options = crate::neural::Options::default();
+        parse_conversion(
+            &mut options,
+            &returned_table(&lua).unwrap(),
+            Path::new("settings-dir"),
         )
         .unwrap();
-        let mut settings = defaults().unwrap();
-        apply_bindings(&mut settings, &returned_table(&lua).unwrap(), "alias", true).unwrap();
-        for chord in expected {
-            assert_eq!(
-                settings.bindings[&(chord.clone(), Context::Input)],
-                Command::DeleteAll
+        assert_eq!(options.model, Path::new("settings-dir/models/test.gguf"));
+        assert!(options.right_context);
+        assert_eq!(
+            (options.inference_limit, options.threads, options.gpu_layers),
+            (3, 4, 10)
+        );
+        for source in [
+            "return {conversion=false}",
+            "return {conversion={backend='unknown'}}",
+            "return {conversion={live='true'}}",
+            "return {conversion={model=''}}",
+            "return {conversion={model_version='v2'}}",
+            "return {conversion={threads=0}}",
+            "return {conversion={inference_limit=9}}",
+            "return {conversion={gpu_layers=-1}}",
+            "return {conversion={thread=2}}",
+        ] {
+            let lua = execute_source(source.as_bytes(), "test").unwrap();
+            assert!(
+                parse_conversion(&mut options, &returned_table(&lua).unwrap(), Path::new("."))
+                    .is_err(),
+                "{source}"
             );
-            assert!(settings.user_bindings.contains(&(chord, Context::Input)));
         }
     }
+
+    use super::*;
 
     #[test]
     fn canonical_key_names_and_concatenated_sequences() {
@@ -1186,11 +1162,17 @@ mod tests {
             sequential_key("LbracketRbracket").unwrap().as_deref(),
             Some("[]")
         );
-        assert_eq!(sequential_key("A12").unwrap().as_deref(), Some("a12"));
+        assert_eq!(sequential_key("AN1N2").unwrap().as_deref(), Some("a12"));
         for (name, code) in KEY_NAMES {
             assert_eq!(key_code(name).unwrap(), *code);
             assert!(name.as_bytes()[0].is_ascii_uppercase());
-            assert!(name.as_bytes()[1..].iter().all(u8::is_ascii_lowercase));
+            assert!(
+                name.as_bytes()[1..].iter().all(u8::is_ascii_lowercase)
+                    || matches!(
+                        *name,
+                        "LShift" | "RShift" | "LCtrl" | "RCtrl" | "LAlt" | "RAlt" | "LWin" | "RWin"
+                    )
+            );
             assert_eq!(key_name(*code), *name);
         }
         for symbol in 33u8..=126 {
@@ -1219,100 +1201,30 @@ mod tests {
         ] {
             assert!(sequential_key(bad).is_err(), "{bad}");
         }
-        for bad in ["a", "Space+a", "Shift+?", ">", "+", "L>>D", "Gt+gt"] {
+        for bad in ["a", "Space+a", "Shift>?", ">", "+", "L>>D", "Gt+gt"] {
             assert!(parse_chord(bad).is_err(), "{bad}");
         }
-        assert!(sequential_key("EnterA").is_err());
+        assert_eq!(
+            sequential_keys("EnterA").unwrap(),
+            Some(vec![ENTER_KEY, b'A' as u32])
+        );
+        assert_eq!(
+            sequential_keys("F1N2").unwrap(),
+            Some(vec![F1_KEY, b'2' as u32])
+        );
+        assert_eq!(sequential_keys("F12").unwrap(), Some(vec![F1_KEY + 11]));
         let lua = execute_source(b"return {romaji={KA='ka', CommaA='small'}}", "names").unwrap();
         let mut settings = defaults().unwrap();
-        apply_romaji(&mut settings, &returned_table(&lua).unwrap(), "names", true).unwrap();
-        assert_eq!(crate::render(",", false, &settings), "、");
-        assert_eq!(crate::render(",a", false, &settings), "small");
-        assert_eq!(crate::render("ka", false, &settings), "ka");
-    }
-
-    #[test]
-    fn multiple_mapping_and_binding_files_override_in_order() {
-        let dir =
-            std::env::temp_dir().join(format!("kakiume-multiple-files-{}", std::process::id()));
-        fs::create_dir_all(dir.join("sub")).unwrap();
-        let path = dir.join("settings.lua");
-        fs::write(dir.join("first.lua"), "return {romaji={KA='甲',SA='左',A={macro='old'},B='旧',['Y>W|E']={macro='shared'}},macros={old=function() return '古' end,shared=function() return '一' end}}").unwrap();
-        fs::write(dir.join("sub/second.lua"), "return {romaji={KA='乙',A='新',B={macro='shared'},['Y>W']={text='変更',convert=false}},macros={shared=function() return '二' end}}").unwrap();
-        fs::write(dir.join("bindings.lua"), "return {bindings={{keyname='Enter',context='input',command='delete_all'},{keyname='Left',context='input',command='delete_char'}}}").unwrap();
-        fs::write(
-            dir.join("bindings2.lua"),
-            "return {bindings={{keyname='Enter',context='input',command='convert'}}}",
-        )
-        .unwrap();
-        fs::write(&path, "return {romaji={'first.lua','sub/second.lua'},bindings={'bindings.lua','bindings2.lua'}}").unwrap();
-        let settings = load(&path, false).unwrap();
-        assert_eq!(crate::render("ka", false, &settings), "乙");
-        assert_eq!(crate::render("sa", false, &settings), "左");
-        assert_eq!(crate::render("a", false, &settings), "新");
-        assert!(!settings.chords.contains_key(&parse_chord("A").unwrap()));
-        assert_eq!(
-            settings.chords[&parse_chord("B").unwrap()],
-            KeyOutput::Macro("shared".into())
-        );
-        assert_eq!(
-            settings.chords[&parse_chord("Y>W").unwrap()],
-            KeyOutput::Text(TextOutput {
-                text: "変更".into(),
-                convert: false,
-                reading: None,
-                alternatives: Vec::new()
-            })
-        );
-        for name in ["Y>E", "Y>W+E"] {
-            assert_eq!(
-                settings.chords[&parse_chord(name).unwrap()],
-                KeyOutput::Macro("shared".into())
-            );
-        }
-        assert!(settings.macros["shared"]
-            .source_name
-            .ends_with("sub/second.lua"));
-        assert!(settings.macros["old"].source_name.ends_with("first.lua"));
-        assert_eq!(
-            settings.bindings[&(parse_chord("Enter").unwrap(), Context::Input)],
-            Command::Convert
-        );
-        assert_eq!(
-            settings.bindings[&(parse_chord("Left").unwrap(), Context::Input)],
-            Command::DeleteChar
-        );
-        fs::write(&path, "return {romaji={'sub/second.lua','first.lua'}}").unwrap();
-        let reversed = load(&path, false).unwrap();
-        assert_eq!(crate::render("ka", false, &reversed), "甲");
-        assert_eq!(
-            reversed.chords[&parse_chord("A").unwrap()],
-            KeyOutput::Macro("old".into())
-        );
-        for source in [
-            "return {romaji={'first.lua',17}}",
-            "return {romaji={[1]='first.lua',[3]='sub/second.lua'}}",
-            "return {romaji={extra='first.lua'}}",
-            "return {romaji={''}}",
-            "return {bindings={'bindings.lua', {keyname='Enter'}}}",
-            "return {bindings={[2]='bindings.lua'}}",
-        ] {
-            fs::write(&path, source).unwrap();
-            assert!(load(&path, false).is_err(), "{source}");
-        }
-        fs::write(&path, "return {romaji={'first.lua','missing.lua'}}").unwrap();
-        assert!(load(&path, false).unwrap_err().contains("missing.lua"));
-        fs::write(&path, "return {romaji={}}").unwrap();
-        assert_eq!(
-            crate::render("ka", false, &load(&path, false).unwrap()),
-            "か"
-        );
-        fs::remove_dir_all(dir).unwrap();
+        apply_romaji(&mut settings, &returned_table(&lua).unwrap(), "names").unwrap();
+        assert_eq!(crate::input::render(",", false, &settings), ",");
+        assert_eq!(crate::input::render(",a", false, &settings), "small");
+        assert_eq!(crate::input::render("ka", false, &settings), "ka");
     }
 
     #[test]
     fn settings_and_errors() {
-        let bundled = defaults().unwrap();
+        assert!(defaults().unwrap().romaji.is_empty());
+        let bundled = test_settings().unwrap();
         assert!(bundled.romaji.len() > 180); // Basic syllables and continuation rules live in Lua.
         assert_eq!(bundled.romaji["do"], RomajiRule::Output("ど".into()));
         assert_eq!(
@@ -1335,21 +1247,17 @@ mod tests {
                 pending: "k".into()
             }
         );
-        assert!(!bundled.held_keys.contains(&(b' ' as u32)));
         let dir = env::temp_dir().join(format!(
             "kakiume-test-{}-{:?}",
             std::process::id(),
             std::thread::current().id()
         ));
         fs::create_dir_all(&dir).unwrap();
-        assert_eq!(
-            load(&dir.join("absent.lua"), true).unwrap().romaji,
-            bundled.romaji
-        );
+        assert!(load(&dir.join("absent.lua"), true).is_err());
         assert!(load(&dir.join("absent.lua"), false).is_err());
         fs::write(
             dir.join("romaji.lua"),
-            "return {romaji = {KA = 'カ', NYA = 'にゃ', [\"Period\"] = '。', [\"Space+E\"] = 'き', [\"Ctrl+J\"] = 'じ', [\"Space+Minus\"] = '〜'}}",
+            "return {romaji = {KA = 'カ', NYA = 'にゃ', [\"Period\"] = '。', [\"Space+E\"] = 'き', [\"Ctrl>J\"] = 'じ', [\"Space+Minus\"] = '〜'}}",
         )
         .unwrap();
         let path = dir.join("settings.lua");
@@ -1365,10 +1273,10 @@ mod tests {
         }
         let settings = load(&path, false).unwrap();
         assert_eq!(settings.romaji["ka"], RomajiRule::Output("カ".into()));
-        assert_eq!(settings.romaji["shi"], RomajiRule::Output("し".into())); // Unspecified keys retain defaults.
+        assert!(!settings.romaji.contains_key("shi"));
         assert_eq!(settings.romaji["nya"], RomajiRule::Output("にゃ".into()));
         assert_eq!(settings.romaji["."], RomajiRule::Output("。".into()));
-        for symbol in "1234567890!\"#$%&'()=~|\\@[`+?;><_".chars() {
+        for symbol in ".".chars() {
             assert!(
                 settings.romaji.contains_key(&symbol.to_string()),
                 "missing {symbol}"
@@ -1379,10 +1287,10 @@ mod tests {
             KeyOutput::from("〜")
         );
         assert_eq!(
-            parse_chord("Ctrl+Period").unwrap().groups[0][0],
+            parse_chord("Ctrl>Period").unwrap().groups[1][0],
             b'.' as u32
         );
-        assert_eq!(parse_chord("Ctrl+Minus").unwrap().groups[0][0], b'-' as u32);
+        assert_eq!(parse_chord("Ctrl>Minus").unwrap().groups[1][0], b'-' as u32);
         assert_eq!(
             parse_chord("L+A").unwrap().groups,
             vec![vec![b'A' as u32, b'L' as u32]]
@@ -1406,27 +1314,26 @@ mod tests {
         assert!(parse_chord("A+B+C+D+E+F+G+H+I").is_err());
         assert_eq!(parse_chord("A").unwrap().groups[0][0], b'A' as u32);
         assert_eq!(parse_chord("Henkan").unwrap().groups[0][0], HENKAN_KEY);
-        assert!(parse_chord("Ctrl+Hyphen").is_err());
-        assert!(settings.held_keys.contains(&(b' ' as u32)));
+        assert!(parse_chord("Ctrl>Hyphen").is_err());
         assert_eq!(
             settings.chords[&parse_chord("Space+E").unwrap()],
             KeyOutput::from("き")
         );
         assert_eq!(
-            settings.chords[&parse_chord("Ctrl+J").unwrap()],
+            settings.chords[&parse_chord("Ctrl>J").unwrap()],
             KeyOutput::from("じ")
         );
         assert!(parse_chord("Space+Space").is_err());
-        assert!(parse_chord("Ctrl+Foo").is_err());
-        assert_eq!(
-            parse_chord("Shift+Ctrl+J").unwrap(),
-            parse_chord("Ctrl+Shift+J").unwrap()
+        assert!(parse_chord("Ctrl>Foo").is_err());
+        assert_ne!(
+            parse_chord("Shift>Ctrl>J").unwrap(),
+            parse_chord("Ctrl>Shift>J").unwrap()
         );
         for (source, error) in [
-            ("return {romaji = {[\"L>D\"] = {macro = 'missing'}}}", "undefined macro"),
-            ("return {romaji = {[\"L>D\"] = {macro = 'x', text = 'ない'}}}", "only macro"),
-            ("return {romaji = {ZZ = {macro = 'x'}}, macros = {x = function() return 'ない' end}}", "not sequential romaji"),
-            ("return {romaji = {}, macros = {x = 'not a function'}}", "must be a function"),
+            ("return {romaji = {[\"L>D\"] = {macro = 'missing'}}}", "unsupported"),
+            ("return {romaji = {[\"L>D\"] = {macro = 'x', text = 'ない'}}}", "unsupported"),
+            ("return {romaji = {ZZ = {macro = 'x'}}, macros = {x = function() return 'ない' end}}", "unsupported"),
+            ("return {romaji = {}, macros = {x = 'not a function'}}", "removed"),
             (
                 "return {romaji = {ZZ = {text = ''}}}",
                 "invalid romaji value",
@@ -1436,7 +1343,7 @@ mod tests {
                 "boolean",
             ),
             (
-                "return {romaji = {ZZ = {text = '漢字', reading = 'かんじ'}}}",
+                "return {romaji = {ZZ = {text = '漢字', reading = 'かんじ', convert = true}}}",
                 "requires convert = false",
             ),
             (
@@ -1470,7 +1377,7 @@ mod tests {
                 "final rule",
             ),
             (
-                "return {romaji = {[\"Ctrl+J\"] = {'じ', 'j'}}}",
+                "return {romaji = {[\"Ctrl>J\"] = {'じ', 'j'}}}",
                 "chords require",
             ),
             (
@@ -1510,36 +1417,31 @@ mod tests {
             fs::write(dir.join("romaji.lua"), source).unwrap();
             assert!(load(&path, false).unwrap_err().contains(error), "{source}");
         }
-        fs::write(&path, "return {bindings = {{keyname=\"Space\", context='input', command='commit'}, {keyname=\"Ctrl+Enter\", context='conversion', command='cancel'}}, appearance={preedit={foreground='#123456', background='#F0F0F0'}}}").unwrap();
+        fs::write(dir.join("controls.lua"), "bindings={input={Space='commit'},conversion={['Ctrl>Enter']='cancel'}}; function keyevent() default() end").unwrap();
+        fs::write(&path, "return {romaji={},keyevent='controls.lua', appearance={preedit={foreground='#123456', background='#F0F0F0'}}}").unwrap();
         let customized = load(&path, false).unwrap();
         assert_eq!(
             customized.bindings[&(parse_chord("Space").unwrap(), Context::Input)],
             Command::Commit
         );
         assert_eq!(
-            customized.bindings[&(parse_chord("Ctrl+Enter").unwrap(), Context::Conversion)],
+            customized.bindings[&(parse_chord("Ctrl>Enter").unwrap(), Context::Conversion)],
             Command::Cancel
         );
         assert_eq!(customized.preedit_style.foreground, Some(0x123456));
+        fs::write(&path, "return {bindings='bindings.lua'}").unwrap();
+        assert!(load(&path, false).is_err());
         fs::write(
-            dir.join("bindings.lua"),
-            "return {bindings={{keyname=\"Ctrl+J\",context='input',command='convert'}, {keyname=\"Space+E\",context='input',command='convert'}}}",
+            &path,
+            "return {romaji={},appearance={preedit={foreground='red'}}}",
         )
         .unwrap();
-        fs::write(&path, "return {bindings='bindings.lua'}").unwrap();
-        let external_bindings = load(&path, false).unwrap();
-        assert_eq!(
-            external_bindings.bindings[&(parse_chord("Ctrl+J").unwrap(), Context::Input)],
-            Command::Convert
-        );
-        assert!(external_bindings.held_keys.contains(&(b' ' as u32)));
-        fs::write(&path, "return {appearance={preedit={foreground='red'}}}").unwrap();
         assert!(load(&path, false).unwrap_err().contains("#RRGGBB"));
         fs::write(&path, "return {romaji = 'missing.lua'}").unwrap();
         assert!(load(&path, false).unwrap_err().contains("missing.lua"));
         fs::write(
             &path,
-            "return {dictionaries = {{format='mecab-ipadic',path='dict'}}}",
+            "return {romaji={},dictionaries = {{format='mecab-ipadic',path='dict'}}}",
         )
         .unwrap();
         assert!(load(&path, false).unwrap_err().contains("matrix.def"));
@@ -1550,7 +1452,7 @@ mod tests {
             .unwrap();
         fs::write(
             &path,
-            "return {dictionaries={{format='kakiume-binary',path='mini.kdict'}}}",
+            "return {romaji={},dictionaries={{format='kakiume-binary',path='mini.kdict'}}}",
         )
         .unwrap();
         assert_eq!(

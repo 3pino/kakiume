@@ -3,7 +3,14 @@ name = "kakiume_core"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+default = ["zenz"]
+zenz = ["dep:llama-cpp-2"]
+cuda = ["zenz", "llama-cpp-2/cuda"]
+vulkan = ["zenz", "llama-cpp-2/vulkan"]
+
 [dependencies]
+llama-cpp-2 = { version = "=0.1.160", default-features = false, optional = true }
 mlua = { version = "=0.12.0", features = ["lua54", "vendored"] }
 
 [lib]

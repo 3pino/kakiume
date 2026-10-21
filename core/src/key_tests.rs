@@ -1,0 +1,721 @@
+use super::*;
+use crate::config::{self, KeyScript};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+fn script(source: &str) -> KakiumeContext {
+    let mut s = config::test_settings().unwrap();
+    let def = KeyScript {
+        source: Arc::from(source.as_bytes()),
+        source_name: "test-keyevent.lua".into(),
+    };
+    let vm = keyscript::Runtime::load(&def).unwrap();
+    if let Some(bindings) = vm.bindings() {
+        s.bindings = bindings.clone();
+    }
+    s.key_script = Some(def);
+    KakiumeContext::with_settings(Arc::new(s))
+}
+fn event(c: &mut KakiumeContext, kind: u32, key: u32, mods: u32) -> Output {
+    c.handle(&KakiumeKeyEvent {
+        kind,
+        codepoint: key,
+        modifiers: mods,
+    })
+}
+fn down(c: &mut KakiumeContext, key: u32) -> Output {
+    event(c, KEY_DOWN, key, 0)
+}
+fn up(c: &mut KakiumeContext, key: u32) -> Output {
+    event(c, KEY_UP, key, 0)
+}
+fn tap(c: &mut KakiumeContext, key: u32) -> Output {
+    down(c, key);
+    up(c, key)
+}
+fn text(c: &mut KakiumeContext, s: &str) {
+    for ch in s.chars() {
+        event(c, TEXT, ch as u32, 0);
+    }
+}
+fn log(c: &KakiumeContext) -> Vec<String> {
+    c.key_runtime
+        .as_ref()
+        .unwrap()
+        .lua()
+        .globals()
+        .get::<mlua::Table>("log")
+        .unwrap()
+        .sequence_values::<String>()
+        .map(Result::unwrap)
+        .collect()
+}
+const LOGGER: &str = r#"bindings={}; log={}
+function keyevent()
+  local a={}; for k in pairs(modifiers) do a[#a+1]=k end; table.sort(a)
+  log[#log+1]=key..':'..table.concat(a,',')
+  default()
+end"#;
+
+#[test]
+fn release_orders_and_three_keys() {
+    let a = b'A' as u32;
+    let b = b'B' as u32;
+    let d = b'C' as u32;
+    let mut c = script(LOGGER);
+    assert_eq!(down(&mut c, a).preedit, "");
+    down(&mut c, b);
+    assert!(log(&c).is_empty());
+    assert_eq!(up(&mut c, a).preedit, "あ");
+    up(&mut c, b);
+    assert_eq!(log(&c), ["A:", "B:"]);
+    let mut c = script(LOGGER);
+    down(&mut c, a);
+    down(&mut c, b);
+    up(&mut c, b);
+    up(&mut c, a);
+    assert_eq!(log(&c), ["B:A"]);
+    assert_eq!(c.preedit(), "あb");
+    let mut c = script(LOGGER);
+    down(&mut c, a);
+    down(&mut c, b);
+    down(&mut c, d);
+    up(&mut c, d);
+    up(&mut c, b);
+    up(&mut c, a);
+    assert_eq!(log(&c), ["C:A,B"]);
+    assert_eq!(c.preedit(), "あbc");
+}
+#[test]
+fn held_modifiers_can_be_reused_without_reemitting_them() {
+    let mut c = script(LOGGER);
+    down(&mut c, b'L' as u32);
+    tap(&mut c, b'C' as u32);
+    tap(&mut c, b'D' as u32);
+    up(&mut c, b'L' as u32);
+    assert_eq!(log(&c), ["C:L", "D:L"]);
+    assert_eq!(c.preedit(), "lcd");
+    let mut c = script(
+        r#"bindings={}; function keyevent()
+      if key=='C' and modifiers.L then insert{text='行く',reading='いく',convert=false}
+      else default() end
+    end"#,
+    );
+    down(&mut c, b'L' as u32);
+    tap(&mut c, b'C' as u32);
+    tap(&mut c, b'D' as u32);
+    up(&mut c, b'L' as u32);
+    assert_eq!(c.preedit(), "行くd");
+    assert!(c.kana.0[0].fixed);
+}
+#[test]
+fn space_modifier_suppresses_its_single_binding() {
+    let mut c = script(
+        r#"function keyevent()
+      if key=='C' and modifiers.Space then insert{text='行く',reading='いく',convert=false}
+      else default() end
+    end"#,
+    );
+    text(&mut c, "ka");
+    down(&mut c, 32);
+    tap(&mut c, b'C' as u32);
+    up(&mut c, 32);
+    assert_eq!(c.preedit(), "か行く");
+    assert!(!c.in_conversion());
+}
+#[test]
+fn before_after_lookup_order_and_inapplicable_fallback() {
+    let mut c = script(
+        r#"log={}
+function before_bindings()
+ log[#log+1]='before:'..tostring(binding_command)
+ if binding_command=='commit' then insert('前') end
+end
+function after_bindings()
+ log[#log+1]='after:'..tostring(binding_command)..':'..tostring(binding_executed)
+ if binding_command=='commit' then insert('後') end
+end
+function keyevent() log[#log+1]='key'; default() end"#,
+    );
+    let out = tap(&mut c, config::ENTER_KEY);
+    assert_eq!(out.commit, "前");
+    assert_eq!(out.preedit, "後");
+    assert_eq!(log(&c), ["before:commit", "after:commit:true"]);
+    let mut c = script(
+        r#"log={}; function after_bindings()
+      log[#log+1]=tostring(binding_command)..':'..tostring(binding_executed)
+    end
+    function keyevent() error('must not run for an inapplicable binding') end"#,
+    );
+    let out = tap(&mut c, 32);
+    assert_eq!(out.commit, " ");
+    assert_eq!(log(&c), ["convert:false"]);
+    let out = tap(&mut c, config::ENTER_KEY);
+    assert_eq!(out.commit, "");
+    assert_eq!(
+        c.keyboard
+            .forward
+            .iter()
+            .map(|e| e.kind)
+            .collect::<Vec<_>>(),
+        [KEY_DOWN, KEY_UP]
+    );
+}
+#[test]
+fn binding_has_priority_and_exact_modifiers() {
+    let mut c = script(
+        r#"bindings={input={['L>C']='delete_char'}}
+      function keyevent() insert('custom') end"#,
+    );
+    text(&mut c, "ka"); // custom twice, because TEXT also enters keyevent
+    c.raw.clear();
+    c.kana.clear();
+    c.raw.push_str("ka");
+    down(&mut c, b'L' as u32);
+    tap(&mut c, b'C' as u32);
+    up(&mut c, b'L' as u32);
+    assert_eq!(c.preedit(), "");
+    let mut c = script(
+        r#"bindings={input={Space='delete_all'}}
+      function keyevent() insert('custom') end"#,
+    );
+    down(&mut c, b'L' as u32);
+    tap(&mut c, 32);
+    up(&mut c, b'L' as u32);
+    assert_eq!(c.preedit(), "custom");
+}
+#[test]
+fn mode_locals_are_persistent_and_context_local() {
+    let source = r#"bindings={}; local mode=''
+    function keyevent()
+      if key=='F1' then mode='p'
+      elseif mode=='p' and key=='P' then insert{text='たい',convert=false}
+      else mode=''; default() end
+    end"#;
+    let mut a = script(source);
+    let mut b = script(source);
+    tap(&mut a, config::F1_KEY);
+    tap(&mut a, b'P' as u32);
+    assert_eq!(a.preedit(), "たい");
+    tap(&mut b, b'P' as u32);
+    assert_eq!(b.preedit(), "p");
+}
+#[test]
+fn default_and_text_keep_romaji_and_symbols() {
+    for (keys, expected) in [
+        ("kka", "っか"),
+        ("konnnichiha", "こんにちは"),
+        ("nka", "んか"),
+        ("nn", "ん"),
+        ("k", "k"),
+    ] {
+        let mut c = KakiumeContext::default();
+        for ch in keys.chars() {
+            tap(&mut c, ch.to_ascii_uppercase() as u32);
+        }
+        assert_eq!(c.preedit(), expected, "{keys}");
+    }
+    let mut c = KakiumeContext::default();
+    tap(&mut c, b'!' as u32);
+    tap(&mut c, b'?' as u32);
+    tap(&mut c, 32);
+    assert!(c.candidates().contains(&"⁉".into()));
+    tap(&mut c, 32);
+    assert_eq!(tap(&mut c, config::ENTER_KEY).commit, "⁉");
+    let mut c = KakiumeContext::default();
+    tap(&mut c, b'[' as u32);
+    tap(&mut c, b']' as u32);
+    tap(&mut c, 32);
+    assert!(c.candidates().contains(&"【】".into()));
+}
+#[test]
+fn intrinsic_repeat_and_no_extra_release() {
+    let mut c = script(
+        r#"log={}
+      function before_bindings() log[#log+1]=tostring(binding_command)..':'..tostring(is_repeat) end
+      function keyevent() default() end"#,
+    );
+    text(&mut c, "kakaka");
+    down(&mut c, config::BACKSPACE_KEY);
+    assert_eq!(c.preedit(), "かかか");
+    down(&mut c, config::BACKSPACE_KEY);
+    assert_eq!(c.preedit(), "かか");
+    down(&mut c, config::BACKSPACE_KEY);
+    assert_eq!(c.preedit(), "か");
+    up(&mut c, config::BACKSPACE_KEY);
+    assert_eq!(c.preedit(), "か");
+    assert!(log(&c).ends_with(&["delete_char:true".into(), "delete_char:true".into()]));
+    assert!(c.keyboard.forward.is_empty());
+    assert_eq!(tap(&mut c, config::BACKSPACE_KEY).preedit, "");
+}
+#[test]
+fn repeatable_key_used_as_modifier_does_not_delete() {
+    let mut c = script(
+        r#"function keyevent()
+      if key=='C' and modifiers.Backspace then insert('後') else default() end
+    end"#,
+    );
+    text(&mut c, "ka");
+    down(&mut c, config::BACKSPACE_KEY);
+    tap(&mut c, b'C' as u32);
+    down(&mut c, config::BACKSPACE_KEY);
+    up(&mut c, config::BACKSPACE_KEY);
+    assert_eq!(c.preedit(), "か後");
+}
+#[test]
+fn repeat_stops_when_context_changes_and_never_switches_command() {
+    let mut c = script(
+        r#"bindings={input={Backspace='delete_char'}}
+      function after_bindings() if is_repeat then command('convert') end end
+      function keyevent() default() end"#,
+    );
+    text(&mut c, "kaka");
+    down(&mut c, config::BACKSPACE_KEY);
+    down(&mut c, config::BACKSPACE_KEY);
+    assert!(c.in_conversion());
+    let before = c.preedit();
+    down(&mut c, config::BACKSPACE_KEY);
+    up(&mut c, config::BACKSPACE_KEY);
+    assert_eq!(c.preedit(), before);
+    assert!(c.in_conversion());
+}
+#[test]
+fn lua_command_calls_do_not_start_repeat() {
+    let mut c = script(
+        r#"function keyevent()
+      if key=='Q' then command('delete_char') else default() end
+    end"#,
+    );
+    text(&mut c, "kaka");
+    down(&mut c, b'Q' as u32);
+    down(&mut c, b'Q' as u32);
+    down(&mut c, b'Q' as u32);
+    assert_eq!(c.preedit(), "かか");
+    up(&mut c, b'Q' as u32);
+    assert_eq!(c.preedit(), "か");
+}
+#[test]
+fn command_prefix_is_locked_after_repeat_starts() {
+    let mut c = script(
+        r#"log={}; function keyevent()
+      log[#log+1]=tostring(modifiers.Backspace); default() end"#,
+    );
+    text(&mut c, "kaka");
+    down(&mut c, config::BACKSPACE_KEY);
+    down(&mut c, config::BACKSPACE_KEY);
+    tap(&mut c, b'A' as u32);
+    up(&mut c, config::BACKSPACE_KEY);
+    assert_eq!(c.preedit(), "かあ");
+    assert_eq!(log(&c).last().unwrap(), "nil");
+}
+#[test]
+fn injected_ctrl_shortcut_has_ordered_forwarding_and_balanced_release() {
+    let mut c = KakiumeContext::default();
+    assert!(down(&mut c, config::LCTRL_KEY).consumed);
+    assert!(event(&mut c, KEY_DOWN, b'C' as u32, config::CTRL).consumed);
+    assert!(event(&mut c, KEY_UP, b'C' as u32, config::CTRL).consumed);
+    let forwarded = c.keyboard.forward.drain(..).collect::<Vec<_>>();
+    assert_eq!(
+        forwarded
+            .iter()
+            .map(|e| (e.kind, e.codepoint))
+            .collect::<Vec<_>>(),
+        [
+            (KEY_DOWN, config::LCTRL_KEY),
+            (KEY_DOWN, b'C' as u32),
+            (KEY_UP, b'C' as u32)
+        ]
+    );
+    assert!(up(&mut c, config::LCTRL_KEY).consumed);
+    assert_eq!(c.keyboard.forward.pop_front().unwrap().kind, KEY_UP);
+    assert!(c.keyboard.forward.is_empty());
+}
+#[test]
+fn modifier_policy_is_global_and_not_automatically_linked_to_ime() {
+    let mut c = script(
+        r#"bindings={input={F1='modifiers_pass', F2='modifiers_hold', Muhenkan='ime_off'},imeoff={['F>G']='ime_on'}}
+      function keyevent() default() end"#,
+    );
+    assert!(c.keyboard.hold_modifiers);
+    tap(&mut c, config::F1_KEY);
+    assert!(!c.keyboard.hold_modifiers);
+    tap(&mut c, config::MUHENKAN_KEY);
+    assert!(!c.ime_enabled);
+    assert!(!c.keyboard.hold_modifiers);
+    assert!(!down(&mut c, b'W' as u32).consumed);
+    assert!(!down(&mut c, b'W' as u32).consumed); // Game-style repeat stays native.
+    assert!(!up(&mut c, b'W' as u32).consumed);
+    assert!(!down(&mut c, b'F' as u32).consumed);
+    tap(&mut c, b'G' as u32);
+    assert!(c.ime_enabled);
+    assert!(!up(&mut c, b'F' as u32).consumed);
+    assert!(c.keyboard.forward.is_empty());
+    tap(&mut c, config::F1_KEY + 1);
+    assert!(c.keyboard.hold_modifiers);
+}
+#[test]
+fn initial_hold_allows_off_state_ordinary_activation_without_leaking_prefix() {
+    let mut c = script(
+        r#"bindings={input={Muhenkan='ime_off'},imeoff={['F>G']='ime_on'}}
+      function keyevent() default() end"#,
+    );
+    tap(&mut c, config::MUHENKAN_KEY);
+    assert!(!c.ime_enabled);
+    assert!(down(&mut c, b'F' as u32).consumed);
+    assert!(down(&mut c, b'G' as u32).consumed);
+    up(&mut c, b'G' as u32);
+    assert!(c.ime_enabled);
+    up(&mut c, b'F' as u32);
+    assert!(c.keyboard.forward.is_empty());
+}
+#[test]
+fn passed_ctrl_is_not_replayed_and_policy_changes_do_not_steal_its_release() {
+    let mut c = script(
+        r#"bindings={input={F1='modifiers_pass',Muhenkan='ime_off'},imeoff={['Ctrl>Space']='ime_on'}}
+      function after_bindings() if binding_command=='ime_on' then command('modifiers_hold') end end
+      function keyevent() default() end"#,
+    );
+    tap(&mut c, config::F1_KEY);
+    tap(&mut c, config::MUHENKAN_KEY);
+    assert!(!down(&mut c, config::LCTRL_KEY).consumed);
+    event(&mut c, KEY_DOWN, 32, config::CTRL);
+    event(&mut c, KEY_UP, 32, config::CTRL);
+    assert!(c.ime_enabled);
+    assert!(!c.keyboard.hold_modifiers); // Activation does not run after_bindings.
+    assert!(c.execute_command(Command::ModifiersHold, &mut String::new()));
+    assert!(c.keyboard.hold_modifiers);
+    assert!(!up(&mut c, config::LCTRL_KEY).consumed);
+    assert!(c.keyboard.forward.is_empty());
+}
+#[test]
+fn left_right_modifiers_and_release_order_are_distinct() {
+    let mut c = script(
+        r#"bindings={}; log={}; function keyevent()
+      if key=='A' then log[#log+1]=tostring(modifiers.Shift)..':'..tostring(modifierslr.LShift)..':'..tostring(modifierslr.RShift) end
+    end"#,
+    );
+    down(&mut c, config::LSHIFT_KEY);
+    down(&mut c, config::RSHIFT_KEY);
+    event(&mut c, KEY_DOWN, b'A' as u32, config::SHIFT);
+    event(&mut c, KEY_UP, b'A' as u32, config::SHIFT);
+    up(&mut c, config::LSHIFT_KEY);
+    event(&mut c, KEY_DOWN, b'A' as u32, config::SHIFT);
+    event(&mut c, KEY_UP, b'A' as u32, config::SHIFT);
+    up(&mut c, config::RSHIFT_KEY);
+    assert_eq!(log(&c), ["true:true:true", "true:nil:true"]);
+}
+#[test]
+fn all_phases_roll_back_editor_commit_forwarding_and_routing_on_error() {
+    let mut c = script(
+        r#"local first=true
+      function before_bindings()
+        if key=='Q' and first then first=false; command('commit'); insert('bad'); command('modifiers_pass'); error('test failure') end
+      end
+      function keyevent() default() end"#,
+    );
+    text(&mut c, "ka");
+    let failed = tap(&mut c, b'Q' as u32);
+    assert_eq!(failed.preedit, "か");
+    assert!(failed.commit.is_empty());
+    assert!(c.keyboard.hold_modifiers);
+    assert!(c.keyboard.forward.is_empty());
+    assert!(unsafe { CStr::from_ptr(kakiume_last_error()) }
+        .to_str()
+        .unwrap()
+        .contains("test failure"));
+    assert_eq!(tap(&mut c, b'A' as u32).preedit, "かあ");
+    let mut c = script(
+        r#"function after_bindings() if binding_command=='commit' then error('after') end end
+      function keyevent() default() end"#,
+    );
+    text(&mut c, "ka");
+    let out = tap(&mut c, config::ENTER_KEY);
+    assert_eq!(out.preedit, "か");
+    assert!(out.commit.is_empty());
+}
+#[test]
+fn operation_validation_limits_and_instruction_budget_reset() {
+    for body in [
+        "while true do end",
+        "for i=1,33 do insert('x') end",
+        "insert{text='x',reading='a',convert=true}",
+        "command('modifiers_hold','F')",
+        "return {text='old'}",
+    ] {
+        let src=format!("local first=true; function keyevent() if key=='Q' and first then first=false; {body} else default() end end");
+        let mut c = script(&src);
+        text(&mut c, "ka");
+        assert_eq!(tap(&mut c, b'Q' as u32).preedit, "か");
+        assert_eq!(tap(&mut c, b'A' as u32).preedit, "かあ");
+    }
+}
+#[test]
+fn preflight_and_poll_never_call_lua() {
+    let mut c=script("log={}; function before_bindings() log[#log+1]='called' end; function keyevent() default() end");
+    let e = KakiumeKeyEvent {
+        kind: KEY_DOWN,
+        codepoint: b'A' as u32,
+        modifiers: 0,
+    };
+    for _ in 0..20 {
+        assert!(c.wants(&e));
+        assert!(c.poll_neural().is_none());
+    }
+    assert!(log(&c).is_empty());
+    c.handle(&e);
+    assert!(log(&c).is_empty());
+    up(&mut c, b'A' as u32);
+    assert_eq!(log(&c), ["called"]);
+}
+#[test]
+fn focus_loss_and_lost_release_do_not_finish_a_chord() {
+    let mut c = script(LOGGER);
+    down(&mut c, b'A' as u32);
+    unsafe {
+        kakiume_suspend(&mut c);
+    }
+    up(&mut c, b'A' as u32);
+    assert!(log(&c).is_empty());
+    assert_eq!(c.preedit(), "");
+    let e = ForwardEvent {
+        kind: KEY_DOWN,
+        codepoint: b'A' as u32,
+        modifiers: 0,
+        physical: 123,
+    };
+    c.handle_physical(e);
+    unsafe {
+        kakiume_cancel_physical_key(&mut c, 123);
+    }
+    c.handle_physical(ForwardEvent { kind: KEY_UP, ..e });
+    assert!(log(&c).is_empty());
+}
+#[test]
+fn physical_identity_survives_shift_and_layout_changes() {
+    let mut c = script(LOGGER);
+    c.handle_physical(ForwardEvent {
+        kind: KEY_DOWN,
+        codepoint: b'!' as u32,
+        modifiers: config::SHIFT,
+        physical: 42,
+    });
+    c.handle_physical(ForwardEvent {
+        kind: KEY_UP,
+        codepoint: b'1' as u32,
+        modifiers: 0,
+        physical: 42,
+    });
+    assert_eq!(log(&c), ["Exclam:"]);
+    assert_eq!(c.preedit(), "！");
+}
+#[test]
+fn multiple_inserts_keep_or_and_fixed_metadata_in_the_same_editor() {
+    let mut c = script(
+        r#"function keyevent()
+      insert{alternatives={'かえり','かえ'}}; insert{text='たい',convert=false}
+    end"#,
+    );
+    tap(&mut c, b'Q' as u32);
+    assert_eq!(c.preedit(), "かえりたい");
+    assert_eq!(c.kana.0[0].alternatives, ["かえり", "かえ"]);
+    assert!(c.kana.0[1].fixed);
+    let mut commit = String::new();
+    c.execute_command(Command::Convert, &mut commit);
+    c.execute_command(Command::CandidateNext, &mut commit);
+    c.execute_command(Command::Commit, &mut commit);
+    assert_eq!(commit, "かえたい");
+}
+#[test]
+fn script_files_are_relative_validated_and_legacy_syntax_is_rejected() {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "kakiume-keyscript-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("settings.lua");
+    std::fs::write(&path, "return {romaji={},keyevent='keys.lua'}").unwrap();
+    for source in [
+        "function keyevent() end",
+        "local x=1; function keyevent() insert(tostring(x)); x=x+1 end",
+    ] {
+        std::fs::write(dir.join("keys.lua"), source).unwrap();
+        assert!(config::load(&path, false).is_ok());
+    }
+    for source in [
+        "function keyevent(",
+        "function keyevent() end; before_bindings=3",
+        "bindings={input={['Y>W|E']='ime_on'}}; function keyevent() end",
+        "bindings={input={A='unknown'}}; function keyevent() end",
+        "bindings={input={A={command='delete_char',repeatable=true}}}; function keyevent() end",
+        "macros={}; function keyevent() end",
+        "function keyevent() end; insert('startup')",
+        "function keyevent() end; while true do end",
+    ] {
+        std::fs::write(dir.join("keys.lua"), source).unwrap();
+        assert!(config::load(&path, false).is_err(), "{source}");
+    }
+    for source in ["return {macros={}}", "return {romaji='old.lua'}"] {
+        std::fs::write(dir.join("old.lua"), "return {romaji={Q={macro='old'}}}").unwrap();
+        std::fs::write(&path, source).unwrap();
+        assert!(config::load(&path, false).is_err(), "{source}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+#[test]
+fn null_ffi_and_invalid_events_remain_safe() {
+    unsafe {
+        assert!(kakiume_handle_key(std::ptr::null_mut(), std::ptr::null()).is_null());
+        assert!(kakiume_handle_physical_key(std::ptr::null_mut(), std::ptr::null()).is_null());
+        assert_eq!(
+            kakiume_take_forward_event(std::ptr::null_mut(), std::ptr::null_mut()),
+            0
+        );
+    }
+    let mut c = KakiumeContext::default();
+    assert_eq!(event(&mut c, 1, b'A' as u32, 0).status, 1);
+    assert_eq!(event(&mut c, KEY_DOWN, 0x120000, 0).status, 1);
+}
+
+#[test]
+fn unordered_off_activation_captures_main_even_with_prefix_passthrough() {
+    let mut c=script("bindings={input={F1='modifiers_pass',Muhenkan='ime_off'},imeoff={['F+G']='ime_on'}}; function keyevent() default() end");
+    tap(&mut c, config::F1_KEY);
+    tap(&mut c, config::MUHENKAN_KEY);
+    assert!(!down(&mut c, b'F' as u32).consumed);
+    assert!(down(&mut c, b'G' as u32).consumed);
+    up(&mut c, b'G' as u32);
+    assert!(c.ime_enabled);
+    assert!(!up(&mut c, b'F' as u32).consumed);
+    assert!(c.keyboard.forward.is_empty());
+}
+#[test]
+fn physical_release_needs_no_second_layout_translation() {
+    let mut c = script(LOGGER);
+    c.handle_physical(ForwardEvent {
+        kind: KEY_DOWN,
+        codepoint: b'A' as u32,
+        modifiers: 0,
+        physical: 12,
+    });
+    let out = c.handle_physical(ForwardEvent {
+        kind: KEY_UP,
+        codepoint: 0,
+        modifiers: 0,
+        physical: 12,
+    });
+    assert_eq!(out.status, 0);
+    assert_eq!(out.preedit, "あ");
+    assert_eq!(log(&c), ["A:"]);
+}
+#[test]
+fn shipped_scripts_load_and_the_user_mode_example_runs() {
+    let mut c = script(include_str!("../../examples/macros2.lua"));
+    tap(&mut c, config::F1_KEY);
+    assert_eq!(tap(&mut c, b'P' as u32).preedit, "たい");
+    assert!(c.kana.0[0].fixed);
+    let mut c = script(include_str!("../../examples/keyevent.lua"));
+    assert_eq!(tap(&mut c, b'A' as u32).preedit, "あ");
+}
+#[test]
+fn pipeline_errors_undo_queued_native_effects_and_delivery_ownership() {
+    let mut c=script("function before_bindings() if key=='C' then default() end end; function after_bindings() if key=='C' then error('after replay') end end; function keyevent() default() end");
+    down(&mut c, config::LCTRL_KEY);
+    event(&mut c, KEY_DOWN, b'C' as u32, config::CTRL);
+    event(&mut c, KEY_UP, b'C' as u32, config::CTRL);
+    assert!(c.keyboard.forward.is_empty());
+    assert!(up(&mut c, config::LCTRL_KEY).consumed);
+    assert!(c.keyboard.forward.is_empty());
+}
+#[test]
+fn repeat_exhaustion_never_deletes_host_text() {
+    let mut c = KakiumeContext::default();
+    text(&mut c, "ka");
+    down(&mut c, config::BACKSPACE_KEY);
+    for _ in 0..20 {
+        down(&mut c, config::BACKSPACE_KEY);
+    }
+    up(&mut c, config::BACKSPACE_KEY);
+    assert_eq!(c.preedit(), "");
+    assert!(c.keyboard.forward.is_empty());
+}
+#[test]
+fn operation_budget_spans_all_callbacks_and_lua_memory_is_bounded() {
+    let mut c=script("local first=true; function before_bindings() if key=='Q' and first then for i=1,31 do insert('x') end end end; function keyevent() if key=='Q' and first then first=false; insert('y'); insert('z') else default() end end");
+    text(&mut c, "ka");
+    assert_eq!(tap(&mut c, b'Q' as u32).preedit, "か");
+    assert_eq!(tap(&mut c, b'A' as u32).preedit, "かあ");
+    let mut c=script("local first=true; function keyevent() if key=='Q' and first then first=false; local s=string.rep('x',9*1024*1024) else default() end end");
+    text(&mut c, "ka");
+    assert_eq!(tap(&mut c, b'Q' as u32).preedit, "か");
+    assert_eq!(tap(&mut c, b'A' as u32).preedit, "かあ");
+}
+#[test]
+fn text_api_passes_through_while_ime_is_off() {
+    let mut c = KakiumeContext::default();
+    tap(&mut c, config::MUHENKAN_KEY);
+    assert!(!event(&mut c, TEXT, b'A' as u32, 0).consumed);
+    assert_eq!(c.preedit(), "");
+    assert!(c.keyboard.forward.is_empty());
+}
+#[test]
+fn empty_binding_repeat_delegates_to_host_but_keeps_ordered_release() {
+    let mut c = KakiumeContext::default();
+    down(&mut c, config::BACKSPACE_KEY);
+    down(&mut c, config::BACKSPACE_KEY);
+    down(&mut c, config::BACKSPACE_KEY);
+    assert!(up(&mut c, config::BACKSPACE_KEY).consumed);
+    assert_eq!(
+        c.keyboard
+            .forward
+            .iter()
+            .map(|e| e.kind)
+            .collect::<Vec<_>>(),
+        [KEY_DOWN, KEY_DOWN, KEY_UP]
+    );
+    let mut c = KakiumeContext::default();
+    down(&mut c, config::BACKSPACE_KEY);
+    down(&mut c, config::BACKSPACE_KEY);
+    tap(&mut c, b'A' as u32);
+    down(&mut c, config::BACKSPACE_KEY);
+    up(&mut c, config::BACKSPACE_KEY);
+    assert_eq!(c.preedit(), "あ");
+    assert_eq!(
+        c.keyboard
+            .forward
+            .iter()
+            .map(|e| e.kind)
+            .collect::<Vec<_>>(),
+        [KEY_DOWN, KEY_UP]
+    );
+}
+#[test]
+fn native_shift_enter_keeps_shift_and_explicit_side_bindings_match() {
+    let mut c = KakiumeContext::default();
+    down(&mut c, config::LSHIFT_KEY);
+    event(&mut c, KEY_DOWN, config::ENTER_KEY, config::SHIFT);
+    event(&mut c, KEY_UP, config::ENTER_KEY, config::SHIFT);
+    assert_eq!(
+        c.keyboard
+            .forward
+            .iter()
+            .map(|e| e.codepoint)
+            .collect::<Vec<_>>(),
+        [config::LSHIFT_KEY, config::ENTER_KEY, config::ENTER_KEY]
+    );
+    assert!(up(&mut c, config::LSHIFT_KEY).consumed);
+    assert_eq!(c.keyboard.forward.back().unwrap().kind, KEY_UP);
+    let mut c=script("bindings={input={['LShift>Left']='delete_char',['RShift>Left']='delete_all'}}; function keyevent() default() end");
+    text(&mut c, "kaka");
+    down(&mut c, config::LSHIFT_KEY);
+    event(&mut c, KEY_DOWN, config::LEFT_KEY, config::SHIFT);
+    event(&mut c, KEY_UP, config::LEFT_KEY, config::SHIFT);
+    up(&mut c, config::LSHIFT_KEY);
+    assert_eq!(c.preedit(), "か");
+    down(&mut c, config::RSHIFT_KEY);
+    event(&mut c, KEY_DOWN, config::LEFT_KEY, config::SHIFT);
+    event(&mut c, KEY_UP, config::LEFT_KEY, config::SHIFT);
+    up(&mut c, config::RSHIFT_KEY);
+    assert_eq!(c.preedit(), "");
+    assert!(c.keyboard.forward.is_empty());
+}

@@ -1,0 +1,736 @@
+//! Release-order recognition and delivery ownership. No Lua is run by preflight.
+use crate::config::{self, Chord, Command, Context, KeyOutput};
+use crate::keyscript::{Operation, Runtime, Snapshot};
+use crate::{last_error, KakiumeContext, KakiumeKeyEvent, Output, KEY_DOWN, KEY_UP, TEXT};
+use std::collections::VecDeque;
+
+pub(crate) fn base(key: u32) -> u32 {
+    match key {
+        config::LSHIFT_KEY | config::RSHIFT_KEY => config::SHIFT_KEY,
+        config::LCTRL_KEY | config::RCTRL_KEY => config::CTRL_KEY,
+        config::LALT_KEY | config::RALT_KEY => config::ALT_KEY,
+        config::LWIN_KEY | config::RWIN_KEY => config::WIN_KEY,
+        k => k,
+    }
+}
+pub(crate) fn modifier(key: u32) -> u32 {
+    match base(key) {
+        config::SHIFT_KEY => config::SHIFT,
+        config::CTRL_KEY => config::CTRL,
+        config::ALT_KEY => config::ALT,
+        config::WIN_KEY => config::WIN,
+        _ => 0,
+    }
+}
+pub(crate) fn valid(key: u32) -> bool {
+    char::from_u32(key).is_some_and(|c| !c.is_control())
+        || config::KEY_NAMES.iter().any(|(_, k)| *k == key)
+        || (config::F1_KEY..config::F1_KEY + 24).contains(&key)
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ForwardEvent {
+    pub kind: u32,
+    pub codepoint: u32,
+    pub modifiers: u32,
+    /// Opaque adapter identity (Windows VK/scan/extended). Zero for TEXT/legacy callers.
+    pub physical: u32,
+}
+#[derive(Clone, Debug)]
+struct Press {
+    id: u64,
+    event: ForwardEvent,
+    used: bool,
+    claimed: bool,
+    delivered: bool, // Host has an outstanding down (original or queued).
+    passed: bool,    // This physical press was delivered originally, not replayed.
+    repeat: Option<(Context, Command)>,
+    stopped: bool,
+}
+#[derive(Clone, Debug)]
+struct Stroke {
+    keys: Vec<Press>, // Original press order; main key is last.
+    mask: u32,
+    repeat: bool,
+    text: Option<char>,
+}
+impl Stroke {
+    fn main(&self) -> &Press {
+        self.keys.last().unwrap()
+    }
+    fn matches(&self, chord: &Chord) -> bool {
+        let mut mask = self.mask;
+        for key in chord.groups.iter().flatten() {
+            mask &= !modifier(*key);
+        }
+        if mask != 0
+            && !(crate::typing_symbol(self.main().event.codepoint, mask)
+                && mask & !config::SHIFT == 0)
+        {
+            return false;
+        }
+        let mut keys: Vec<u32> = self
+            .keys
+            .iter()
+            .filter(|p| {
+                modifier(p.event.codepoint) == 0
+                    || chord
+                        .groups
+                        .iter()
+                        .flatten()
+                        .any(|key| *key == p.event.codepoint || *key == base(p.event.codepoint))
+                    || p.id == self.main().id
+            })
+            .map(|p| p.event.codepoint)
+            .collect();
+        let mut generic_seen = Vec::new();
+        keys.retain(|key| {
+            let generic = base(*key);
+            if modifier(*key) != 0
+                && chord
+                    .groups
+                    .iter()
+                    .flatten()
+                    .any(|wanted| *wanted == generic)
+            {
+                if generic_seen.contains(&generic) {
+                    return false;
+                }
+                generic_seen.push(generic);
+            }
+            true
+        });
+        // A mask-only caller has no physical modifier presses to order. Supply
+        // generic modifiers before the main key; physical callers retain order.
+        let mut implicit = Vec::new();
+        for key in chord.groups.iter().flatten() {
+            let bit = modifier(*key);
+            if matches!(
+                *key,
+                config::SHIFT_KEY | config::CTRL_KEY | config::ALT_KEY | config::WIN_KEY
+            ) && self.mask & bit != 0
+                && !keys.iter().any(|k| modifier(*k) == bit)
+            {
+                implicit.push(*key);
+            }
+        }
+        implicit.extend(keys);
+        keys = implicit;
+        if keys.len() != chord.groups.iter().map(Vec::len).sum::<usize>() {
+            return false;
+        }
+        let mut stage = 0;
+        let mut seen = Vec::new();
+        for key in keys {
+            let Some((i, expected)) = chord.groups.iter().enumerate().find_map(|(i, group)| {
+                group
+                    .iter()
+                    .find(|k| **k == key || **k == base(key))
+                    .map(|k| (i, *k))
+            }) else {
+                return false;
+            };
+            if i < stage
+                || seen.contains(&expected)
+                || chord.groups[..i]
+                    .iter()
+                    .flatten()
+                    .any(|k| !seen.contains(k))
+            {
+                return false;
+            }
+            stage = i;
+            seen.push(expected);
+        }
+        true
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Keyboard {
+    pressed: Vec<Press>,
+    next_id: u64,
+    pub hold_modifiers: bool,
+    pub forward: VecDeque<ForwardEvent>,
+    sequence: Vec<Press>,
+}
+impl Default for Keyboard {
+    fn default() -> Self {
+        Self {
+            pressed: Vec::new(),
+            next_id: 0,
+            hold_modifiers: true,
+            forward: VecDeque::new(),
+            sequence: Vec::new(),
+        }
+    }
+}
+impl Keyboard {
+    fn index(&self, event: &ForwardEvent) -> Option<usize> {
+        self.pressed.iter().position(|p| {
+            if event.physical != 0 {
+                p.event.physical == event.physical
+            } else {
+                p.event.codepoint == event.codepoint
+            }
+        })
+    }
+    fn press(&self, id: u64) -> Option<&Press> {
+        self.pressed.iter().find(|p| p.id == id)
+    }
+    fn press_mut(&mut self, id: u64) -> Option<&mut Press> {
+        self.pressed.iter_mut().find(|p| p.id == id)
+    }
+    fn stroke(&self, index: usize, current_mods: u32, repeat: bool) -> Stroke {
+        let main = self.pressed[index].clone();
+        let mut keys: Vec<_> = self
+            .pressed
+            .iter()
+            .filter(|p| p.id < main.id && p.repeat.is_none() && !p.stopped)
+            .cloned()
+            .collect();
+        let mask = keys
+            .iter()
+            .fold(main.event.modifiers & current_mods, |m, p| {
+                m | modifier(p.event.codepoint)
+            })
+            & !modifier(main.event.codepoint);
+        keys.push(main);
+        Stroke {
+            keys,
+            mask,
+            repeat,
+            text: None,
+        }
+    }
+    fn mark_claimed(&mut self, stroke: &Stroke) {
+        for p in &stroke.keys {
+            if let Some(p) = self.press_mut(p.id) {
+                p.claimed = true;
+            }
+        }
+    }
+    // Retain delivery obligations, but never finish an interrupted chord on refocus.
+    pub fn cancel(&mut self, physical: u32) {
+        self.pressed.retain(|p| p.event.physical != physical);
+    }
+    pub fn discard_sequence(&mut self) {
+        self.sequence.clear();
+    }
+    pub fn suspend(&mut self) {
+        self.forward.clear();
+        self.sequence.clear();
+        self.pressed.retain(|p| p.delivered);
+        for p in &mut self.pressed {
+            p.used = true;
+            p.claimed = true;
+            p.repeat = None;
+            p.stopped = true;
+        }
+    }
+}
+
+// Only editor data is rolled back. Lua locals deliberately persist, as with Lua exceptions.
+struct EditorBackup {
+    raw: String,
+    kana: crate::input::InputText,
+    segments: Vec<crate::composition::ConversionSegment>,
+    focused: usize,
+    preview: Option<crate::composition::LivePreview>,
+    layout: Option<crate::composition::LivePreview>,
+    pending_conversion: Option<crate::input::InputText>,
+    enabled: bool,
+    keyboard: Keyboard,
+}
+impl EditorBackup {
+    fn take(c: &KakiumeContext) -> Self {
+        Self {
+            raw: c.raw.clone(),
+            kana: c.kana.clone(),
+            segments: c.segments.clone(),
+            focused: c.focused_segment,
+            preview: c.live_preview.clone(),
+            layout: c.conversion_layout.clone(),
+            pending_conversion: c.pending_conversion.clone(),
+            enabled: c.ime_enabled,
+            keyboard: c.keyboard.clone(),
+        }
+    }
+    fn restore(self, c: &mut KakiumeContext) {
+        c.raw = self.raw;
+        c.kana = self.kana;
+        c.segments = self.segments;
+        c.focused_segment = self.focused;
+        c.live_preview = self.preview;
+        c.conversion_layout = self.layout;
+        c.pending_conversion = self.pending_conversion;
+        c.ime_enabled = self.enabled;
+        c.keyboard = self.keyboard;
+    }
+}
+
+impl KakiumeContext {
+    fn binding(&self, s: &Stroke) -> Option<Command> {
+        self.settings
+            .bindings
+            .iter()
+            .filter(|((chord, ctx), _)| *ctx == self.context() && s.matches(chord))
+            .max_by_key(|((chord, _), _)| (chord.groups.len(), chord.groups.clone()))
+            .map(|(_, c)| *c)
+    }
+    fn modifier_candidate(&self, key: u32) -> bool {
+        if modifier(key) != 0 {
+            return true;
+        }
+        self.settings.bindings.keys().any(|(c, _)| {
+            c.groups.iter().enumerate().any(|(i, group)| {
+                group.contains(&key) && (i + 1 < c.groups.len() || group.len() > 1)
+            })
+        })
+    }
+    pub(super) fn wants(&self, event: &KakiumeKeyEvent) -> bool {
+        if !valid(event.codepoint)
+            || event.modifiers & !config::ALL_MODS != 0
+            || !matches!(event.kind, TEXT | KEY_DOWN | KEY_UP)
+        {
+            return false;
+        }
+        if event.kind == TEXT {
+            return self.ime_enabled && event.modifiers == 0;
+        }
+        self.capture(ForwardEvent {
+            kind: event.kind,
+            codepoint: event.codepoint,
+            modifiers: event.modifiers,
+            physical: 0,
+        })
+    }
+    fn capture(&self, event: ForwardEvent) -> bool {
+        if let Some(i) = self.keyboard.index(&event) {
+            return !self.keyboard.pressed[i].passed;
+        }
+        if event.kind == KEY_UP {
+            return false;
+        }
+        let prefix = self.modifier_candidate(event.codepoint);
+        if self.ime_enabled && !prefix {
+            return true;
+        }
+        // Even a possible prefix is captured when it is now the main key of
+        // a complete combination; pass/hold selects the prefix's delivery.
+        let mut board = self.keyboard.clone();
+        board.next_id += 1;
+        board.pressed.push(Press {
+            id: board.next_id,
+            event,
+            used: false,
+            claimed: false,
+            delivered: false,
+            passed: false,
+            repeat: None,
+            stopped: false,
+        });
+        let stroke = board.stroke(board.pressed.len() - 1, event.modifiers, false);
+        if self.binding(&stroke).is_some() && (!prefix || stroke.keys.len() > 1 || stroke.mask != 0)
+        {
+            return true;
+        }
+        prefix && self.keyboard.hold_modifiers
+    }
+    pub(super) fn handle(&mut self, event: &KakiumeKeyEvent) -> Output {
+        self.handle_physical(ForwardEvent {
+            kind: event.kind,
+            codepoint: event.codepoint,
+            modifiers: event.modifiers,
+            physical: 0,
+        })
+    }
+    pub(super) fn handle_physical(&mut self, mut event: ForwardEvent) -> Output {
+        if event.kind == KEY_UP {
+            if let Some(index) = self.keyboard.index(&event) {
+                event.codepoint = self.keyboard.pressed[index].event.codepoint;
+            }
+        }
+        let mut commit = String::new();
+        if event.modifiers & !config::ALL_MODS != 0
+            || !valid(event.codepoint)
+            || !matches!(event.kind, TEXT | KEY_DOWN | KEY_UP)
+        {
+            let mut out = self.output(false, commit);
+            out.status = 1;
+            return out;
+        }
+        if event.kind == TEXT {
+            if event.modifiers != 0 || !self.ime_enabled {
+                return self.output(false, commit);
+            }
+            let Some(ch) = char::from_u32(event.codepoint) else {
+                let mut o = self.output(false, commit);
+                o.status = 1;
+                return o;
+            };
+            self.keyboard.next_id += 1;
+            let press = Press {
+                id: self.keyboard.next_id,
+                event,
+                used: false,
+                claimed: false,
+                delivered: false,
+                passed: false,
+                repeat: None,
+                stopped: false,
+            };
+            let s = Stroke {
+                keys: vec![press],
+                mask: 0,
+                repeat: false,
+                text: Some(ch),
+            };
+            self.dispatch(&s, None, &mut commit);
+            self.sync_neural();
+            return self.output(true, commit);
+        }
+        if event.kind == KEY_DOWN {
+            if let Some(index) = self.keyboard.index(&event) {
+                let p = &self.keyboard.pressed[index];
+                let captured = !p.passed;
+                if captured && p.delivered {
+                    let mut e = p.event;
+                    e.kind = KEY_DOWN;
+                    if p.repeat.is_some()
+                        && (!self.raw.is_empty() || !self.kana.is_empty() || self.in_conversion())
+                    {
+                        e.kind = KEY_UP;
+                        self.keyboard.pressed[index].delivered = false;
+                    }
+                    self.keyboard.forward.push_back(e);
+                } else if captured {
+                    self.repeat_key(index, event.modifiers, &mut commit);
+                }
+                self.sync_neural();
+                return self.output(captured, commit);
+            }
+            let captured = self.capture(event);
+            self.keyboard.next_id += 1;
+            self.keyboard.pressed.push(Press {
+                id: self.keyboard.next_id,
+                event,
+                used: false,
+                claimed: false,
+                delivered: !captured,
+                passed: !captured,
+                repeat: None,
+                stopped: false,
+            });
+            return self.output(captured, commit);
+        }
+        let Some(index) = self.keyboard.index(&event) else {
+            return self.output(false, commit);
+        };
+        let press = &self.keyboard.pressed[index];
+        let captured = !press.passed;
+        if !press.used && press.repeat.is_none() && !press.stopped {
+            let s = self.keyboard.stroke(index, event.modifiers, false);
+            for p in &s.keys[..s.keys.len() - 1] {
+                if let Some(p) = self.keyboard.press_mut(p.id) {
+                    p.used = true;
+                }
+            }
+            let binding = self.binding(&s);
+            self.dispatch(&s, binding, &mut commit);
+        }
+        // Replayed downs own their releases too: an original up must not
+        // overtake the queued injected down in the host's message stream.
+        if let Some(i) = self.keyboard.index(&event) {
+            let p = self.keyboard.pressed.remove(i);
+            if p.delivered && !p.passed {
+                self.keyboard.forward.push_back(ForwardEvent {
+                    kind: KEY_UP,
+                    ..p.event
+                });
+            }
+        }
+        self.sync_neural();
+        self.output(captured, commit)
+    }
+    fn repeat_key(&mut self, index: usize, mods: u32, commit: &mut String) {
+        let p = &self.keyboard.pressed[index];
+        if p.used || p.stopped {
+            return;
+        }
+        let s = self.keyboard.stroke(index, mods, true);
+        let now = self.binding(&s);
+        let binding = if let Some((ctx, command)) = p.repeat {
+            if self.context() != ctx || now != Some(command) {
+                self.keyboard.pressed[index].stopped = true;
+                return;
+            }
+            command
+        } else {
+            let Some(command) = now.filter(|c| c.repeatable()) else {
+                return;
+            };
+            self.keyboard.pressed[index].repeat = Some((self.context(), command));
+            command
+        };
+        for p in &s.keys[..s.keys.len() - 1] {
+            if let Some(p) = self.keyboard.press_mut(p.id) {
+                p.used = true;
+            }
+        }
+        // An exhausted command stops; never replay a held Backspace into the host.
+        if !self.dispatch(&s, Some(binding), commit) {
+            self.keyboard.pressed[index].stopped = true;
+        }
+    }
+    fn snapshot(&self, s: &Stroke, binding: Option<Command>, executed: bool) -> Snapshot {
+        let mut modifiers = Vec::new();
+        let mut lr = Vec::new();
+        for p in &s.keys[..s.keys.len() - 1] {
+            let name = config::key_name(base(p.event.codepoint));
+            if !modifiers.contains(&name) {
+                modifiers.push(name);
+            }
+            lr.push(config::key_name(p.event.codepoint));
+        }
+        for (bit, name) in [
+            (config::SHIFT, "Shift"),
+            (config::CTRL, "Ctrl"),
+            (config::ALT, "Alt"),
+            (config::WIN, "Win"),
+        ] {
+            if s.mask & bit != 0 && !modifiers.iter().any(|n| n == name) {
+                modifiers.push(name.into());
+                lr.push(name.into());
+            }
+        }
+        Snapshot {
+            key: config::key_name(base(s.main().event.codepoint)),
+            modifiers,
+            modifiers_lr: lr,
+            binding: binding.map(Command::name),
+            executed,
+            repeat: s.repeat,
+            preedit: self.preedit(),
+            raw: self.raw.clone(),
+            pending: crate::input::render_with_pending(&self.raw, false, &self.settings).1,
+            context: self.context().name(),
+            ime_enabled: self.ime_enabled,
+        }
+    }
+    fn call_script(
+        &mut self,
+        runtime: &mut Runtime,
+        name: &str,
+        s: &Stroke,
+        binding: Option<Command>,
+        executed: bool,
+        commit: &mut String,
+    ) -> Result<(), String> {
+        let operations = runtime.call(name, self.snapshot(s, binding, executed))?;
+        for op in operations {
+            match op {
+                Operation::Default => self.default_stroke(s, commit),
+                Operation::Romaji(text) => {
+                    if self.in_conversion() {
+                        commit.push_str(&self.finish());
+                    }
+                    self.raw.push_str(&text);
+                }
+                Operation::Insert(output) => self.append_output(&output, commit),
+                Operation::Command(command) => {
+                    self.execute_command(command, commit);
+                }
+            }
+        }
+        Ok(())
+    }
+    fn dispatch(&mut self, s: &Stroke, binding: Option<Command>, commit: &mut String) -> bool {
+        // Off-state input uses its binding table and host delivery only. This
+        // also covers the entire activation stroke: no Lua hooks run on it.
+        if !self.ime_enabled {
+            if binding.is_some() && binding != Some(Command::ImeOff) {
+                self.flush_sequence();
+            }
+            let executed = binding.is_some_and(|c| self.execute_command(c, commit));
+            if !executed {
+                self.default_stroke(s, commit);
+            }
+            self.keyboard.mark_claimed(s);
+            last_error("");
+            return executed;
+        }
+        let backup = EditorBackup::take(self);
+        let checkpoint = commit.len();
+        let mut runtime = self.key_runtime.take().expect("non-reentrant key dispatch");
+        let run = (|| -> Result<bool, String> {
+            runtime.begin()?;
+            if binding.is_some() && binding != Some(Command::ImeOff) {
+                self.flush_sequence();
+            }
+            self.call_script(&mut runtime, "before_bindings", s, binding, false, commit)?;
+            let executed = binding.is_some_and(|c| self.execute_command(c, commit));
+            self.call_script(&mut runtime, "after_bindings", s, binding, executed, commit)?;
+            if !executed {
+                if binding.is_some() {
+                    if !s.repeat || !s.main().claimed {
+                        self.default_stroke(s, commit);
+                    }
+                } else {
+                    self.call_script(&mut runtime, "keyevent", s, binding, false, commit)?;
+                }
+            }
+            Ok(executed)
+        })();
+        self.key_runtime = Some(runtime);
+        let success = match run {
+            Ok(applied) => {
+                last_error("");
+                applied
+            }
+            Err(error) => {
+                backup.restore(self);
+                commit.truncate(checkpoint);
+                last_error(&error);
+                false
+            }
+        };
+        self.keyboard.mark_claimed(s);
+        success
+    }
+    pub(super) fn append_output(&mut self, output: &KeyOutput, commit: &mut String) {
+        if self.in_conversion() {
+            commit.push_str(&self.finish());
+        }
+        self.kana
+            .extend(crate::input::render_input(&self.raw, true, &self.settings));
+        self.raw.clear();
+        self.kana.push_key_output(output);
+    }
+    fn default_stroke(&mut self, s: &Stroke, commit: &mut String) {
+        if self.keyboard.press(s.main().id).is_some_and(|p| p.claimed) {
+            return;
+        }
+        if s.text.is_none() && self.ime_enabled {
+            let output = self
+                .settings
+                .chords
+                .iter()
+                .filter(|(c, _)| s.matches(c))
+                .max_by_key(|(c, _)| (c.groups.len(), c.groups.clone()))
+                .map(|(_, o)| o.clone());
+            if let Some(output) = output {
+                self.append_output(&output, commit);
+                self.keyboard.mark_claimed(s);
+                return;
+            }
+        }
+        if self.sequence_stroke(s, commit) {
+            return;
+        }
+        let shortcut = s.mask & (config::CTRL | config::ALT | config::WIN) != 0
+            && !crate::typing_symbol(s.main().event.codepoint, s.mask);
+        let native_main = char::from_u32(s.main().event.codepoint).is_none();
+        if !self.ime_enabled || shortcut || native_main || modifier(s.main().event.codepoint) != 0 {
+            self.forward_stroke(s);
+            return;
+        }
+        for p in &s.keys {
+            if modifier(p.event.codepoint) != 0 {
+                continue;
+            }
+            let seen = self
+                .keyboard
+                .press(p.id)
+                .is_some_and(|p| p.claimed || p.delivered);
+            if seen {
+                continue;
+            }
+            let key = p.event.codepoint;
+            if valid(key) && char::from_u32(key).is_some_and(|c| !c.is_control()) {
+                self.emit_key(key, p.event.modifiers, commit);
+                if let Some(p) = self.keyboard.press_mut(p.id) {
+                    p.claimed = true;
+                }
+            } else {
+                // No applicable editing command: restore the real host key.
+                self.forward_one(p, p.id == s.main().id && !s.repeat);
+            }
+        }
+        self.keyboard.mark_claimed(s);
+    }
+    fn flush_sequence(&mut self) {
+        for press in std::mem::take(&mut self.keyboard.sequence) {
+            self.forward_one(&press, true);
+        }
+    }
+    fn sequence_stroke(&mut self, s: &Stroke, commit: &mut String) -> bool {
+        if !self.ime_enabled || s.mask != 0 || s.keys.len() != 1 || s.repeat || s.text.is_some() {
+            self.flush_sequence();
+            return false;
+        }
+        let mut codes: Vec<_> = self
+            .keyboard
+            .sequence
+            .iter()
+            .map(|p| p.event.codepoint)
+            .collect();
+        codes.push(s.main().event.codepoint);
+        let matched = self.settings.sequences.get(&codes).cloned();
+        let prefix = self
+            .settings
+            .sequences
+            .keys()
+            .any(|sequence| sequence.starts_with(&codes));
+        if let Some(output) = matched {
+            self.keyboard.sequence.clear();
+            self.append_output(&output, commit);
+        } else if prefix {
+            self.keyboard.sequence.push(s.main().clone());
+        } else if !self.keyboard.sequence.is_empty() {
+            self.flush_sequence();
+            self.forward_one(s.main(), true);
+        } else {
+            return false;
+        }
+        self.keyboard.mark_claimed(s);
+        true
+    }
+    fn forward_one(&mut self, p: &Press, released: bool) {
+        let delivered = self
+            .keyboard
+            .press(p.id)
+            .map_or(p.delivered, |p| p.delivered);
+        if !delivered {
+            self.keyboard.forward.push_back(ForwardEvent {
+                kind: KEY_DOWN,
+                ..p.event
+            });
+            if let Some(p) = self.keyboard.press_mut(p.id) {
+                p.delivered = true;
+            }
+            if released {
+                self.keyboard.forward.push_back(ForwardEvent {
+                    kind: KEY_UP,
+                    ..p.event
+                });
+                if let Some(p) = self.keyboard.press_mut(p.id) {
+                    p.delivered = false;
+                }
+            }
+        }
+    }
+    fn forward_stroke(&mut self, s: &Stroke) {
+        for p in &s.keys {
+            // Ordinary keys already used by a custom stroke must not reappear.
+            if modifier(p.event.codepoint) == 0
+                && self.keyboard.press(p.id).is_some_and(|p| p.claimed)
+            {
+                continue;
+            }
+            self.forward_one(p, p.id == s.main().id && !s.repeat);
+        }
+        self.keyboard.mark_claimed(s);
+    }
+}

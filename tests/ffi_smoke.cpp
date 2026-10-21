@@ -1,494 +1,161 @@
 #include "kakiume.h"
-
 #include <cassert>
+#include <chrono>
+#include <cstddef>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <initializer_list>
 #include <string>
+#include <thread>
+#include <vector>
 
+static constexpr const char* romaji = "romaji={A='あ',KA='か',KO='こ',NN='ん',NI='に',CHI='ち',HA='は',N={final='ん'},NJ={'ん','j'},JI='じ'}";
+static_assert(sizeof(KakiumeStyle) == 12 && offsetof(KakiumeStyle, underline) == 10);
+static_assert(sizeof(KakiumeKeyEvent) == 12 && sizeof(KakiumePhysicalKeyEvent) == 16);
+struct Result {
+    KakiumeResult* p;
+    explicit Result(KakiumeResult* v) : p(v) { assert(p && p->status == 0); }
+    ~Result() { kakiume_result_destroy(p); }
+};
+static KakiumeResult* key(KakiumeContext* c, uint32_t kind, uint32_t code, uint32_t mods=0) {
+    KakiumeKeyEvent event{kind,code,mods}; return kakiume_handle_key(c,&event);
+}
+static KakiumeResult* tap(KakiumeContext* c, uint32_t code, uint32_t mods=0) {
+    Result down(key(c,KAKIUME_KEY_DOWN,code,mods));
+    return key(c,KAKIUME_KEY_UP,code,mods);
+}
+static void type(KakiumeContext* c,const std::string& text) {
+    for (unsigned char ch:text) { Result r(key(c,KAKIUME_TEXT,ch)); assert(!*r.p->commit); }
+}
+static std::vector<KakiumeForwardEvent> drain(KakiumeContext* c) {
+    std::vector<KakiumeForwardEvent> out; KakiumeForwardEvent e{};
+    while(kakiume_take_forward_event(c,&e)) out.push_back(e);
+    return out;
+}
+static void underlines(const std::filesystem::path& dir) {
+    assert(kakiume_get_style(nullptr,0).underline == KAKIUME_UNDERLINE_NONE);
+    const char* names[]={"none","solid","dotted","bold","wavy","bold_wavy"};
+    for(uint8_t i=0;i<6;++i) {
+        std::ofstream(dir/"underline.lua") << "return {romaji={},appearance={preedit={underline='" << names[i]
+            << "'},converting={underline='" << names[5-i] << "'}}}";
+        auto path=(dir/"underline.lua").u8string(); auto c=kakiume_context_create_with_settings(path.c_str()); assert(c);
+        auto a=kakiume_get_style(c,0),b=kakiume_get_style(c,1);
+        assert(a.underline==i && b.underline==5-i && !a.has_background && !a.has_foreground);
+        kakiume_context_destroy(c);
+    }
+}
 int main() {
-    // Do not depend on the developer's ~/.kakiume/settings.lua.
-    auto dir = std::filesystem::temp_directory_path() / "kakiume-ffi-smoke-settings";
-    std::filesystem::create_directories(dir);
-    std::ofstream(dir / "defaults.lua") << "return {}";
-    auto defaults = (dir / "defaults.lua").u8string();
-    KakiumeContext *context = kakiume_context_create_with_settings(defaults.c_str());
-    assert(context);
-    for (char ch : std::string("konnnichiha")) {
-        KakiumeKeyEvent event{KAKIUME_TEXT, static_cast<uint32_t>(ch), 0};
-        KakiumeResult *result = kakiume_handle_key(context, &event);
-        assert(result && result->status == 0 && result->consumed == 1);
-        kakiume_result_destroy(result);
-    }
-    KakiumeKeyEvent enter{KAKIUME_KEY_DOWN, KAKIUME_KEY_ENTER, 0};
-    KakiumeResult *result = kakiume_handle_key(context, &enter);
-    assert(result && std::strcmp(result->preedit, "") == 0);
-    assert(std::strcmp(result->commit, "こんにちは") == 0);
-    kakiume_result_destroy(result);
-    int position = 0;
-    for (char ch : std::string("kka")) {
-        KakiumeKeyEvent down{KAKIUME_KEY_DOWN, static_cast<uint32_t>(ch - 'a' + 'A'), 0};
-        result = kakiume_handle_key(context, &down);
-        assert(result && result->consumed);
-        if (position == 1) assert(std::strcmp(result->preedit, "っk") == 0);
-        if (position == 2) assert(std::strcmp(result->preedit, "っか") == 0);
-        ++position;
-        kakiume_result_destroy(result);
-    }
-    KakiumeKeyEvent minus{KAKIUME_KEY_DOWN, '-', 0};
-    result = kakiume_handle_key(context, &minus);
-    assert(result && std::strcmp(result->preedit, "っかー") == 0);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &enter);
-    assert(result && std::strcmp(result->commit, "っかー") == 0);
-    kakiume_result_destroy(result);
-    position = 0;
-    for (char ch : std::string("nka")) {
-        KakiumeKeyEvent down{KAKIUME_KEY_DOWN, static_cast<uint32_t>(ch - 'a' + 'A'), 0};
-        result = kakiume_handle_key(context, &down);
-        assert(result && result->consumed);
-        if (position == 1) assert(std::strcmp(result->preedit, "んk") == 0);
-        if (position == 2) assert(std::strcmp(result->preedit, "んか") == 0);
-        ++position;
-        kakiume_result_destroy(result);
-    }
-    result = kakiume_handle_key(context, &enter);
-    assert(result && std::strcmp(result->commit, "んか") == 0);
-    kakiume_result_destroy(result);
-    position = 0;
-    for (char ch : std::string("nna")) {
-        KakiumeKeyEvent down{KAKIUME_KEY_DOWN, static_cast<uint32_t>(ch - 'a' + 'A'), 0};
-        result = kakiume_handle_key(context, &down);
-        assert(result && result->consumed);
-        if (position == 1) assert(std::strcmp(result->preedit, "ん") == 0);
-        if (position == 2) assert(std::strcmp(result->preedit, "んあ") == 0);
-        ++position;
-        kakiume_result_destroy(result);
-    }
-    result = kakiume_handle_key(context, &enter);
-    assert(result && std::strcmp(result->commit, "んあ") == 0);
-    kakiume_result_destroy(result);
-    for (char ch : std::string("!?")) {
-        KakiumeKeyEvent symbol{KAKIUME_KEY_DOWN, static_cast<uint32_t>(ch), KAKIUME_MOD_SHIFT};
-        result = kakiume_handle_key(context, &symbol);
-        assert(result && result->consumed);
-        kakiume_result_destroy(result);
-    }
-    KakiumeKeyEvent symbol_space{KAKIUME_KEY_DOWN, ' ', 0};
-    result = kakiume_handle_key(context, &symbol_space);
-    assert(result && result->candidate_count >= 2);
-    assert(std::strcmp(result->candidates[0], "！？") == 0);
-    assert(std::strcmp(result->candidates[1], "⁉") == 0);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &symbol_space);
-    assert(result && std::strcmp(result->preedit, "⁉") == 0);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &enter);
-    assert(result && std::strcmp(result->commit, "⁉") == 0);
-    kakiume_result_destroy(result);
-    for (char ch : std::string("[]")) {
-        KakiumeKeyEvent symbol{KAKIUME_KEY_DOWN, static_cast<uint32_t>(ch), 0};
-        result = kakiume_handle_key(context, &symbol);
-        assert(result && result->consumed);
-        kakiume_result_destroy(result);
-    }
-    result = kakiume_handle_key(context, &symbol_space);
-    assert(result && result->candidate_count == 8);
-    assert(std::strcmp(result->candidates[0], "「」") == 0);
-    assert(std::strcmp(result->candidates[4], "【】") == 0);
-    kakiume_result_destroy(result);
-    kakiume_context_destroy(context);
+    auto dir=std::filesystem::temp_directory_path()/"kakiume-ffi-keyevent-smoke";
+    std::filesystem::create_directories(dir); underlines(dir);
+    std::ofstream(dir/"settings.lua") << "return {" << romaji << "}";
+    auto path=(dir/"settings.lua").u8string(); auto c=kakiume_context_create_with_settings(path.c_str()); assert(c);
+    type(c,"konnnichiha"); { Result r(tap(c,KAKIUME_KEY_ENTER)); assert(std::strcmp(r.p->commit,"こんにちは")==0); }
+    { Result r(key(c,KAKIUME_KEY_DOWN,'A')); assert(!*r.p->preedit); }
+    { Result r(key(c,KAKIUME_KEY_DOWN,'B')); assert(!*r.p->preedit); }
+    { Result r(key(c,KAKIUME_KEY_UP,'A')); assert(std::strcmp(r.p->preedit,"あ")==0); }
+    { Result r(key(c,KAKIUME_KEY_UP,'B')); assert(std::strcmp(r.p->preedit,"あb")==0); }
+    { Result r(tap(c,KAKIUME_KEY_ENTER)); assert(std::strcmp(r.p->commit,"あb")==0); }
+    { Result r(key(c,KAKIUME_KEY_DOWN,'A')); }
+    { Result r(key(c,KAKIUME_KEY_DOWN,'B')); }
+    { Result r(key(c,KAKIUME_KEY_UP,'B')); assert(std::strcmp(r.p->preedit,"あb")==0); }
+    { Result r(key(c,KAKIUME_KEY_UP,'A')); assert(std::strcmp(r.p->preedit,"あb")==0); }
+    { Result r(tap(c,KAKIUME_KEY_ENTER)); }
+    type(c,"kakaka");
+    { Result r(key(c,KAKIUME_KEY_DOWN,KAKIUME_KEY_BACKSPACE)); assert(std::strcmp(r.p->preedit,"かかか")==0); }
+    { Result r(key(c,KAKIUME_KEY_DOWN,KAKIUME_KEY_BACKSPACE)); assert(std::strcmp(r.p->preedit,"かか")==0); }
+    { Result r(key(c,KAKIUME_KEY_DOWN,KAKIUME_KEY_BACKSPACE)); assert(std::strcmp(r.p->preedit,"か")==0); }
+    { Result r(key(c,KAKIUME_KEY_UP,KAKIUME_KEY_BACKSPACE)); assert(std::strcmp(r.p->preedit,"か")==0); }
+    { Result r(tap(c,KAKIUME_KEY_ENTER)); }
+    // A physical shortcut is queued in order, never translated into a commit.
+    KakiumePhysicalKeyEvent ctrl{KAKIUME_KEY_DOWN,KAKIUME_KEY_LCTRL,0,0x1da2};
+    KakiumePhysicalKeyEvent copy{KAKIUME_KEY_DOWN,'C',KAKIUME_MOD_CTRL,0x2e43};
+    { Result r(kakiume_handle_physical_key(c,&ctrl)); assert(r.p->consumed); }
+    { Result r(kakiume_handle_physical_key(c,&copy)); assert(r.p->consumed); }
+    copy.kind=KAKIUME_KEY_UP;
+    { Result r(kakiume_handle_physical_key(c,&copy)); assert(r.p->consumed && !*r.p->commit); }
+    auto forwarded=drain(c); assert(forwarded.size()==3);
+    assert(forwarded[0].physical==ctrl.physical && forwarded[1].physical==copy.physical);
+    assert(forwarded[0].kind==KAKIUME_KEY_DOWN && forwarded[1].kind==KAKIUME_KEY_DOWN && forwarded[2].kind==KAKIUME_KEY_UP);
+    ctrl.kind=KAKIUME_KEY_UP;
+    { Result r(kakiume_handle_physical_key(c,&ctrl)); assert(r.p->consumed); }
+    forwarded=drain(c); assert(forwarded.size()==1 && forwarded[0].kind==KAKIUME_KEY_UP);
+    kakiume_context_destroy(c);
 
-    std::ofstream(dir / "settings.lua") << "return { romaji = 'romaji.lua' }";
-    std::ofstream(dir / "romaji.lua") << "return { romaji = { KA = 'カ', W = 'す', [\"W>N\"] = 'ず', L = 'ー', NK = {'ン', 'k'}, [\"Period\"] = '。', [\"Space+E\"] = 'き', [\"Space+W\"] = 'わ', [\"Ctrl+J\"] = 'じ', [\"S+N+D\"] = 'ざ', [\"S>N\"] = 'じ', [\"S>N>C\"] = 'じゃ' } }";
-    auto path = (dir / "settings.lua").u8string();
-    context = kakiume_context_create_with_settings(path.c_str());
-    assert(context && std::strlen(kakiume_last_error()) == 0);
-    KakiumeKeyEvent w_held{KAKIUME_KEY_DOWN, 'W', 0};
-    KakiumeKeyEvent w_released{KAKIUME_KEY_UP, 'W', 0};
-    KakiumeKeyEvent n_chord{KAKIUME_KEY_DOWN, 'N', 0};
-    result = kakiume_handle_key(context, &w_held);
-    assert(result && result->consumed && !*result->preedit && !*result->commit);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &w_released);
-    assert(result && std::strcmp(result->preedit, "す") == 0);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &enter);
-    assert(result && std::strcmp(result->commit, "す") == 0);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &w_held);
-    assert(result && !*result->preedit);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &n_chord);
-    assert(result && std::strcmp(result->preedit, "ず") == 0);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &w_released);
-    assert(result && std::strcmp(result->preedit, "ず") == 0);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &enter);
-    assert(result && std::strcmp(result->commit, "ず") == 0);
-    kakiume_result_destroy(result);
-    for (char ch : std::string("ka")) {
-        KakiumeKeyEvent key{KAKIUME_TEXT, static_cast<uint32_t>(ch), 0};
-        result = kakiume_handle_key(context, &key);
-        assert(result);
-        if (ch == 'a') assert(std::strcmp(result->preedit, "カ") == 0);
-        kakiume_result_destroy(result);
-    }
-    result = kakiume_handle_key(context, &enter);
-    assert(result && std::strcmp(result->commit, "カ") == 0);
-    kakiume_result_destroy(result);
-    for (char ch : std::string("la")) {
-        KakiumeKeyEvent key{KAKIUME_KEY_DOWN, static_cast<uint32_t>(ch - 'a' + 'A'), 0};
-        result = kakiume_handle_key(context, &key);
-        assert(result && result->consumed);
-        kakiume_result_destroy(result);
-    }
-    result = kakiume_handle_key(context, &enter);
-    assert(result && std::strcmp(result->commit, "ーあ") == 0);
-    kakiume_result_destroy(result);
-    for (char ch : std::string("nka")) {
-        KakiumeKeyEvent key{KAKIUME_TEXT, static_cast<uint32_t>(ch), 0};
-        result = kakiume_handle_key(context, &key);
-        assert(result && result->consumed);
-        kakiume_result_destroy(result);
-    }
-    result = kakiume_handle_key(context, &enter);
-    assert(result && std::strcmp(result->commit, "ンカ") == 0);
-    kakiume_result_destroy(result);
-    KakiumeKeyEvent period{KAKIUME_KEY_DOWN, '.', 0};
-    assert(kakiume_would_consume(context, &period));
-    result = kakiume_handle_key(context, &period);
-    assert(result && std::strcmp(result->preedit, "。") == 0);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &enter);
-    assert(result && std::strcmp(result->commit, "。") == 0);
-    kakiume_result_destroy(result);
-    KakiumeKeyEvent s{KAKIUME_KEY_DOWN, 'S', 0};
-    KakiumeKeyEvent n{KAKIUME_KEY_DOWN, 'N', 0};
-    KakiumeKeyEvent d{KAKIUME_KEY_DOWN, 'D', 0};
-    for (const auto& held : {s, n}) {
-        assert(kakiume_would_consume(context, &held));
-        result = kakiume_handle_key(context, &held);
-        assert(result && result->consumed && !*result->preedit);
-        kakiume_result_destroy(result);
-    }
-    result = kakiume_handle_key(context, &d);
-    assert(result && std::strcmp(result->preedit, "ざ") == 0);
-    kakiume_result_destroy(result);
-    KakiumeKeyEvent s_up{KAKIUME_KEY_UP, 'S', 0};
-    KakiumeKeyEvent n_up{KAKIUME_KEY_UP, 'N', 0};
-    result = kakiume_handle_key(context, &n_up);
-    assert(result && std::strcmp(result->preedit, "ざ") == 0);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &s_up);
-    assert(result && std::strcmp(result->preedit, "ざ") == 0);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &enter);
-    assert(result && std::strcmp(result->commit, "ざ") == 0);
-    kakiume_result_destroy(result);
-    KakiumeKeyEvent c_chord{KAKIUME_KEY_DOWN, 'C', 0};
-    result = kakiume_handle_key(context, &s);
-    assert(result && !*result->preedit); kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &n);
-    assert(result && !*result->preedit); kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &c_chord);
-    assert(result && std::strcmp(result->preedit, "じゃ") == 0); kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &n_up); kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &s_up); kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &enter);
-    assert(result && std::strcmp(result->commit, "じゃ") == 0); kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &s); kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &n);
-    assert(result && !*result->preedit); kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &n_up);
-    assert(result && std::strcmp(result->preedit, "じ") == 0); kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &s_up);
-    assert(result && std::strcmp(result->preedit, "じ") == 0); kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &enter);
-    assert(result && std::strcmp(result->commit, "じ") == 0); kakiume_result_destroy(result);
-    KakiumeKeyEvent w{KAKIUME_KEY_DOWN, 'W', 0};
-    KakiumeKeyEvent w_up{KAKIUME_KEY_UP, 'W', 0};
-    KakiumeKeyEvent space_last{KAKIUME_KEY_DOWN, ' ', 0};
-    KakiumeKeyEvent space_last_up{KAKIUME_KEY_UP, ' ', 0};
-    result = kakiume_handle_key(context, &w);
-    assert(result && !*result->preedit);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &space_last);
-    assert(result && std::strcmp(result->preedit, "わ") == 0);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &w_up); kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &space_last_up); kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &enter);
-    assert(result && std::strcmp(result->commit, "わ") == 0);
-    kakiume_result_destroy(result);
-    KakiumeKeyEvent ctrl_j{KAKIUME_KEY_DOWN, 'J', KAKIUME_MOD_CTRL};
-    assert(kakiume_would_consume(context, &ctrl_j) == 1);
-    result = kakiume_handle_key(context, &ctrl_j);
-    assert(result && std::strcmp(result->preedit, "じ") == 0);
-    kakiume_result_destroy(result);
-    KakiumeKeyEvent space{KAKIUME_KEY_DOWN, ' ', 0};
-    KakiumeKeyEvent e{KAKIUME_KEY_DOWN, 'E', 0};
-    KakiumeKeyEvent space_up{KAKIUME_KEY_UP, ' ', 0};
-    assert(kakiume_would_consume(context, &space) == 1);
-    result = kakiume_handle_key(context, &space);
-    assert(result && std::strcmp(result->preedit, "じ") == 0 && result->candidate_count == 0 && !*result->commit);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &e);
-    assert(result && std::strcmp(result->preedit, "じき") == 0);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &space_up);
-    assert(result && std::strcmp(result->commit, "") == 0);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &enter);
-    assert(result && std::strcmp(result->commit, "じき") == 0);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &space);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &space_up);
-    assert(result && std::strcmp(result->commit, " ") == 0);
-    kakiume_result_destroy(result);
-    kakiume_context_destroy(context);
+    std::ofstream(dir/"keys.lua") << R"lua(
+bindings={input={Space='convert',Enter='commit',Backspace='delete_char',F2='modifiers_pass'},
+          conversion={Space='candidate_next',Enter='commit',F6='hiragana',F7='katakana',Left='segment_shorter'}}
+local mode=''
+function before_bindings() if binding_command=='commit' then mode='' end end
+function after_bindings() if binding_command=='modifiers_pass' then assert(binding_executed) end end
+function keyevent()
+  if key=='F1' then mode='p'
+  elseif mode=='p' and key=='P' then insert{text='たい',convert=false}
+  elseif key=='C' and modifiers.L then insert{text='行く',reading='いく',convert=false}
+  elseif key=='V' then insert{alternatives={'かえり','かえ'}}; insert{text='たい',convert=false}
+  elseif key=='N' then insert('かか'); insert{text='ない',reading='ない',restruct=true}
+  elseif key=='Q' then command('commit'); insert('bad'); error('rollback')
+  else default() end
+end
+)lua";
+    std::ofstream(dir/"settings.lua") << "return {" << romaji << ",keyevent='keys.lua'}";
+    c=kakiume_context_create_with_settings(path.c_str()); assert(c);
+    { Result r(tap(c,KAKIUME_KEY_F1)); }
+    { Result r(tap(c,'P')); assert(std::strcmp(r.p->preedit,"たい")==0); }
+    { Result r(tap(c,KAKIUME_KEY_ENTER)); assert(std::strcmp(r.p->commit,"たい")==0); }
+    { Result r(key(c,KAKIUME_KEY_DOWN,'L')); }
+    { Result r(tap(c,'C')); assert(std::strcmp(r.p->preedit,"行く")==0); }
+    { Result r(key(c,KAKIUME_KEY_UP,'L')); assert(std::strcmp(r.p->preedit,"行く")==0); }
+    { Result r(tap(c,'Q')); assert(!*r.p->commit && std::strcmp(r.p->preedit,"行く")==0); assert(std::strstr(kakiume_last_error(),"rollback")); }
+    { Result r(tap(c,KAKIUME_KEY_ENTER)); assert(std::strcmp(r.p->commit,"行く")==0); }
+    { Result r(tap(c,'V')); assert(std::strcmp(r.p->preedit,"かえりたい")==0); }
+    { Result r(tap(c,32)); assert(r.p->candidate_count==2); }
+    { Result r(tap(c,32)); assert(std::strcmp(r.p->preedit,"かえたい")==0); }
+    { Result r(tap(c,KAKIUME_KEY_ENTER)); assert(std::strcmp(r.p->commit,"かえたい")==0); }
+    { Result r(tap(c,'N')); assert(std::strcmp(r.p->preedit,"かかない")==0); }
+    { Result r(tap(c,32)); assert(r.p->candidate_count==1); }
+    { Result r(tap(c,KAKIUME_KEY_F1+6)); assert(std::strcmp(r.p->preedit,"カカない")==0); }
+    { Result r(tap(c,KAKIUME_KEY_F1+5)); assert(std::strcmp(r.p->preedit,"かかない")==0); }
+    { Result r(tap(c,KAKIUME_KEY_LEFT_ARROW)); assert(std::strcmp(r.p->preedit,"かかない")==0); }
+    { Result r(tap(c,KAKIUME_KEY_ENTER)); assert(std::strcmp(r.p->commit,"かかない")==0); }
+    { Result r(tap(c,KAKIUME_KEY_F1+1)); }
+    { Result r(key(c,KAKIUME_KEY_DOWN,KAKIUME_KEY_LCTRL)); assert(!r.p->consumed); }
+    { Result r(key(c,KAKIUME_KEY_UP,KAKIUME_KEY_LCTRL)); assert(!r.p->consumed); }
+    assert(drain(c).empty()); kakiume_context_destroy(c);
 
-    auto dictionary = dir / "dict";
-    std::filesystem::create_directories(dictionary);
-    std::ofstream(dictionary / "matrix.def") << "2 2\n0 0 0\n1 0 -10\n0 1 5\n1 1 0\n";
-    std::ofstream(dictionary / "noun.csv")
-        << "漢字,1,1,10,名詞,一般,*,*,*,*,漢字,カンジ,カンジ\n"
-        << "感じ,1,1,20,名詞,一般,*,*,*,*,感じ,カンジ,カンジ\n";
-    std::ofstream(dir / "settings.lua") << "return { dictionaries={{format='mecab-ipadic',path='dict'}}, "
-        "bindings={{keyname=\"Up\",context='input',command='convert'}}, "
-        "appearance={preedit={foreground='#112233',background='#ABCDEF'}} }";
-    path = (dir / "settings.lua").u8string();
-    context = kakiume_context_create_with_settings(path.c_str());
-    assert(context);
-    KakiumeStyle style = kakiume_get_style(context, 0);
-    assert(style.has_foreground && style.foreground == 0x112233 && style.has_background && style.background == 0xABCDEF);
-    for (char ch : std::string("kanji")) {
-        KakiumeKeyEvent key{KAKIUME_KEY_DOWN, static_cast<uint32_t>(ch - 'a' + 'A'), 0};
-        result = kakiume_handle_key(context, &key);
-        assert(result && result->consumed);
-        kakiume_result_destroy(result);
+    // Real dictionary path, asynchronous poll, and default Enter share one editor.
+    auto dictionary=dir/"dict"; std::filesystem::create_directories(dictionary);
+    std::ofstream(dictionary/"matrix.def") << "2 2\n0 0 0\n1 0 -10\n0 1 5\n1 1 0\n";
+    std::ofstream(dictionary/"noun.csv") << "漢字,1,1,10,名詞,一般,*,*,*,*,漢字,カンジ,カンジ\n感じ,1,1,20,名詞,一般,*,*,*,*,感じ,カンジ,カンジ\n";
+    std::ofstream(dir/"settings.lua") << "return {" << romaji << ",conversion={backend='dictionary'}, dictionaries={{format='mecab-ipadic',path='dict'}}}";
+    c=kakiume_context_create_with_settings(path.c_str()); assert(c); type(c,"kanji");
+    bool updated=false; auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+    while(kakiume_has_pending(c)) {
+        assert(std::chrono::steady_clock::now()<deadline);
+        if(auto result=kakiume_poll(c)) { Result r(result); assert(!r.p->consumed && !*r.p->commit); assert(std::strcmp(r.p->preedit,"漢字")==0); updated=true; }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    KakiumeKeyEvent convert{KAKIUME_KEY_DOWN, KAKIUME_KEY_UP_ARROW, 0};
-    assert(kakiume_would_consume(context, &convert));
-    result = kakiume_handle_key(context, &convert);
-    assert(result && result->candidate_count >= 3 && std::strcmp(result->candidates[0], "漢字") == 0);
-    assert(result->segment && !*result->segment && result->focus_start == 0 && result->focus_len == std::strlen(result->preedit));
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &space);
-    assert(result && result->selected == 1 && std::strcmp(result->preedit, "感じ") == 0);
-    kakiume_result_destroy(result);
-    KakiumeKeyEvent enter_down{KAKIUME_KEY_DOWN, KAKIUME_KEY_ENTER, 0};
-    result = kakiume_handle_key(context, &enter_down);
-    assert(result && std::strcmp(result->commit, "感じ") == 0 && result->candidate_count == 0);
-    kakiume_result_destroy(result);
-    for (char ch : std::string("kanji")) {
-        KakiumeKeyEvent key{KAKIUME_KEY_DOWN, static_cast<uint32_t>(ch - 'a' + 'A'), 0};
-        result = kakiume_handle_key(context, &key);
-        assert(result && result->consumed);
-        kakiume_result_destroy(result);
-    }
-    result = kakiume_handle_key(context, &convert);
-    assert(result && result->candidate_count >= 3);
-    kakiume_result_destroy(result);
-    KakiumeKeyEvent shrink{KAKIUME_KEY_DOWN, KAKIUME_KEY_LEFT_ARROW, KAKIUME_MOD_SHIFT};
-    assert(kakiume_would_consume(context, &shrink));
-    result = kakiume_handle_key(context, &shrink);
-    assert(result && std::strcmp(result->segment, "【かん】｜じ") == 0 && std::strcmp(result->preedit, "かんじ") == 0);
-    for (uintptr_t i = 0; i < result->candidate_count; ++i)
-        assert(std::strcmp(result->candidates[i], "漢字") != 0);
-    kakiume_result_destroy(result);
-    KakiumeKeyEvent focus_right{KAKIUME_KEY_DOWN, KAKIUME_KEY_RIGHT_ARROW, 0};
-    result = kakiume_handle_key(context, &focus_right);
-    assert(result && std::strcmp(result->segment, "かん｜【じ】") == 0 && std::strcmp(result->candidates[0], "じ") == 0);
-    assert(std::string(result->preedit).substr(result->focus_start, result->focus_len) == "じ");
-    assert(result->focus_start == std::strlen("かん"));
-    kakiume_result_destroy(result);
-    KakiumeKeyEvent focus_left{KAKIUME_KEY_DOWN, KAKIUME_KEY_LEFT_ARROW, 0};
-    result = kakiume_handle_key(context, &focus_left);
-    assert(result && std::strcmp(result->segment, "【かん】｜じ") == 0);
-    kakiume_result_destroy(result);
-    KakiumeKeyEvent expand{KAKIUME_KEY_DOWN, KAKIUME_KEY_RIGHT_ARROW, KAKIUME_MOD_SHIFT};
-    result = kakiume_handle_key(context, &expand);
-    assert(result && !*result->segment && std::strcmp(result->candidates[0], "漢字") == 0);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &shrink);
-    assert(result && std::strcmp(result->segment, "【かん】｜じ") == 0);
-    kakiume_result_destroy(result);
-    KakiumeKeyEvent escape{KAKIUME_KEY_DOWN, KAKIUME_KEY_ESCAPE, 0};
-    result = kakiume_handle_key(context, &escape);
-    assert(result && result->candidate_count == 0 && !*result->segment && result->focus_len == 0);
-    kakiume_result_destroy(result);
-    KakiumeKeyEvent delete_char{KAKIUME_KEY_DOWN, KAKIUME_KEY_BACKSPACE, 0};
-    result = kakiume_handle_key(context, &delete_char);
-    assert(result && !*result->commit && std::strcmp(result->preedit, "かん") == 0);
-    kakiume_result_destroy(result);
-    KakiumeKeyEvent no_convert{KAKIUME_KEY_DOWN, KAKIUME_KEY_MUHENKAN, 0};
-    result = kakiume_handle_key(context, &no_convert);
-    assert(result && std::strcmp(result->commit, "かん") == 0);
-    kakiume_result_destroy(result);
-    KakiumeKeyEvent a{KAKIUME_KEY_DOWN, 'A', 0};
-    assert(!kakiume_would_consume(context, &a));
-    KakiumeKeyEvent convert_key{KAKIUME_KEY_DOWN, KAKIUME_KEY_HENKAN, 0};
-    assert(kakiume_would_consume(context, &convert_key));
-    result = kakiume_handle_key(context, &convert_key);
-    assert(result && result->consumed);
-    kakiume_result_destroy(result);
-    KakiumeKeyEvent comma{KAKIUME_KEY_DOWN, ',', 0};
-    result = kakiume_handle_key(context, &comma);
-    assert(result && result->consumed && std::strcmp(result->preedit, "、") == 0 && !*result->commit);
-    kakiume_result_destroy(result);
-    kakiume_context_destroy(context);
-    std::ofstream(dir / "romaji.lua") << "return {romaji={[\"L+A\"]='ゃ', [\"Question\"]='？', Henkan='ひ'}}";
-    std::ofstream(dir / "settings.lua") << "return {romaji='romaji.lua'}";
-    path = (dir / "settings.lua").u8string();
-    context = kakiume_context_create_with_settings(path.c_str());
-    assert(context);
-    KakiumeKeyEvent l_down{KAKIUME_KEY_DOWN, 'L', 0};
-    result = kakiume_handle_key(context, &l_down);
-    assert(result && result->consumed && !*result->preedit);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &a);
-    assert(result && std::strcmp(result->preedit, "ゃ") == 0);
-    kakiume_result_destroy(result);
-    KakiumeKeyEvent l_up{KAKIUME_KEY_UP, 'L', 0};
-    result = kakiume_handle_key(context, &l_up);
-    assert(result && std::strcmp(result->preedit, "ゃ") == 0);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &convert_key);
-    assert(result && std::strcmp(result->preedit, "ゃひ") == 0); // User romaji beats default ime_on.
-    kakiume_result_destroy(result);
-    KakiumeKeyEvent question{KAKIUME_KEY_DOWN, '?', KAKIUME_MOD_SHIFT};
-    result = kakiume_handle_key(context, &question);
-    assert(result && std::strcmp(result->preedit, "ゃひ？") == 0);
-    kakiume_result_destroy(result);
-    kakiume_context_destroy(context);
-    // Fixed surfaces share the ABI with ordinary text, but conversion operates
-    // only on the surrounding readings and cancellation keeps their provenance.
-    std::ofstream(dir / "romaji.lua") << "return {romaji={[\"L>D\"]={text='ない',convert=false}, "
-        "ZZ={text='感じ',reading='かんじ',convert=false}}}";
-    std::ofstream(dir / "settings.lua") << "return {romaji='romaji.lua', dictionaries={{format='mecab-ipadic',path='dict'}}}";
-    path = (dir / "settings.lua").u8string();
-    context = kakiume_context_create_with_settings(path.c_str());
-    assert(context);
-    for (const auto& key_event : {l_down, d, KakiumeKeyEvent{KAKIUME_KEY_UP, 'D', 0}, l_up}) {
-        result = kakiume_handle_key(context, &key_event);
-        assert(result && !*result->commit);
-        if (key_event.kind == KAKIUME_KEY_DOWN) assert(result->consumed);
-        kakiume_result_destroy(result);
-    }
-    result = kakiume_handle_key(context, &symbol_space);
-    assert(result && std::strcmp(result->preedit, "ない") == 0 && result->candidate_count == 0);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &enter);
-    assert(result && std::strcmp(result->commit, "ない") == 0);
-    kakiume_result_destroy(result);
-    for (char ch : std::string("zzkanji")) {
-        KakiumeKeyEvent key_event{KAKIUME_TEXT, static_cast<uint32_t>(ch), 0};
-        result = kakiume_handle_key(context, &key_event);
-        assert(result && result->consumed && !*result->commit);
-        kakiume_result_destroy(result);
-    }
-    result = kakiume_handle_key(context, &symbol_space);
-    assert(result && std::strcmp(result->preedit, "感じ漢字") == 0);
-    assert(result->focus_start == std::strlen("感じ"));
-    assert(result->focus_len == std::strlen("漢字"));
-    assert(result->candidate_count >= 3 && std::strcmp(result->candidates[0], "漢字") == 0);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &escape);
-    assert(result && std::strcmp(result->preedit, "感じかんじ") == 0);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &symbol_space);
-    assert(result && std::strcmp(result->preedit, "感じ漢字") == 0);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &enter);
-    assert(result && std::strcmp(result->commit, "感じ漢字") == 0);
-    kakiume_result_destroy(result);
-    kakiume_context_destroy(context);
-    std::ofstream(dir / "romaji.lua") << "return {romaji={CommaA='旧',[\"L>D\"]={macro='negative'},[\"Y>W|E|R\"]={macro='negative'},[\"L>X\"]={macro='bad'}},macros={"
-        "negative=function(...) assert(select('#',...)==0); assert(input==nil and state==nil); "
-        "assert(history[1].key=='K' and pending_text=='k'); "
-        "return {{delete=1},{romaji='ka'},{text='ない',convert=false}} end, "
-        "bad=function() return {{delete=1},{delete=256}} end}}";
-    std::ofstream(dir / "romaji2.lua") << "return {romaji={CommaA='ぁ',[\"Y>Q\"]={parts={{alternatives={'かえり','かえ'}},{text='たい',convert=false}}}}}";
-    std::ofstream(dir / "settings.lua") << "return {romaji={'romaji.lua','romaji2.lua'}}";
-    path = (dir / "settings.lua").u8string();
-    context = kakiume_context_create_with_settings(path.c_str());
-    assert(context);
-    KakiumeKeyEvent k_macro{KAKIUME_KEY_DOWN, 'K', 0};
-    result = kakiume_handle_key(context, &k_macro); kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &l_down); kakiume_result_destroy(result);
-    for (int i = 0; i < 10; ++i) assert(kakiume_would_consume(context, &d));
-    result = kakiume_handle_key(context, &d);
-    assert(result && result->status == 0 && !*result->commit && std::strcmp(result->preedit, "かない") == 0);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &l_up); kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &l_down); kakiume_result_destroy(result);
-    KakiumeKeyEvent x_macro{KAKIUME_KEY_DOWN, 'X', 0};
-    result = kakiume_handle_key(context, &x_macro);
-    assert(result && result->status == 0 && !*result->commit && std::strcmp(result->preedit, "かない") == 0);
-    assert(std::strstr(kakiume_last_error(), "deletion exceeds"));
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &l_up); kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &enter);
-    assert(result && std::strcmp(result->commit, "かない") == 0);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &comma);
-    assert(result && std::strcmp(result->preedit, "、") == 0);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &a);
-    assert(result && std::strcmp(result->preedit, "ぁ") == 0);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &enter); kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &k_macro); kakiume_result_destroy(result);
-    KakiumeKeyEvent y_macro{KAKIUME_KEY_DOWN, 'Y', 0};
-    KakiumeKeyEvent w_macro{KAKIUME_KEY_DOWN, 'W', 0};
-    result = kakiume_handle_key(context, &y_macro); kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &w_macro);
-    assert(result && std::strcmp(result->preedit, "k") == 0); // Longer subset chords are still possible.
-    kakiume_result_destroy(result);
-    w_macro.kind = KAKIUME_KEY_UP;
-    result = kakiume_handle_key(context, &w_macro);
-    assert(result && result->status == 0 && !*result->commit && std::strcmp(result->preedit, "かない") == 0);
-    kakiume_result_destroy(result);
-    y_macro.kind = KAKIUME_KEY_UP;
-    result = kakiume_handle_key(context, &y_macro); kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &enter); kakiume_result_destroy(result);
-    auto insert_or = [&] {
-        for (const auto& event : {KakiumeKeyEvent{KAKIUME_KEY_DOWN, 'Y', 0},
-                                 KakiumeKeyEvent{KAKIUME_KEY_DOWN, 'Q', 0},
-                                 KakiumeKeyEvent{KAKIUME_KEY_UP, 'Q', 0},
-                                 KakiumeKeyEvent{KAKIUME_KEY_UP, 'Y', 0}}) {
-            result = kakiume_handle_key(context, &event);
-            assert(result && !*result->commit);
-            kakiume_result_destroy(result);
+    assert(updated); { Result r(tap(c,KAKIUME_KEY_ENTER)); assert(std::strcmp(r.p->commit,"漢字")==0); }
+    for (uint32_t cancel : {KAKIUME_KEY_ESCAPE,KAKIUME_KEY_BACKSPACE}) {
+        type(c,"kanji");
+        { Result r(tap(c,32)); }
+        auto until=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+        while(kakiume_has_pending(c)) {
+            assert(std::chrono::steady_clock::now()<until);
+            if(auto update=kakiume_poll(c)) { Result r(update); }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
-    };
-    insert_or();
-    result = kakiume_handle_key(context, &symbol_space);
-    assert(result && std::strcmp(result->preedit, "かえりたい") == 0 && result->candidate_count == 2);
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &symbol_space);
-    assert(result && std::strcmp(result->preedit, "かえたい") == 0 && result->focus_len == std::strlen("かえ"));
-    kakiume_result_destroy(result);
-    result = kakiume_handle_key(context, &enter);
-    assert(result && std::strcmp(result->commit, "かえたい") == 0);
-    kakiume_result_destroy(result);
-    insert_or();
-    result = kakiume_handle_key(context, &enter);
-    assert(result && std::strcmp(result->commit, "かえりたい") == 0);
-    kakiume_result_destroy(result);
-    insert_or();
-    for (const char* preedit : {"かえりた", "かえり", ""}) {
-        result = kakiume_handle_key(context, &delete_char);
-        assert(result && std::strcmp(result->preedit, preedit) == 0);
-        kakiume_result_destroy(result);
+        { Result r(tap(c,cancel)); assert(r.p->candidate_count==0 && !*r.p->commit); }
+        { Result r(tap(c,KAKIUME_KEY_BACKSPACE)); assert(r.p->consumed && std::strcmp(r.p->preedit,"かん")==0 && !*r.p->commit); }
+        { Result r(tap(c,KAKIUME_KEY_BACKSPACE)); assert(r.p->consumed && std::strcmp(r.p->preedit,"か")==0); }
+        { Result r(tap(c,KAKIUME_KEY_BACKSPACE)); assert(r.p->consumed && !*r.p->preedit); }
+        assert(drain(c).empty());
     }
-    kakiume_context_destroy(context);
-    path = (dir / "missing.lua").u8string();
-    assert(kakiume_context_create_with_settings(path.c_str()) == nullptr);
-    assert(std::strstr(kakiume_last_error(), "missing.lua"));
+    kakiume_context_destroy(c);
+    assert(!kakiume_poll(nullptr) && !kakiume_has_pending(nullptr)); kakiume_suspend(nullptr);
+    assert(!kakiume_handle_physical_key(nullptr,nullptr)); assert(!kakiume_take_forward_event(nullptr,nullptr));
+    kakiume_cancel_physical_key(nullptr,0);
+    std::ofstream(dir/"settings.lua") << "return {romaji={},keyevent='keys.lua'}";
+    std::ofstream(dir/"keys.lua") << "bindings={input={['Y>W|E']='ime_on'}}; function keyevent() end";
+    assert(!kakiume_context_create_with_settings(path.c_str())); assert(std::strstr(kakiume_last_error(),"removed"));
     std::filesystem::remove_all(dir);
 }

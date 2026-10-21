@@ -1,0 +1,268 @@
+//! A persistent, sandboxed Lua VM per input context. Callbacks build bounded
+//! operation lists; the core applies the whole logical input transactionally.
+use crate::config::{self, Chord, Command, Context, KeyOutput, KeyScript, RomajiRule};
+use mlua::chunk::ChunkMode;
+use mlua::{Lua, MultiValue, Value};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+type Bindings = HashMap<(Chord, Context), Command>;
+#[derive(Clone, Debug)]
+pub(crate) enum Operation {
+    Default,
+    Romaji(String),
+    Insert(KeyOutput),
+    Command(Command),
+}
+#[derive(Default)]
+struct Queue {
+    active: bool,
+    used: usize,
+    actions: Vec<Operation>,
+}
+impl Queue {
+    fn push(&mut self, op: Operation) -> mlua::Result<()> {
+        if !self.active {
+            return Err(mlua::Error::runtime(
+                "input operations are only available in callbacks",
+            ));
+        }
+        if self.used >= 32 {
+            return Err(mlua::Error::runtime(
+                "at most 32 operations per logical input",
+            ));
+        }
+        self.used += 1;
+        self.actions.push(op);
+        Ok(())
+    }
+}
+
+pub(crate) struct Snapshot {
+    pub key: String,
+    pub modifiers: Vec<String>,
+    pub modifiers_lr: Vec<String>,
+    pub binding: Option<&'static str>,
+    pub executed: bool,
+    pub repeat: bool,
+    pub preedit: String,
+    pub raw: String,
+    pub pending: String,
+    pub context: &'static str,
+    pub ime_enabled: bool,
+}
+
+pub(crate) struct Runtime {
+    lua: Lua,
+    queue: Rc<RefCell<Queue>>,
+    bindings: Option<Bindings>,
+    name: String,
+}
+fn argument(mut args: MultiValue) -> mlua::Result<Value> {
+    if args.len() != 1 {
+        return Err(mlua::Error::runtime("expected exactly one argument"));
+    }
+    Ok(args.pop_front().unwrap())
+}
+fn text(value: Value) -> mlua::Result<String> {
+    let Value::String(s) = value else {
+        return Err(mlua::Error::runtime("expected a string"));
+    };
+    let s = s.to_str()?.to_string();
+    if s.is_empty() || s.contains('\0') || s.len() > 16 * 1024 {
+        return Err(mlua::Error::runtime(
+            "expected nonempty UTF-8 without NUL, at most 16 KiB",
+        ));
+    }
+    Ok(s)
+}
+
+impl Runtime {
+    pub fn load(script: &KeyScript) -> Result<Self, String> {
+        let run = || -> mlua::Result<Self> {
+            if script.source.len() > 1024 * 1024 {
+                return Err(mlua::Error::runtime("Lua file exceeds 1 MiB"));
+            }
+            let lua = config::sandbox().map_err(mlua::Error::runtime)?;
+            let queue = Rc::new(RefCell::new(Queue::default()));
+            let globals = lua.globals();
+            let q = queue.clone();
+            globals.set(
+                "default",
+                lua.create_function(move |_, args: MultiValue| {
+                    if !args.is_empty() {
+                        return Err(mlua::Error::runtime("default takes no arguments"));
+                    }
+                    q.borrow_mut().push(Operation::Default)
+                })?,
+            )?;
+            let q = queue.clone();
+            globals.set(
+                "romaji",
+                lua.create_function(move |_, args: MultiValue| {
+                    let s = text(argument(args)?)?;
+                    if !s.bytes().all(|b| b.is_ascii_graphic()) {
+                        return Err(mlua::Error::runtime(
+                            "romaji accepts ASCII letters, digits and punctuation",
+                        ));
+                    }
+                    q.borrow_mut()
+                        .push(Operation::Romaji(s.to_ascii_lowercase()))
+                })?,
+            )?;
+            let q = queue.clone();
+            globals.set(
+                "insert",
+                lua.create_function(move |_, args: MultiValue| {
+                    let value = argument(args)?;
+                    let output = match config::parse_rule(value, "insert", "insert")
+                        .map_err(mlua::Error::runtime)?
+                    {
+                        RomajiRule::Output(s) => KeyOutput::Text(s.into()),
+                        RomajiRule::Text(s) => KeyOutput::Text(s),
+                        _ => {
+                            return Err(mlua::Error::runtime(
+                                "insert accepts text, fixed text or alternatives",
+                            ))
+                        }
+                    };
+                    let check =
+                        |s: &str| !s.is_empty() && !s.contains('\0') && s.len() <= 16 * 1024;
+                    let valid = |t: &config::TextOutput| {
+                        check(&t.text)
+                            && t.reading.as_deref().is_none_or(check)
+                            && t.alternatives.iter().all(|s| check(s))
+                    };
+                    let ok = match &output {
+                        KeyOutput::Text(t) => valid(t),
+                    };
+                    if !ok {
+                        return Err(mlua::Error::runtime("insert output exceeds 16 KiB"));
+                    }
+                    q.borrow_mut().push(Operation::Insert(output))
+                })?,
+            )?;
+            let q = queue.clone();
+            globals.set(
+                "command",
+                lua.create_function(move |_, args: MultiValue| {
+                    let name = text(argument(args)?)?;
+                    let cmd = Command::parse(&name).map_err(mlua::Error::runtime)?;
+                    q.borrow_mut().push(Operation::Command(cmd))
+                })?,
+            )?;
+            for key in ["key", "preedit_text", "raw_text", "pending_text"] {
+                globals.set(key, "")?;
+            }
+            for key in ["modifiers", "modifierslr"] {
+                globals.set(key, lua.create_table()?)?;
+            }
+            globals.set("context", "input")?;
+            globals.set("ime_enabled", true)?;
+            globals.set("is_repeat", false)?;
+            globals.set("binding_executed", false)?;
+            lua.load(script.source.as_ref())
+                .set_name(&script.source_name)
+                .set_mode(ChunkMode::Text)
+                .exec()?;
+            for name in ["keyevent", "before_bindings", "after_bindings"] {
+                match globals.raw_get::<Value>(name)? {
+                    Value::Function(_) => (),
+                    Value::Nil if name != "keyevent" => (),
+                    _ => return Err(mlua::Error::runtime(format!("{name} must be a function"))),
+                }
+            }
+            if !matches!(globals.raw_get::<Value>("macros")?, Value::Nil) {
+                return Err(mlua::Error::runtime(
+                    "macros has been removed; define keyevent()",
+                ));
+            }
+            let bindings = Self::parse_bindings(&lua)?;
+            Ok(Self {
+                lua,
+                queue,
+                bindings,
+                name: script.source_name.clone(),
+            })
+        };
+        run().map_err(|e| format!("{}: {e}", script.source_name))
+    }
+    fn parse_bindings(lua: &Lua) -> mlua::Result<Option<Bindings>> {
+        let Value::Table(table) = lua.globals().raw_get::<Value>("bindings")? else {
+            if matches!(lua.globals().raw_get::<Value>("bindings")?, Value::Nil) {
+                return Ok(None);
+            }
+            return Err(mlua::Error::runtime(
+                "bindings must be a context-keyed table",
+            ));
+        };
+        let mut out = HashMap::new();
+        for pair in table.pairs::<String, mlua::Table>() {
+            let (ctx, map) = pair?;
+            let ctx = match ctx.as_str() {
+                "input" => Context::Input,
+                "conversion" => Context::Conversion,
+                "imeoff" => Context::ImeOff,
+                _ => return Err(mlua::Error::runtime("unknown binding context")),
+            };
+            for pair in map.pairs::<String, String>() {
+                let (key, command) = pair?;
+                let command = Command::parse(&command).map_err(mlua::Error::runtime)?;
+                let chord = config::parse_chord(&key).map_err(mlua::Error::runtime)?;
+                if out.insert((chord, ctx), command).is_some() {
+                    return Err(mlua::Error::runtime(format!("duplicate binding: {key}")));
+                }
+            }
+        }
+        Ok(Some(out))
+    }
+    #[cfg(test)]
+    pub(super) fn lua(&self) -> &Lua {
+        &self.lua
+    }
+    pub fn bindings(&self) -> Option<&Bindings> {
+        self.bindings.as_ref()
+    }
+    pub fn begin(&mut self) -> Result<(), String> {
+        self.queue.borrow_mut().used = 0;
+        config::reset_instruction_limit(&self.lua)
+    }
+    pub fn call(&mut self, name: &str, s: Snapshot) -> Result<Vec<Operation>, String> {
+        let run = || -> mlua::Result<Vec<Operation>> {
+            let g = self.lua.globals();
+            g.set("key", s.key)?;
+            for (name, keys) in [("modifiers", s.modifiers), ("modifierslr", s.modifiers_lr)] {
+                let t = self.lua.create_table()?;
+                for key in keys {
+                    t.raw_set(key, true)?;
+                }
+                g.set(name, t)?;
+            }
+            g.set("binding_command", s.binding)?;
+            g.set("binding_executed", s.executed)?;
+            g.set("is_repeat", s.repeat)?;
+            g.set("context", s.context)?;
+            g.set("ime_enabled", s.ime_enabled)?;
+            g.set("preedit_text", s.preedit)?;
+            g.set("raw_text", s.raw)?;
+            g.set("pending_text", s.pending)?;
+            let function = match g.raw_get::<Value>(name)? {
+                Value::Nil => return Ok(Vec::new()),
+                Value::Function(f) => f,
+                _ => return Err(mlua::Error::runtime(format!("{name} must be a function"))),
+            };
+            self.queue.borrow_mut().actions.clear();
+            self.queue.borrow_mut().active = true;
+            let result = function.call::<Value>(());
+            self.queue.borrow_mut().active = false;
+            if !matches!(result?, Value::Nil) {
+                return Err(mlua::Error::runtime(
+                    "callbacks must not return macro actions; call insert/command/default",
+                ));
+            }
+            Ok(std::mem::take(&mut self.queue.borrow_mut().actions))
+        };
+        run().map_err(|e| format!("{}: {name}: {e}", self.name))
+    }
+}

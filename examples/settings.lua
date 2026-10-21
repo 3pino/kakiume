@@ -1,14 +1,26 @@
 -- Copy to ~/.kakiume/settings.lua (also copy examples/romaji.lua to this directory).
--- Without settings.lua, the same romaji.lua is embedded as the default at build time.
+-- Define the entire romaji table in romaji.lua. Both files are required.
 return {
   romaji = "romaji.lua", -- relative to this settings.lua
-  -- romaji = {"romaji.lua", "romaji2.lua", "macros.lua"}, -- later files override earlier ones
-  -- bindings = {"bindings.lua", "bindings2.lua"}, -- later files override the same key/context
-  -- bindings = "bindings.lua", -- optional; defaults are embedded from examples/bindings.lua
+  -- keyevent = "keyevent.lua", -- copy examples/keyevent.lua or examples/macros2.lua
+  -- Without keyevent, the bundled standard script is used.
   -- dictionaries = {{format = "kakiume-binary", path = "ipadic.kdict"}}, -- 推奨: CLIでCSVから事前生成
   -- dictionaries = {{format = "mecab-ipadic", path = "ipadic-utf8"}}, -- CSVを直接読む場合
+  -- zenz is the default backend. Install the GGUF model and a dictionary (above).
+  -- Missing/unavailable models fall back to the dictionary; no automatic downloads.
+  conversion = {
+    backend = "zenz", -- "dictionary" for dictionary-only live conversion
+    -- Space waits for the latest live result, then enters segment editing.
+    model = "models/zenz-v3-small-Q5_K_M.gguf", -- relative to settings.lua
+    -- model_version = "v3", -- use "v3.2" only for a model trained with right context
+    -- threads = 2,
+    -- gpu_layers = 0, -- CPU by default; GPU also requires a cuda/vulkan build
+    -- inference_limit = 2, -- prefix-repair rounds during explicit conversion
+  },
   -- appearance = {
-  --   preedit = { foreground = "#202020", background = "#FFF2B3" },
-  --   converting = { foreground = "#FFFFFF", background = "#3467B2" },
+  --   preedit = { foreground = "#202020", background = "#FFF2B3", underline = "solid" },
+  --   converting = { foreground = "#FFFFFF", background = "#3467B2", underline = "bold" },
+  --   -- underline: solid / dotted / bold / wavy / bold_wavy / none
+  --   -- Underlines work without foreground/background; host support varies.
   -- },
 }

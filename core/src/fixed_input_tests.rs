@@ -1,4 +1,5 @@
 use super::*;
+use crate::input::render_input;
 
 fn settings() -> Arc<Settings> {
     static SETTINGS: OnceLock<Arc<Settings>> = OnceLock::new();
@@ -10,11 +11,12 @@ fn settings() -> Arc<Settings> {
             std::fs::write(dir.join("settings.lua"), r#"return {romaji='romaji.lua'}"#).unwrap();
             std::fs::write(
                 dir.join("romaji.lua"),
-                r#"return {romaji={
+                config::test_romaji(
+                    r#"return {romaji={
             ["L>D"]={text='ない', convert=false},
             ["L>K"]={text='感じ', reading='かんじ', convert=false},
             ["L>J"]={text='漢字', reading='かんじ', convert=false},
-            ["Ctrl+J"]={text='ない', convert=false},
+            ["Ctrl>J"]={text='ない', convert=false},
             ["Q>R"]={text='ない', convert=false},
             ["Q>R>T"]={text='漢字', reading='かんじ', convert=false},
             ZZ={text='ない', convert=false},
@@ -23,6 +25,7 @@ fn settings() -> Arc<Settings> {
             ZB={text='「', convert=false},
             ZC={text='か', convert=true},
         }}"#,
+                ),
             )
             .unwrap();
             let mut settings = config::load(&dir.join("settings.lua"), false).unwrap();
@@ -45,7 +48,7 @@ fn settings() -> Arc<Settings> {
                 dict.words
                     .entry(reading.into())
                     .or_default()
-                    .push(conversion::Word {
+                    .push(dictionary::Word {
                         surface: surface.into(),
                         left: 1,
                         right: 1,
@@ -99,6 +102,9 @@ fn chord(ctx: &mut KakiumeContext, keys: &[u32]) -> Output {
 fn command(ctx: &mut KakiumeContext, cmd: Command) -> Output {
     let mut commit = String::new();
     assert!(ctx.execute_command(cmd, &mut commit));
+    if cmd == Command::Convert {
+        settle_conversion(ctx);
+    }
     ctx.output(true, commit)
 }
 
@@ -131,8 +137,13 @@ fn sequential_and_ordered_chord_fixed_outputs_stay_editable() {
         assert_eq!(command(&mut ctx, Command::Commit).commit, expected);
     }
     let mut ctx = context();
-    let out = ctx.handle(&KakiumeKeyEvent {
+    ctx.handle(&KakiumeKeyEvent {
         kind: KEY_DOWN,
+        codepoint: b'J' as u32,
+        modifiers: config::CTRL,
+    });
+    let out = ctx.handle(&KakiumeKeyEvent {
+        kind: KEY_UP,
         codepoint: b'J' as u32,
         modifiers: config::CTRL,
     });
@@ -168,11 +179,25 @@ fn deferred_fixed_chords_keep_attributes_on_release_continuation_and_mismatch() 
     let mut ctx = context();
     ctx.handle(&event(b'Q' as u32));
     ctx.handle(&event(b'R' as u32));
-    assert_eq!(ctx.handle(&event(b'E' as u32)).preedit, "ないえ");
+    ctx.handle(&KakiumeKeyEvent {
+        kind: KEY_UP,
+        codepoint: b'R' as u32,
+        modifiers: 0,
+    });
+    ctx.handle(&event(b'E' as u32));
+    assert_eq!(
+        ctx.handle(&KakiumeKeyEvent {
+            kind: KEY_UP,
+            codepoint: b'E' as u32,
+            modifiers: 0
+        })
+        .preedit,
+        "ないえ"
+    );
     assert!(ctx.kana.0[0].fixed);
     command(&mut ctx, Command::Convert);
     for _ in 0..12 {
-        assert!(command(&mut ctx, Command::NextCandidate)
+        assert!(command(&mut ctx, Command::CandidateNext)
             .preedit
             .starts_with("ない"));
     }
@@ -192,7 +217,7 @@ fn physical_sequential_input_and_identical_surfaces_keep_separate_policies() {
     assert_eq!(ctx.preedit(), "ないないない");
     assert_eq!(command(&mut ctx, Command::Convert).preedit, "無いない無い");
     for _ in 0..12 {
-        command(&mut ctx, Command::NextCandidate);
+        command(&mut ctx, Command::CandidateNext);
         assert_eq!(ctx.segments[1].candidates, vec!["ない"]);
     }
     command(&mut ctx, Command::Cancel);
@@ -225,7 +250,7 @@ fn ordinary_identical_surface_is_not_fixed_and_boundaries_are_enforced() {
     );
     command(&mut ctx, Command::Katakana);
     assert_eq!(ctx.preedit(), "蚊ないアイ");
-    command(&mut ctx, Command::FocusPrevious);
+    command(&mut ctx, Command::FocusPrev);
     command(&mut ctx, Command::Katakana);
     assert_eq!(ctx.preedit(), "カないアイ");
     assert_eq!(command(&mut ctx, Command::Commit).commit, "カないアイ");
@@ -238,7 +263,8 @@ fn cancellation_deletion_and_reconversion_keep_fixed_metadata() {
     command(&mut ctx, Command::Convert);
     assert_eq!(ctx.preedit(), "蚊漢字");
     assert_eq!(command(&mut ctx, Command::Cancel).preedit, "か漢字");
-    let rendered = render_input(&ctx.raw, false, &ctx.settings);
+    let mut rendered = ctx.kana.clone();
+    rendered.extend(render_input(&ctx.raw, false, &ctx.settings));
     assert_eq!(rendered.0[1].reading.as_deref(), Some("かんじ"));
     assert_eq!(command(&mut ctx, Command::DeleteChar).preedit, "か漢");
     assert!(ctx.kana.0[1].fixed);
@@ -267,7 +293,8 @@ fn fixed_runs_survive_raw_flush_adjacent_runs_and_unicode_deletion() {
     assert!(ctx.kana.0[2].fixed);
     command(&mut ctx, Command::Convert);
     command(&mut ctx, Command::Cancel);
-    assert_eq!(command(&mut ctx, Command::ImeOff).commit, "ないん感じ");
+    let off = command(&mut ctx, Command::ImeOff);
+    assert!(off.commit.is_empty() && off.preedit.is_empty());
     command(&mut ctx, Command::ImeOn);
     text(&mut ctx, "zzzxzv");
     assert_eq!(ctx.preedit(), "ない漢字𠮷ない");

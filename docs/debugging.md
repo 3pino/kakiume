@@ -8,11 +8,39 @@
    ```powershell
    $env:KAKIUME_TRACE = Join-Path $env:TEMP 'kakiume-wezterm.log'
    Remove-Item $env:KAKIUME_TRACE -ErrorAction SilentlyContinue
-   Start-Process wezterm-gui.exe  # PATH にない場合は wezterm-gui.exe のフルパスを指定
+   Start-Process notepad.exe  # PATH にない場合は wezterm-gui.exe のフルパスを指定
    ```
 
-   メモ帳でも同じようにログファイル名を変え、`Start-Process notepad.exe` で起動する。環境変数は PowerShell を閉じればそのシェルからの新規プロセスには引き継がれなくなる。既存のアプリに変数を設定しても有効にならない。ログファイルが作られない場合は、WezTerm の既存プロセスが残っていないか、kakiume が選択されているか、指定先に書き込めるかを確認する。
+   `KAKIUME_TRACE` は絶対パスで指定する。DLL内で最初のトレース時に出力先を決めるため、既存のアプリへ後から設定しても切り替わらない。ログファイルが作られない場合は、既存のGUI / muxプロセス、kakiumeの選択状態、書き込み権限を確認する。終了後は `Remove-Item Env:KAKIUME_TRACE` でシェルの設定を解除する。既に起動した子プロセスには残るため、そのアプリも終了するとログを閉じる。
 3. 無害な短い文字列で再現を試す。例えば `konnichiha`、Space → Enter、Space を押しながら別のキーを押して離す操作、フォーカス切り替え直後の入力。異常が出た時刻、押したキーの順序、見えた文字列、アプリを控える。
-4. `%TEMP%\kakiume-wezterm.log` の該当時刻の前後を確認する。`test` / `dispatch` は TSF の通知（ホストによってはキーアップが `test` のみ）。`test up=1` の `physical` は物理キー状態、`dispatch up=1` は解放を実際に処理した記録。`request` / `request_done` は編集要求、`core` は変換エンジンの結果、`edit_failed` はホストへの反映失敗、`held_check` / `synth_release` は離されたキーの復旧、`composition_terminated` はホスト側からの変換終了を表す。`request_done` の `hr` / `edit_hr` が 0 以外なら編集ロックの失敗が疑われる。`ms` は編集セッション、`request_ms` は編集要求全体の処理時間（ミリ秒）。
+4. `%TEMP%\kakiume-wezterm.log` を確認する。行頭は `GetTickCount64()` のミリ秒値（OS起動からの経過時間）と `pid` / `tid`。
+
+## 現在出力する項目
+
+出力箇所は `adapters/windows/tsf.cpp` の `trace()` 呼び出し。
+
+| 項目 | 内容 |
+|---|---|
+| `activate` / `activate_keys` / `activate_done` | サービス起動、キーフック登録のHRESULT、起動完了 |
+| `activate_failed` / `activate_window_failed` | 起動または非同期更新ウィンドウ作成の失敗 |
+| `deactivate` / `key_focus` / `pop_context` | サービス終了・フォーカス通知・コンテキスト離脱 |
+| `key_dispatch` / `key_result` | 実際のキー配送と同期編集要求の結果。物理キーID、コアのキーコード、要求・編集のHRESULT、`consumed` |
+| `key_stale` | 解放が別ウィンドウへ移った等の古い押下状態を、次の押下時に破棄した記録。解放処理やLuaを合成しない |
+| `core` | コアに実際に渡したイベントと結果。`kind=3` は押下、`kind=4` は解放。`code`、`mods`、`status`、`consumed`、文字列のバイト数、候補数等を記録 |
+| `edit_done` | ホストへの編集適用成功。`host_changed` と編集セッション処理時間 `ms` |
+| `edit_failed` / `abort` | ホスト反映の失敗とセッション破棄。`hr` はHRESULT |
+| `input_delivery_ready` / `input_delivery_failed` / `input_unhook_failed` | UIスレッドの実配送フック（`WH_GETMESSAGE`）の登録・解除結果 |
+| `replay_send` / `replay_sent` | 編集ロック外の再送要求数と `SendInput` の送信数 |
+| `replay_bypass` | 取り出し時に自分のタグを確認した再送キーを、コアへ戻さずホストへ渡した記録。`vk`・`up` |
+| `replay_failed` | `SendInput` の送信数不足。`sent` / `count` / Win32 `error` |
+| `composition_terminated` | ホストからの未確定入力終了通知 |
+
+遅延は `core` の `core_ms`（セッション準備とコア処理）、`edit_done` の `ms`（コア処理とホスト反映）、`key_result` の `ms`（同期編集要求全体）で切り分ける。キー解放時の処理開始までの時間は `key_dispatch` の押下・解放の時刻から確認する。`edit_done host_changed=0` は表示が変わらずホストへ書き込まなかった打鍵。`GetTickCount64()` は粗い分解能なので、記録上の0msはサブミリ秒を保証しない。画面描画の完了時刻は測定していない。候補の評価待ちは非同期なので、これらの数値と候補表示までの待ち時間を区別する。
+
+非同期pollの表示更新では `core kind=0 code=0` を記録する。Luaは解放時の論理入力と対象コマンドのリピート時に実行する。`keyevent()` の呼び出しはbindingsの照合・適用結果で決まる。
+
+特殊キーで `replay_send` と同じキーの `key_dispatch` が大量に循環する場合は、再送がコアへ再入している。正常な再送は `replay_bypass` を経てホストへ渡り、新しい再送を発生させない。再現時は無害な短い操作だけを行い、連打を避ける。
+
+TSFのテスト通知・キー通知と `PM_NOREMOVE` は透過し、Luaを実行しない。押下・解放とも `PM_REMOVE` の実配送だけがコアへ入る。解放が別ウィンドウへ移った場合は合成せず、次の押下で `key_stale` として破棄する。`key_result` のHRESULTから編集ロックの失敗を確認できる。
 
 ログには本文・変換候補の文字列は記録しないが、**キーコード、プロセス ID、文字数などは記録する**。機密の入力は試さず、共有前にログを確認すること。ログのファイルへの同期書き込み自体も遅延に影響するため、再現するかどうかをログなしの場合とも比較する。

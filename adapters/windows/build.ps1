@@ -1,11 +1,23 @@
 # Run from "x64 Native Tools Command Prompt for VS 2022" (PowerShell inside it).
+param([switch]$NoZenz, [ValidateSet('cpu', 'cuda', 'vulkan')][string]$Backend = 'cpu')
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).ProviderPath
 if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) { throw 'Open an x64 Native Tools Command Prompt for Visual Studio first.' }
 $target = 'x86_64-pc-windows-msvc'
 & rustup target add $target
 if ($LASTEXITCODE -ne 0) { throw 'rustup target add failed' }
-& cargo build --release --manifest-path (Join-Path $root 'core/Cargo.toml') --target $target
+$cargoOptions = @()
+if ($NoZenz) {
+    $cargoOptions += '--no-default-features'
+} else {
+    if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) { throw 'zenz needs CMake on PATH (or use -NoZenz).' }
+    if (-not $env:LIBCLANG_PATH) {
+        $llvm = Join-Path $env:ProgramFiles 'LLVM/bin'
+        if (Test-Path (Join-Path $llvm 'libclang.dll')) { $env:LIBCLANG_PATH = $llvm }
+    }
+    if ($Backend -ne 'cpu') { $cargoOptions += @('--features', $Backend) }
+}
+& cargo build --release --manifest-path (Join-Path $root 'core/Cargo.toml') --target $target @cargoOptions
 if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
 $rustOut = Join-Path $root "core/target/$target/release"
 $out = Join-Path $root 'build/windows-x64'
@@ -13,7 +25,7 @@ New-Item -ItemType Directory -Force $out | Out-Null
 & cl.exe /nologo /std:c++17 /EHsc /utf-8 /LD /Fo:"$(Join-Path $out 'tsf.obj')" /I"$(Join-Path $root 'include')" `
     "$(Join-Path $PSScriptRoot 'tsf.cpp')" /link /DEF:"$(Join-Path $PSScriptRoot 'tsf.def')" `
     /IMPLIB:"$(Join-Path $out 'kakiume_tsf.lib')" /OUT:"$(Join-Path $out 'kakiume_tsf.dll')" `
-    "$(Join-Path $rustOut 'kakiume_core.dll.lib')" uuid.lib ole32.lib oleaut32.lib advapi32.lib user32.lib
+    "$(Join-Path $rustOut 'kakiume_core.dll.lib')" uuid.lib ole32.lib oleaut32.lib advapi32.lib user32.lib gdi32.lib
 if ($LASTEXITCODE -ne 0) { throw 'cl.exe failed' }
 Copy-Item (Join-Path $rustOut 'kakiume_core.dll') $out -Force
 Copy-Item (Join-Path $rustOut 'kakiume-dict.exe') $out -Force
@@ -23,5 +35,27 @@ Copy-Item (Join-Path $rustOut 'kakiume-dict.exe') $out -Force
 if ($LASTEXITCODE -ne 0) { throw 'C++ smoke test build failed' }
 & (Join-Path $out 'ffi_smoke.exe')
 if ($LASTEXITCODE -ne 0) { throw 'Windows C++ smoke test failed' }
+& cl.exe /nologo /std:c++17 /EHsc /utf-8 /I"$(Join-Path $root 'include')" `
+    /Fo:"$(Join-Path $out 'windows_display_attributes.obj')" /Fe:"$(Join-Path $out 'windows_display_attributes.exe')" `
+    "$(Join-Path $root 'tests/windows_display_attributes.cpp')"
+if ($LASTEXITCODE -ne 0) { throw 'Display attribute test build failed' }
+& (Join-Path $out 'windows_display_attributes.exe')
+if ($LASTEXITCODE -ne 0) { throw 'Display attribute test failed' }
+& cl.exe /nologo /std:c++17 /EHsc /utf-8 /I"$(Join-Path $root 'include')" `
+    /Fo:"$(Join-Path $out 'windows_key_events.obj')" /Fe:"$(Join-Path $out 'windows_key_events.exe')" `
+    "$(Join-Path $root 'tests/windows_key_events.cpp')" /link user32.lib
+if ($LASTEXITCODE -ne 0) { throw 'Key event test build failed' }
+& (Join-Path $out 'windows_key_events.exe')
+if ($LASTEXITCODE -ne 0) { throw 'Key event test failed' }
+& cl.exe /nologo /std:c++17 /EHsc /utf-8 /Fo:"$(Join-Path $out 'windows_candidate_layout.obj')" `
+    /Fe:"$(Join-Path $out 'windows_candidate_layout.exe')" "$(Join-Path $root 'tests/windows_candidate_layout.cpp')" /link user32.lib gdi32.lib
+if ($LASTEXITCODE -ne 0) { throw 'Candidate layout test build failed' }
+& (Join-Path $out 'windows_candidate_layout.exe')
+if ($LASTEXITCODE -ne 0) { throw 'Candidate layout test failed' }
+& cl.exe /nologo /std:c++17 /EHsc /utf-8 /Fo:"$(Join-Path $out 'windows_composition_text.obj')" `
+    /Fe:"$(Join-Path $out 'windows_composition_text.exe')" "$(Join-Path $root 'tests/windows_composition_text.cpp')"
+if ($LASTEXITCODE -ne 0) { throw 'Composition text test build failed' }
+& (Join-Path $out 'windows_composition_text.exe')
+if ($LASTEXITCODE -ne 0) { throw 'Composition text test failed' }
 Write-Host "Built: $out\kakiume_tsf.dll"
 Write-Host 'Register from an elevated Windows PowerShell: adapters/windows/register.ps1'

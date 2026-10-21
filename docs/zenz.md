@@ -1,0 +1,103 @@
+# zenz とライブ変換
+
+標準バックエンドは `zenz`、ライブ変換は有効。**辞書とモデルは別途用意する**。モデルの自動ダウンロードや入力のネットワーク送信は行わない。fcitx5 アダプターはまだ未実装で、Linux では共通コア／C ABI の検証まで。
+
+## 準備
+
+1. `docs/configuration.md` に従って Mozc OSS または IPADIC の辞書を設定する。モデルだけでは変換しない。
+2. [Miwa-Keita/zenz-v3-small-gguf](https://huggingface.co/Miwa-Keita/zenz-v3-small-gguf) の `ggml-model-Q5_K_M.gguf` を入手する。
+3. `~/.kakiume/models/zenz-v3-small-Q5_K_M.gguf` に配置する。Windows は `%USERPROFILE%\.kakiume\models\`。
+4. 入力先アプリを完全に再起動する。
+
+`settings.lua` の例:
+
+```lua
+return {
+  romaji = "romaji.lua",
+  dictionaries = {{format = "kakiume-binary", path = "mozc.kdict"}},
+  conversion = {
+    backend = "zenz",
+    model = "models/zenz-v3-small-Q5_K_M.gguf",
+    model_version = "v3",
+    threads = 2,
+    gpu_layers = 0,
+    inference_limit = 2,
+  },
+}
+```
+
+`conversion` を省略しても zenz／ライブ変換が既定。ただし省略時のモデル探索先は常にホーム内の `.kakiume/models/zenz-v3-small-Q5_K_M.gguf`。明示した `model` の相対パスは `settings.lua` 基準で、`~/` も使える。
+
+| 設定 | 既定値 | 意味 |
+|---|---|---|
+| `backend` | `"zenz"` | `"dictionary"` で辞書評価だけを使う |
+| `model` | 上記ホーム内パス | ローカル GGUF |
+| `model_version` | `"v3"` | `"v3.2"` で右文脈マーカーを利用。対応するモデルに限る |
+| `threads` | `2` | CPU 推論スレッド数、1〜64 |
+| `gpu_layers` | `0` | GPU へ移す層数、0〜999。GPU 対応ビルドが別途必要 |
+| `inference_limit` | `2` | 明示変換での接頭辞修正の最大反復数、1〜8。候補再評価の回数には影響しない |
+
+
+## 操作と部分変換
+
+ライブ変換は常時有効。辞書だけを使う場合は `conversion = {backend = "dictionary"}`。
+
+以下は [標準bindings](keyevent.md#標準の-bindings) の操作。独自スクリプトで変更でき、通常の短押しはキー解放時に実行する。
+
+- 入力中は候補窓を出さず、未確定文字列だけを更新する。未完成のローマ字はモデルに渡さない。
+- Spaceは最新のライブ結果の表記と区切りを引き継いで文節編集へ入る。未到着ならUIスレッドを止めずに待つ。待機中に入力を編集・確定・取消すると変換開始要求を失効させる。
+- フォーカス文節の候補は評価・並べ替え・接頭辞修正が完了してから候補窓へ一度だけ表示する。現在の選択表記は先頭に保持し、ほかの候補を評価順に並べる。表示後の候補列を非同期処理で差し替えず、文節へ戻ったときも維持する。候補選択とカタカナ・ひらがな化を手動選択として保護する。
+- 文節編集中の Escape / Backspace は読みと属性へ戻し、ライブ変換を再開する。同じ入力で再変換すると編集した文節区切りを復元する。入力を編集すると新しいライブ結果の区切りを使う。
+- 固定表記とOR入力の選択肢を維持する。`restruct=true` の固定範囲は、表記を保護しながら内部分割・前後との結合を許可する。`restruct=false` とOR入力の不可分境界は維持する。zenzの接頭辞修正も固定表記の制約付き辞書経路を探索する。
+
+ライブの自動区切りは辞書経路の読み範囲から作る。Mozc の境界データがあれば境界フラグでまとめ、なければ辞書語単位。
+
+## ビルドと検証
+
+既定の Cargo feature `zenz` は、バージョン固定した `llama-cpp-2` と同梱 llama.cpp をビルドする。C++ コンパイラー、CMake、libclang が必要。Ubuntu の例:
+
+```sh
+sudo apt install build-essential cmake libclang-dev
+cargo test --manifest-path core/Cargo.toml
+cargo build --manifest-path core/Cargo.toml
+```
+
+Windows は Visual Studio の C++ 開発環境に加え、CMake と LLVM（libclang）が必要。LLVM の場所が自動検出されない場合は `LIBCLANG_PATH` を指定する。`adapters/windows/build.ps1` は既定で CPU 版を作る。
+
+GPU を使う場合は対応 SDK／ドライバーを用意し、Cargo の `--features cuda` または `--features vulkan`、Windows スクリプトの `-Backend cuda` / `-Backend vulkan` を指定する。CPU 版は CUDA 不要。
+
+推論ライブラリなしでコア・非同期制御のテストを実行する場合:
+
+```sh
+cargo test --manifest-path core/Cargo.toml --no-default-features
+# Windows の推論なしビルド:
+# ./adapters/windows/build.ps1 -NoZenz
+```
+
+実モデル検証は明示的に実行する（テスト自体はダウンロードしない）:
+
+```sh
+KAKIUME_ZENZ_MODEL=/path/to/ggml-model-Q5_K_M.gguf \
+  cargo test --manifest-path core/Cargo.toml real_zenz_model_live_and_partial_conversion -- --ignored
+```
+
+## 実装と制限
+
+- モデルは共有設定ごとのワーカーで遅延ロード。コンテキストごとの待機要求は最新1件へ集約し、世代が異なる結果を捨てる。
+- ライブ変換は辞書の下書きを1回検証し、モデルが要求する接頭辞を満たす辞書経路を再検索する。明示変換では対象文節の候補を EOS 込みの尤度で並べ替え、接頭辞修正も試す。制約に適合する辞書語がなければ、自由生成へは逃げず辞書候補を使う。
+- 検証した GGUF の `gpt2-small-japanese-char` という pre-tokenizer 名は、azooKey 側の実装と同じ GPT-2 BPE 設定へロード時に別名解決する。モデルファイルやトークンIDは書き換えない。ASCIIスペースはモデル評価時だけ全角空白へ正規化し、CR/LFも除去する。元の表示は維持し、正規化で内容が変わる候補では安全のため接頭辞修正を行わない。
+- 接頭辞制約は UTF-8 の途中で終わる BPE トークンにも対応。経路には読みの文字範囲を残す。固定表記とユーザー選択は表示の確定制約として扱い、周辺の表記を変更しない。
+- 左文脈は同じ未確定入力内の前方の表記。文節編集では右側の表記も保持し、v3.2 設定時のみモデルへ右文脈として渡す。モデルへ渡す文脈は左が末尾128文字、右が先頭128文字まで。入力先アプリの周辺文書はまだ取得しない。
+- 辞書検索は最大256読み文字。超える読みは検索せず、その読み自体を候補にする。モデル評価はプロンプト・候補・EOSの合計512トークンまで。モデルの制限超過・不在・読込／推論エラー・zenz feature 無効時は辞書候補へフォールバック。診断は `kakiume_poll` 後の `kakiume_last_error()` から取得する。モデルを配置し直したときはアプリ再起動が必要。
+- 逐次入力の KV キャッシュ再利用、前回の推論制約の再利用、実機別の遅延調整は今後の改善項目。モデルの速度・精度や文節区切りが常に最適である保証はない。
+- UI スレッドで推論しない。ワーカーとモデルはいずれかのコンテキストが残る間保持し、入力セッションの切替で推論終了を待たない。DLL アンロード後にワーカーが残らないよう、最後のコンテキスト破棄時は実行中の推論／ロード終了を待つ。Windowsは有効中のサービスごとに待機用コンテキストを保持する。
+
+### アダプター向け C ABI
+
+物理打鍵は `kakiume_handle_physical_key` に押下・解放を渡す。戻り値はその時点の表示で、推論結果を待たない。キー再送キューの処理は [architecture.md](architecture.md#アダプターの入力配送) を参照。`kakiume_has_pending` が真の間、UI スレッドから `kakiume_poll` を呼ぶ（Windows はメッセージ専用ウィンドウの16msタイマー）。戻り値が非NULLなら通常の結果と同様に表示・破棄する。poll の結果はキーを消費せず、確定文字列も返さない。NULL は表示変更なし。
+
+フォーカス喪失時は `kakiume_suspend` で古い結果を無効化する。コンテキストを複数スレッドから同時使用しない。Windows はフォーカス中の既存 composition にだけ TSF 編集セッションで反映し、破棄・取消後のコンテキストを非同期更新で再作成しない。
+
+CPU構成のLinux / Windowsビルドと実モデル変換を検証済み。CUDA / Vulkan構成と、現在の非同期更新・解放時制御・再送を含む実アプリのGUI動作は別途検証する。
+
+参考: [Zenzai の方式解説](https://zenn.dev/azookey/articles/ea15bacf81521e)、[公式のモデル形式・文脈仕様](https://github.com/azooKey/AzooKeyKanaKanjiConverter/blob/main/Docs/zenzai.md)。

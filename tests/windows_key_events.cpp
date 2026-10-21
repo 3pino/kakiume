@@ -1,0 +1,48 @@
+// No SendInput: validate mapping, replay metadata and message classification
+// without sending keys to the user's foreground window or changing keyboard state.
+#include "../adapters/windows/key_events.h"
+#include <cassert>
+#include <cstdio>
+#include <initializer_list>
+static LRESULT CALLBACK pass_hook(int code, WPARAM removed, LPARAM data) {
+    return CallNextHookEx(nullptr, code, removed, data);
+}
+int main() {
+    KakiumePhysicalKeyEvent e{};
+    assert(event_for_key(VK_F1,false,&e) && e.codepoint==KAKIUME_KEY_F1);
+    assert(event_for_key(VK_F24,false,&e) && e.codepoint==KAKIUME_KEY_F1+23);
+    assert(event_for_key(VK_CONTROL,false,&e,0x001d0000) && e.codepoint==KAKIUME_KEY_LCTRL);
+    auto left=e.physical;
+    assert(event_for_key(VK_CONTROL,false,&e,0x011d0000) && e.codepoint==KAKIUME_KEY_RCTRL);
+    assert(e.physical!=left);
+    e.kind=KAKIUME_KEY_UP;
+    INPUT i=kakiume_replay_input(e);
+    assert(i.type==INPUT_KEYBOARD && i.ki.wVk==VK_RCONTROL && i.ki.wScan==0x1d);
+    assert(i.ki.dwFlags & KEYEVENTF_KEYUP);
+    assert(i.ki.dwFlags & KEYEVENTF_EXTENDEDKEY);
+    assert(i.ki.time==0); // System timestamps; identity is the tag only.
+    assert(kakiume_is_own_replay(i.ki.dwExtraInfo));
+    assert(!kakiume_is_own_replay(0) && !kakiume_is_own_replay(kKakiumeReplayTag+1));
+    assert(event_for_key(VK_SHIFT,false,&e,0x002a0000) && e.codepoint==KAKIUME_KEY_LSHIFT);
+    assert(event_for_key(VK_SHIFT,false,&e,0x00360000) && e.codepoint==KAKIUME_KEY_RSHIFT);
+    auto physical=e.physical;
+    assert(event_for_key(VK_SHIFT,true,&e,static_cast<LPARAM>(0xc0360000u)) && e.physical==physical);
+    assert(event_for_key(VK_BACK,false,&e,0x000e0001) && e.codepoint==KAKIUME_KEY_BACKSPACE);
+    MSG message{}; message.message=WM_KEYDOWN;
+    assert(!kakiume_actual_key_message(HC_ACTION,PM_NOREMOVE,message)); // Peeks never execute input.
+    assert(!kakiume_actual_key_message(-1,PM_REMOVE,message));
+    assert(kakiume_actual_key_message(HC_ACTION,PM_REMOVE,message));
+    for (UINT kind : {WM_KEYUP,WM_SYSKEYDOWN,WM_SYSKEYUP}) {
+        message.message=kind;
+        assert(kakiume_actual_key_message(HC_ACTION,PM_REMOVE,message));
+    }
+    for (UINT kind : {WM_CHAR,WM_SYSCHAR,WM_NULL,WM_TIMER}) {
+        message.message=kind;
+        assert(!kakiume_actual_key_message(HC_ACTION,PM_REMOVE,message));
+    }
+    DWORD process=0;
+    kakiume_focused_keyboard_thread(&process); // Read-only query; may be any process.
+    HHOOK hook=SetWindowsHookExW(WH_GETMESSAGE,pass_hook,GetModuleHandleW(nullptr),GetCurrentThreadId());
+    assert(hook && UnhookWindowsHookEx(hook));
+    std::puts("PASS: native key identity, tagged replay, PM_REMOVE-only classification and thread hook lifecycle (no injected keys)");
+}

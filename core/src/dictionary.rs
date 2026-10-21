@@ -343,6 +343,8 @@ impl Dictionary {
         Ok(dictionary)
     }
 
+    /// String-only view of the shared lattice search (also used by the CLI).
+    /// Zenz uses that same search with reading alignment and prefix constraints.
     pub fn candidates(&self, reading: &str, limit: usize) -> Vec<String> {
         crate::search::candidates(self, reading, limit)
     }

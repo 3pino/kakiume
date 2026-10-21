@@ -1,0 +1,223 @@
+//! Keep executable documentation examples and reference tables aligned with the
+//! actual loaders. No model download, OS key injection, or user settings access.
+use super::*;
+use crate::config::{Chord, Command, KeyScript};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+const DOCS: &[(&str, &str)] = &[
+    (
+        "configuration.md",
+        include_str!("../../docs/configuration.md"),
+    ),
+    ("keyevent.md", include_str!("../../docs/keyevent.md")),
+    ("key-names.md", include_str!("../../docs/key-names.md")),
+    ("windows.md", include_str!("../../docs/windows.md")),
+    ("zenz.md", include_str!("../../docs/zenz.md")),
+];
+
+struct Fixture(PathBuf);
+impl Fixture {
+    fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "kakiume-docs-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&path).unwrap();
+        // Reuse the existing connection-test dictionary, not invented vocabulary.
+        let dictionary = Dictionary::load_ipadic(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/ipadic-mini"),
+        )
+        .unwrap();
+        for name in ["mozc.kdict", "ipadic.kdict"] {
+            dictionary.write_compiled(&path.join(name)).unwrap();
+        }
+        for name in ["keyevent.lua", "mykeys.lua"] {
+            fs::write(path.join(name), "function keyevent() default() end").unwrap();
+        }
+        Self(path)
+    }
+    fn load_table(&self, source: &str, name: &str) -> Result<Settings, String> {
+        for file in ["romaji.lua", "romaji2.lua"] {
+            fs::write(self.0.join(file), "return {romaji={}}").unwrap();
+        }
+        let lua = config::execute_source(source.as_bytes(), name)?;
+        let table = config::returned_table(&lua)?;
+        let settings = if matches!(
+            table.raw_get::<mlua::Value>("romaji").unwrap(),
+            mlua::Value::Table(ref map) if map.raw_len() == 0
+        ) {
+            fs::write(self.0.join("romaji.lua"), source).unwrap();
+            "return {romaji='romaji.lua'}"
+        } else {
+            source
+        };
+        let path = self.0.join("settings.lua");
+        fs::write(&path, settings).unwrap();
+        config::load(&path, false)
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn script(source: &str) -> KakiumeContext {
+    let mut settings = config::test_settings().unwrap();
+    let script = KeyScript {
+        source: Arc::from(source.as_bytes()),
+        source_name: "documentation example".into(),
+    };
+    if let Some(bindings) = keyscript::Runtime::load(&script).unwrap().bindings() {
+        settings.bindings = bindings.clone();
+    }
+    settings.key_script = Some(script);
+    KakiumeContext::with_settings(Arc::new(settings))
+}
+fn event(c: &mut KakiumeContext, kind: u32, codepoint: u32, modifiers: u32) -> Output {
+    c.handle(&KakiumeKeyEvent {
+        kind,
+        codepoint,
+        modifiers,
+    })
+}
+fn tap(c: &mut KakiumeContext, key: u32) -> Output {
+    event(c, KEY_DOWN, key, 0);
+    event(c, KEY_UP, key, 0)
+}
+
+#[test]
+fn lua_fences_in_docs_use_the_current_loaders() {
+    let fixture = Fixture::new();
+    let mut count = 0;
+    for (name, document) in DOCS {
+        for rest in document.split("```lua\n").skip(1) {
+            let source = rest.split("```").next().unwrap();
+            let first = source
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty() && !line.starts_with("--"))
+                .unwrap();
+            let result = if first.starts_with("return") {
+                fixture.load_table(source, name).map(|_| ())
+            } else if first.starts_with("bindings") || first.starts_with("function ") {
+                let script = KeyScript {
+                    source: Arc::from(source.as_bytes()),
+                    source_name: name.to_string(),
+                };
+                keyscript::Runtime::load(&script).map(|_| ())
+            } else if first.starts_with("command(") || first.starts_with("default(") {
+                // These fences explicitly demonstrate callback-only operations.
+                let mut c = script(&format!("function keyevent()\n{source}\nend"));
+                event(&mut c, TEXT, b'A' as u32, 0);
+                assert!(LAST_ERROR.with(|e| e.borrow().as_bytes().is_empty()));
+                Ok(())
+            } else {
+                // Configuration fragments are labelled as fields inside return {...}.
+                assert!(
+                    first.starts_with("appearance") || first.starts_with("dictionaries"),
+                    "unclassified example in {name}: {first}"
+                );
+                fixture
+                    .load_table(&format!("return {{romaji={{}},\n{source}\n}}"), name)
+                    .map(|_| ())
+            };
+            result.unwrap_or_else(|error| panic!("{name}: {error}\n{source}"));
+            count += 1;
+        }
+    }
+    assert!(count >= 10);
+}
+fn chord_name(chord: &Chord) -> String {
+    let mut tokens = Vec::new();
+    tokens.push(
+        chord
+            .groups
+            .iter()
+            .map(|group| {
+                group
+                    .iter()
+                    .map(|key| config::key_name(*key))
+                    .collect::<Vec<_>>()
+                    .join("+")
+            })
+            .collect::<Vec<_>>()
+            .join(">"),
+    );
+    tokens.join("+")
+}
+#[test]
+fn documented_default_bindings_and_command_names_match_source() {
+    let doc = include_str!("../../docs/keyevent.md");
+    let settings = config::test_settings().unwrap();
+    let rows: Vec<_> = doc
+        .lines()
+        .filter(|line| {
+            line.starts_with("| `input` |")
+                || line.starts_with("| `conversion` |")
+                || line.starts_with("| `imeoff` |")
+        })
+        .collect();
+    assert_eq!(rows.len(), settings.bindings.len());
+    for ((chord, context), command) in &settings.bindings {
+        let context = match context {
+            Context::Input => "input",
+            Context::Conversion => "conversion",
+            Context::ImeOff => "imeoff",
+        };
+        let row = format!(
+            "| `{context}` | `{}` | `{}` |",
+            chord_name(chord),
+            command.name()
+        );
+        assert!(
+            rows.contains(&row.as_str()),
+            "missing or stale default row: {row}"
+        );
+    }
+    for (_, name) in Command::ALL {
+        assert!(
+            doc.contains(&format!("`{name}`")),
+            "undocumented command: {name}"
+        );
+    }
+}
+#[test]
+fn documented_text_api_and_shift_symbol_exception_are_real() {
+    let mut c = KakiumeContext::default();
+    for ch in "ka".chars() {
+        event(&mut c, TEXT, ch as u32, 0);
+    }
+    let result = event(&mut c, TEXT, b' ' as u32, 0);
+    assert_eq!(result.commit, "か ");
+    assert!(!c.in_conversion());
+    let mut c = script("bindings={input={At='delete_all'}}; function keyevent() default() end");
+    for ch in "ka".chars() {
+        event(&mut c, TEXT, ch as u32, 0);
+    }
+    event(&mut c, KEY_DOWN, config::LSHIFT_KEY, config::SHIFT);
+    event(&mut c, KEY_DOWN, b'@' as u32, config::SHIFT);
+    let out = event(&mut c, KEY_UP, b'@' as u32, config::SHIFT);
+    assert!(out.preedit.is_empty());
+    assert!(c.keyboard.forward.is_empty());
+}
+#[test]
+fn documented_off_state_and_lua_error_status_are_real() {
+    let mut c = script("bindings={input={A='delete_all',Muhenkan='ime_off'}}; seen=false; ran=false; function before_bindings() if key=='A' then seen=not ime_enabled and binding_command==nil end end; function keyevent() ran=true end");
+    tap(&mut c, config::MUHENKAN_KEY);
+    assert!(!event(&mut c, KEY_DOWN, b'A' as u32, 0).consumed);
+    assert!(!event(&mut c, KEY_UP, b'A' as u32, 0).consumed);
+    let lua = c.key_runtime.as_ref().unwrap().lua();
+    assert!(!lua.globals().get::<bool>("seen").unwrap());
+    assert!(!lua.globals().get::<bool>("ran").unwrap());
+    let mut c = script("function keyevent() insert('x'); error('broken example') end");
+    let out = event(&mut c, TEXT, b'A' as u32, 0);
+    assert_eq!(out.status, 0);
+    assert!(out.preedit.is_empty());
+    assert!(out.consumed);
+    assert!(LAST_ERROR.with(|e| e.borrow().to_str().unwrap().contains("broken example")));
+}
