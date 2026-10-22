@@ -75,6 +75,9 @@ fn script(source: &str) -> KakiumeContext {
     if let Some(bindings) = keyscript::Runtime::load(&script).unwrap().bindings() {
         settings.bindings = bindings.clone();
     }
+    if let Some(passthrough) = keyscript::Runtime::load(&script).unwrap().passthrough() {
+        settings.passthrough = passthrough.clone();
+    }
     settings.key_script = Some(script);
     KakiumeContext::with_settings(Arc::new(settings))
 }
@@ -107,6 +110,14 @@ fn lua_fences_in_docs_use_the_current_loaders() {
             } else if first.starts_with("bindings") || first.starts_with("function ") {
                 let script = KeyScript {
                     source: Arc::from(source.as_bytes()),
+                    source_name: name.to_string(),
+                };
+                keyscript::Runtime::load(&script).map(|_| ())
+            } else if first.starts_with("passthrough") {
+                let script = KeyScript {
+                    source: Arc::from(
+                        format!("{source}\nfunction keyevent() default() end").as_bytes(),
+                    ),
                     source_name: name.to_string(),
                 };
                 keyscript::Runtime::load(&script).map(|_| ())

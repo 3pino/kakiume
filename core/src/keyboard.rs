@@ -306,19 +306,8 @@ impl KakiumeContext {
             physical: 0,
         })
     }
-    fn capture(&self, event: ForwardEvent) -> bool {
-        if let Some(i) = self.keyboard.index(&event) {
-            return !self.keyboard.pressed[i].passed;
-        }
-        if event.kind == KEY_UP {
-            return false;
-        }
-        let prefix = self.modifier_candidate(event.codepoint);
-        if self.ime_enabled && !prefix {
-            return true;
-        }
-        // Even a possible prefix is captured when it is now the main key of
-        // a complete combination; pass/hold selects the prefix's delivery.
+    // The stroke this press would make if it were pressed now.
+    fn probe_stroke(&self, event: ForwardEvent) -> Stroke {
         let mut board = self.keyboard.clone();
         board.next_id += 1;
         board.pressed.push(Press {
@@ -331,7 +320,47 @@ impl KakiumeContext {
             repeat: None,
             stopped: false,
         });
-        let stroke = board.stroke(board.pressed.len() - 1, event.modifiers, false);
+        board.stroke(board.pressed.len() - 1, event.modifiers, false)
+    }
+    // Input-context keys named by `passthrough`, with any modifiers, unless a
+    // binding claims the stroke. Like the off state: no Lua hook runs.
+    fn passthrough_stroke(&self, s: &Stroke) -> bool {
+        let key = s.main().event.codepoint;
+        self.context() == Context::Input
+            && self.settings.passthrough.contains(&key)
+            && !self.modifier_candidate(key)
+            && self.binding(s).is_none()
+    }
+    // Modifiers captured by the hold policy that the application has not seen yet.
+    fn held_modifiers(&self, s: &Stroke) -> Vec<Press> {
+        s.keys[..s.keys.len() - 1]
+            .iter()
+            .filter(|p| modifier(p.event.codepoint) != 0)
+            .filter_map(|p| self.keyboard.press(p.id))
+            .filter(|p| !p.delivered)
+            .cloned()
+            .collect()
+    }
+    // Delivering the key itself would overtake these, so it is replayed behind them.
+    fn passthrough_needs_replay(&self, s: &Stroke) -> bool {
+        !self.keyboard.sequence.is_empty() || !self.held_modifiers(s).is_empty()
+    }
+    fn capture(&self, event: ForwardEvent) -> bool {
+        if let Some(i) = self.keyboard.index(&event) {
+            return !self.keyboard.pressed[i].passed;
+        }
+        if event.kind == KEY_UP {
+            return false;
+        }
+        let prefix = self.modifier_candidate(event.codepoint);
+        let stroke = self.probe_stroke(event);
+        if self.ime_enabled && !prefix {
+            // A passthrough key reaches the application as it is, unless held
+            // modifiers or a key sequence must be delivered in front of it.
+            return !self.passthrough_stroke(&stroke) || self.passthrough_needs_replay(&stroke);
+        }
+        // Even a possible prefix is captured when it is now the main key of
+        // a complete combination; pass/hold selects the prefix's delivery.
         if self.binding(&stroke).is_some() && (!prefix || stroke.keys.len() > 1 || stroke.mask != 0)
         {
             return true;
@@ -423,6 +452,13 @@ impl KakiumeContext {
                 repeat: None,
                 stopped: false,
             });
+            if self.ime_enabled {
+                let index = self.keyboard.pressed.len() - 1;
+                let stroke = self.keyboard.stroke(index, event.modifiers, false);
+                if self.passthrough_stroke(&stroke) {
+                    self.pass_through(&stroke);
+                }
+            }
             return self.output(captured, commit);
         }
         let Some(index) = self.keyboard.index(&event) else {
@@ -453,6 +489,31 @@ impl KakiumeContext {
         }
         self.sync_neural();
         self.output(captured, commit)
+    }
+    // Deliver a passthrough press at its key-down. A captured one is replayed
+    // behind the held modifiers; its OS repeats and release then follow it.
+    fn pass_through(&mut self, s: &Stroke) {
+        self.flush_sequence();
+        for press in self.held_modifiers(s) {
+            self.forward_one(&press, false);
+        }
+        let main = s.main().clone();
+        if !self.keyboard.press(main.id).is_some_and(|p| p.delivered) {
+            self.forward_one(&main, false);
+        }
+        // The chord is complete: nothing is left for the release to decide.
+        for p in &s.keys {
+            if modifier(p.event.codepoint) == 0 && p.id != main.id {
+                continue;
+            }
+            if let Some(p) = self.keyboard.press_mut(p.id) {
+                p.used = true;
+                p.claimed = true;
+            }
+        }
+        if let Some(p) = self.keyboard.press_mut(main.id) {
+            p.stopped = true;
+        }
     }
     fn repeat_key(&mut self, index: usize, mods: u32, commit: &mut String) {
         let p = &self.keyboard.pressed[index];

@@ -12,6 +12,9 @@ fn script(source: &str) -> KakiumeContext {
     if let Some(bindings) = vm.bindings() {
         s.bindings = bindings.clone();
     }
+    if let Some(passthrough) = vm.passthrough() {
+        s.passthrough = passthrough.clone();
+    }
     s.key_script = Some(def);
     KakiumeContext::with_settings(Arc::new(s))
 }
@@ -718,4 +721,154 @@ fn native_shift_enter_keeps_shift_and_explicit_side_bindings_match() {
     up(&mut c, config::RSHIFT_KEY);
     assert_eq!(c.preedit(), "");
     assert!(c.keyboard.forward.is_empty());
+}
+
+const PASSTHROUGH: &str = r#"bindings={input={Backspace='delete_char', Enter='commit', Space='convert'}, conversion={Left='focus_prev', Space='candidate_next'}}
+passthrough={'Left','Backspace'}; log={}
+function before_bindings() log[#log+1]='before' end
+function keyevent() log[#log+1]='keyevent:'..key; default() end"#;
+// Hook calls made after the typing that set the test up.
+fn log_after(c: &KakiumeContext, typed: usize) -> Vec<String> {
+    log(c)[typed..].to_vec()
+}
+fn forwarded(c: &mut KakiumeContext) -> Vec<(u32, u32)> {
+    c.keyboard
+        .forward
+        .drain(..)
+        .map(|e| (e.kind, e.codepoint))
+        .collect()
+}
+
+#[test]
+fn passthrough_key_is_native_from_the_press_and_runs_no_hooks() {
+    let mut c = script(PASSTHROUGH);
+    text(&mut c, "ka");
+    let typed = log(&c).len();
+    assert!(!down(&mut c, config::LEFT_KEY).consumed);
+    assert!(!down(&mut c, config::LEFT_KEY).consumed); // OS repeat stays native.
+    assert!(!down(&mut c, config::LEFT_KEY).consumed);
+    assert!(!up(&mut c, config::LEFT_KEY).consumed);
+    assert!(c.keyboard.forward.is_empty());
+    assert!(log_after(&c, typed).is_empty());
+    // Other keys keep the ordinary path, including the hooks.
+    tap(&mut c, config::RIGHT_KEY);
+    assert_eq!(log_after(&c, typed), ["before", "keyevent:Right"]);
+}
+
+#[test]
+fn binding_wins_over_passthrough_so_only_other_modifier_states_pass() {
+    let mut c = script(PASSTHROUGH);
+    text(&mut c, "kaki");
+    let typed = log(&c).len();
+    // Plain Backspace is the input binding.
+    assert!(down(&mut c, config::BACKSPACE_KEY).consumed);
+    assert!(up(&mut c, config::BACKSPACE_KEY).consumed);
+    assert_eq!(c.preedit(), "か");
+    assert!(c.keyboard.forward.is_empty());
+    assert_eq!(log_after(&c, typed), ["before"]);
+    // Ctrl+Backspace is not bound: the held Ctrl is delivered first, then the
+    // key, and the OS repeats and the release follow in order.
+    assert!(down(&mut c, config::LCTRL_KEY).consumed);
+    assert!(forwarded(&mut c).is_empty());
+    assert!(event(&mut c, KEY_DOWN, config::BACKSPACE_KEY, config::CTRL).consumed);
+    assert_eq!(
+        forwarded(&mut c),
+        [
+            (KEY_DOWN, config::LCTRL_KEY),
+            (KEY_DOWN, config::BACKSPACE_KEY)
+        ]
+    );
+    assert!(event(&mut c, KEY_DOWN, config::BACKSPACE_KEY, config::CTRL).consumed);
+    assert!(event(&mut c, KEY_DOWN, config::BACKSPACE_KEY, config::CTRL).consumed);
+    assert_eq!(
+        forwarded(&mut c),
+        [
+            (KEY_DOWN, config::BACKSPACE_KEY),
+            (KEY_DOWN, config::BACKSPACE_KEY)
+        ]
+    );
+    assert!(event(&mut c, KEY_UP, config::BACKSPACE_KEY, config::CTRL).consumed);
+    assert!(up(&mut c, config::LCTRL_KEY).consumed);
+    assert_eq!(
+        forwarded(&mut c),
+        [(KEY_UP, config::BACKSPACE_KEY), (KEY_UP, config::LCTRL_KEY)]
+    );
+    assert_eq!(c.preedit(), "か"); // The core text is untouched.
+    assert_eq!(log_after(&c, typed), ["before"]); // No hook ran for the passthrough stroke.
+}
+
+#[test]
+fn passthrough_after_a_passed_modifier_is_native_and_shift_is_kept() {
+    let mut c = script(PASSTHROUGH);
+    command_pass(&mut c);
+    text(&mut c, "ka");
+    let typed = log(&c).len();
+    assert!(!down(&mut c, config::LCTRL_KEY).consumed); // Delivered natively.
+    assert!(!event(&mut c, KEY_DOWN, config::LEFT_KEY, config::CTRL).consumed);
+    assert!(!event(&mut c, KEY_UP, config::LEFT_KEY, config::CTRL).consumed);
+    assert!(!up(&mut c, config::LCTRL_KEY).consumed);
+    assert!(c.keyboard.forward.is_empty());
+    assert!(log_after(&c, typed).is_empty());
+    // Held Shift: delivered behind-the-scenes in order with the key.
+    let mut c = script(PASSTHROUGH);
+    text(&mut c, "ka");
+    let typed = log(&c).len();
+    assert!(down(&mut c, config::LSHIFT_KEY).consumed);
+    assert!(event(&mut c, KEY_DOWN, config::LEFT_KEY, config::SHIFT).consumed);
+    assert_eq!(
+        forwarded(&mut c),
+        [(KEY_DOWN, config::LSHIFT_KEY), (KEY_DOWN, config::LEFT_KEY)]
+    );
+    assert!(event(&mut c, KEY_UP, config::LEFT_KEY, config::SHIFT).consumed);
+    assert!(up(&mut c, config::LSHIFT_KEY).consumed);
+    assert_eq!(
+        forwarded(&mut c),
+        [(KEY_UP, config::LEFT_KEY), (KEY_UP, config::LSHIFT_KEY)]
+    );
+    assert!(log_after(&c, typed).is_empty());
+}
+fn command_pass(c: &mut KakiumeContext) {
+    c.execute_command(config::Command::ModifiersPass, &mut String::new());
+}
+
+#[test]
+fn passthrough_applies_only_to_the_input_context() {
+    let mut c = script(PASSTHROUGH);
+    text(&mut c, "ka");
+    tap(&mut c, b' ' as u32);
+    assert!(c.in_conversion());
+    // Left is bound in conversion: it still moves the clause focus.
+    assert!(down(&mut c, config::LEFT_KEY).consumed);
+    assert!(up(&mut c, config::LEFT_KEY).consumed);
+    // IME off has its own table; passthrough names nothing extra there.
+    let mut c = script(PASSTHROUGH);
+    tap(&mut c, config::MUHENKAN_KEY);
+    assert!(!down(&mut c, config::LEFT_KEY).consumed);
+}
+
+#[test]
+fn passthrough_setting_is_a_list_of_single_non_modifier_keys() {
+    for bad in [
+        "passthrough={'Ctrl>Left'}",
+        "passthrough={'A+B'}",
+        "passthrough={'Shift'}",
+        "passthrough={'Left','Left'}",
+        "passthrough='Left'",
+        "passthrough={'NoSuchKey'}",
+    ] {
+        let source = format!("{bad}; function keyevent() default() end");
+        let def = KeyScript {
+            source: Arc::from(source.as_bytes()),
+            source_name: "bad.lua".into(),
+        };
+        assert!(keyscript::Runtime::load(&def).is_err(), "{bad}");
+    }
+    let empty = KeyScript {
+        source: Arc::from(b"passthrough={}; function keyevent() default() end".as_slice()),
+        source_name: "empty.lua".into(),
+    };
+    assert_eq!(
+        keyscript::Runtime::load(&empty).unwrap().passthrough(),
+        Some(&Vec::new())
+    );
 }

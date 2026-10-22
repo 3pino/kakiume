@@ -151,6 +151,38 @@ impl KakiumeContext {
             && self.settings.conversion.backend == neural::Backend::Zenz
     }
 
+    // Deleting a displayed character keeps the earlier romaji as typed, so that
+    // "g" left behind by "gta" still combines with the next vowel ("ga" -> が).
+    // None when no shorter romaji prefix displays exactly that shortened text.
+    fn raw_without_last_character(&self) -> Option<String> {
+        fn shape(input: &InputText) -> Vec<(&str, bool, bool, &[String])> {
+            input
+                .0
+                .iter()
+                .map(|run| {
+                    (
+                        run.text.as_str(),
+                        run.fixed,
+                        run.restruct,
+                        &run.alternatives[..],
+                    )
+                })
+                .collect()
+        }
+        let mut shortened = render_input(&self.raw, false, &self.settings);
+        shortened.pop()?;
+        let target = shape(&shortened);
+        self.raw
+            .char_indices()
+            .map(|(index, _)| index)
+            .rev()
+            .find(|&index| {
+                let prefix = render_input(&self.raw[..index], false, &self.settings);
+                shape(&prefix) == target
+            })
+            .map(|index| self.raw[..index].to_owned())
+    }
+
     pub(super) fn selected(&self) -> usize {
         self.segments
             .get(self.focused_segment)
@@ -767,6 +799,10 @@ impl KakiumeContext {
             Command::FocusPrev if self.in_conversion() => self.move_focus(false),
             Command::FocusNext if self.in_conversion() => self.move_focus(true),
             Command::DeleteChar if !self.in_conversion() => {
+                if let Some(raw) = self.raw_without_last_character() {
+                    self.raw = raw;
+                    return true;
+                }
                 let mut input = self.kana.clone();
                 input.extend(render_input(&self.raw, false, &self.settings));
                 if input.pop().is_none() {

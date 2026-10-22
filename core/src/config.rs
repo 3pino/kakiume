@@ -429,6 +429,8 @@ pub struct Settings {
     pub key_script: Option<KeyScript>,
     pub max_key_len: usize,
     pub bindings: HashMap<(Chord, Context), Command>,
+    /// Main keys the input context hands to the application without Lua hooks.
+    pub passthrough: Vec<u32>,
     pub dictionary: Option<Dictionary>,
     pub conversion: crate::neural::Options,
     pub preedit_style: Style,
@@ -998,6 +1000,10 @@ pub fn defaults() -> Result<Settings, String> {
         .bindings()
         .cloned()
         .ok_or("missing default bindings")?;
+    result.passthrough = crate::keyscript::Runtime::load(&script)?
+        .passthrough()
+        .cloned()
+        .unwrap_or_default();
     result.key_script = Some(script);
     Ok(result)
 }
@@ -1094,6 +1100,9 @@ pub fn load(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
         let runtime = crate::keyscript::Runtime::load(&script)?;
         if let Some(bindings) = runtime.bindings() {
             result.bindings = bindings.clone();
+        }
+        if let Some(passthrough) = runtime.passthrough() {
+            result.passthrough = passthrough.clone();
         }
         result.key_script = Some(script);
     }

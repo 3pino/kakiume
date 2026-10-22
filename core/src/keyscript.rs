@@ -57,6 +57,7 @@ pub(crate) struct Runtime {
     lua: Lua,
     queue: Rc<RefCell<Queue>>,
     bindings: Option<Bindings>,
+    passthrough: Option<Vec<u32>>,
     name: String,
 }
 fn argument(mut args: MultiValue) -> mlua::Result<Value> {
@@ -179,14 +180,57 @@ impl Runtime {
                 ));
             }
             let bindings = Self::parse_bindings(&lua)?;
+            let passthrough = Self::parse_passthrough(&lua)?;
             Ok(Self {
                 lua,
                 queue,
                 bindings,
+                passthrough,
                 name: script.source_name.clone(),
             })
         };
         run().map_err(|e| format!("{}: {e}", script.source_name))
+    }
+    // A list of main-key names. Modifiers are not allowed: the key matches
+    // with any modifier state when no input binding claims the stroke.
+    fn parse_passthrough(lua: &Lua) -> mlua::Result<Option<Vec<u32>>> {
+        let value = lua.globals().raw_get::<Value>("passthrough")?;
+        let Value::Table(table) = value else {
+            if matches!(value, Value::Nil) {
+                return Ok(None);
+            }
+            return Err(mlua::Error::runtime(
+                "passthrough must be a list of key names",
+            ));
+        };
+        let mut keys = Vec::new();
+        for name in table.sequence_values::<String>() {
+            let name = name?;
+            let chord = config::parse_chord(&name).map_err(mlua::Error::runtime)?;
+            let [group] = chord.groups.as_slice() else {
+                return Err(mlua::Error::runtime(format!(
+                    "passthrough takes one key, not a combination: {name}"
+                )));
+            };
+            let [key] = group.as_slice() else {
+                return Err(mlua::Error::runtime(format!(
+                    "passthrough takes one key, not a combination: {name}"
+                )));
+            };
+            if crate::keyboard::modifier(*key) != 0 {
+                return Err(mlua::Error::runtime(format!(
+                    "passthrough cannot name a modifier key: {name}"
+                )));
+            }
+            if keys.contains(key) {
+                return Err(mlua::Error::runtime(format!(
+                    "duplicate passthrough key: {name}"
+                )));
+            }
+            keys.push(*key);
+        }
+        keys.sort_unstable();
+        Ok(Some(keys))
     }
     fn parse_bindings(lua: &Lua) -> mlua::Result<Option<Bindings>> {
         let Value::Table(table) = lua.globals().raw_get::<Value>("bindings")? else {
@@ -223,6 +267,9 @@ impl Runtime {
     }
     pub fn bindings(&self) -> Option<&Bindings> {
         self.bindings.as_ref()
+    }
+    pub fn passthrough(&self) -> Option<&Vec<u32>> {
+        self.passthrough.as_ref()
     }
     pub fn begin(&mut self) -> Result<(), String> {
         self.queue.borrow_mut().used = 0;

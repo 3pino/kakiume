@@ -145,3 +145,50 @@ fn deletion_after_cancel_preserves_fixed_attributes_and_removes_or_atomically() 
     assert_eq!(ctx.kana.text(), "は");
     assert!(ctx.keyboard.forward.is_empty());
 }
+
+#[test]
+fn deleting_a_kana_keeps_the_romaji_left_before_it() {
+    let mut c = KakiumeContext::default();
+    for key in "gta".chars() {
+        c.handle(&KakiumeKeyEvent {
+            kind: TEXT,
+            codepoint: key as u32,
+            modifiers: 0,
+        });
+    }
+    assert_eq!(c.preedit(), "gた");
+    assert!(c.execute_command(config::Command::DeleteChar, &mut String::new()));
+    assert_eq!(c.preedit(), "g");
+    assert_eq!(c.raw, "g");
+    c.handle(&KakiumeKeyEvent {
+        kind: TEXT,
+        codepoint: 'a' as u32,
+        modifiers: 0,
+    });
+    assert_eq!(c.preedit(), "が");
+}
+
+#[test]
+fn deleting_romaji_shortens_by_one_displayed_character() {
+    for (typed, shown_after) in [
+        ("ka", ""),
+        ("kak", "か"),
+        ("kka", "っ"),
+        ("nn", ""),
+        ("n", ""),
+    ] {
+        let mut c = KakiumeContext::default();
+        for key in typed.chars() {
+            c.handle(&KakiumeKeyEvent {
+                kind: TEXT,
+                codepoint: key as u32,
+                modifiers: 0,
+            });
+        }
+        assert!(
+            c.execute_command(config::Command::DeleteChar, &mut String::new()),
+            "{typed}"
+        );
+        assert_eq!(c.preedit(), shown_after, "{typed}");
+    }
+}

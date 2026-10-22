@@ -59,6 +59,12 @@ impl KakiumeContext {
         if runtime.bindings().is_some_and(|b| b != &settings.bindings) {
             return Err("keyevent bindings must be deterministic across input contexts".into());
         }
+        if runtime
+            .passthrough()
+            .is_some_and(|p| p != &settings.passthrough)
+        {
+            return Err("keyevent passthrough must be deterministic across input contexts".into());
+        }
         Ok(Self {
             raw: String::new(),
             kana: InputText::default(),
