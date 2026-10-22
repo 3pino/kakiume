@@ -37,7 +37,7 @@ static void report_config_error();
 
 // Explicit opt-in: KAKIUME_TRACE must be an absolute file path. Never write
 // preedit or committed text; virtual keys and codepoints are still sensitive.
-static void trace(const char* format, ...) {
+static HANDLE trace_file() {
     static HANDLE file = [] {
         wchar_t path[MAX_PATH]{};
         DWORD n = GetEnvironmentVariableW(L"KAKIUME_TRACE", path, MAX_PATH);
@@ -46,6 +46,11 @@ static void trace(const char* format, ...) {
         return CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                            OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     }();
+    return file;
+}
+static bool trace_enabled() { return trace_file() != INVALID_HANDLE_VALUE; }
+static void trace(const char* format, ...) {
+    HANDLE file = trace_file();
     if (file == INVALID_HANDLE_VALUE) return;
     char line[512]{};
     int prefix = std::snprintf(line, sizeof(line), "%llu pid=%lu tid=%lu ",
@@ -360,6 +365,15 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
                     if (SUCCEEDED(hr)) {
                         hr = kakiume_write_composition_text(range.Get(), cookie, preedit);
                         if (SUCCEEDED(hr)) host_changed = true;
+                        if (SUCCEEDED(hr) && trace_enabled()) {
+                            // Diagnostic only (reads the host synchronously; text is never recorded).
+                            wchar_t back[512]{};
+                            ULONG got = 0;
+                            HRESULT read = range->GetText(cookie, 0, back, 511, &got);
+                            trace("composition_readback hr=%08lx expected=%zu actual=%lu match=%d",
+                                static_cast<unsigned long>(read), preedit.size(), got,
+                                SUCCEEDED(read) && std::wstring(back, got) == preedit ? 1 : 0);
+                        }
                     }
                     if (SUCCEEDED(hr)) hr = service_->apply_focused_style(context_.Get(), cookie, range.Get(), current->core, output, preedit);
                     if (SUCCEEDED(hr)) hr = move_caret_to_end(cookie, range.Get());
@@ -665,15 +679,20 @@ public:
     // Actual retrieval of a keyboard message from this UI thread. TSF test and
     // key callbacks may repeat or be skipped by hosts, so they never run Lua.
     bool native_input(MSG& message) {
-        if (!manager_ || !foreground_) return false;
+        if (!manager_ || !foreground_) { trace("native_skip reason=inactive vk=%u", static_cast<unsigned>(message.wParam)); return false; }
         DWORD pid = 0;
         DWORD thread = kakiume_focused_keyboard_thread(&pid);
-        if (pid != GetCurrentProcessId() || thread != GetCurrentThreadId()) return false;
+        if (pid != GetCurrentProcessId() || thread != GetCurrentThreadId()) {
+            trace("native_skip reason=focus vk=%u", static_cast<unsigned>(message.wParam)); return false;
+        }
         ComPtr<ITfDocumentMgr> document; ComPtr<ITfContext> context;
-        if (FAILED(manager_->GetFocus(&document)) || !document || FAILED(document->GetTop(&context)) || !context) return false;
+        if (FAILED(manager_->GetFocus(&document)) || !document || FAILED(document->GetTop(&context)) || !context) {
+            trace("native_skip reason=document vk=%u", static_cast<unsigned>(message.wParam)); return false;
+        }
         bool up = message.message == WM_KEYUP || message.message == WM_SYSKEYUP;
         BOOL eaten = FALSE;
-        handle_key(context.Get(), message.wParam, up, &eaten, message.lParam);
+        handle_key(context.Get(), kakiume_resolve_process_key(message.wParam, message.lParam), up, &eaten, message.lParam,
+            message.wParam);
         if (eaten) { message.message = WM_NULL; message.wParam = 0; message.lParam = 0; }
         return true;
     }
@@ -682,14 +701,19 @@ public:
         *eaten = FALSE;
         return S_OK;
     }
-    HRESULT handle_key(ITfContext* context, WPARAM vk, bool up, BOOL* eaten, LPARAM flags) {
+    HRESULT handle_key(ITfContext* context, WPARAM vk, bool up, BOOL* eaten, LPARAM flags, WPARAM raw_vk) {
         if (!eaten) return E_POINTER;
         *eaten = FALSE;
         if (!context) return S_OK;
         Session* current = session(context);
         KakiumePhysicalKeyEvent event{};
         if (!current) return S_OK;
+        if (kakiume_host_consumed_press(raw_vk, up, current->composition != nullptr)) {
+            trace("key_host_consumed vk=%u", static_cast<unsigned>(vk));
+            return S_OK;
+        }
         bool mapped = event_for_key(vk, up, &event, flags);
+        if (!mapped) trace("key_unmapped vk=%u up=%d", static_cast<unsigned>(vk), up ? 1 : 0);
         if (up) {
             auto it = current->captured_codes.find(event.physical);
             if (it != current->captured_codes.end()) { event.codepoint = it->second; mapped = true; }
@@ -793,6 +817,8 @@ static LRESULT CALLBACK input_message_proc(int code, WPARAM removed, LPARAM data
         if (kakiume_actual_key_message(code, removed, message)) {
             bool replay = kakiume_is_own_replay(static_cast<ULONG_PTR>(GetMessageExtraInfo()));
             bool up = message.message == WM_KEYUP || message.message == WM_SYSKEYUP;
+            trace("native_message vk=%u up=%d lparam=%08llx tagged=%d", static_cast<unsigned>(message.wParam), up ? 1 : 0,
+                static_cast<unsigned long long>(message.lParam) & 0xffffffffull, replay ? 1 : 0);
             if (replay) trace("replay_bypass vk=%u up=%d", static_cast<unsigned>(message.wParam), up ? 1 : 0);
             else {
                 std::vector<ComPtr<Service>> services;

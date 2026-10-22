@@ -25,6 +25,10 @@
 | `activate_failed` / `activate_window_failed` | 起動または非同期更新ウィンドウ作成の失敗 |
 | `deactivate` / `key_focus` / `pop_context` | サービス終了・フォーカス通知・コンテキスト離脱 |
 | `key_dispatch` / `key_result` | 実際のキー配送と同期編集要求の結果。物理キーID、コアのキーコード、要求・編集のHRESULT、`consumed` |
+| `native_message` | `PM_REMOVE` で取り出した全キー。`vk`・`up`・`lparam`・自己再送（`tagged`） |
+| `native_skip` / `key_unmapped` | フォーカス不一致等で処理しなかった理由、またはコアに対応キーがなく無視したキー。IMM経由のアプリで `vk=229`（`VK_PROCESSKEY`）が `key_unmapped` になる場合は、スキャンコードからの復元が働いていない |
+| `key_host_consumed` | 変換中の状態がないときの `VK_PROCESSKEY` 押下。ホストが先に確定済みのため処理せず、再送もしない |
+| `composition_readback` | 変換中の文字列の書き込み直後にホストから読み返した結果（`match`）。トレース有効時のみの診断で、文字列は記録しない |
 | `key_stale` | 解放が別ウィンドウへ移った等の古い押下状態を、次の押下時に破棄した記録。解放処理やLuaを合成しない |
 | `core` | コアに実際に渡したイベントと結果。`kind=3` は押下、`kind=4` は解放。`code`、`mods`、`status`、`consumed`、文字列のバイト数、候補数等を記録 |
 | `edit_done` | ホストへの編集適用成功。`host_changed` と編集セッション処理時間 `ms` |

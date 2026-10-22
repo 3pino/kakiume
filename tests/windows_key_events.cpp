@@ -28,6 +28,17 @@ int main() {
     auto physical=e.physical;
     assert(event_for_key(VK_SHIFT,true,&e,static_cast<LPARAM>(0xc0360000u)) && e.physical==physical);
     assert(event_for_key(VK_BACK,false,&e,0x000e0001) && e.codepoint==KAKIUME_KEY_BACKSPACE);
+    assert(kakiume_resolve_process_key(VK_PROCESSKEY,0x000e0001)==VK_BACK); // Backspace
+    assert(kakiume_resolve_process_key(VK_PROCESSKEY,0x001c0001)==VK_RETURN);
+    assert(kakiume_resolve_process_key(VK_PROCESSKEY,0x011c0001)==VK_RETURN); // keypad Enter
+    assert(kakiume_resolve_process_key(VK_PROCESSKEY,0)==VK_PROCESSKEY);
+    assert(kakiume_resolve_process_key(VK_BACK,0x000e0001)==VK_BACK);
+    assert(event_for_key(kakiume_resolve_process_key(VK_PROCESSKEY,0x000e0001),false,&e,0x000e0001) && e.codepoint==KAKIUME_KEY_BACKSPACE);
+    assert(e.physical==kakiume_physical_key(VK_BACK,0x000e0001)); // Matches the later key-up.
+    assert(kakiume_host_consumed_press(VK_PROCESSKEY,false,false));
+    assert(!kakiume_host_consumed_press(VK_PROCESSKEY,false,true));  // Composing: kakiume handles it.
+    assert(!kakiume_host_consumed_press(VK_PROCESSKEY,true,false));  // Releases are never host-consumed.
+    assert(!kakiume_host_consumed_press(VK_RETURN,false,false));     // Ordinary keys are unaffected.
     MSG message{}; message.message=WM_KEYDOWN;
     assert(!kakiume_actual_key_message(HC_ACTION,PM_NOREMOVE,message)); // Peeks never execute input.
     assert(!kakiume_actual_key_message(-1,PM_REMOVE,message));

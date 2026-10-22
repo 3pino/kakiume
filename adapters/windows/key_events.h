@@ -89,6 +89,21 @@ static inline bool event_for_key(WPARAM vk, bool up, KakiumePhysicalKeyEvent* ev
     *event = {static_cast<uint32_t>(up ? KAKIUME_KEY_UP : KAKIUME_KEY_DOWN), key, mods, physical};
     return !(layout_only && !key);
 }
+// IMM-based hosts (Everything, WezTerm, ...) receive some key presses while a
+// composition exists as VK_PROCESSKEY. The scan code still identifies the key.
+static inline WPARAM kakiume_resolve_process_key(WPARAM vk, LPARAM flags) {
+    if (vk != VK_PROCESSKEY) return vk;
+    UINT scan = (static_cast<UINT_PTR>(flags) >> 16) & 0xff;
+    if (static_cast<UINT_PTR>(flags) & (1u << 24)) scan |= 0xe000;
+    UINT real = scan ? MapVirtualKeyW(scan, MAPVK_VSC_TO_VK_EX) : 0;
+    return real ? real : vk;
+}
+// A VK_PROCESSKEY press while kakiume has no composition: the host's IMM layer
+// already completed the composition (e.g. Enter commits the shown text). The key
+// was consumed as IME input, so it must not reach the application as a new key.
+static inline bool kakiume_host_consumed_press(WPARAM raw_vk, bool up, bool composing) {
+    return raw_vk == VK_PROCESSKEY && !up && !composing;
+}
 static inline INPUT kakiume_replay_input(const KakiumeForwardEvent& event) {
     INPUT input{};
     input.type = INPUT_KEYBOARD;
