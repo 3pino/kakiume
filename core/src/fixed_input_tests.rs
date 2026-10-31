@@ -29,6 +29,8 @@ fn settings() -> Arc<Settings> {
             )
             .unwrap();
             let mut settings = config::load(&dir.join("settings.lua"), false).unwrap();
+            // Isolate from a model installed under ~/.kakiume.
+            settings.conversion.backend = neural::Backend::Dictionary;
             std::fs::remove_dir_all(dir).unwrap();
             let mut dict = Dictionary::default();
             dict.left_count = 2;
