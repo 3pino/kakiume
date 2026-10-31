@@ -1,6 +1,6 @@
 # zenz とライブ変換
 
-標準バックエンドは `zenz`、ライブ変換は有効。**辞書とモデルは別途用意する**。モデルの自動ダウンロードや入力のネットワーク送信は行わない。fcitx5 アダプターはまだ未実装で、Linux では共通コア／C ABI の検証まで。
+標準バックエンドは `zenz`、ライブ変換は有効。**辞書とモデルは別途用意する**。モデルの自動ダウンロードや入力のネットワーク送信は行わない。fcitx5 アダプターは [fcitx5.md](fcitx5.md)。
 
 ## 準備
 
@@ -98,6 +98,6 @@ KAKIUME_ZENZ_MODEL=/path/to/ggml-model-Q5_K_M.gguf \
 
 フォーカス喪失時は `kakiume_suspend` で古い結果を無効化する。コンテキストを複数スレッドから同時使用しない。Windows はフォーカス中の既存 composition にだけ TSF 編集セッションで反映し、破棄・取消後のコンテキストを非同期更新で再作成しない。
 
-CPU構成のLinux / Windowsビルドと実モデル変換を検証済み。CUDA / Vulkan構成と、現在の非同期更新・解放時制御・再送を含む実アプリのGUI動作は別途検証する。
+CPU構成のLinux / Windowsビルドと実モデル変換を検証済み（Linuxはfcitx5経由のライブ変換も[検証済み](fcitx5.md)）。CUDA / Vulkan構成と、現在の非同期更新・解放時制御・再送を含む実アプリのGUI動作は別途検証する。
 
 参考: [Zenzai の方式解説](https://zenn.dev/azookey/articles/ea15bacf81521e)、[公式のモデル形式・文脈仕様](https://github.com/azooKey/AzooKeyKanaKanjiConverter/blob/main/Docs/zenzai.md)。

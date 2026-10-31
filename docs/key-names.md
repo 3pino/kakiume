@@ -64,6 +64,6 @@ return {romaji = {
 
 標準の文字表は [`examples/romaji.lua`](../examples/romaji.lua)、キー制御は [`examples/keyevent.lua`](../examples/keyevent.lua)。`ExclamQuestion` / `PeriodPeriodPeriod` / `LbracketRbracket` は文字の連続を表す。開閉ペアは両端を組にして変換する。
 
-配送は `modifiers_pass` / `modifiers_hold` で一括制御する。リピートはコマンド固有の例外。[keyevent.md](keyevent.md) を参照。OS予約キー・デッドキー・入力先が通知しないイベントは利用できない場合がある。fcitx5アダプターは未実装。
+配送は `modifiers_pass` / `modifiers_hold` で一括制御する。リピートはコマンド固有の例外。[keyevent.md](keyevent.md) を参照。OS予約キー・デッドキー・入力先が通知しないイベントは利用できない場合がある。fcitx5アダプターのキー変換は [fcitx5.md](fcitx5.md)。
 
 出力文字列や `romaji("ka")` の引数には入力文字列を指定する。

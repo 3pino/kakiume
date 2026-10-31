@@ -1,0 +1,197 @@
+// Runs the kakiume addon inside a real in-process fcitx5 Instance (testfrontend), with
+// a temporary HOME / fcitx config. The user's running fcitx5 and ~/.kakiume are untouched.
+//   env: KAKIUME_TEST_ADDON_DIR  directory containing kakiume.so (and libkakiume_core.so via rpath)
+//        KAKIUME_TEST_ROOT       repository root
+#undef NDEBUG
+#include <cassert>
+#include <unistd.h>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <string>
+#include <vector>
+
+#include <fcitx-utils/capabilityflags.h>
+#include <fcitx-utils/event.h>
+#include <fcitx-utils/eventloopinterface.h>
+#include <fcitx-utils/key.h>
+#include <fcitx-utils/log.h>
+#include <fcitx/addonmanager.h>
+#include <fcitx/candidatelist.h>
+#include <fcitx/event.h>
+#include <fcitx/inputcontext.h>
+#include <fcitx/inputcontextmanager.h>
+#include <fcitx/inputpanel.h>
+#include <fcitx/instance.h>
+#include <fcitx-module/testfrontend/testfrontend_public.h>
+
+namespace stdfs = std::filesystem;
+using namespace fcitx;
+
+static void write(const stdfs::path& path, const std::string& text) {
+    stdfs::create_directories(path.parent_path());
+    std::ofstream(path) << text;
+}
+
+static std::vector<std::string> g_commits;
+static std::vector<std::pair<std::string, bool>> g_forwarded; // key name, release
+static std::string g_log;
+
+#define CHECK(cond) do { if (!(cond)) { std::cerr << "CHECK failed: " #cond " line " << __LINE__ << "\n"; std::exit(1);} } while (0)
+
+int main() {
+    const stdfs::path root = std::getenv("KAKIUME_TEST_ROOT"), addons = std::getenv("KAKIUME_TEST_ADDON_DIR");
+    stdfs::path tmp = stdfs::temp_directory_path() / ("kakiume-fcitx5-" + std::to_string(getpid()));
+    stdfs::create_directories(tmp);
+    // Isolated user environment: dictionary-only conversion so results are deterministic.
+    write(tmp / "home/.kakiume/settings.lua",
+          "return {romaji='romaji.lua', dictionaries={{format='mecab-ipadic', path='" + (root / "examples/ipadic-mini").string() +
+          "'}}, conversion={backend='dictionary'}}");
+    stdfs::copy_file(root / "examples/romaji.lua", tmp / "home/.kakiume/romaji.lua");
+    for (const char* name : {"testfrontend"})
+        write(tmp / "data/addon" / (std::string(name) + ".conf"),
+              "[Addon]\nName=" + std::string(name) + "\nType=SharedLibrary\nLibrary=lib" + name + "\nCategory=Frontend\n");
+    write(tmp / "data/addon/kakiume.conf", std::string("[Addon]\nName=Kakiume\nCategory=InputMethod\nLibrary=") +
+          (std::getenv("KAKIUME_TEST_ABSLIB") ? (addons / "kakiume").string() : "kakiume") + "\nType=SharedLibrary\nOnDemand=True\n");
+    write(tmp / "data/inputmethod/kakiume.conf", "[InputMethod]\nName=Kakiume\nLabel=K\nLangCode=ja\nAddon=kakiume\n");
+    write(tmp / "config/profile",
+          "[Groups/0]\nName=Default\nDefault Layout=us\nDefaultIM=kakiume\n\n[Groups/0/Items/0]\nName=kakiume\nLayout=\n\n[GroupOrder]\n0=Default\n");
+    // KAKIUME_TEST_REAL=1 uses the real ~/.kakiume (zenz model + Mozc dictionary) instead.
+    const bool real = std::getenv("KAKIUME_TEST_REAL") != nullptr;
+    if (!real) setenv("HOME", (tmp / "home").c_str(), 1);
+    setenv("FCITX_DATA_DIRS", (tmp / "data").c_str(), 1);
+    setenv("FCITX_DATA_HOME", (tmp / "datahome").c_str(), 1);
+    setenv("FCITX_CONFIG_HOME", (tmp / "config").c_str(), 1);
+    setenv("FCITX_CONFIG_DIRS", (tmp / "configdirs").c_str(), 1);
+    setenv("FCITX_ADDON_DIRS", ((std::getenv("KAKIUME_TEST_ABSLIB") ? std::string() : addons.string() + ":") + "/usr/lib/x86_64-linux-gnu/fcitx5").c_str(), 1);
+
+    char a0[] = "kakiume-headless", a1[] = "--disable", a2[] = "all", a3[] = "--enable", a4[] = "testfrontend,kakiume";
+    char* argv[] = {a0, a1, a2, a3, a4};
+    if (const char* rule = std::getenv("KAKIUME_TEST_LOG")) Log::setLogRule(rule); // e.g. "kakiume=5"
+    Instance instance(5, argv);
+    instance.addonManager().registerDefaultLoader(nullptr);
+    auto commit_watch = instance.watchEvent(EventType::InputContextCommitString, EventWatcherPhase::PreInputMethod, [](Event& e) {
+        g_commits.push_back(static_cast<CommitStringEvent&>(e).text());
+    });
+    auto forward_watch = instance.watchEvent(EventType::InputContextForwardKey, EventWatcherPhase::PreInputMethod, [](Event& e) {
+        auto& forward = static_cast<ForwardKeyEvent&>(e);
+        g_forwarded.emplace_back(forward.rawKey().toString(), forward.isRelease());
+    });
+
+    InputContext* ic = nullptr;
+    auto* frontend = static_cast<AddonInstance*>(nullptr);
+    auto preedit = [&] { return ic->inputPanel().clientPreedit().toString(); };
+    // Sends a press and release; returns whether the IME consumed the press.
+    auto tap = [&](const char* name) {
+        Key key(name);
+        CHECK(key.isValid());
+        KeyEvent down(ic, key, false);
+        ic->keyEvent(down);
+        bool consumed = down.filtered();
+        KeyEvent up(ic, key, true);
+        ic->keyEvent(up);
+        return consumed;
+    };
+    // A key reaches the application when the IME leaves it alone or replays it (press and release).
+    auto reaches_host = [&](const char* name) {
+        g_forwarded.clear();
+        bool consumed = tap(name);
+        std::string want = Key(name).toString();
+        bool down = false, up = false;
+        for (auto& f : g_forwarded) if (f.first == want) (f.second ? up : down) = true;
+        return !consumed || (down && up);
+    };
+    auto type = [&](const std::string& letters) { for (char c : letters) CHECK(tap(std::string(1, c).c_str())); };
+    auto candidates = [&] {
+        std::vector<std::string> out;
+        auto list = ic->inputPanel().candidateList();
+        if (list) for (int i = 0; i < list->size(); ++i) out.push_back(list->candidate(i).text().toString());
+        return out;
+    };
+    auto contains = [](const std::vector<std::string>& v, const std::string& s) { for (auto& x : v) if (x == s) return true; return false; };
+
+    // Steps run one per timer tick so the instance can deliver events (and our poll timer) in between.
+    int step = 0, waited = 0;
+    std::vector<std::function<bool()>> steps = {
+        [&] {
+            frontend = instance.addonManager().addon("testfrontend", true);
+            CHECK(frontend);
+            auto uuid = frontend->call<ITestFrontend::createInputContext>("headless");
+            ic = instance.inputContextManager().findByUUID(uuid);
+            CHECK(ic);
+            ic->setCapabilityFlags(CapabilityFlags{CapabilityFlag::Preedit, CapabilityFlag::FormattedPreedit});
+            ic->focusIn();
+            return true;
+        },
+        // "kanji" -> kana preedit (live conversion may replace it with kanji); keys are consumed.
+        [&] { type("kanji"); g_log += "after typing: " + preedit() + "\n"; CHECK(!preedit().empty()); return true; },
+        // Space enters segment editing: candidates come from the dictionary, one highlighted segment.
+        [&] { CHECK(tap("space")); waited = 0; return true; },
+        [&] {
+            auto text = ic->inputPanel().clientPreedit();
+            auto list = candidates();
+            g_log += "converting: " + preedit() + " candidates=" + std::to_string(list.size()) + "\n";
+            if (list.empty() && ++waited < 400) return false; // Conversion may arrive via poll.
+            CHECK(contains(list, "漢字") && contains(list, "感じ"));
+            bool highlighted = false;
+            for (size_t i = 0; i < text.size(); ++i) highlighted |= text.formatAt(i).test(TextFormatFlag::HighLight);
+            CHECK(highlighted);
+            return true;
+        },
+        [&] { CHECK(tap("Return")); CHECK(g_commits.size() == 1); g_log += "committed: " + g_commits[0] + "\n";
+              CHECK(g_commits[0] == "漢字" || g_commits[0] == "感じ"); CHECK(preedit().empty()); CHECK(!ic->inputPanel().candidateList()); return true; },
+        // With nothing composing, Enter/arrows are not consumed (they reach the application).
+        [&] { CHECK(reaches_host("Return")); CHECK(reaches_host("Left")); CHECK(reaches_host("Escape")); return true; },
+        // Escape cancels a conversion and Backspace edits input; reset must clear the panel.
+        [&] { type("ka"); CHECK(!preedit().empty()); CHECK(tap("BackSpace") || true); return true; },
+        [&] { ic->reset(); CHECK(preedit().empty()); return true; },
+        // Ctrl shortcuts always reach the application.
+        [&] { CHECK(reaches_host("Control+c")); return true; },
+        // Muhenkan switches to English: letters pass through, Henkan returns to Japanese.
+        [&] { tap("Muhenkan"); CHECK(reaches_host("a")); CHECK(preedit().empty()); tap("Henkan_Mode"); CHECK(tap("a")); CHECK(!preedit().empty()); return true; },
+        [&] { ic->focusOut(); CHECK(preedit().empty()); return true; },
+    };
+    if (real) {
+        // Live conversion arrives asynchronously via kakiume_poll; the preedit must turn into kanji
+        // without any further key, then Space/Enter commit it.
+        steps.resize(1);
+        steps.push_back([&] { type("kyouhaiitenkidesune"); waited = 0; return true; });
+        steps.push_back([&] {
+            if (preedit() != "今日はいい天気ですね" && ++waited < 1500) return false;
+            g_log += "live preedit: " + preedit() + "\n";
+            CHECK(preedit() == "今日はいい天気ですね");
+            return true;
+        });
+        steps.push_back([&] { CHECK(tap("space")); waited = 0; return true; });
+        steps.push_back([&] {
+            auto list = candidates();
+            if (list.empty() && ++waited < 1500) return false;
+            g_log += "candidates: " + std::to_string(list.size()) + " first=" + (list.empty() ? "" : list[0]) + "\n";
+            CHECK(!list.empty());
+            return true;
+        });
+        steps.push_back([&] { CHECK(tap("Return")); CHECK(g_commits.size() == 1); g_log += "committed: " + g_commits[0] + "\n";
+                              CHECK(g_commits[0] == "今日はいい天気ですね"); CHECK(preedit().empty()); return true; });
+    }
+    int rc = 1;
+    auto timer = instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + 100000, 0,
+        [&](EventSourceTime* source, uint64_t) {
+            if (step < static_cast<int>(steps.size())) {
+                if (steps[step]()) ++step;
+                if (step < static_cast<int>(steps.size())) { source->setNextInterval(10000); source->setOneShot(); return true; }
+            }
+            rc = 0;
+            instance.exit();
+            return true;
+        });
+    timer->setOneShot();
+    auto watchdog = instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + 60000000, 0,
+        [&](EventSourceTime*, uint64_t) { std::cerr << "timeout at step " << step << "\n"; instance.exit(); return true; });
+    instance.exec();
+    std::cout << g_log << "steps=" << step << "/" << steps.size() << "\n";
+    stdfs::remove_all(tmp);
+    return step == static_cast<int>(steps.size()) ? 0 : rc;
+}

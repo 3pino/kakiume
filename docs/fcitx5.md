@@ -1,0 +1,39 @@
+# fcitx5 アダプター
+
+`adapters/fcitx5/` は Ubuntu の fcitx5 用アドオン（C++20）。変換ロジックは Rust コア（`libkakiume_core.so`、C ABI）にあり、アダプターは fcitx5 のキー・プリエディット・候補窓とコアの間の変換だけを行う。設定は Windows と同じ `~/.kakiume/settings.lua`（[configuration.md](configuration.md)）。
+
+## ビルドと導入
+
+```sh
+sudo apt install build-essential cmake libclang-dev clang \
+  libfcitx5core-dev libfcitx5utils-dev libfcitx5config-dev fcitx5-modules-dev extra-cmake-modules
+cargo build --release --manifest-path core/Cargo.toml
+cmake -S adapters/fcitx5 -B build/fcitx5
+cmake --build build/fcitx5
+ctest --test-dir build/fcitx5 --output-on-failure   # 常駐中の fcitx5 には触れない
+cmake --install build/fcitx5 --prefix ~/.local       # root 不要
+```
+
+`--prefix ~/.local` の導入は `~/.local/lib/fcitx5/{kakiume.so,libkakiume_core.so}`、`~/.local/share/fcitx5/addon/kakiume.conf`、`.../inputmethod/kakiume.conf` を作る。addon 設定の `Library=` に絶対パスを書くため、`FCITX_ADDON_DIRS` は不要。システム全体に入れる場合は `sudo cmake --install build/fcitx5 --prefix /usr`。
+
+導入後は `fcitx5-remote -r`（または fcitx5 の再起動）で読み込み、`fcitx5-configtool` で「Kakiume」を入力メソッドに追加する。`~/.kakiume/` に設定・romaji・辞書・モデルが必要（[zenz.md](zenz.md)）。設定を変えたら fcitx5 を再起動する。
+
+## 動作
+
+- fcitx5 のキーイベント（押下・解放）を `kakiume_handle_physical_key` へ渡す。物理トークンは X キーコード。キーシンボルを [key-names.md](key-names.md) のコードへ変換する（英字は大文字、記号は配列解決後の文字、円記号は `Backslash`）。変換できないキー（デッドキー・CapsLock 等）はコアへ渡さずアプリに任せる。
+- コアが消費したキーだけ fcitx5 へ「処理済み」を返す。コアは通常のキー押下を解放まで保留することがあり、その場合は解放時に `kakiume_take_forward_event` の再送を `forwardKey` でアプリへ返す（fcitx5 は再送を IME へ再配送しない）。
+- 確定文字列は `commitString`、未確定文字列は `clientPreedit`（非対応クライアントでは UI 側 preedit）。フォーカス文節は `HighLight`＋`Underline`、ほかは `Underline`。
+- 候補はフォーカス文節の候補を 9 件ずつのページで表示し、選択位置はコアの値に合わせる。選択はコアのキー操作（Space・↑↓ 等）で行う。
+- ライブ変換・Space 待機は `kakiume_has_pending` が真の間 16ms ごとに `kakiume_poll`（fcitx5 のイベントループのタイマー）。フォーカス中のコンテキストだけを更新する。
+- 入力コンテキストごとにコアのコンテキストを持つ。zenz のワーカーとモデルは、常駐コンテキストを 1 つ保持して共有する。
+- `reset`（フォーカス喪失・入力メソッド切替）は、未確定があればコアのコンテキストを作り直して破棄する（クライアントも未確定を消すため）。未確定が無ければ保留中の物理キーを取消して `kakiume_suspend` する。IME のオン／オフ状態は新しいコンテキストでオンに戻る。
+
+デバッグログ（キーコード・サイズのみ。入力文字・未確定内容は出さない）: `fcitx5 --verbose 'kakiume=5'`。設定エラーは `Error` レベルで出る。
+
+## 既知の制限
+
+- 色・下線種別などの `appearance` は未対応（fcitx5 のテキスト属性は色を持たない）。変換中の文節は強調、全体は下線。
+- 候補窓のマウスクリックによる選択は未対応（キー操作のみ）。数字キーは候補選択ではなくコアへの入力。
+- Wayland / X11 の実アプリでの GUI 検証は別途必要。ctest は fcitx5 の `testfrontend` を使うプロセス内検証（キー配送・プリエディット・候補・確定・再送・フォーカス喪失）で、実アプリへのキー配送は確認しない。
+- 修飾キーの左右同時押しは、片方の解放後も fcitx5 の状態が Shift を保持するため修飾が残る場合がある。
+- `KAKIUME_TEST_REAL=1 ctest ...`（または直接 `fcitx5_headless_test`）で、`~/.kakiume` の zenz モデルと Mozc 辞書による実変換を検証できる。
