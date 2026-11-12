@@ -57,6 +57,14 @@ int main() {
     // Lock states are not modifiers for the core.
     assert(map(Key(FcitxKey_a, KeyStates(KeyState::CapsLock) | KeyState::NumLock, 38)).modifiers == 0);
 
+    // Virtual keys made up by the core (no physical token) become real fcitx5 keys.
+    auto tab = kakiume_virtual_key(KAKIUME_KEY_TAB, 0);
+    assert(tab.isValid() && tab.sym() == FcitxKey_Tab && tab.code() == 23);
+    auto enter = kakiume_virtual_key(KAKIUME_KEY_ENTER, KAKIUME_MOD_SHIFT);
+    assert(enter.sym() == FcitxKey_Return && enter.states().test(KeyState::Shift));
+    assert(kakiume_virtual_key('Q', 0).sym() == FcitxKey_q);
+    assert(!kakiume_virtual_key(KAKIUME_KEY_LSHIFT, 0).isValid());
+
     // Keys with no representation are rejected instead of being delivered as code 0.
     KakiumePhysicalKeyEvent e{};
     assert(!kakiume_event_for_key(Key(FcitxKey_dead_acute, KeyStates(), 24), false, &e));

@@ -15,6 +15,9 @@ fn script(source: &str) -> KakiumeContext {
     if let Some(passthrough) = vm.passthrough() {
         s.passthrough = passthrough.clone();
     }
+    if let Some(ignore) = vm.ignore() {
+        s.ignore = ignore.clone();
+    }
     s.key_script = Some(def);
     KakiumeContext::with_settings(Arc::new(s))
 }

@@ -47,6 +47,9 @@ struct Press {
     passed: bool,    // This physical press was delivered originally, not replayed.
     repeat: Option<(Context, Command)>,
     stopped: bool,
+    // Set by `ignore_keyevent_pressed()`: the release does nothing until a new key
+    // is pressed. Such a key is also `used`; a new press undoes both.
+    ignored: bool,
 }
 #[derive(Clone, Debug)]
 struct Stroke {
@@ -215,6 +218,13 @@ impl Keyboard {
     pub fn cancel(&mut self, physical: u32) {
         self.pressed.retain(|p| p.event.physical != physical);
     }
+    // A new key press makes keys that were ignored count again, so they join the next chord.
+    fn restore_ignored(&mut self) {
+        for p in self.pressed.iter_mut().filter(|p| p.ignored) {
+            p.ignored = false;
+            p.used = false;
+        }
+    }
     pub fn discard_sequence(&mut self) {
         self.sequence.clear();
     }
@@ -319,6 +329,7 @@ impl KakiumeContext {
             passed: false,
             repeat: None,
             stopped: false,
+            ignored: false,
         });
         board.stroke(board.pressed.len() - 1, event.modifiers, false)
     }
@@ -351,6 +362,9 @@ impl KakiumeContext {
         }
         if event.kind == KEY_UP {
             return false;
+        }
+        if self.ime_enabled && self.settings.ignore.contains(&event.codepoint) {
+            return true;
         }
         let prefix = self.modifier_candidate(event.codepoint);
         let stroke = self.probe_stroke(event);
@@ -409,6 +423,7 @@ impl KakiumeContext {
                 passed: false,
                 repeat: None,
                 stopped: false,
+                ignored: false,
             };
             let s = Stroke {
                 keys: vec![press],
@@ -441,6 +456,10 @@ impl KakiumeContext {
                 return self.output(captured, commit);
             }
             let captured = self.capture(event);
+            let ignore = self.ime_enabled && self.settings.ignore.contains(&event.codepoint);
+            if !ignore {
+                self.keyboard.restore_ignored();
+            }
             self.keyboard.next_id += 1;
             self.keyboard.pressed.push(Press {
                 id: self.keyboard.next_id,
@@ -451,7 +470,17 @@ impl KakiumeContext {
                 passed: !captured,
                 repeat: None,
                 stopped: false,
+                ignored: false,
             });
+            if ignore {
+                // Swallowed: invisible to every other stroke and without a release action.
+                if let Some(p) = self.keyboard.pressed.last_mut() {
+                    p.used = true;
+                    p.claimed = true;
+                    p.stopped = true;
+                }
+                return self.output(captured, commit);
+            }
             if self.ime_enabled {
                 let index = self.keyboard.pressed.len() - 1;
                 let stroke = self.keyboard.stroke(index, event.modifiers, false);
@@ -545,6 +574,52 @@ impl KakiumeContext {
             self.keyboard.pressed[index].stopped = true;
         }
     }
+    // Captured, non-modifier keys still held other than `except`, including keys
+    // pressed after it.
+    fn held_chord_keys(&self, except: u64) -> impl Iterator<Item = &Press> {
+        self.keyboard.pressed.iter().filter(move |p| {
+            p.id != except
+                && !p.passed
+                && !p.stopped
+                && p.repeat.is_none()
+                && modifier(p.event.codepoint) == 0
+        })
+    }
+    fn ignore_pressed(&mut self, except: u64) {
+        let ids: Vec<u64> = self.held_chord_keys(except).map(|p| p.id).collect();
+        for id in ids {
+            if let Some(p) = self.keyboard.press_mut(id) {
+                p.used = true;
+                p.ignored = true;
+            }
+        }
+    }
+    // `press(key)`: the key is delivered as `default()` would, minus bindings and hooks.
+    fn press_key(&mut self, key: u32, commit: &mut String) {
+        self.keyboard.next_id += 1;
+        let stroke = Stroke {
+            keys: vec![Press {
+                id: self.keyboard.next_id,
+                event: ForwardEvent {
+                    kind: KEY_DOWN,
+                    codepoint: key,
+                    modifiers: 0,
+                    physical: 0,
+                },
+                used: false,
+                claimed: false,
+                delivered: false,
+                passed: false,
+                repeat: None,
+                stopped: false,
+                ignored: false,
+            }],
+            mask: 0,
+            repeat: false,
+            text: None,
+        };
+        self.default_stroke(&stroke, commit);
+    }
     fn snapshot(&self, s: &Stroke, binding: Option<Command>, executed: bool) -> Snapshot {
         let mut modifiers = Vec::new();
         let mut lr = Vec::new();
@@ -566,10 +641,15 @@ impl KakiumeContext {
                 lr.push(name.into());
             }
         }
+        let pressed = self
+            .held_chord_keys(s.main().id)
+            .map(|p| config::key_name(p.event.codepoint))
+            .collect();
         Snapshot {
             key: config::key_name(base(s.main().event.codepoint)),
             modifiers,
             modifiers_lr: lr,
+            pressed,
             binding: binding.map(Command::name),
             executed,
             repeat: s.repeat,
@@ -603,6 +683,8 @@ impl KakiumeContext {
                 Operation::Command(command) => {
                     self.execute_command(command, commit);
                 }
+                Operation::IgnorePressed => self.ignore_pressed(s.main().id),
+                Operation::Press(key) => self.press_key(key, commit),
             }
         }
         Ok(())

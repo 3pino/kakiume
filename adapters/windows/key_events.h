@@ -104,9 +104,46 @@ static inline WPARAM kakiume_resolve_process_key(WPARAM vk, LPARAM flags) {
 static inline bool kakiume_host_consumed_press(WPARAM raw_vk, bool up, bool composing) {
     return raw_vk == VK_PROCESSKEY && !up && !composing;
 }
+// Keys the core makes up itself (chord layouts' Enter/Tab) carry no physical token.
+static inline bool kakiume_virtual_key(uint32_t code, WORD* vk, bool* extended) {
+    *extended = false;
+    if (code == ' ') { *vk = VK_SPACE; return true; }
+    if ((code >= 'A' && code <= 'Z') || (code >= '0' && code <= '9')) { *vk = static_cast<WORD>(code); return true; }
+    if (code >= KAKIUME_KEY_F1 && code < KAKIUME_KEY_F1 + 24) { *vk = static_cast<WORD>(VK_F1 + (code - KAKIUME_KEY_F1)); return true; }
+    switch (code) {
+    case KAKIUME_KEY_ENTER: *vk = VK_RETURN; return true;
+    case KAKIUME_KEY_BACKSPACE: *vk = VK_BACK; return true;
+    case KAKIUME_KEY_ESCAPE: *vk = VK_ESCAPE; return true;
+    case KAKIUME_KEY_TAB: *vk = VK_TAB; return true;
+    case KAKIUME_KEY_MUHENKAN: *vk = VK_NONCONVERT; return true;
+    case KAKIUME_KEY_HENKAN: *vk = VK_CONVERT; return true;
+    case KAKIUME_KEY_UP_ARROW: *vk = VK_UP; *extended = true; return true;
+    case KAKIUME_KEY_DOWN_ARROW: *vk = VK_DOWN; *extended = true; return true;
+    case KAKIUME_KEY_LEFT_ARROW: *vk = VK_LEFT; *extended = true; return true;
+    case KAKIUME_KEY_RIGHT_ARROW: *vk = VK_RIGHT; *extended = true; return true;
+    case KAKIUME_KEY_DELETE: *vk = VK_DELETE; *extended = true; return true;
+    case KAKIUME_KEY_HOME: *vk = VK_HOME; *extended = true; return true;
+    case KAKIUME_KEY_END: *vk = VK_END; *extended = true; return true;
+    case KAKIUME_KEY_PAGEUP: *vk = VK_PRIOR; *extended = true; return true;
+    case KAKIUME_KEY_PAGEDOWN: *vk = VK_NEXT; *extended = true; return true;
+    case KAKIUME_KEY_INSERT: *vk = VK_INSERT; *extended = true; return true;
+    default: return false;
+    }
+}
 static inline INPUT kakiume_replay_input(const KakiumeForwardEvent& event) {
     INPUT input{};
     input.type = INPUT_KEYBOARD;
+    if (event.physical == 0) {
+        WORD vk = 0;
+        bool extended = false;
+        if (kakiume_virtual_key(event.codepoint, &vk, &extended)) {
+            input.ki.wVk = vk;
+            input.ki.wScan = static_cast<WORD>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
+            input.ki.dwFlags = (event.kind == KAKIUME_KEY_UP ? KEYEVENTF_KEYUP : 0) | (extended ? KEYEVENTF_EXTENDEDKEY : 0);
+            input.ki.dwExtraInfo = kKakiumeReplayTag;
+            return input;
+        }
+    }
     input.ki.wVk = static_cast<WORD>(event.physical & 0xff);
     input.ki.wScan = static_cast<WORD>((event.physical >> 8) & 0xff);
     input.ki.dwFlags = event.kind == KAKIUME_KEY_UP ? KEYEVENTF_KEYUP : 0;

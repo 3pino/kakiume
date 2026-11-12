@@ -159,6 +159,12 @@ private:
     void flush_forward(fcitx::InputContext* ic, KakiumeState* state) {
         KakiumeForwardEvent forward{};
         while (kakiume_take_forward_event(state->core, &forward)) {
+            if (forward.physical == 0) { // A key the core made up (chord layouts' Enter/Tab).
+                fcitx::Key key = kakiume_virtual_key(forward.codepoint, forward.modifiers);
+                if (key.isValid()) ic->forwardKey(key, forward.kind == KAKIUME_KEY_UP);
+                else KAKIUME_ERROR() << "no key for virtual code " << forward.codepoint;
+                continue;
+            }
             auto it = state->captured.find(forward.physical);
             if (it == state->captured.end()) {
                 KAKIUME_ERROR() << "forward for unknown key token " << forward.physical;

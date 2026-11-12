@@ -121,7 +121,7 @@ pub(crate) const KEY_NAMES: &[(&str, u32)] = &[
     ("RWin", RWIN_KEY),
 ];
 
-fn key_code(name: &str) -> Result<u32, String> {
+pub(crate) fn key_code(name: &str) -> Result<u32, String> {
     if let Some(n) = name
         .strip_prefix('F')
         .and_then(|n| n.parse::<u32>().ok())
@@ -186,8 +186,8 @@ fn sequential_keys(name: &str) -> Result<Option<Vec<u32>>, String> {
         keys.push(key_code(&name[start..end])?);
         start = end;
     }
-    if keys.is_empty() || keys.len() > 8 {
-        return Err("sequences require 1..8 keys".into());
+    if keys.is_empty() {
+        return Err("sequences require at least one key".into());
     }
     Ok(Some(keys))
 }
@@ -262,9 +262,9 @@ pub(crate) fn parse_chord(name: &str) -> Result<Chord, String> {
             return Err(format!("empty key stage in {name:?}"));
         }
     }
-    let total = seen.len();
-    if total == 0 || total > 8 {
-        return Err(format!("invalid key count in {name:?} (maximum 8)"));
+    // Keys cannot repeat, so a combination is bounded by the number of keys.
+    if seen.is_empty() {
+        return Err(format!("invalid key combination: {name:?}"));
     }
     Ok(Chord { groups })
 }
@@ -431,6 +431,8 @@ pub struct Settings {
     pub bindings: HashMap<(Chord, Context), Command>,
     /// Main keys the input context hands to the application without Lua hooks.
     pub passthrough: Vec<u32>,
+    /// Main keys swallowed without effect while the IME is on; they never join another stroke.
+    pub ignore: Vec<u32>,
     pub dictionary: Option<Dictionary>,
     pub conversion: crate::neural::Options,
     pub preedit_style: Style,
@@ -1004,6 +1006,10 @@ pub fn defaults() -> Result<Settings, String> {
         .passthrough()
         .cloned()
         .unwrap_or_default();
+    result.ignore = crate::keyscript::Runtime::load(&script)?
+        .ignore()
+        .cloned()
+        .unwrap_or_default();
     result.key_script = Some(script);
     Ok(result)
 }
@@ -1103,6 +1109,9 @@ pub fn load(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
         }
         if let Some(passthrough) = runtime.passthrough() {
             result.passthrough = passthrough.clone();
+        }
+        if let Some(ignore) = runtime.ignore() {
+            result.ignore = ignore.clone();
         }
         result.key_script = Some(script);
     }
@@ -1320,7 +1329,8 @@ mod tests {
         );
         assert!(parse_chord("S+N+S").is_err());
         assert!(parse_chord("S+S+D").is_err());
-        assert!(parse_chord("A+B+C+D+E+F+G+H+I").is_err());
+        // No upper bound on the number of keys; only repeats are rejected.
+        assert_eq!(parse_chord("A+B+C+D+E+F+G+H+I").unwrap().groups[0].len(), 9);
         assert_eq!(parse_chord("A").unwrap().groups[0][0], b'A' as u32);
         assert_eq!(parse_chord("Henkan").unwrap().groups[0][0], HENKAN_KEY);
         assert!(parse_chord("Ctrl>Hyphen").is_err());

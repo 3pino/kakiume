@@ -536,3 +536,47 @@ fn edits_commit_cancel_and_focus_loss_invalidate_conversion_waiting() {
 mod cancel_backspace_tests;
 #[path = "publication_tests.rs"]
 mod publication_tests;
+
+// Mejiro undo removes the reading, not the displayed text: with live conversion
+// the preedit shows kanji, which the typed kana no longer match.
+#[test]
+fn mejiro_undo_works_while_live_conversion_shows_kanji() {
+    let mut settings = config::test_settings().unwrap();
+    let def = config::KeyScript {
+        source: Arc::from(include_bytes!("../../examples/mejiro.lua").as_slice()),
+        source_name: "examples/mejiro.lua".into(),
+    };
+    let vm = keyscript::Runtime::load(&def).unwrap();
+    settings.bindings = vm.bindings().unwrap().clone();
+    settings.passthrough = vm.passthrough().unwrap().clone();
+    settings.ignore = vm.ignore().unwrap().clone();
+    settings.key_script = Some(def);
+    let (mut ctx, _) = context_with_settings(settings, None, false);
+    // は = TK+A (W S T), し = S+I (L R), undo = right U (H).
+    for keys in [&['W', 'S', 'T'][..], &['L', 'R'][..]] {
+        for key in keys {
+            ctx.handle(&KakiumeKeyEvent {
+                kind: KEY_DOWN,
+                codepoint: *key as u32,
+                modifiers: 0,
+            });
+        }
+        for key in keys {
+            ctx.handle(&KakiumeKeyEvent {
+                kind: KEY_UP,
+                codepoint: *key as u32,
+                modifiers: 0,
+            });
+        }
+    }
+    drain(&mut ctx);
+    assert_eq!(ctx.live_input().0.text(), "はし");
+    assert_eq!(ctx.preedit(), "橋");
+    command(&mut ctx, 'H' as u32, 0);
+    drain(&mut ctx);
+    assert_eq!(ctx.live_input().0.text(), "は");
+    command(&mut ctx, 'H' as u32, 0);
+    drain(&mut ctx);
+    assert_eq!(ctx.live_input().0.text(), "");
+    assert_eq!(ctx.preedit(), "");
+}

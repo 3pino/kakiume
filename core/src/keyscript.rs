@@ -14,6 +14,10 @@ pub(crate) enum Operation {
     Romaji(String),
     Insert(KeyOutput),
     Command(Command),
+    /// Make every other key held right now ignore its own release (see `pressed`).
+    IgnorePressed,
+    /// Deliver a key as `default()` would, without bindings or hooks.
+    Press(u32),
 }
 #[derive(Default)]
 struct Queue {
@@ -43,6 +47,7 @@ pub(crate) struct Snapshot {
     pub key: String,
     pub modifiers: Vec<String>,
     pub modifiers_lr: Vec<String>,
+    pub pressed: Vec<String>,
     pub binding: Option<&'static str>,
     pub executed: bool,
     pub repeat: bool,
@@ -58,6 +63,7 @@ pub(crate) struct Runtime {
     queue: Rc<RefCell<Queue>>,
     bindings: Option<Bindings>,
     passthrough: Option<Vec<u32>>,
+    ignore: Option<Vec<u32>>,
     name: String,
 }
 fn argument(mut args: MultiValue) -> mlua::Result<Value> {
@@ -153,10 +159,34 @@ impl Runtime {
                     q.borrow_mut().push(Operation::Command(cmd))
                 })?,
             )?;
+            let q = queue.clone();
+            globals.set(
+                "ignore_keyevent_pressed",
+                lua.create_function(move |_, args: MultiValue| {
+                    if !args.is_empty() {
+                        return Err(mlua::Error::runtime(
+                            "ignore_keyevent_pressed takes no arguments",
+                        ));
+                    }
+                    q.borrow_mut().push(Operation::IgnorePressed)
+                })?,
+            )?;
+            let q = queue.clone();
+            globals.set(
+                "press",
+                lua.create_function(move |_, args: MultiValue| {
+                    let name = text(argument(args)?)?;
+                    let key = config::key_code(&name).map_err(mlua::Error::runtime)?;
+                    if crate::keyboard::modifier(key) != 0 {
+                        return Err(mlua::Error::runtime("press cannot send a modifier key"));
+                    }
+                    q.borrow_mut().push(Operation::Press(key))
+                })?,
+            )?;
             for key in ["key", "preedit_text", "raw_text", "pending_text"] {
                 globals.set(key, "")?;
             }
-            for key in ["modifiers", "modifierslr"] {
+            for key in ["modifiers", "modifierslr", "pressed"] {
                 globals.set(key, lua.create_table()?)?;
             }
             globals.set("context", "input")?;
@@ -180,28 +210,30 @@ impl Runtime {
                 ));
             }
             let bindings = Self::parse_bindings(&lua)?;
-            let passthrough = Self::parse_passthrough(&lua)?;
+            let passthrough = Self::parse_key_list(&lua, "passthrough")?;
+            let ignore = Self::parse_key_list(&lua, "ignore")?;
             Ok(Self {
                 lua,
                 queue,
                 bindings,
                 passthrough,
+                ignore,
                 name: script.source_name.clone(),
             })
         };
         run().map_err(|e| format!("{}: {e}", script.source_name))
     }
-    // A list of main-key names. Modifiers are not allowed: the key matches
-    // with any modifier state when no input binding claims the stroke.
-    fn parse_passthrough(lua: &Lua) -> mlua::Result<Option<Vec<u32>>> {
-        let value = lua.globals().raw_get::<Value>("passthrough")?;
+    // A list of main-key names (`passthrough`, `ignore`). Modifiers are not allowed:
+    // the key matches with any modifier state when no input binding claims the stroke.
+    fn parse_key_list(lua: &Lua, global: &str) -> mlua::Result<Option<Vec<u32>>> {
+        let value = lua.globals().raw_get::<Value>(global)?;
         let Value::Table(table) = value else {
             if matches!(value, Value::Nil) {
                 return Ok(None);
             }
-            return Err(mlua::Error::runtime(
-                "passthrough must be a list of key names",
-            ));
+            return Err(mlua::Error::runtime(format!(
+                "{global} must be a list of key names"
+            )));
         };
         let mut keys = Vec::new();
         for name in table.sequence_values::<String>() {
@@ -209,22 +241,22 @@ impl Runtime {
             let chord = config::parse_chord(&name).map_err(mlua::Error::runtime)?;
             let [group] = chord.groups.as_slice() else {
                 return Err(mlua::Error::runtime(format!(
-                    "passthrough takes one key, not a combination: {name}"
+                    "{global} takes one key, not a combination: {name}"
                 )));
             };
             let [key] = group.as_slice() else {
                 return Err(mlua::Error::runtime(format!(
-                    "passthrough takes one key, not a combination: {name}"
+                    "{global} takes one key, not a combination: {name}"
                 )));
             };
             if crate::keyboard::modifier(*key) != 0 {
                 return Err(mlua::Error::runtime(format!(
-                    "passthrough cannot name a modifier key: {name}"
+                    "{global} cannot name a modifier key: {name}"
                 )));
             }
             if keys.contains(key) {
                 return Err(mlua::Error::runtime(format!(
-                    "duplicate passthrough key: {name}"
+                    "duplicate {global} key: {name}"
                 )));
             }
             keys.push(*key);
@@ -271,6 +303,9 @@ impl Runtime {
     pub fn passthrough(&self) -> Option<&Vec<u32>> {
         self.passthrough.as_ref()
     }
+    pub fn ignore(&self) -> Option<&Vec<u32>> {
+        self.ignore.as_ref()
+    }
     pub fn begin(&mut self) -> Result<(), String> {
         self.queue.borrow_mut().used = 0;
         config::reset_instruction_limit(&self.lua)
@@ -279,7 +314,11 @@ impl Runtime {
         let run = || -> mlua::Result<Vec<Operation>> {
             let g = self.lua.globals();
             g.set("key", s.key)?;
-            for (name, keys) in [("modifiers", s.modifiers), ("modifierslr", s.modifiers_lr)] {
+            for (name, keys) in [
+                ("modifiers", s.modifiers),
+                ("modifierslr", s.modifiers_lr),
+                ("pressed", s.pressed),
+            ] {
                 let t = self.lua.create_table()?;
                 for key in keys {
                     t.raw_set(key, true)?;

@@ -98,3 +98,36 @@ static inline fcitx::KeyStates kakiume_key_states(uint32_t mods) {
     if (mods & KAKIUME_MOD_WIN) states |= fcitx::KeyState::Super;
     return states;
 }
+
+// Keys the core makes up itself (chord layouts' Enter/Tab) carry no physical token.
+// Returns an invalid key when the code has no standard evdev/X key. Keycodes are the
+// usual xkb ones so that frontends that need a keycode can forward the key.
+static inline fcitx::Key kakiume_virtual_key(uint32_t code, uint32_t mods) {
+    fcitx::KeySym sym = FcitxKey_None;
+    int keycode = 0;
+    if (code == ' ') { sym = FcitxKey_space; keycode = 65; }
+    else if (code >= 'A' && code <= 'Z') sym = static_cast<fcitx::KeySym>(code - 'A' + 'a');
+    else if (code >= '0' && code <= '9') sym = static_cast<fcitx::KeySym>(code);
+    else switch (code) {
+    case KAKIUME_KEY_ENTER: sym = FcitxKey_Return; keycode = 36; break;
+    case KAKIUME_KEY_BACKSPACE: sym = FcitxKey_BackSpace; keycode = 22; break;
+    case KAKIUME_KEY_ESCAPE: sym = FcitxKey_Escape; keycode = 9; break;
+    case KAKIUME_KEY_TAB: sym = FcitxKey_Tab; keycode = 23; break;
+    case KAKIUME_KEY_DELETE: sym = FcitxKey_Delete; keycode = 119; break;
+    case KAKIUME_KEY_UP_ARROW: sym = FcitxKey_Up; keycode = 111; break;
+    case KAKIUME_KEY_DOWN_ARROW: sym = FcitxKey_Down; keycode = 116; break;
+    case KAKIUME_KEY_LEFT_ARROW: sym = FcitxKey_Left; keycode = 113; break;
+    case KAKIUME_KEY_RIGHT_ARROW: sym = FcitxKey_Right; keycode = 114; break;
+    case KAKIUME_KEY_HOME: sym = FcitxKey_Home; keycode = 110; break;
+    case KAKIUME_KEY_END: sym = FcitxKey_End; keycode = 115; break;
+    case KAKIUME_KEY_PAGEUP: sym = FcitxKey_Page_Up; keycode = 112; break;
+    case KAKIUME_KEY_PAGEDOWN: sym = FcitxKey_Page_Down; keycode = 117; break;
+    case KAKIUME_KEY_INSERT: sym = FcitxKey_Insert; keycode = 118; break;
+    default:
+        if (code >= KAKIUME_KEY_F1 && code < KAKIUME_KEY_F1 + 24)
+            sym = static_cast<fcitx::KeySym>(FcitxKey_F1 + (code - KAKIUME_KEY_F1));
+        break;
+    }
+    if (sym == FcitxKey_None) return fcitx::Key();
+    return fcitx::Key(sym, kakiume_key_states(mods), keycode);
+}

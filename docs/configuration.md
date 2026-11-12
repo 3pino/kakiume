@@ -1,6 +1,26 @@
 # 設定ファイル
 
-Windows・Linux ともに、起動時にユーザーのホームディレクトリにある `~/.kakiume/settings.lua` を読み込む。Windows の `~` は `%USERPROFILE%`、Linux では `$HOME`。同じ設定ファイル一式を両環境へコピーして利用できる。変更は IME を使うアプリの再起動後に反映する（プロセス内で最初に読み込んだ設定を共有）。
+Windows・Linux ともに、起動時にユーザーのホームディレクトリにある `~/.kakiume/settings.lua` を読み込む。Windows の `~` は `%USERPROFILE%`、Linux では `$HOME`。同じ設定ファイル一式を両環境へコピーして利用できる。変更の反映方法は OS で異なる（下記「Windows と Linux の違い」）。
+
+## Windows と Linux の違い
+
+設定ファイル（`settings.lua`・`romaji.lua`・辞書・モデル）は両 OS で共通。違うのは設定の置き場所の `~`、IME の動作するプロセス、変更の反映方法。
+
+| | Windows | Linux (fcitx5) |
+|---|---|---|
+| `~` | `%USERPROFILE%` | `$HOME` |
+| アダプター | TSF DLL（[windows.md](windows.md)） | fcitx5 アドオン（[fcitx5.md](fcitx5.md)） |
+| IME が動くプロセス | 入力先のアプリごと（DLL が各プロセスへ読み込まれる） | fcitx5 の常駐プロセス1つ |
+| 設定を読むタイミング | プロセス内で最初に読み込んだ設定を共有 | fcitx5 の起動時 |
+| 設定変更の反映 | **入力先アプリの完全な再起動**（DLL 更新は不要） | **fcitx5 の再起動**（アプリの再起動は不要） |
+| `appearance`（色・下線種別） | TSF 表示属性で適用（入力先アプリの対応に依存） | 適用しない |
+
+Linux で fcitx5 を再起動する方法は環境による。
+
+- **KDE Plasma (Wayland)**: fcitx5 は KWin が起動して入力メソッドとして接続する（`kwinrc` の `[Wayland] InputMethod=fcitx5-wayland-launcher`）。`fcitx5 -r` や手動起動した fcitx5 は KWin と接続されず、**どのアプリでも日本語が入力できなくなる**。再起動は「システム設定 → キーボード → 仮想キーボード」で一度「なし」にして適用し、もう一度 Fcitx 5 を選んで適用する。または再ログインする。
+- **それ以外（X11 など）**: `fcitx5-remote -r` または fcitx5 の再起動で足りる。
+
+どちらの OS でも、構文エラー・ファイルの不在は起動時に通知する。
 
 `settings.lua` と `romaji` の定義が必要。`romaji` に文字変換表全体を指定する。編集の出発点には [`examples/romaji.lua`](../examples/romaji.lua) をコピーして使える。構文エラー・指定ファイルの不在は起動時に通知する。GGUFモデルの不在・推論エラー時には辞書変換を使う。
 
@@ -27,7 +47,7 @@ return {
 
 上の例で使える規則は `WI` と `KA` の2個。通常の日本語配列を使うなら、全規則を含む `examples/romaji.lua` をコピーして編集する。
 
-連続入力は最大8キーの名前を連結する。英字は `A`～`Z`、数字は `N0`～`N9`、Fキーは `F1`～`F24`。`F12` はF12、`F1N2` はF1と数字2の連続。`EnterA` はEnterを離してからAを押す連続入力。特殊キーの連続は物理入力で認識し、不一致の保留キー列は順にアプリへ配送する。bindingsを優先するため、Enterを連続規則に使うときはEnterの単独bindingも調整する。
+連続入力はキーの名前を連結して書く（長さの上限はない）。英字は `A`～`Z`、数字は `N0`～`N9`、Fキーは `F1`～`F24`。`F12` はF12、`F1N2` はF1と数字2の連続。`EnterA` はEnterを離してからAを押す連続入力。特殊キーの連続は物理入力で認識し、不一致の保留キー列は順にアプリへ配送する。bindingsを優先するため、Enterを連続規則に使うときはEnterの単独bindingも調整する。
 
 `L+A` は順不同、`L>A` は押下順を指定した組み合わせ。OS修飾キーには `Shift>Left`、`Ctrl>J` のように `>` を使う。[キー名](key-names.md)を参照。
 
@@ -131,6 +151,10 @@ end
 
 仕様・操作関数・配送・リピート・制限は **[keyevent.md](keyevent.md)** を参照。標準は [`examples/keyevent.lua`](../examples/keyevent.lua)、モードの例は [`examples/macros2.lua`](../examples/macros2.lua)。
 
+## 同時押しレイアウト（メジロ式）
+
+ローマ字の代わりに、同時押しの和音でかなを入力する方式は、キー制御スクリプト `examples/mejiro.lua` を `keyevent` に指定して使う。読み方と設定は **[mejiro.md](mejiro.md)** を参照。
+
 ## 変換辞書とキーバインド
 
 bindings は制御スクリプトのコンテキスト別テーブルとして定義する。指定すると表全体を置き換え、省略時は標準の表を使う。以下はカスタム例。標準値・照合時のShift記号の例外・コマンドの適用条件は [keyevent.md](keyevent.md) を参照。
@@ -158,7 +182,7 @@ appearance = {
 },
 ```
 
-- 同時押しは `+` で順不同、`>` で段階順を指定する。OS修飾キーを含めて計8キーまで。解放時に主キーと修飾キーを正確に照合する。A↓B↓A↑B↑は単押し2回、A↓B↓B↑A↑はA修飾のB。修飾付き入力に単独バインドを無条件適用しない。記号は現在の配列に従い、キー名は [key-names.md](key-names.md) を参照。
+- 同時押しは `+` で順不同、`>` で段階順を指定する。キー数に上限はない（同じキーは重複できない）。解放時に主キーと修飾キーを正確に照合する。A↓B↓A↑B↑は単押し2回、A↓B↓B↑A↑はA修飾のB。修飾付き入力に単独バインドを無条件適用しない。記号は現在の配列に従い、キー名は [key-names.md](key-names.md) を参照。
 - `context` は `input`（入力中）、`conversion`（文節編集中）、`imeoff`（IMEオフ）。`command` は `convert`、`candidate_next`、`candidate_prev`、`segment_shorter`、`segment_longer`、`focus_prev`、`focus_next`、`delete_char`、`delete_all`、`ime_off`、`ime_on`、`katakana`、`hiragana`、`commit`、`cancel`。キー名は `docs/key-names.md` の名前に加え、`Enter`、`Backspace`、`Escape`、`Up`、`Down`、`Left`、`Right`、`Henkan`、`Muhenkan` を指定できる。異なるキー表記が同一コンテキストの同じ組み合わせへ正規化されるとエラー。bindings はローマ字表・`keyevent()` より常に優先する。入力が空等でコマンドを適用できない場合は `default()` へ戻す。配送切り替えの `modifiers_pass` / `modifiers_hold` も利用できる。
 - 入力中の `passthrough` 指定キー（既定は矢印とBackspace）は、bindings に一致しなければフックを呼ばずアプリへそのまま渡す。長押しもできる。詳細は [keyevent.md](keyevent.md#入力中にアプリへそのまま渡すキー)。
 - 既定では入力中の Backspace (`delete_char`) は元の入力の末尾1文字を消し（OR範囲は丸ごと）、Escape (`delete_all`) は未確定文字列を破棄する。いずれも確定しない。`ime_off` は未確定入力を全消去して英語モードへ切り替え、`Henkan` (`ime_on`) で再開できる（入力がない状態でも受け付ける）。変換中の `katakana` は読みを全角カタカナの候補にして選択する。Enter 等で確定するまで入力欄に確定しない。IMEオフ状態は入力コンテキストごとに保持する。

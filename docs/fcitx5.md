@@ -16,7 +16,7 @@ cmake --install build/fcitx5 --prefix ~/.local       # root 不要
 
 `--prefix ~/.local` の導入は `~/.local/lib/fcitx5/{kakiume.so,libkakiume_core.so}`、`~/.local/share/fcitx5/addon/kakiume.conf`、`.../inputmethod/kakiume.conf` を作る。addon 設定の `Library=` に絶対パスを書くため、`FCITX_ADDON_DIRS` は不要。システム全体に入れる場合は `sudo cmake --install build/fcitx5 --prefix /usr`。
 
-導入後は `fcitx5-remote -r`（または fcitx5 の再起動）で読み込み、`fcitx5-configtool` で「Kakiume」を入力メソッドに追加する。`~/.kakiume/` に設定・romaji・辞書・モデルが必要（[zenz.md](zenz.md)）。設定を変えたら fcitx5 を再起動する。
+導入後は `fcitx5-remote -r`（または fcitx5 の再起動）で読み込み、`fcitx5-configtool` で「Kakiume」を入力メソッドに追加する。`~/.kakiume/` に設定・romaji・辞書・モデルが必要（[zenz.md](zenz.md)）。設定を変えたら fcitx5 を再起動する（KDE Plasma の Wayland では `fcitx5 -r` を使わず、仮想キーボード設定から再起動する。[configuration.md](configuration.md#windows-と-linux-の違い) を参照）。
 
 ## 動作
 

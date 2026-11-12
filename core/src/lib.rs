@@ -65,6 +65,9 @@ impl KakiumeContext {
         {
             return Err("keyevent passthrough must be deterministic across input contexts".into());
         }
+        if runtime.ignore().is_some_and(|i| i != &settings.ignore) {
+            return Err("keyevent ignore must be deterministic across input contexts".into());
+        }
         Ok(Self {
             raw: String::new(),
             kana: InputText::default(),
@@ -436,6 +439,8 @@ fn settle_conversion(ctx: &mut KakiumeContext) {
     }
 }
 #[cfg(test)]
+mod chord_tests;
+#[cfg(test)]
 mod documentation_tests;
 #[cfg(test)]
 mod fixed_input_tests;
@@ -443,6 +448,8 @@ mod fixed_input_tests;
 mod key_tests;
 #[cfg(test)]
 mod live_tests;
+#[cfg(test)]
+mod mejiro_tests;
 #[cfg(test)]
 mod or_input_tests;
 #[cfg(test)]

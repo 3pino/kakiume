@@ -23,6 +23,12 @@ int main() {
     assert(i.ki.time==0); // System timestamps; identity is the tag only.
     assert(kakiume_is_own_replay(i.ki.dwExtraInfo));
     assert(!kakiume_is_own_replay(0) && !kakiume_is_own_replay(kKakiumeReplayTag+1));
+    KakiumeForwardEvent tab{KAKIUME_KEY_DOWN,KAKIUME_KEY_TAB,0,0}; // Virtual key: no physical token.
+    i=kakiume_replay_input(tab);
+    assert(i.ki.wVk==VK_TAB && !(i.ki.dwFlags & KEYEVENTF_KEYUP) && kakiume_is_own_replay(i.ki.dwExtraInfo));
+    tab.codepoint=KAKIUME_KEY_LEFT_ARROW; tab.kind=KAKIUME_KEY_UP;
+    i=kakiume_replay_input(tab);
+    assert(i.ki.wVk==VK_LEFT && (i.ki.dwFlags & KEYEVENTF_KEYUP) && (i.ki.dwFlags & KEYEVENTF_EXTENDEDKEY));
     assert(event_for_key(VK_SHIFT,false,&e,0x002a0000) && e.codepoint==KAKIUME_KEY_LSHIFT);
     assert(event_for_key(VK_SHIFT,false,&e,0x00360000) && e.codepoint==KAKIUME_KEY_RSHIFT);
     auto physical=e.physical;

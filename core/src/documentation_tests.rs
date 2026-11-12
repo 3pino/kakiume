@@ -78,6 +78,9 @@ fn script(source: &str) -> KakiumeContext {
     if let Some(passthrough) = keyscript::Runtime::load(&script).unwrap().passthrough() {
         settings.passthrough = passthrough.clone();
     }
+    if let Some(ignore) = keyscript::Runtime::load(&script).unwrap().ignore() {
+        settings.ignore = ignore.clone();
+    }
     settings.key_script = Some(script);
     KakiumeContext::with_settings(Arc::new(settings))
 }
@@ -121,7 +124,10 @@ fn lua_fences_in_docs_use_the_current_loaders() {
                     source_name: name.to_string(),
                 };
                 keyscript::Runtime::load(&script).map(|_| ())
-            } else if first.starts_with("command(") || first.starts_with("default(") {
+            } else if first.starts_with("command(")
+                || first.starts_with("default(")
+                || first.starts_with("press(")
+            {
                 // These fences explicitly demonstrate callback-only operations.
                 let mut c = script(&format!("function keyevent()\n{source}\nend"));
                 event(&mut c, TEXT, b'A' as u32, 0);
