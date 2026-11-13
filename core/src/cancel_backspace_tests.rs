@@ -45,14 +45,21 @@ fn held_backspace_can_cancel_then_a_new_press_repeats_deletion_to_empty() {
         codepoint: config::BACKSPACE_KEY,
         modifiers: 0,
     };
-    for _ in 0..4 {
+    // The press cancels at once; the rest of the same hold deletes nothing.
+    ctx.handle(&event(KEY_DOWN));
+    assert!(!ctx.in_conversion());
+    let reading = ctx.live_input().0.text();
+    for _ in 0..3 {
         ctx.handle(&event(KEY_DOWN));
-        assert!(ctx.in_conversion());
+        assert!(!ctx.in_conversion());
+        assert_eq!(ctx.live_input().0.text(), reading);
     }
     ctx.handle(&event(KEY_UP));
     assert!(!ctx.in_conversion());
+    // A new press deletes when pressed, and its repeats delete on to the end.
     let mut reading = ctx.live_input().0.text();
-    ctx.handle(&event(KEY_DOWN)); // The first down waits for release/repeat.
+    ctx.handle(&event(KEY_DOWN));
+    reading.pop();
     assert_eq!(ctx.live_input().0.text(), reading);
     while reading.pop().is_some() {
         let out = ctx.handle(&event(KEY_DOWN));

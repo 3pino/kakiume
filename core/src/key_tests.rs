@@ -18,6 +18,7 @@ fn script(source: &str) -> KakiumeContext {
     if let Some(ignore) = vm.ignore() {
         s.ignore = ignore.clone();
     }
+    s.trigger_on_press = vm.trigger_on_press().unwrap_or_default();
     s.key_script = Some(def);
     KakiumeContext::with_settings(Arc::new(s))
 }
@@ -34,9 +35,17 @@ fn down(c: &mut KakiumeContext, key: u32) -> Output {
 fn up(c: &mut KakiumeContext, key: u32) -> Output {
     event(c, KEY_UP, key, 0)
 }
+// A key may act when pressed or when released: report both.
+fn both(first: Output, second: Output) -> Output {
+    Output {
+        commit: first.commit + &second.commit,
+        consumed: first.consumed || second.consumed,
+        ..second
+    }
+}
 fn tap(c: &mut KakiumeContext, key: u32) -> Output {
-    down(c, key);
-    up(c, key)
+    let pressed = down(c, key);
+    both(pressed, up(c, key))
 }
 fn text(c: &mut KakiumeContext, s: &str) {
     for ch in s.chars() {

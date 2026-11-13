@@ -34,11 +34,11 @@ fcitx5 adapter (C++)        ┘
 |---|---|
 | `core/src/lib.rs` | 入力コンテキスト、共通の文字出力、C ABI |
 | `core/src/config.rs` | 設定・romajiデータの読み込み、キー名とコマンド定義 |
-| `core/src/keyboard.rs` | 解放時の打鍵認識、bindings、リピート、配送所有権・再送キュー |
+| `core/src/keyboard.rs` | 打鍵認識（既定は解放時、`trigger = "press"` では組み合わさらないキーを押下時）、bindings、リピート、配送所有権・再送キュー |
 | `core/src/keyscript.rs` | コンテキスト専用Lua VM、前後フック・keyevent、操作列の検証 |
 | `core/src/input.rs` | 属性付き入力、ローマ字レンダリング、未完のローマ字の保持 |
 | `core/src/composition.rs` | プレビュー、文節編集・選択・境界操作、共通の確定処理 |
-| `core/src/neural.rs` / `neural/native.rs` | 非同期要求の管理、zenz による辞書候補の評価・接頭辞修正 |
+| `core/src/neural.rs` / `neural/native.rs` | 非同期要求の管理、zenz による辞書下書きの検証・接頭辞修正（候補の並べ替えはしない） |
 | `core/src/search.rs` | 読み対応を持つ共通の辞書ラティス探索 |
 | `core/src/restructure.rs` | 再構成可能な入力のグループ化、読みと固定表記の対応・探索制約 |
 | `core/src/dictionary.rs` | 辞書データ、取り込み、`.kdict` の読み書き |

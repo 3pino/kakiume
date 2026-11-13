@@ -64,6 +64,7 @@ pub(crate) struct Runtime {
     bindings: Option<Bindings>,
     passthrough: Option<Vec<u32>>,
     ignore: Option<Vec<u32>>,
+    trigger_on_press: Option<bool>,
     name: String,
 }
 fn argument(mut args: MultiValue) -> mlua::Result<Value> {
@@ -212,16 +213,34 @@ impl Runtime {
             let bindings = Self::parse_bindings(&lua)?;
             let passthrough = Self::parse_key_list(&lua, "passthrough")?;
             let ignore = Self::parse_key_list(&lua, "ignore")?;
+            let trigger_on_press = Self::parse_trigger(&lua)?;
             Ok(Self {
                 lua,
                 queue,
                 bindings,
                 passthrough,
                 ignore,
+                trigger_on_press,
                 name: script.source_name.clone(),
             })
         };
         run().map_err(|e| format!("{}: {e}", script.source_name))
+    }
+    // `trigger = "press"` runs plain keys when pressed; "release" (the default) when released.
+    fn parse_trigger(lua: &Lua) -> mlua::Result<Option<bool>> {
+        match lua.globals().raw_get::<Value>("trigger")? {
+            Value::Nil => Ok(None),
+            Value::String(text) => match &*text.to_str()? {
+                "press" => Ok(Some(true)),
+                "release" => Ok(Some(false)),
+                _ => Err(mlua::Error::runtime(
+                    "trigger must be \"press\" or \"release\"",
+                )),
+            },
+            _ => Err(mlua::Error::runtime(
+                "trigger must be \"press\" or \"release\"",
+            )),
+        }
     }
     // A list of main-key names (`passthrough`, `ignore`). Modifiers are not allowed:
     // the key matches with any modifier state when no input binding claims the stroke.
@@ -305,6 +324,9 @@ impl Runtime {
     }
     pub fn ignore(&self) -> Option<&Vec<u32>> {
         self.ignore.as_ref()
+    }
+    pub fn trigger_on_press(&self) -> Option<bool> {
+        self.trigger_on_press
     }
     pub fn begin(&mut self) -> Result<(), String> {
         self.queue.borrow_mut().used = 0;

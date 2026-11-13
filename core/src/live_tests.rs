@@ -31,7 +31,6 @@ impl Evaluator for Mock {
             return Err("test backend unavailable".into());
         }
         Ok(Evaluation {
-            score: if text.contains('橋') { 100.0 } else { -10.0 },
             correction: (reading.starts_with("はし") && !text.starts_with('橋'))
                 .then(|| "橋".as_bytes().to_vec()),
         })
@@ -97,17 +96,23 @@ fn text(ctx: &mut KakiumeContext, input: &str) {
         });
     }
 }
+// A key may act when pressed or when released: report both.
 fn command(ctx: &mut KakiumeContext, codepoint: u32, modifiers: u32) -> Output {
-    ctx.handle(&KakiumeKeyEvent {
+    let pressed = ctx.handle(&KakiumeKeyEvent {
         kind: KEY_DOWN,
         codepoint,
         modifiers,
     });
-    ctx.handle(&KakiumeKeyEvent {
+    let released = ctx.handle(&KakiumeKeyEvent {
         kind: KEY_UP,
         codepoint,
         modifiers,
-    })
+    });
+    Output {
+        commit: pressed.commit + &released.commit,
+        consumed: pressed.consumed || released.consumed,
+        ..released
+    }
 }
 fn drain(ctx: &mut KakiumeContext) {
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -160,12 +165,10 @@ fn space_adopts_aligned_segments_and_manual_choice_survives_late_reply() {
         }),
     );
     let out = command(&mut ctx, b' ' as u32, 0);
-    started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(out.preedit, "橋を渡る");
-    assert!(
-        out.candidates.is_empty(),
-        "do not publish an unevaluated list"
-    );
+    // The live choice is already the model's: its list needs no evaluation.
+    assert_eq!(out.candidates[0], "橋");
+    assert!(started_rx.recv_timeout(Duration::from_millis(100)).is_err());
     assert_eq!(
         ctx.segments
             .iter()
@@ -174,20 +177,26 @@ fn space_adopts_aligned_segments_and_manual_choice_survives_late_reply() {
         ["はし", "を", "わたる"]
     );
     assert_eq!((out.focus_start, out.focus_len), (0, "橋".len()));
+    let neighbours = ctx.segments[2..]
+        .iter()
+        .map(|part| part.candidates[part.selected].clone())
+        .collect::<Vec<_>>();
+    // A resized clause waits for the model; a manual choice made meanwhile wins.
+    let out = command(&mut ctx, config::LEFT_KEY, config::SHIFT);
+    started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(
+        out.candidates.is_empty(),
+        "do not publish an unevaluated list"
+    );
+    assert_eq!(ctx.segments[0].reading, "は");
+    assert_eq!(ctx.segments[1].reading, "しを");
     command(&mut ctx, b' ' as u32, 0);
     let selected = ctx.preedit();
     assert!(ctx.segments[0].manual);
     release_tx.send(()).unwrap();
     drain(&mut ctx);
     assert_eq!(ctx.preedit(), selected);
-    let neighbours = ctx.segments[2..]
-        .iter()
-        .map(|part| part.candidates[part.selected].clone())
-        .collect::<Vec<_>>();
-    command(&mut ctx, config::LEFT_KEY, config::SHIFT);
-    drain(&mut ctx);
-    assert_eq!(ctx.segments[0].reading, "は");
-    assert_eq!(ctx.segments[1].reading, "しを");
+    assert!(!ctx.segments[0].ranked);
     assert_eq!(
         ctx.segments[2..]
             .iter()
@@ -223,6 +232,7 @@ fn every_commit_route_keeps_the_selection_and_discards_old_inference() {
             }),
         );
         command(&mut ctx, b' ' as u32, 0);
+        command(&mut ctx, config::LEFT_KEY, config::SHIFT);
         started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         let mut commit = String::new();
         assert!(ctx.execute_command(Command::CandidateNext, &mut commit));
@@ -550,6 +560,7 @@ fn mejiro_undo_works_while_live_conversion_shows_kanji() {
     settings.bindings = vm.bindings().unwrap().clone();
     settings.passthrough = vm.passthrough().unwrap().clone();
     settings.ignore = vm.ignore().unwrap().clone();
+    settings.trigger_on_press = false;
     settings.key_script = Some(def);
     let (mut ctx, _) = context_with_settings(settings, None, false);
     // は = TK+A (W S T), し = S+I (L R), undo = right U (H).
@@ -579,4 +590,39 @@ fn mejiro_undo_works_while_live_conversion_shows_kanji() {
     drain(&mut ctx);
     assert_eq!(ctx.live_input().0.text(), "");
     assert_eq!(ctx.preedit(), "");
+}
+
+// Deleting must not flash the whole text back to kana while the model recomputes.
+#[test]
+fn backspace_keeps_the_clauses_whose_readings_still_match() {
+    let (mut ctx, _) = context(None, false);
+    text(&mut ctx, "hashiwowataru");
+    drain(&mut ctx);
+    assert_eq!(ctx.preedit(), "橋を渡る");
+    // はし|を|わたる → はし|を|わた: the first two clauses stay converted.
+    let out = command(&mut ctx, config::BACKSPACE_KEY, 0);
+    assert_eq!(out.preedit, "橋をわた");
+    let out = command(&mut ctx, config::BACKSPACE_KEY, 0);
+    assert_eq!(out.preedit, "橋をわ");
+    let out = command(&mut ctx, config::BACKSPACE_KEY, 0);
+    assert_eq!(out.preedit, "橋を");
+    let out = command(&mut ctx, config::BACKSPACE_KEY, 0);
+    assert_eq!(out.preedit, "橋");
+    // Cutting into a clause turns that clause back into kana.
+    let out = command(&mut ctx, config::BACKSPACE_KEY, 0);
+    assert_eq!(out.preedit, "は");
+    // Committing before the answer arrives commits what is shown.
+    let (mut ctx, _) = context(None, false);
+    text(&mut ctx, "hashiwowataru");
+    drain(&mut ctx);
+    command(&mut ctx, config::BACKSPACE_KEY, 0);
+    assert_eq!(command(&mut ctx, config::ENTER_KEY, 0).commit, "橋をわた");
+    // And the model's answer for the shorter input replaces the interim text.
+    let (mut ctx, _) = context(None, false);
+    text(&mut ctx, "hashiwowataru");
+    drain(&mut ctx);
+    command(&mut ctx, config::BACKSPACE_KEY, 0);
+    drain(&mut ctx);
+    assert_eq!(ctx.live_input().0.text(), "はしをわた");
+    assert!(ctx.live_preview.is_some());
 }

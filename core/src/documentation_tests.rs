@@ -81,6 +81,10 @@ fn script(source: &str) -> KakiumeContext {
     if let Some(ignore) = keyscript::Runtime::load(&script).unwrap().ignore() {
         settings.ignore = ignore.clone();
     }
+    settings.trigger_on_press = keyscript::Runtime::load(&script)
+        .unwrap()
+        .trigger_on_press()
+        .unwrap_or_default();
     settings.key_script = Some(script);
     KakiumeContext::with_settings(Arc::new(settings))
 }

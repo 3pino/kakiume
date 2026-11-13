@@ -47,6 +47,9 @@ struct Press {
     passed: bool,    // This physical press was delivered originally, not replayed.
     repeat: Option<(Context, Command)>,
     stopped: bool,
+    // Already ran when pressed (`trigger = "press"`): the release does nothing, and
+    // later strokes do not count it as a held key.
+    fired: bool,
     // Set by `ignore_keyevent_pressed()`: the release does nothing until a new key
     // is pressed. Such a key is also `used`; a new press undoes both.
     ignored: bool,
@@ -190,7 +193,7 @@ impl Keyboard {
         let mut keys: Vec<_> = self
             .pressed
             .iter()
-            .filter(|p| p.id < main.id && p.repeat.is_none() && !p.stopped)
+            .filter(|p| p.id < main.id && p.repeat.is_none() && !p.stopped && !p.fired)
             .cloned()
             .collect();
         let mask = keys
@@ -329,6 +332,7 @@ impl KakiumeContext {
             passed: false,
             repeat: None,
             stopped: false,
+            fired: false,
             ignored: false,
         });
         board.stroke(board.pressed.len() - 1, event.modifiers, false)
@@ -423,6 +427,7 @@ impl KakiumeContext {
                 passed: false,
                 repeat: None,
                 stopped: false,
+                fired: false,
                 ignored: false,
             };
             let s = Stroke {
@@ -470,6 +475,7 @@ impl KakiumeContext {
                 passed: !captured,
                 repeat: None,
                 stopped: false,
+                fired: false,
                 ignored: false,
             });
             if ignore {
@@ -486,6 +492,8 @@ impl KakiumeContext {
                 let stroke = self.keyboard.stroke(index, event.modifiers, false);
                 if self.passthrough_stroke(&stroke) {
                     self.pass_through(&stroke);
+                } else if captured && self.fires_on_press(index) {
+                    self.fire_on_press(index, event.modifiers, &mut commit);
                 }
             }
             return self.output(captured, commit);
@@ -495,7 +503,7 @@ impl KakiumeContext {
         };
         let press = &self.keyboard.pressed[index];
         let captured = !press.passed;
-        if !press.used && press.repeat.is_none() && !press.stopped {
+        if !press.used && press.repeat.is_none() && !press.stopped && !press.fired {
             let s = self.keyboard.stroke(index, event.modifiers, false);
             for p in &s.keys[..s.keys.len() - 1] {
                 if let Some(p) = self.keyboard.press_mut(p.id) {
@@ -518,6 +526,60 @@ impl KakiumeContext {
         }
         self.sync_neural();
         self.output(captured, commit)
+    }
+    // `trigger = "press"`: a plain key does not need to wait for its release. Only
+    // keys that can never be part of a combination qualify: no binding names them as
+    // a modifier or one of several keys, and no earlier held key is still undecided
+    // (it could be the other half of a chord: Space↓ E↓ Space↑ E↑ is two taps).
+    fn fires_on_press(&self, index: usize) -> bool {
+        let main = &self.keyboard.pressed[index];
+        self.settings.trigger_on_press
+            && modifier(main.event.codepoint) == 0
+            && !self.modifier_candidate(main.event.codepoint)
+            && !self.in_character_chord(main.event.codepoint)
+            && !self.keyboard.pressed[..index].iter().any(|p| {
+                modifier(p.event.codepoint) == 0
+                    && !p.used
+                    && !p.fired
+                    && !p.passed
+                    && !p.stopped
+                    && p.repeat.is_none()
+            })
+    }
+    // Keys of the `romaji` table's simultaneous-press rules (`A+B`, `Shift>B`).
+    fn in_character_chord(&self, key: u32) -> bool {
+        self.settings.chords.keys().any(|c| {
+            c.groups.iter().enumerate().any(|(i, group)| {
+                group.contains(&key) && (i + 1 < c.groups.len() || group.len() > 1)
+            })
+        })
+    }
+    fn fire_on_press(&mut self, index: usize, mods: u32, commit: &mut String) {
+        let s = self.keyboard.stroke(index, mods, false);
+        let binding = self.binding(&s);
+        // A key held down repeats its command. Where the command cannot apply (Backspace
+        // with nothing to delete) the key stays undecided, so that its OS repeats and its
+        // release are delegated to the application as before.
+        let repeating = binding.filter(|c| c.repeatable());
+        if let Some(command) = repeating {
+            let backup = EditorBackup::take(self);
+            let applies = self.execute_command(command, &mut String::new());
+            backup.restore(self);
+            if !applies {
+                return;
+            }
+        }
+        for p in &s.keys[..s.keys.len() - 1] {
+            if let Some(p) = self.keyboard.press_mut(p.id) {
+                p.used = true;
+            }
+        }
+        let context = self.context();
+        self.dispatch(&s, binding, commit);
+        if let Some(p) = self.keyboard.press_mut(s.main().id) {
+            p.fired = true;
+            p.repeat = repeating.map(|command| (context, command));
+        }
     }
     // Deliver a passthrough press at its key-down. A captured one is replayed
     // behind the held modifiers; its OS repeats and release then follow it.
@@ -546,7 +608,9 @@ impl KakiumeContext {
     }
     fn repeat_key(&mut self, index: usize, mods: u32, commit: &mut String) {
         let p = &self.keyboard.pressed[index];
-        if p.used || p.stopped {
+        // A key that already ran when pressed repeats only a command it registered
+        // then: after a cancel, the same hold must not start deleting.
+        if p.used || p.stopped || (p.fired && p.repeat.is_none()) {
             return;
         }
         let s = self.keyboard.stroke(index, mods, true);
@@ -581,6 +645,7 @@ impl KakiumeContext {
             p.id != except
                 && !p.passed
                 && !p.stopped
+                && !p.fired
                 && p.repeat.is_none()
                 && modifier(p.event.codepoint) == 0
         })
@@ -612,6 +677,7 @@ impl KakiumeContext {
                 passed: false,
                 repeat: None,
                 stopped: false,
+                fired: false,
                 ignored: false,
             }],
             mask: 0,

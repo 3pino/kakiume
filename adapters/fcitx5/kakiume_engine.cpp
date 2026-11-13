@@ -143,6 +143,7 @@ private:
             if (result.candidate_count) {
                 auto list = std::make_unique<fcitx::CommonCandidateList>();
                 list->setPageSize(kPageSize);
+                list->setLayoutHint(fcitx::CandidateLayoutHint::Vertical); // One candidate per line.
                 list->setLabels({""}); // Numbers are typed into the core, never used to pick candidates.
                 for (uintptr_t i = 0; i < result.candidate_count; ++i)
                     list->append<Candidate>(result.candidates[i]);

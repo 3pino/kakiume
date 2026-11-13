@@ -433,6 +433,8 @@ pub struct Settings {
     pub passthrough: Vec<u32>,
     /// Main keys swallowed without effect while the IME is on; they never join another stroke.
     pub ignore: Vec<u32>,
+    /// Plain keys run when pressed instead of when released (`trigger = "press"`).
+    pub trigger_on_press: bool,
     pub dictionary: Option<Dictionary>,
     pub conversion: crate::neural::Options,
     pub preedit_style: Style,
@@ -1010,6 +1012,9 @@ pub fn defaults() -> Result<Settings, String> {
         .ignore()
         .cloned()
         .unwrap_or_default();
+    result.trigger_on_press = crate::keyscript::Runtime::load(&script)?
+        .trigger_on_press()
+        .unwrap_or_default();
     result.key_script = Some(script);
     Ok(result)
 }
@@ -1113,6 +1118,7 @@ pub fn load(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
         if let Some(ignore) = runtime.ignore() {
             result.ignore = ignore.clone();
         }
+        result.trigger_on_press = runtime.trigger_on_press().unwrap_or_default();
         result.key_script = Some(script);
     }
     Ok(result)

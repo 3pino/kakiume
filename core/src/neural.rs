@@ -237,7 +237,6 @@ fn shared_worker(settings: &Arc<Settings>) -> Arc<Worker> {
 }
 
 pub(crate) struct Evaluation {
-    pub score: f64,
     pub correction: Option<Vec<u8>>,
 }
 pub(crate) trait Evaluator {
@@ -357,90 +356,68 @@ fn run_queue(
                 left,
                 right,
             } => {
-                let prepared = source
-                    .as_ref()
-                    .map(|input| restructure::Prepared::new(input, settings.dictionary.as_ref()));
-                let mut ranked: Vec<_> = candidates
-                    .iter()
-                    .cloned()
-                    .enumerate()
-                    .map(|(i, s)| (s, i, f64::NEG_INFINITY))
-                    .collect();
+                // Only the first candidate is decided by the model: it checks the
+                // dictionary's best path and, where it disagrees, repairs it with a
+                // constrained dictionary search. The other candidates keep their
+                // dictionary order, so the cost does not grow with their number.
+                let mut result = candidates.clone();
                 if settings.conversion.backend == Backend::Zenz && japanese(&reading) {
-                    // Re-evaluate full candidate strings, including EOS. This does not
-                    // mutate the displayed neighbours or any manually selected span.
-                    for entry in &mut ranked {
-                        if !current() {
-                            break;
-                        }
-                        match evaluate(&mut *evaluator, &reading, &left, &right, &entry.0) {
-                            Ok(evaluation) => entry.2 = evaluation.score,
-                            Err(error) => {
-                                warning = Some(error);
+                    if let (Some(dict), Some(first)) =
+                        (settings.dictionary.as_ref(), candidates.first())
+                    {
+                        let prepared = source.as_ref().map(|input| {
+                            restructure::Prepared::new(input, settings.dictionary.as_ref())
+                        });
+                        let mut draft = first.clone();
+                        for _ in 0..settings.conversion.inference_limit {
+                            if !current() {
                                 break;
                             }
-                        }
-                    }
-                    if warning.is_none() && current() {
-                        ranked.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.1.cmp(&b.1)));
-                        // Unlike N-best reranking alone, a prefix repair can discover
-                        // a dictionary path that was not in the original nine choices.
-                        if let (Some(dict), Some(first)) =
-                            (settings.dictionary.as_ref(), ranked.first())
-                        {
-                            let mut draft = first.0.clone();
-                            for _ in 0..settings.conversion.inference_limit {
-                                if !current() {
-                                    break;
-                                }
-                                match evaluate(&mut *evaluator, &reading, &left, &right, &draft) {
-                                    Ok(Evaluation {
-                                        correction: Some(prefix),
-                                        ..
-                                    }) => {
-                                        let path = prepared.as_ref().map_or_else(
-                                            || search::with_prefix(dict, &reading, &prefix),
-                                            |input| {
-                                                input
-                                                    .paths(dict, 2, Some(&prefix))
-                                                    .into_iter()
-                                                    .next()
-                                            },
-                                        );
-                                        let Some(path) = path else {
-                                            break;
-                                        };
-                                        if path.text == draft {
-                                            break;
-                                        }
-                                        draft = path.text;
-                                    }
-                                    Ok(_) => break,
-                                    Err(error) => {
-                                        warning = Some(error);
+                            match evaluate(&mut *evaluator, &reading, &left, &right, &draft) {
+                                Ok(Evaluation {
+                                    correction: Some(prefix),
+                                    ..
+                                }) => {
+                                    let path = prepared.as_ref().map_or_else(
+                                        || search::with_prefix(dict, &reading, &prefix),
+                                        |input| {
+                                            input.paths(dict, 2, Some(&prefix)).into_iter().next()
+                                        },
+                                    );
+                                    let Some(path) = path else {
+                                        break;
+                                    };
+                                    if path.text == draft {
                                         break;
                                     }
+                                    draft = path.text;
+                                }
+                                Ok(_) => break,
+                                Err(error) => {
+                                    warning = Some(error);
+                                    break;
                                 }
                             }
-                            if draft != first.0 {
-                                ranked.insert(0, (draft, 0, 0.0));
-                            }
+                        }
+                        if warning.is_none() && draft != *first {
+                            result.retain(|text| text != &draft);
+                            result.insert(0, draft);
                         }
                     }
                 }
-                let mut result = Vec::new();
-                for (text, _, _) in ranked {
-                    if !result.contains(&text) && result.len() < 9 {
-                        result.push(text);
+                let mut unique = Vec::new();
+                for text in result {
+                    if !unique.contains(&text) && unique.len() < 9 {
+                        unique.push(text);
                     }
                 }
-                if candidates.contains(&reading) && !result.contains(&reading) {
-                    if result.len() == 9 {
-                        result.pop();
+                if candidates.contains(&reading) && !unique.contains(&reading) {
+                    if unique.len() == 9 {
+                        unique.pop();
                     }
-                    result.push(reading);
+                    unique.push(reading);
                 }
-                Reply::Focus(result)
+                Reply::Focus(unique)
             }
         };
         let mut state = mailbox.lock().expect("mailbox");

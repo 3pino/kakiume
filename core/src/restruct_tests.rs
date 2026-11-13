@@ -299,11 +299,6 @@ impl neural::Evaluator for Repair {
             "unprotected draft reached zenz: {text}"
         );
         Ok(neural::Evaluation {
-            score: if text.starts_with("描か") {
-                100.0
-            } else {
-                -10.0
-            },
             correction: Some(self.prefix.as_bytes().to_vec()),
         })
     }

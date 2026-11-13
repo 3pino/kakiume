@@ -68,6 +68,12 @@ impl KakiumeContext {
         if runtime.ignore().is_some_and(|i| i != &settings.ignore) {
             return Err("keyevent ignore must be deterministic across input contexts".into());
         }
+        if runtime
+            .trigger_on_press()
+            .is_some_and(|t| t != settings.trigger_on_press)
+        {
+            return Err("keyevent trigger must be deterministic across input contexts".into());
+        }
         Ok(Self {
             raw: String::new(),
             kana: InputText::default(),
@@ -460,3 +466,5 @@ mod restruct_tests;
 mod revision_tests;
 #[cfg(test)]
 mod style_tests;
+#[cfg(test)]
+mod timing_tests;

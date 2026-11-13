@@ -29,6 +29,49 @@ pub(super) struct LivePreview {
     pub(super) segments: Vec<ConversionSegment>,
 }
 
+impl LivePreview {
+    fn converted(&self, count: usize) -> String {
+        self.segments[..count]
+            .iter()
+            .map(|segment| segment.candidates[segment.selected].as_str())
+            .collect()
+    }
+    // The text to show for `input` while the model has not answered yet: the
+    // converted clauses that are still valid, then what was typed after them as is.
+    // Typing on keeps every clause. Deleting keeps the leading clauses whose readings
+    // still match, so Backspace does not flash the whole text back to kana.
+    pub(super) fn text_for(&self, input: &InputText) -> Option<String> {
+        if let Some(suffix) = input.suffix_after(&self.input) {
+            return Some(self.converted(self.segments.len()) + &suffix);
+        }
+        let plain = |input: &InputText| {
+            input
+                .0
+                .iter()
+                .all(|run| !run.fixed && run.alternatives.is_empty())
+        };
+        if !plain(input) || !plain(&self.input) {
+            return None;
+        }
+        let typed = input.text();
+        let mut used = 0;
+        let mut kept = 0;
+        for segment in &self.segments {
+            let plain_segment =
+                !segment.fixed && segment.source.is_none() && segment.alternatives.is_empty();
+            let Some(rest) = typed[used..]
+                .strip_prefix(segment.reading.as_str())
+                .filter(|_| plain_segment)
+            else {
+                break;
+            };
+            used = typed.len() - rest.len();
+            kept += 1;
+        }
+        (kept > 0).then(|| self.converted(kept) + &typed[used..])
+    }
+}
+
 fn kana_text(reading: &str, hiragana: bool) -> String {
     let mut kana = String::with_capacity(reading.len());
     for ch in reading.chars() {
@@ -287,21 +330,14 @@ impl KakiumeContext {
             return None;
         }
         let preview = self.live_preview.as_ref()?;
-        let (input, pending) = self.live_input();
-        let suffix = input.suffix_after(&preview.input)?;
-        let mut text: String = preview
-            .segments
-            .iter()
-            .map(|segment| segment.candidates[segment.selected].as_str())
-            .collect();
         if finalize {
-            let mut final_input = self.kana.clone();
-            final_input.extend(render_input(&self.raw, true, &self.settings));
-            text.push_str(&final_input.suffix_after(&preview.input)?);
-        } else {
-            text.push_str(&suffix);
-            text.push_str(&pending);
+            let mut input = self.kana.clone();
+            input.extend(render_input(&self.raw, true, &self.settings));
+            return preview.text_for(&input);
         }
+        let (input, pending) = self.live_input();
+        let mut text = preview.text_for(&input)?;
+        text.push_str(&pending);
         Some(text)
     }
 
@@ -427,13 +463,9 @@ impl KakiumeContext {
             neural::Reply::Focus(candidates) if self.in_conversion() => {
                 let segment = &mut self.segments[self.focused_segment];
                 if !segment.fixed && !segment.manual && !segment.ranked && !candidates.is_empty() {
-                    // Focus scoring ranks alternatives, not the already visible
-                    // choice adopted from live conversion. Publish one complete
-                    // list with that choice at the head, even after prefix repair.
-                    let visible = segment.candidates[segment.selected].clone();
+                    // The model decided the head of a clause that had no live choice
+                    // (a resized or moved one). Publish the whole list once.
                     segment.candidates = candidates;
-                    segment.candidates.retain(|text| text != &visible);
-                    segment.candidates.insert(0, visible);
                     segment.trim_candidates();
                     segment.selected = 0;
                     segment.ranked = true;
@@ -776,6 +808,13 @@ impl KakiumeContext {
                     self.refresh_segment(index);
                     if let Some(selected) = selected {
                         self.prefer(index, selected);
+                        // The live conversion already chose this head with the model;
+                        // the others stay in dictionary order, so show them at once.
+                        let segment = &mut self.segments[index];
+                        let head = segment.candidates.remove(segment.selected);
+                        segment.candidates.insert(0, head);
+                        segment.selected = 0;
+                        segment.ranked = true;
                     }
                 }
             }

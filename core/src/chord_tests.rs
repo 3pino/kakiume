@@ -18,6 +18,7 @@ fn script(source: &str) -> KakiumeContext {
     if let Some(ignore) = vm.ignore() {
         s.ignore = ignore.clone();
     }
+    s.trigger_on_press = vm.trigger_on_press().unwrap_or_default();
     s.key_script = Some(def);
     KakiumeContext::with_settings(Arc::new(s))
 }
@@ -247,4 +248,148 @@ fn chords_and_sequences_have_no_small_key_limit() {
     }
     up(&mut c, 'T' as u32); // the key pressed last sees all earlier ones held
     assert_eq!(c.preedit(), "あ");
+}
+
+// ---- trigger = "press"
+
+#[test]
+fn the_bundled_script_acts_when_a_plain_key_is_pressed() {
+    let mut c = KakiumeContext::default();
+    assert!(c.settings.trigger_on_press);
+    // The text appears at the press; the release adds nothing.
+    for (key, shown) in [('K', "k"), ('A', "か")] {
+        let pressed = down(&mut c, key as u32);
+        assert!(pressed.consumed);
+        assert_eq!(pressed.preedit, shown);
+    }
+    assert_eq!(up(&mut c, 'K' as u32).preedit, "か");
+    assert_eq!(up(&mut c, 'A' as u32).preedit, "か");
+    // Rolling over keeps the order of the presses.
+    let mut c = KakiumeContext::default();
+    for key in ['K', 'A', 'S', 'I'] {
+        down(&mut c, key as u32);
+    }
+    for key in ['K', 'A', 'S', 'I'] {
+        up(&mut c, key as u32);
+    }
+    assert_eq!(c.preedit(), "かし");
+    // Enter commits when pressed; Backspace deletes when pressed.
+    let mut c = KakiumeContext::default();
+    for key in ['K', 'A'] {
+        down(&mut c, key as u32);
+        up(&mut c, key as u32);
+    }
+    assert_eq!(down(&mut c, config::BACKSPACE_KEY).preedit, "");
+    assert_eq!(up(&mut c, config::BACKSPACE_KEY).preedit, "");
+    for key in ['K', 'A'] {
+        down(&mut c, key as u32);
+        up(&mut c, key as u32);
+    }
+    assert_eq!(down(&mut c, config::ENTER_KEY).commit, "か");
+    assert_eq!(up(&mut c, config::ENTER_KEY).commit, "");
+}
+
+#[test]
+fn a_held_repeatable_key_acts_once_when_pressed_and_then_repeats() {
+    let mut c = KakiumeContext::default();
+    for key in "KAKIKU".chars() {
+        down(&mut c, key as u32);
+        up(&mut c, key as u32);
+    }
+    assert_eq!(c.preedit(), "かきく");
+    assert_eq!(down(&mut c, config::BACKSPACE_KEY).preedit, "かき");
+    assert_eq!(down(&mut c, config::BACKSPACE_KEY).preedit, "か"); // OS repeat
+    assert_eq!(down(&mut c, config::BACKSPACE_KEY).preedit, "");
+    // The command is exhausted: the same hold stops, and is not replayed to the app.
+    assert!(down(&mut c, config::BACKSPACE_KEY).consumed);
+    up(&mut c, config::BACKSPACE_KEY);
+    assert!(c.keyboard.forward.is_empty());
+    // A fresh press with nothing to delete is left to the application, as before:
+    // the press waits, its repeat hands the key down, and the release hands it up.
+    assert!(down(&mut c, config::BACKSPACE_KEY).consumed);
+    assert!(c.keyboard.forward.is_empty());
+    down(&mut c, config::BACKSPACE_KEY);
+    up(&mut c, config::BACKSPACE_KEY);
+    let kinds: Vec<_> = c.keyboard.forward.iter().map(|e| e.kind).collect();
+    assert_eq!(kinds, [KEY_DOWN, KEY_UP]);
+    // Space: convert on the press, and holding it does not start cycling candidates.
+    let mut c = KakiumeContext::default();
+    for key in "KA".chars() {
+        down(&mut c, key as u32);
+        up(&mut c, key as u32);
+    }
+    down(&mut c, ' ' as u32);
+    assert!(c.in_conversion());
+    let shown = c.preedit();
+    down(&mut c, ' ' as u32); // OS repeat of the press that converted
+    down(&mut c, ' ' as u32);
+    assert_eq!(c.preedit(), shown);
+    up(&mut c, ' ' as u32);
+    assert_eq!(c.preedit(), shown);
+}
+
+const COMBO: &str = r#"trigger = "press"
+bindings = {input = {["Space+E"] = "commit", Space = "convert"}}
+log = {}
+function keyevent() log[#log + 1] = key; default() end"#;
+
+#[test]
+fn keys_that_can_join_a_combination_still_wait_for_their_release() {
+    // Space and E belong to Space+E: nothing is decided before a release.
+    let mut c = script(COMBO);
+    let (space, e) = (' ' as u32, 'E' as u32);
+    for key in [b'K', b'A'] {
+        down(&mut c, key as u32);
+        up(&mut c, key as u32);
+    }
+    down(&mut c, space);
+    down(&mut c, e);
+    assert_eq!(c.preedit(), "か");
+    assert_eq!(up(&mut c, e).commit, "か"); // the combination
+    up(&mut c, space);
+    // Rolling Space over E is two taps, as in the release model.
+    let mut c = script(COMBO);
+    for key in [b'K', b'A'] {
+        down(&mut c, key as u32);
+        up(&mut c, key as u32);
+    }
+    down(&mut c, space);
+    down(&mut c, e);
+    up(&mut c, space);
+    assert!(c.in_conversion()); // Space alone: convert
+    up(&mut c, e);
+    // A plain key pressed while such a key is held waits for the release, too.
+    let mut c = script(COMBO);
+    down(&mut c, space);
+    down(&mut c, 'X' as u32);
+    assert_eq!(c.preedit(), "");
+    up(&mut c, 'X' as u32);
+    up(&mut c, space);
+    assert!(log(&c).contains(&"X".to_string()));
+}
+
+#[test]
+fn custom_scripts_keep_the_release_timing_unless_they_ask_otherwise() {
+    let mut c = script("function keyevent() default() end");
+    assert!(!c.settings.trigger_on_press);
+    assert_eq!(down(&mut c, 'K' as u32).preedit, "");
+    assert_eq!(up(&mut c, 'K' as u32).preedit, "k");
+    let mut c = script("trigger = 'release'\nfunction keyevent() default() end");
+    assert_eq!(down(&mut c, 'K' as u32).preedit, "");
+    for bad in ["trigger = 'now'", "trigger = true", "trigger = {}"] {
+        let def = KeyScript {
+            source: Arc::from(format!("{bad}\nfunction keyevent() end").as_bytes()),
+            source_name: "bad".into(),
+        };
+        assert!(keyscript::Runtime::load(&def).is_err(), "{bad}");
+    }
+    // Lua sees the key and `pressed` at the press, with no earlier undecided key.
+    let mut c = script(&format!("trigger = 'press'\n{LOGGER}"));
+    down(&mut c, A);
+    assert_eq!(log(&c), ["A:"]);
+    down(&mut c, B);
+    assert_eq!(log(&c), ["A:", "B:"]); // A has already acted: it is not a chord partner
+    up(&mut c, A);
+    up(&mut c, B);
+    assert_eq!(log(&c).len(), 2);
 }

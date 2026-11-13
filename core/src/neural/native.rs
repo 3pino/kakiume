@@ -173,8 +173,8 @@ impl Evaluator for Native<'_> {
         self.context
             .decode(&mut batch)
             .map_err(|error| error.to_string())?;
-        let mut score = 0.0;
-        let mut correction = None;
+        // Only the first disagreement with the draft matters: it is where the model
+        // would write something else, so everything up to it is the repaired prefix.
         // get_logits_ith indexes batch positions, not the compact output rows.
         for (index, &expected) in output.iter().enumerate() {
             let logits = self
@@ -188,44 +188,24 @@ impl Evaluator for Native<'_> {
             if !max.is_finite() || expected.0 < 0 || expected.0 as usize >= logits.len() {
                 return Err("invalid zenz logits".into());
             }
-            let normalizer: f64 = logits
-                .iter()
-                .map(|&logit| ((logit - max) as f64).exp())
-                .sum();
-            score += (logits[expected.0 as usize] - max) as f64 - normalizer.ln();
-            if correction.is_none() && best != expected.0 as usize {
-                let token = LlamaToken(best as i32);
-                // An EOS disagreement cannot be represented by a prefix alone.
-                // Do not silently truncate the reading or invent a completion.
-                if repairable && !vocab.is_eog(token) && !vocab.is_control(token) {
-                    let mut prefix = vocab.detokenize(&output[..index], false, false);
-                    prefix.extend(vocab.token_to_piece(token, false, None));
-                    if !prefix.is_empty() {
-                        correction = Some(prefix);
-                    }
-                }
-                // Only the first disagreement is meaningful for this draft.
-                // Score all remaining positions, but don't form a later repair.
-                let mut rest_score = 0.0;
-                for (later, &expected) in output.iter().enumerate().skip(index + 1) {
-                    let logits = self
-                        .context
-                        .get_logits_ith((input.len() - 1 + later) as i32);
-                    let max = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-                    let z: f64 = logits
-                        .iter()
-                        .map(|&logit| ((logit - max) as f64).exp())
-                        .sum();
-                    rest_score += (logits[expected.0 as usize] - max) as f64 - z.ln();
-                }
-                score += rest_score;
-                break;
+            if best == expected.0 as usize {
+                continue;
             }
+            let token = LlamaToken(best as i32);
+            // An EOS disagreement cannot be represented by a prefix alone.
+            // Do not silently truncate the reading or invent a completion.
+            if repairable && !vocab.is_eog(token) && !vocab.is_control(token) {
+                let mut prefix = vocab.detokenize(&output[..index], false, false);
+                prefix.extend(vocab.token_to_piece(token, false, None));
+                if !prefix.is_empty() {
+                    return Ok(Evaluation {
+                        correction: Some(prefix),
+                    });
+                }
+            }
+            break;
         }
-        if !score.is_finite() {
-            return Err("non-finite zenz score".into());
-        }
-        Ok(Evaluation { score, correction })
+        Ok(Evaluation { correction: None })
     }
 }
 

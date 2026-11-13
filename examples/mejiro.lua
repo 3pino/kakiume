@@ -32,6 +32,10 @@ local keys = {
 -- 離したときに他のキーを巻き込まないよう、keyevent ではなくコアが握りつぶす。
 ignore = {"Z", "K"}
 
+-- 和音は「どれかのキーを離した時点」で読む。押下時に処理する設定にすると和音が壊れるので、
+-- 既定の "release" を明示しておく。
+trigger = "release"
+
 -- 矢印はそのままアプリへ。Backspace は和音の親指キー。
 passthrough = {"Left", "Right", "Up", "Down"}
 

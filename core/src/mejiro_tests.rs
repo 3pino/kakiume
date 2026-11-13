@@ -12,6 +12,7 @@ fn context() -> KakiumeContext {
     s.bindings = vm.bindings().unwrap().clone();
     s.passthrough = vm.passthrough().unwrap().clone();
     s.ignore = vm.ignore().unwrap().clone();
+    s.trigger_on_press = false;
     s.key_script = Some(def);
     KakiumeContext::with_settings(Arc::new(s))
 }
@@ -513,4 +514,27 @@ fn undo_does_not_reach_across_other_input() {
     assert!(before.starts_with('か') && before.len() > 3, "{before}");
     chord(&mut c, &right("U"));
     assert_eq!(c.preedit(), before);
+}
+
+// Through the real settings loader, not the test helper above: a chord script
+// must keep the release timing (a press-time script would read each key alone).
+#[test]
+fn loaded_through_settings_the_script_acts_on_release() {
+    let dir = std::env::temp_dir().join(format!("kakiume-mejiro-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy("../examples/mejiro.lua", dir.join("mejiro.lua")).unwrap();
+    std::fs::copy("../examples/romaji.lua", dir.join("romaji.lua")).unwrap();
+    std::fs::write(
+        dir.join("settings.lua"),
+        "return {romaji = 'romaji.lua', keyevent = 'mejiro.lua'}",
+    )
+    .unwrap();
+    let settings = config::load(&dir.join("settings.lua"), false).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!settings.trigger_on_press);
+    let mut c = KakiumeContext::with_settings(Arc::new(settings));
+    // The chord (K+A) is read at the first release, so nothing appears at the presses.
+    assert_eq!(down(&mut c, ch('S')).preedit, "");
+    assert_eq!(down(&mut c, ch('T')).preedit, "");
+    assert_eq!(up(&mut c, ch('S')).preedit, "か");
 }

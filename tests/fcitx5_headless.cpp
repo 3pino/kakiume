@@ -136,6 +136,7 @@ int main() {
             g_log += "converting: " + preedit() + " candidates=" + std::to_string(list.size()) + "\n";
             if (list.empty() && ++waited < 400) return false; // Conversion may arrive via poll.
             CHECK(contains(list, "漢字") && contains(list, "感じ"));
+            CHECK(ic->inputPanel().candidateList()->layoutHint() == CandidateLayoutHint::Vertical); // One per line.
             bool highlighted = false;
             for (size_t i = 0; i < text.size(); ++i) highlighted |= text.formatAt(i).test(TextFormatFlag::HighLight);
             CHECK(highlighted);

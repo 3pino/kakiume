@@ -25,16 +25,10 @@ impl Evaluator for DisagreeingFocus {
                 release.recv_timeout(Duration::from_secs(5)).unwrap();
             }
             return Ok(Evaluation {
-                score: if candidate == "幹事が" {
-                    100.0
-                } else {
-                    -10.0
-                },
                 correction: (candidate == "幹事が").then(|| "感じが".as_bytes().to_vec()),
             });
         }
         Ok(Evaluation {
-            score: 0.0,
             correction: reading
                 .starts_with("かんじが")
                 .then(|| "漢字が".as_bytes().to_vec()),
@@ -69,8 +63,6 @@ fn conversion_keeps_live_selection_and_publishes_only_the_final_pinned_list() {
     }
     settings.dictionary = Some(dict);
     let settings = Arc::new(settings);
-    let (started_tx, started_rx) = mpsc::sync_channel(1);
-    let (release_tx, release_rx) = mpsc::channel();
     let calls = Calls::default();
     let mut ctx = KakiumeContext::with_settings(settings.clone());
     ctx.neural = neural::Client::with_evaluator(
@@ -84,39 +76,16 @@ fn conversion_keeps_live_selection_and_publishes_only_the_final_pinned_list() {
     drain(&mut ctx);
     let live = ctx.preedit();
     assert_eq!(live, "漢字がかけない");
-    ctx.neural = neural::Client::with_evaluator(
-        ctx.settings.clone(),
-        Box::new(DisagreeingFocus {
-            gate: Some((started_tx, release_rx)),
-            calls: calls.clone(),
-        }),
-    );
+    let evaluations = calls.lock().unwrap().len();
+    // The live conversion already chose the head, so the list is shown at once and
+    // nothing is evaluated for it.
     let started = command(&mut ctx, b' ' as u32, 0);
-    started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
     assert_eq!(started.preedit, live);
-    assert!(started.candidates.is_empty());
-    for _ in 0..3 {
-        assert!(ctx.poll_neural().is_none());
-        assert_eq!(ctx.preedit(), live);
-        assert!(ctx.candidates().is_empty());
-    }
-    release_tx.send(()).unwrap();
-    let mut published = Vec::new();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while ctx.neural.pending() {
-        assert!(Instant::now() < deadline);
-        if let Some(update) = ctx.poll_neural() {
-            assert_eq!(update.preedit, live);
-            if !update.candidates.is_empty() {
-                published.push(update.candidates);
-            }
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    assert_eq!(published.len(), 1);
-    assert_eq!(published[0][0], "漢字が");
-    assert!(published[0].contains(&"感じが".into())); // Repaired alternatives are already included.
-    assert_eq!(ctx.selected(), 0);
+    assert_eq!(started.candidates[0], "漢字が");
+    assert!(started.candidates.contains(&"感じが".into()));
+    assert_eq!(started.selected, 0);
+    assert!(!ctx.neural.pending());
+    assert_eq!(calls.lock().unwrap().len(), evaluations);
     let stable = ctx.candidates().to_vec();
     for _ in 0..4 {
         ctx.sync_neural();
@@ -125,11 +94,10 @@ fn conversion_keeps_live_selection_and_publishes_only_the_final_pinned_list() {
     }
     command(&mut ctx, config::RIGHT_KEY, 0);
     drain(&mut ctx);
-    let count = calls.lock().unwrap().len();
     command(&mut ctx, config::LEFT_KEY, 0);
     assert_eq!(ctx.candidates(), stable);
     drain(&mut ctx);
-    assert_eq!(calls.lock().unwrap().len(), count);
+    assert_eq!(calls.lock().unwrap().len(), evaluations);
     assert_eq!(ctx.preedit(), live);
     let chosen = command(&mut ctx, b' ' as u32, 0).preedit;
     assert_ne!(chosen, live);
@@ -152,7 +120,7 @@ fn pinned_choice_keeps_the_reading_fallback_at_capacity() {
 }
 
 #[test]
-fn candidate_lists_are_ranked_before_the_first_publication() {
+fn adopted_clauses_list_candidates_at_once_and_a_resized_one_waits_for_the_model() {
     let (mut ctx, _) = context(None, false);
     text(&mut ctx, "hashiwowataru");
     drain(&mut ctx);
@@ -167,29 +135,41 @@ fn candidate_lists_are_ranked_before_the_first_publication() {
             fail: false,
         }),
     );
+    // Clauses taken from the live conversion need no evaluation.
     let out = command(&mut ctx, b' ' as u32, 0);
-    started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
-    assert!(out.candidates.is_empty());
+    assert_eq!(out.candidates[0], "橋");
     assert_eq!(out.selected, 0);
+    assert!(started_rx.recv_timeout(Duration::from_millis(100)).is_err());
+    assert!(calls.lock().unwrap().is_empty());
+    let first = ctx.candidates().to_vec();
+    for _ in 0..4 {
+        ctx.sync_neural();
+        assert_eq!(ctx.candidates(), first);
+    }
+    let out = command(&mut ctx, config::RIGHT_KEY, 0);
+    assert!(!out.candidates.is_empty());
+    command(&mut ctx, config::LEFT_KEY, 0);
+    assert_eq!(ctx.candidates(), first);
+    // A clause made by resizing has no live choice: the model decides its head, and
+    // the list is published once, after that.
+    let out = command(&mut ctx, config::RIGHT_KEY, config::SHIFT);
+    started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(ctx.segments[0].reading, "はしを");
+    assert!(out.candidates.is_empty());
     assert!(ctx.poll_neural().is_none());
     release_tx.send(()).unwrap();
     drain(&mut ctx);
+    assert_eq!(ctx.candidates()[0], "橋を");
     let published = ctx.candidates().to_vec();
-    assert_eq!(published[0], "橋");
-    let count = calls.lock().unwrap().len();
+    // The cost is bounded by the repair limit, not by the number of candidates.
+    let evaluations = calls.lock().unwrap().len();
+    assert!((1..=ctx.settings.conversion.inference_limit).contains(&evaluations));
     for _ in 0..4 {
         ctx.sync_neural();
         drain(&mut ctx);
         assert_eq!(ctx.candidates(), published);
     }
-    assert_eq!(calls.lock().unwrap().len(), count);
-    // Visiting another clause hides its unranked list, not the stable neighbours.
-    let before = ctx.segments[0].candidates.clone();
-    let out = command(&mut ctx, config::RIGHT_KEY, 0);
-    assert!(out.candidates.is_empty());
-    drain(&mut ctx);
-    assert!(!ctx.candidates().is_empty());
-    assert_eq!(ctx.segments[0].candidates, before);
+    assert_eq!(calls.lock().unwrap().len(), evaluations);
 }
 
 #[cfg(feature = "zenz")]
@@ -213,28 +193,17 @@ fn real_kanji_conversion_preserves_every_visible_frame() {
         let live = ctx.preedit();
         assert_eq!(live, "漢字がかけない");
         let head = ctx.live_preview.as_ref().unwrap().segments[0].candidates[0].clone();
+        // The live conversion chose the head with the model: no evaluation is awaited.
         let started = command(&mut ctx, b' ' as u32, 0);
         assert_eq!(started.preedit, live);
-        assert!(started.candidates.is_empty());
-        let mut lists = Vec::new();
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while ctx.neural.pending() {
-            assert!(Instant::now() < deadline);
-            if let Some(out) = ctx.poll_neural() {
-                assert_eq!(out.preedit, live);
-                if !out.candidates.is_empty() {
-                    lists.push(out.candidates);
-                }
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        assert_eq!(lists.len(), 1);
-        assert_eq!(lists[0][0], head);
-        assert_eq!(ctx.selected(), 0);
+        assert_eq!(started.candidates[0], head);
+        assert_eq!(started.selected, 0);
+        assert!(!ctx.neural.pending());
+        let list = ctx.candidates().to_vec();
         for _ in 0..4 {
             ctx.sync_neural();
             drain(&mut ctx);
-            assert_eq!(ctx.candidates(), lists[0]);
+            assert_eq!(ctx.candidates(), list);
             assert_eq!(ctx.preedit(), live);
         }
         assert_eq!(ctx.neural.error, "");
@@ -367,8 +336,9 @@ fn hiragana_and_katakana_are_manual_reading_choices() {
 #[test]
 fn hiragana_selection_survives_a_late_focus_evaluation() {
     let (mut ctx, _) = context(None, false);
-    text(&mut ctx, "hashi");
+    text(&mut ctx, "hashiwowataru");
     drain(&mut ctx);
+    command(&mut ctx, b' ' as u32, 0);
     let (started_tx, started_rx) = mpsc::sync_channel(1);
     let (release_tx, release_rx) = mpsc::channel();
     ctx.neural = neural::Client::with_evaluator(
@@ -379,15 +349,15 @@ fn hiragana_selection_survives_a_late_focus_evaluation() {
             fail: false,
         }),
     );
-    command(&mut ctx, b' ' as u32, 0);
+    command(&mut ctx, config::RIGHT_KEY, config::SHIFT);
     started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
     assert!(ctx.execute_command(Command::Hiragana, &mut String::new()));
     ctx.sync_neural();
     release_tx.send(()).unwrap();
     drain(&mut ctx);
-    assert_eq!(ctx.preedit(), "はし");
-    assert!(ctx.segments[0].manual);
-    assert_eq!(command(&mut ctx, config::ENTER_KEY, 0).commit, "はし");
+    assert_eq!(ctx.preedit(), "はしを渡る");
+    assert!(ctx.segments[0].manual && !ctx.segments[0].ranked);
+    assert_eq!(command(&mut ctx, config::ENTER_KEY, 0).commit, "はしを渡る");
 }
 
 #[test]
