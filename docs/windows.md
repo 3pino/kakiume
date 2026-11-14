@@ -19,7 +19,7 @@
 # CUDA SDK を用意したGPU版: ./adapters/windows/build.ps1 -Backend cuda
 ```
 
-`build/windows-x64/kakiume_tsf.dll` と `kakiume_core.dll` を同じフォルダーに出力し、`ffi_smoke.exe`、`windows_display_attributes.exe`、`windows_key_events.exe` を実行する。これらはOSへキーを注入しない。WSL からでも Windows 側の開発環境を呼び出せばビルドできる。DLL を移動する場合は両方一緒に移動し、登録前に配置先を確定する。
+`build/windows-x64/kakiume_tsf.dll` と `kakiume_core.dll` を同じフォルダーに出力し、`ffi_smoke.exe`、`windows_display_attributes.exe`、`windows_key_events.exe` を実行する。これらはOSへキーを注入しない。WSL からでも Windows 側の開発環境を呼び出せばビルドできる。リポジトリが WSL の UNC パス上にある場合、zenz 版は llama.cpp の MSBuild が UNC のビルド先で失敗するため、`CARGO_TARGET_DIR` を Windows のローカルパス（例 `%TEMP%\kakiume-target`）に設定してから実行する。DLL を移動する場合は両方一緒に移動し、登録前に配置先を確定する。
 
 ## 登録・試用
 
@@ -37,7 +37,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "\\wsl.localhost\Ubuntu\
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<repo>\adapters\windows\register.ps1" -Unregister
 ```
 
-登録済みの環境を更新するときは、ビルド後に上記のスクリプトへ `-Update` を付ける（再登録・昇格は不要）。稼働中の DLL を上書きせず、新しいフォルダーにコピーして COM の参照先を変更する。対象アプリを**完全に終了して起動し直し**、動作を確認する。反映されない場合は Windows からサインアウト／サインインする。初回登録の部分的失敗は `-Unregister` で解除できる。`-Update` 自体には検査・バックアップ・ロールバック機能はないため、実行前にレジストリの更新前の `InprocServer32` 値を控える。DLL更新は設定ファイルや既定IMEの切り替えを行わない。
+登録済みの環境を更新するときは、ビルド後に上記のスクリプトへ `-Update` を付ける（再登録・昇格は不要）。稼働中の DLL を上書きせず、新しいフォルダーにコピーして COM の参照先を変更する。対象アプリを**完全に終了して起動し直し**、動作を確認する。反映されない場合は Windows からサインアウト／サインインする。初回登録の部分的失敗は `-Unregister` で解除できる。`-Update` は `kakiume-tool.exe` も新しいフォルダーへ配置する。`-Update` 自体には検査・バックアップ・ロールバック機能はないため、実行前にレジストリの更新前の `InprocServer32` 値を控える。DLL更新は設定ファイルや既定IMEの切り替えを行わない。
 
 標準のキー制御は同梱版で動作するため、スクリプトを別途コピー・有効化する必要はない。独自制御が必要な場合だけ、例えば `mykeys.lua` を `%USERPROFILE%\.kakiume\` に作り、既存のsettings.luaへ `keyevent = "mykeys.lua"` を追加する。ファイル名は任意。
 
@@ -55,6 +55,18 @@ zenz のモデル配置とライブ変換の設定・操作は **[docs/zenz.md](
 
 以下の操作例は標準bindingsを前提にする。辞書変換の接続確認には `conversion = {backend="dictionary"}` を設定する。そのうえで `examples/ipadic-mini/` を `%USERPROFILE%\.kakiume\ipadic-mini\` にコピーし、`settings.lua` の `dictionaries` に `{{format="mecab-ipadic", path="ipadic-mini"}}` を追加する。メモ帳を完全に再起動後、`kanji` → Space → Space → Enter を試す。候補は「漢字」「感じ」「かんじ」の順を想定する。実用辞書は `build/windows-x64/kakiume-dict.exe compile-mozc` でMozc OSS辞書から `.kdict` を生成できる（同じ `id.def` 由来の `segmenter.dat` を任意で指定可能。IPADIC CSVは `compile`）。`settings.lua` に `{format="kakiume-binary", path="mozc.kdict"}` を指定する。変換中に `Shift>Left` で文節を縮めて右側へ分割し、`Shift>Right` で右側を取り込む。`Left` / `Right` で文節を移動し、Space / ↑ / ↓ でフォーカス中の候補を選ぶ。候補窓には対象文節の候補だけを表示する。未確定文字列のフォーカス中の文節には `appearance.converting`、他の文節には `appearance.preedit` の色を適用する（入力先アプリのTSF表示属性対応に依存）。色と独立した下線も利用でき、`appearance.preedit.underline` と `appearance.converting.underline` に `solid`（実線）、`dotted`（点線）、`bold`（太線）、`wavy`（波線）、`bold_wavy`（太波線）を指定する。省略時は入力中が実線、選択文節が太線。色を無視するアプリでも下線に対応していれば区別できるが、太さ・波線などの再現は入力先に依存する。詳細は `docs/configuration.md` を参照。
 
+## 入力モードの表示とメニュー
+
+タスクバーの入力インジケーターに、フォーカス中の入力欄の状態を `あ`（日本語入力オン）／`A`（オフ）で表示する（TSF の `GUID_LBI_INPUTMODE` 言語バー項目）。アイコンはタスクバーのテーマ（ライト／ダーク）に合わせて文字色を変える。
+
+- 左クリック: オン／オフを切り替える。オフにするときは未確定文字列を確定する（`ime_off` コマンドは破棄するのに対し、クリックでは入力を失わない）。
+- 右クリック: メニューを開く。`ひらがな (あ)`／`英数 (A)` の切り替えと、[kakiume ツール](tool.md)の「学習履歴...」「ユーザー辞書...」「設定...」。
+- キー操作（`Muhenkan`／`Henkan` など）で切り替えた場合も表示を更新する。新しい入力欄はオンで始まる。
+
+表示には TSF のカテゴリ `GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT` の登録が必要（`HKLM` に書くため管理者権限が要る）。この表示が入る前の版から更新した場合は、一度だけ**管理者として開いた PowerShell** から `register.ps1 -Update` を実行する（昇格していると新しいDLLで再登録し、カテゴリも登録する。昇格していない `-Update` はDLLの参照先だけを更新する）。
+
+ツールは `kakiume_tsf.dll` と同じフォルダーの `kakiume-tool.exe` を起動する。`build.ps1` がビルドし、`register.ps1`（`-Update` を含む）がDLLと一緒に配置する。
+
 ## 起動検査の注意
 
 TSF サービスの起動をプログラムから検査するときは、`ITfInputProcessorProfileMgr::ActivateProfile` の `TF_IPPMF_FORPROCESS` を使い、TSF にサービスを起動させる。`ITfThreadMgr::Activate` がアプリへ返したクライアントIDを、そのまま `ITfTextInputProcessor::Activate` へ渡す手動検査は正しくなく、キーフック登録が `E_INVALIDARG` で失敗する。検査後に `GetActiveProfile`、読み込まれた DLL のパス、必要なら入力文字を記録しない起動トレースの `activate_done` を確認する。
@@ -62,7 +74,7 @@ TSF サービスの起動をプログラムから検査するときは、`ITfInp
 ## 試作段階の制限
 
 - 記号は Windows の現在のキーボード配列から入力文字を取得する（例：Shiftを保持して数字2を押すと、US配列では `@`、JIS配列では `"`）。英字・数字・記号・特殊キーを `romaji` または `bindings` に設定でき、通常キーも複数の修飾キーとして使える（`L+A` 等）。名前と制限は `docs/key-names.md`。OS が横取りするキーやデッドキーは利用できない場合がある。
-- UTF-8 に変換済みの MeCab IPADIC CSV + matrix.def を設定すると Space で変換し、Space/↑/↓で候補選択、Enter で確定、Escape/Backspace で入力へ戻る。候補表示は暫定的なネイティブポップアップ。複数文節の手動編集に加え、ライブ結果から辞書経路に沿った文節を引き継げる。学習は未実装。`Muhenkan` でIMEオフ、`Henkan` で再開（変換中はカタカナ候補を選択）する。Windows/アプリが変換キーを先に処理する環境では利用できない場合がある。
+- UTF-8 に変換済みの MeCab IPADIC CSV + matrix.def を設定すると Space で変換し、Space/↑/↓で候補選択、Enter で確定、Escape/Backspace で入力へ戻る。候補表示は暫定的なネイティブポップアップ。複数文節の手動編集に加え、ライブ結果から辞書経路に沿った文節を引き継げる。確定した変換は学習する（[configuration.md](configuration.md#変換履歴の学習)）。パスワード・PIN・プライベート（InPrivate等）の入力スコープを持つ欄では学習しない。`Muhenkan` でIMEオフ、`Henkan` で再開（変換中はカタカナ候補を選択）する。Windows/アプリが変換キーを先に処理する環境では利用できない場合がある。
 - 同期編集セッションを取得できないアプリではキーを処理しない。実際のkeyupを通知しないホストでは解放時判定を確認する必要がある。Luaの実行には実入力のコールバックが必要。
 - 保持したOSキーは編集成功後にタグ付きSendInputで再送する。UIスレッドだけの `WH_GETMESSAGE` で実際に取り出したキー（`PM_REMOVE`）を処理し、その時点の `GetMessageExtraInfo()` が自分のタグなら再送としてホストへ通す。グローバルフックは使わない。TSFキー通知とメッセージの覗き見（`PM_NOREMOVE`）は透過する。IMM経由のアプリ（Everything、WezTerm等）では、変換中の一部のキー押下が `VK_PROCESSKEY` で届く。スキャンコードから元のキーを復元して処理し、解放の物理キーと一致させる。kakiume に変換中の状態がないときの `VK_PROCESSKEY` 押下（Enter でホストが先に確定した場合等）は、ホストがIME入力として消費済みなので新しいキーとして処理せず、アプリへの再送もしない。表示が変わらない打鍵ではホストの未確定文字列・属性・カーソルを書き換えない。別ウィンドウへ移った解放は合成せず、次の押下時に古い押下を破棄する。UIPI、OS予約キー、RawInput等のゲーム入力、フォーカス遷移では制約がある。再送の実アプリ動作はビルド・C ABI検査と別にGUI確認が必要。
 - 登録処理の部分的失敗は自動ロールバックしない。失敗後は `register.ps1 -Unregister` で解除する。

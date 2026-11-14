@@ -11,6 +11,8 @@
 #include <fcitx-utils/event.h>
 #include <fcitx-utils/eventloopinterface.h>
 #include <fcitx-utils/log.h>
+#include <fcitx-utils/misc.h>
+#include <fcitx/action.h>
 #include <fcitx/addonfactory.h>
 #include <fcitx/addonmanager.h>
 #include <fcitx/candidatelist.h>
@@ -20,6 +22,9 @@
 #include <fcitx/inputmethodengine.h>
 #include <fcitx/inputpanel.h>
 #include <fcitx/instance.h>
+#include <fcitx/menu.h>
+#include <fcitx/statusarea.h>
+#include <fcitx/userinterfacemanager.h>
 
 #include "key_mapping.h"
 #include "preedit_text.h"
@@ -33,6 +38,9 @@ FCITX_DEFINE_LOG_CATEGORY(kakiume_log, "kakiume");
 
 constexpr uint64_t kPollIntervalUs = 16000; // Same cadence as the Windows adapter.
 constexpr int kPageSize = 9;
+#ifndef KAKIUME_TOOL_PATH
+#define KAKIUME_TOOL_PATH "kakiume-tool"
+#endif
 
 struct ResultDeleter {
     void operator()(KakiumeResult* result) const { kakiume_result_destroy(result); }
@@ -57,6 +65,7 @@ public:
     }
     KakiumeContext* core = nullptr;
     bool has_preedit = false;
+    bool enabled = true; // Japanese input on; survives a fresh core after reset.
     // Physical token -> key as pressed, to rebuild keys the core asks to forward.
     std::unordered_map<uint32_t, fcitx::Key> captured;
 };
@@ -67,6 +76,33 @@ public:
         : instance_(instance),
           factory_([](fcitx::InputContext&) { return new KakiumeState(); }) {
         instance_->inputContextManager().registerProperty("kakiumeState", &factory_);
+        // あ/A in the status area (tray menu, kimpanel): click to switch.
+        mode_action_.connect<fcitx::SimpleAction::Activated>([this](fcitx::InputContext* ic) {
+            auto* state = ic->propertyFor(&factory_);
+            if (!ensure_core(state)) return;
+            ResultPtr result(kakiume_set_ime_enabled(state->core, state->enabled ? 0 : 1));
+            if (result && result->status == 0) apply(ic, state, *result);
+            update_mode(ic, state);
+        });
+        instance_->userInterfaceManager().registerAction("kakiume-mode", &mode_action_);
+        // The history / user dictionary editor.
+        const std::pair<fcitx::SimpleAction*, const char*> tools[] = {
+            {&history_action_, "history"}, {&dictionary_action_, "dictionary"}, {&settings_action_, "settings"}};
+        history_action_.setShortText("学習履歴...");
+        dictionary_action_.setShortText("ユーザー辞書...");
+        settings_action_.setShortText("設定...");
+        for (const auto& [action, page] : tools) {
+            std::string name = page;
+            action->connect<fcitx::SimpleAction::Activated>([name](fcitx::InputContext*) {
+                fcitx::startProcess({KAKIUME_TOOL_PATH, "--page", name});
+            });
+            instance_->userInterfaceManager().registerAction("kakiume-tool-" + name, action);
+            tool_menu_.addAction(action);
+        }
+        tool_action_.setShortText("kakiume ツール");
+        tool_action_.setIcon("configure");
+        tool_action_.setMenu(&tool_menu_);
+        instance_->userInterfaceManager().registerAction("kakiume-tool", &tool_action_);
         // Keeps the shared worker and model alive while no input context exists.
         keepalive_ = kakiume_context_create();
         if (!keepalive_) KAKIUME_ERROR() << "settings error: " << kakiume_last_error();
@@ -76,6 +112,17 @@ public:
         if (keepalive_) kakiume_context_destroy(keepalive_); // Last context joins the worker.
     }
 
+    void activate(const fcitx::InputMethodEntry&, fcitx::InputContextEvent& event) override {
+        auto* ic = event.inputContext();
+        ic->statusArea().addAction(fcitx::StatusGroup::InputMethod, &mode_action_);
+        ic->statusArea().addAction(fcitx::StatusGroup::InputMethod, &tool_action_);
+        update_mode(ic, ic->propertyFor(&factory_));
+    }
+
+    std::string subModeLabelImpl(const fcitx::InputMethodEntry&, fcitx::InputContext& ic) override {
+        return ic.propertyFor(&factory_)->enabled ? "あ" : "A";
+    }
+
     void keyEvent(const fcitx::InputMethodEntry&, fcitx::KeyEvent& event) override {
         auto* ic = event.inputContext();
         auto* state = ic->propertyFor(&factory_);
@@ -83,6 +130,10 @@ public:
         KakiumePhysicalKeyEvent input{};
         if (!kakiume_event_for_key(event.rawKey(), event.isRelease(), &input)) return;
         if (!event.isRelease()) state->captured[input.physical] = event.rawKey();
+        // Password/private fields commit without recording conversion history.
+        const auto flags = ic->capabilityFlags();
+        kakiume_set_sensitive(state->core, flags.test(fcitx::CapabilityFlag::Password) ||
+                                               flags.test(fcitx::CapabilityFlag::Sensitive));
         ResultPtr result(kakiume_handle_physical_key(state->core, &input));
         if (!result) {
             KAKIUME_ERROR() << "key dispatch failed: " << kakiume_last_error();
@@ -96,6 +147,7 @@ public:
         if (result->status == 0) apply(ic, state, *result);
         flush_forward(ic, state);
         if (event.isRelease()) state->captured.erase(input.physical);
+        update_mode(ic, state); // ime_on / ime_off bindings.
         schedule_poll(ic, state);
         if (consumed) event.filterAndAccept();
     }
@@ -121,7 +173,18 @@ private:
         if (state->core) return true;
         state->core = kakiume_context_create();
         if (!state->core) KAKIUME_ERROR() << "cannot create context: " << kakiume_last_error();
+        else if (!state->enabled) {
+            ResultPtr off(kakiume_set_ime_enabled(state->core, 0)); // Nothing to commit yet.
+        }
         return state->core != nullptr;
+    }
+
+    void update_mode(fcitx::InputContext* ic, KakiumeState* state) {
+        if (state->core) state->enabled = kakiume_ime_enabled(state->core) != 0;
+        mode_action_.setShortText(state->enabled ? "あ" : "A");
+        mode_action_.setLongText(state->enabled ? "ひらがな" : "英数");
+        mode_action_.update(ic);
+        ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea);
     }
 
     void clear_panel(fcitx::InputContext* ic) {
@@ -211,6 +274,9 @@ private:
 
     fcitx::Instance* instance_;
     fcitx::LambdaInputContextPropertyFactory<KakiumeState> factory_;
+    fcitx::SimpleAction mode_action_;
+    fcitx::SimpleAction tool_action_, history_action_, dictionary_action_, settings_action_;
+    fcitx::Menu tool_menu_;
     KakiumeContext* keepalive_ = nullptr;
     std::unique_ptr<fcitx::EventSourceTime> timer_;
     fcitx::ICUUID pending_{};

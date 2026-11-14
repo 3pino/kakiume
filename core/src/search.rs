@@ -2,12 +2,37 @@
 //! Each word is one node; alternatives are never discarded just because another
 //! word with the same right context has a cheaper partial text path.
 use crate::dictionary::Dictionary;
+use crate::learning::{Index, Shape};
+use crate::userdict::Words;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet};
 
 const BEAM: usize = 64;
 const MAX_STATES: usize = 150_000;
 const UNKNOWN_COST: i64 = 10_000;
+
+/// The dictionary plus the conversion history. All searches share the same
+/// costs, so a zenz prefix repair still sees learned words after the prefix.
+#[derive(Clone, Copy)]
+pub(crate) struct Lexicon<'a> {
+    pub dict: &'a Dictionary,
+    pub learned: Option<&'a Index>,
+    /// Registered words, searched like dictionary words.
+    pub user: Option<&'a Words>,
+    /// The clause (reading, surface) right before the searched reading, when
+    /// known: learned pairs that follow it apply to the first clause.
+    pub before: Option<(&'a str, &'a str)>,
+}
+impl<'a> From<&'a Dictionary> for Lexicon<'a> {
+    fn from(dict: &'a Dictionary) -> Self {
+        Self {
+            dict,
+            learned: None,
+            user: None,
+            before: None,
+        }
+    }
+}
 
 /// A dictionary-interpretable result. Reading offsets count Unicode characters.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,6 +41,10 @@ pub(crate) struct Piece {
     pub end: usize,
     pub text: String,
     pub boundary_before: bool,
+    // Lattice node data: context IDs and the word cost used by this path.
+    pub left: usize,
+    pub right: usize,
+    pub cost: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,6 +62,9 @@ impl Candidate {
                 end: reading.chars().count(),
                 text: reading.into(),
                 boundary_before: true,
+                left: 0,
+                right: 0,
+                cost: UNKNOWN_COST,
             }],
         }
     }
@@ -46,19 +78,76 @@ struct Node {
     right: usize,
     cost: i64,
     forward: i64,
+    // A learned clause pair: two clauses in one node, reported as two pieces.
+    split: Option<Split>,
+}
+
+struct Split {
+    reading: usize,
+    surface: usize,
+    first: Shape,
+    second: Shape,
+}
+
+// Appends the pieces of a node; `base` is the reading offset of the result.
+fn push_pieces(pieces: &mut Vec<Piece>, node: &Node, base: usize, boundary_before: bool) {
+    let Some(split) = &node.split else {
+        pieces.push(Piece {
+            start: node.start - base,
+            end: node.end - base,
+            text: node.surface.clone(),
+            boundary_before,
+            left: node.left,
+            right: node.right,
+            cost: node.cost,
+        });
+        return;
+    };
+    let middle = node.start + split.reading - base;
+    pieces.push(Piece {
+        start: node.start - base,
+        end: middle,
+        text: node.surface[..split.surface].to_owned(),
+        boundary_before,
+        left: split.first.left,
+        right: split.first.right,
+        cost: split.first.cost,
+    });
+    pieces.push(Piece {
+        start: middle,
+        end: node.end - base,
+        text: node.surface[split.surface..].to_owned(),
+        // The two were committed as separate clauses.
+        boundary_before: true,
+        left: split.second.left,
+        right: split.second.right,
+        cost: split.second.cost,
+    });
+}
+
+// Connection between two words that are neither BOS nor EOS.
+fn connection(dict: &Dictionary, right: usize, left: usize) -> i64 {
+    let mut cost = i64::from(dict.matrix[right * dict.left_count + left]);
+    if let Some(seg) = &dict.segmenter {
+        if seg.boundary(right, left) {
+            cost += seg.suffix(right) + seg.prefix(left);
+        }
+    }
+    cost
 }
 
 fn edge(dict: &Dictionary, prev: &Node, next: &Node, eos: bool) -> i64 {
+    let bos = prev.start == 0 && prev.end == 0;
+    if !eos && !bos {
+        return connection(dict, prev.right, next.left);
+    }
     let mut cost = i64::from(dict.matrix[prev.right * dict.left_count + next.left]);
     if let Some(seg) = &dict.segmenter {
-        if eos {
-            cost += seg.suffix(prev.right);
-        } else if prev.start == 0 && prev.end == 0 {
-            // BOS
-            cost += seg.prefix(next.left);
-        } else if seg.boundary(prev.right, next.left) {
-            cost += seg.suffix(prev.right) + seg.prefix(next.left);
-        }
+        cost += if eos {
+            seg.suffix(prev.right)
+        } else {
+            seg.prefix(next.left)
+        };
     }
     cost
 }
@@ -106,12 +195,14 @@ struct Constraints<'a> {
 /// Rank a focused normal segment by the cheapest full path through surrounding
 /// segments and exact fixed words. Unsupported fixed words are hard barriers,
 /// not invented POS IDs. Other normal segments remain free during ranking.
-pub(crate) fn contextual_candidates(
-    dict: &Dictionary,
+pub(crate) fn contextual_candidates<'a>(
+    lexicon: impl Into<Lexicon<'a>>,
     parts: &[ContextPart<'_>],
     focus: usize,
     limit: usize,
 ) -> Option<Vec<String>> {
+    let lexicon = lexicon.into();
+    let dict = lexicon.dict;
     if focus >= parts.len() || parts[focus].fixed_surface.is_some() {
         return None;
     }
@@ -162,46 +253,71 @@ pub(crate) fn contextual_candidates(
     if offset > 256 {
         return None;
     }
-    Some(search(dict, &reading, limit, None, &constraints))
+    Some(search(lexicon, &reading, limit, None, &constraints))
 }
 
-pub(super) fn candidates(dict: &Dictionary, reading: &str, limit: usize) -> Vec<String> {
-    candidates_with_boundary(dict, reading, limit, None)
+pub(crate) fn candidates<'a>(
+    lexicon: impl Into<Lexicon<'a>>,
+    reading: &str,
+    limit: usize,
+) -> Vec<String> {
+    candidates_with_boundary(lexicon, reading, limit, None)
 }
 
 /// `split` is a character offset in the reading. Never let one node span it;
 /// if the segmenter is present, accept only an actual segment boundary there.
-pub(super) fn candidates_with_boundary(
-    dict: &Dictionary,
+pub(super) fn candidates_with_boundary<'a>(
+    lexicon: impl Into<Lexicon<'a>>,
     reading: &str,
     limit: usize,
     split: Option<usize>,
 ) -> Vec<String> {
-    search(dict, reading, limit, split, &Constraints::default())
+    search(
+        lexicon.into(),
+        reading,
+        limit,
+        split,
+        &Constraints::default(),
+    )
 }
 
 fn search(
-    dict: &Dictionary,
+    lexicon: Lexicon<'_>,
     reading: &str,
     limit: usize,
     split: Option<usize>,
     constraints: &Constraints<'_>,
 ) -> Vec<String> {
-    search_paths(dict, reading, limit, split, constraints, None)
+    search_paths(lexicon, reading, limit, split, constraints, None)
         .into_iter()
         .map(|candidate| candidate.text)
         .collect()
 }
 
-pub(crate) fn paths(dict: &Dictionary, reading: &str, limit: usize) -> Vec<Candidate> {
-    search_paths(dict, reading, limit, None, &Constraints::default(), None)
+pub(crate) fn paths<'a>(
+    lexicon: impl Into<Lexicon<'a>>,
+    reading: &str,
+    limit: usize,
+) -> Vec<Candidate> {
+    search_paths(
+        lexicon.into(),
+        reading,
+        limit,
+        None,
+        &Constraints::default(),
+        None,
+    )
 }
 
 /// Search the product of the reading lattice and a byte-prefix automaton.
 /// Bytes, rather than chars, also support a BPE token ending inside UTF-8.
-pub(crate) fn with_prefix(dict: &Dictionary, reading: &str, prefix: &[u8]) -> Option<Candidate> {
+pub(crate) fn with_prefix<'a>(
+    lexicon: impl Into<Lexicon<'a>>,
+    reading: &str,
+    prefix: &[u8],
+) -> Option<Candidate> {
     search_paths(
-        dict,
+        lexicon.into(),
         reading,
         2,
         None,
@@ -212,13 +328,17 @@ pub(crate) fn with_prefix(dict: &Dictionary, reading: &str, prefix: &[u8]) -> Op
     .next()
 }
 
-pub(crate) fn exact_path(dict: &Dictionary, reading: &str, surface: &str) -> Option<Candidate> {
+pub(crate) fn exact_path<'a>(
+    lexicon: impl Into<Lexicon<'a>>,
+    reading: &str,
+    surface: &str,
+) -> Option<Candidate> {
     let constraints = Constraints {
         exact: true,
         ..Default::default()
     };
     search_paths(
-        dict,
+        lexicon.into(),
         reading,
         2,
         None,
@@ -229,8 +349,8 @@ pub(crate) fn exact_path(dict: &Dictionary, reading: &str, surface: &str) -> Opt
     .next()
 }
 
-pub(crate) fn protected_paths(
-    dict: &Dictionary,
+pub(crate) fn protected_paths<'a>(
+    lexicon: impl Into<Lexicon<'a>>,
     input: &crate::restructure::Prepared,
     limit: usize,
     prefix: Option<&[u8]>,
@@ -239,17 +359,47 @@ pub(crate) fn protected_paths(
         protected: Some(input),
         ..Default::default()
     };
-    search_paths(dict, &input.reading, limit, None, &constraints, prefix)
+    search_paths(
+        lexicon.into(),
+        &input.reading,
+        limit,
+        None,
+        &constraints,
+        prefix,
+    )
 }
 
 fn search_paths(
-    dict: &Dictionary,
+    lexicon: Lexicon<'_>,
     reading: &str,
     limit: usize,
     split: Option<usize>,
     constraints: &Constraints<'_>,
     prefix: Option<&[u8]>,
 ) -> Vec<Candidate> {
+    let Lexicon {
+        dict,
+        learned,
+        user,
+        before,
+    } = lexicon;
+    let no_words = Words::default();
+    let user = user.unwrap_or(&no_words);
+    let learned = learned.filter(|index| !index.is_empty());
+    // The known previous clause precedes the start of the searched reading;
+    // a contextual search that starts at an earlier segment has it inside.
+    let following = match (learned, before) {
+        (Some(index), Some((reading, surface)))
+            if constraints.focus.is_none_or(|(start, _)| start == 0) =>
+        {
+            index.following(reading, surface)
+        }
+        _ => &[],
+    };
+    let max_reading = dict
+        .max_reading
+        .max(learned.map_or(0, |index| index.max_reading))
+        .max(user.max_reading);
     if reading.is_empty() || limit == 0 {
         return Vec::new();
     }
@@ -300,6 +450,7 @@ fn search_paths(
         right: 0,
         cost: 0,
         forward: 0,
+        split: None,
     }];
     let mut ending: Vec<Vec<usize>> = vec![Vec::new(); length + 1];
     ending[0].push(0);
@@ -310,11 +461,15 @@ fn search_paths(
             .find(|fixed| fixed.start <= start && start < fixed.end)
         {
             if start == fixed.start {
-                if let Some(words) = dict
-                    .words
-                    .get(&reading[positions[start]..positions[fixed.end]])
+                let key = &reading[positions[start]..positions[fixed.end]];
                 {
-                    for word in words.iter().filter(|word| word.surface == fixed.surface) {
+                    let words = dict
+                        .words
+                        .get(key)
+                        .into_iter()
+                        .flatten()
+                        .chain(user.get(key));
+                    for word in words.filter(|word| word.surface == fixed.surface) {
                         ending[fixed.end].push(nodes.len());
                         nodes.push(Node {
                             start,
@@ -324,6 +479,7 @@ fn search_paths(
                             right: word.right,
                             cost: i64::from(word.cost),
                             forward: i64::MAX,
+                            split: None,
                         });
                     }
                 }
@@ -335,22 +491,97 @@ fn search_paths(
             if crosses_cut(start, end) {
                 break;
             }
-            if positions[end] - positions[start] > dict.max_reading {
+            if positions[end] - positions[start] > max_reading {
                 break;
             }
-            if let Some(words) = dict.words.get(&reading[positions[start]..positions[end]]) {
-                for word in words {
-                    ending[end].push(nodes.len());
-                    nodes.push(Node {
-                        start,
-                        end,
-                        surface: word.surface.clone(),
-                        left: word.left,
-                        right: word.right,
-                        cost: i64::from(word.cost),
-                        forward: i64::MAX,
-                    });
+            let key = &reading[positions[start]..positions[end]];
+            let words = dict.words.get(key);
+            let user_words = user.get(key);
+            let history = learned.map_or(&[][..], |index| index.surfaces(key));
+            let bonus = |surface: &str| {
+                let pair = following
+                    .iter()
+                    .filter(|pair| start == 0 && pair.reading == key && pair.surface == surface)
+                    .map(|pair| pair.bonus)
+                    .sum::<i64>();
+                history
+                    .iter()
+                    .find(|(learned, _)| learned == surface)
+                    .map_or(0, |(_, learned)| learned.bonus)
+                    + pair
+            };
+            for word in words.into_iter().flatten().chain(user_words) {
+                ending[end].push(nodes.len());
+                nodes.push(Node {
+                    start,
+                    end,
+                    surface: word.surface.clone(),
+                    left: word.left,
+                    right: word.right,
+                    cost: i64::from(word.cost) - bonus(&word.surface),
+                    forward: i64::MAX,
+                    split: None,
+                });
+            }
+            // A learned surface that is not one dictionary word (a clause, or a
+            // katakana / kana choice) is one node shaped like its dictionary path.
+            for (surface, learned) in history {
+                if words.is_some_and(|words| words.iter().any(|word| &word.surface == surface))
+                    || user_words.iter().any(|word| &word.surface == surface)
+                {
+                    continue;
                 }
+                let Some(shape) = learned.shape(dict, key, surface) else {
+                    continue;
+                };
+                ending[end].push(nodes.len());
+                nodes.push(Node {
+                    start,
+                    end,
+                    surface: surface.clone(),
+                    left: shape.left,
+                    right: shape.right,
+                    cost: shape.cost - bonus(surface),
+                    forward: i64::MAX,
+                    split: None,
+                });
+            }
+            // A learned pair of clauses: the second clause gets the pair bonus
+            // only when it directly follows the first one.
+            for pair in learned.map_or(&[][..], |index| index.pairs(key)) {
+                let Some((first, second)) = pair.shapes(dict) else {
+                    continue;
+                };
+                let index = learned.expect("pairs come from the index");
+                let cost = first.cost + connection(dict, first.right, second.left) + second.cost
+                    - index.bonus(&pair.before_reading, &pair.before_surface)
+                    - index.bonus(&pair.reading, &pair.surface)
+                    - pair.bonus
+                    - following
+                        .iter()
+                        .filter(|previous| {
+                            start == 0
+                                && previous.reading == pair.before_reading
+                                && previous.surface == pair.before_surface
+                        })
+                        .map(|previous| previous.bonus)
+                        .sum::<i64>();
+                ending[end].push(nodes.len());
+                nodes.push(Node {
+                    start,
+                    end,
+                    surface: format!("{}{}", pair.before_surface, pair.surface),
+                    left: first.left,
+                    right: second.right,
+                    cost,
+                    forward: i64::MAX,
+                    split: Some(Split {
+                        reading: pair.before_reading.chars().count(),
+                        surface: pair.before_surface.len(),
+                        first,
+                        second,
+                    }),
+                });
             }
         }
         // Unknown character arcs coexist with dictionary entries, not just when lookup fails.
@@ -383,6 +614,7 @@ fn search_paths(
                 right: 0,
                 cost: UNKNOWN_COST,
                 forward: i64::MAX,
+                split: None,
             });
         }
     }
@@ -397,6 +629,7 @@ fn search_paths(
                 right: 0,
                 cost: UNKNOWN_COST,
                 forward: i64::MAX,
+                split: None,
             });
         }
         for entries in &mut ending {
@@ -463,6 +696,7 @@ fn search_paths(
         right: 0,
         cost: 0,
         forward: i64::MAX,
+        split: None,
     });
     if let Some(best) = ending[length]
         .iter()
@@ -501,15 +735,11 @@ fn search_paths(
                     surface.push_str(&node.surface);
                     if node.end > node.start {
                         let base = constraints.focus.map_or(0, |(start, _)| start);
-                        pieces.push(Piece {
-                            start: node.start - base,
-                            end: node.end - base,
-                            text: node.surface.clone(),
-                            boundary_before: dict
-                                .segmenter
-                                .as_ref()
-                                .is_none_or(|seg| seg.boundary(nodes[previous].right, node.left)),
-                        });
+                        let boundary_before = dict
+                            .segmenter
+                            .as_ref()
+                            .is_none_or(|seg| seg.boundary(nodes[previous].right, node.left));
+                        push_pieces(&mut pieces, node, base, boundary_before);
                     }
                 }
                 previous = states[id].node;
@@ -636,6 +866,7 @@ fn prefix_path(
         right: 0,
         cost: 0,
         forward: 0,
+        split: None,
     };
     let mut cursor = at
         .last()?
@@ -646,15 +877,13 @@ fn prefix_path(
     let mut pieces = Vec::new();
     while let Some(prev) = steps[cursor].prev {
         let node = &nodes[steps[cursor].node];
-        pieces.push(Piece {
-            start: node.start,
-            end: node.end,
-            text: node.surface.clone(),
-            boundary_before: dict
-                .segmenter
-                .as_ref()
-                .is_none_or(|seg| seg.boundary(nodes[steps[prev].node].right, node.left)),
-        });
+        let boundary_before = dict
+            .segmenter
+            .as_ref()
+            .is_none_or(|seg| seg.boundary(nodes[steps[prev].node].right, node.left));
+        let mut own = Vec::new();
+        push_pieces(&mut own, node, 0, boundary_before);
+        pieces.extend(own.into_iter().rev());
         cursor = prev;
     }
     pieces.reverse();

@@ -183,12 +183,12 @@ appearance = {
 ```
 
 - 同時押しは `+` で順不同、`>` で段階順を指定する。キー数に上限はない（同じキーは重複できない）。解放時に主キーと修飾キーを正確に照合する。A↓B↓A↑B↑は単押し2回、A↓B↓B↑A↑はA修飾のB。修飾付き入力に単独バインドを無条件適用しない。記号は現在の配列に従い、キー名は [key-names.md](key-names.md) を参照。
-- `context` は `input`（入力中）、`conversion`（文節編集中）、`imeoff`（IMEオフ）。`command` は `convert`、`candidate_next`、`candidate_prev`、`segment_shorter`、`segment_longer`、`focus_prev`、`focus_next`、`delete_char`、`delete_all`、`ime_off`、`ime_on`、`katakana`、`hiragana`、`commit`、`cancel`。キー名は `docs/key-names.md` の名前に加え、`Enter`、`Backspace`、`Escape`、`Up`、`Down`、`Left`、`Right`、`Henkan`、`Muhenkan` を指定できる。異なるキー表記が同一コンテキストの同じ組み合わせへ正規化されるとエラー。bindings はローマ字表・`keyevent()` より常に優先する。入力が空等でコマンドを適用できない場合は `default()` へ戻す。配送切り替えの `modifiers_pass` / `modifiers_hold` も利用できる。
+- `context` は `input`（入力中）、`conversion`（文節編集中）、`imeoff`（IMEオフ）。`command` は `convert`、`candidate_next`、`candidate_prev`、`segment_shorter`、`segment_longer`、`focus_prev`、`focus_next`、`delete_char`、`delete_all`、`ime_off`、`ime_on`、`katakana`、`hiragana`、`commit`、`cancel`、`forget_candidate`。キー名は `docs/key-names.md` の名前に加え、`Enter`、`Backspace`、`Escape`、`Up`、`Down`、`Left`、`Right`、`Henkan`、`Muhenkan` を指定できる。異なるキー表記が同一コンテキストの同じ組み合わせへ正規化されるとエラー。bindings はローマ字表・`keyevent()` より常に優先する。入力が空等でコマンドを適用できない場合は `default()` へ戻す。配送切り替えの `modifiers_pass` / `modifiers_hold` も利用できる。
 - 入力中の `passthrough` 指定キー（既定は矢印とBackspace）は、bindings に一致しなければフックを呼ばずアプリへそのまま渡す。長押しもできる。詳細は [keyevent.md](keyevent.md#入力中にアプリへそのまま渡すキー)。
 - 既定では入力中の Backspace (`delete_char`) は元の入力の末尾1文字を消し（OR範囲は丸ごと）、Escape (`delete_all`) は未確定文字列を破棄する。いずれも確定しない。`ime_off` は未確定入力を全消去して英語モードへ切り替え、`Henkan` (`ime_on`) で再開できる（入力がない状態でも受け付ける）。変換中の `katakana` は読みを全角カタカナの候補にして選択する。Enter 等で確定するまで入力欄に確定しない。IMEオフ状態は入力コンテキストごとに保持する。
 - Space も他の保持キーと同じ。複合規則の先頭になる場合、単独コマンドは解放時まで保留され、`Space+E` 等が成立した場合は実行しない。単独バインドを使わず押したSpaceは通常の半角スペースとして扱う。Enter・Backspace の動作も `bindings` の設定のみで決まり、コアには専用の削除・確定イベントはない。
-- `kakiume-binary` は後述のCLIで生成する移植可能なバージョン付きバイナリ。Mozc OSS辞書とIPADICはそれぞれの接続行列・IDを持つ別モデルとして扱う（**まだ1つのラティスへの統合は未実装**）。まずMozc OSSモデル単独を推奨。`mecab-ipadic` を指定すると起動時にCSVを直接読み込む。IPADICの入力はディレクトリ内の `*.csv`（13列）と `matrix.def`。**CSVはUTF-8が必要**。`examples/ipadic-mini/` は接続確認用の極小CSV。複数辞書・学習は未実装。ライブ結果を引き継ぐ場合は辞書経路から文節を区切る（`docs/zenz.md`）。辞書なしでもかな候補を表示する。コスト順のため、頻度・文脈を反映した自然な順位はまだ保証されない。
-- `dictionaries`、`conversion`、`appearance` は **`settings.lua` の直下**に指定する。`romaji.lua` に書いても反映されない。色は `#RRGGBB`。色を省略するとOS標準色を使う。下線は色と独立して指定でき、色を無視するアプリでも対応していれば下線を表示する。OS／入力先アプリが表示属性を無視・簡略化する場合があり、すべてのアプリで同じ見た目になる保証はない。fcitx5アダプターは色・下線種別を適用しない（[fcitx5.md](fcitx5.md)）。
+- `kakiume-binary` は後述のCLIで生成する移植可能なバージョン付きバイナリ。Mozc OSS辞書とIPADICはそれぞれの接続行列・IDを持つ別モデルとして扱う（**まだ1つのラティスへの統合は未実装**）。まずMozc OSSモデル単独を推奨。`mecab-ipadic` を指定すると起動時にCSVを直接読み込む。IPADICの入力はディレクトリ内の `*.csv`（13列）と `matrix.def`。**CSVはUTF-8が必要**。`examples/ipadic-mini/` は接続確認用の極小CSV。複数辞書は未実装（変換履歴の学習は下記）。ライブ結果を引き継ぐ場合は辞書経路から文節を区切る（`docs/zenz.md`）。辞書なしでもかな候補を表示する。コスト順のため、頻度・文脈を反映した自然な順位はまだ保証されない。
+- `dictionaries`、`conversion`、`learning`、`user_dictionary`、`appearance` は **`settings.lua` の直下**に指定する。`romaji.lua` に書いても反映されない。色は `#RRGGBB`。色を省略するとOS標準色を使う。下線は色と独立して指定でき、色を無視するアプリでも対応していれば下線を表示する。OS／入力先アプリが表示属性を無視・簡略化する場合があり、すべてのアプリで同じ見た目になる保証はない。fcitx5アダプターは色・下線種別を適用しない（[fcitx5.md](fcitx5.md)）。
 
 ### 下線
 
@@ -219,9 +219,48 @@ WindowsはTSFの `lsStyle`（実線・点線・波線）と `fBoldLine`（太さ
 
 `conversion = {backend = "zenz"}` が既定。GGUF モデルと上記の辞書を配置すると、入力中のライブ変換と文節別編集を併用できる。モデル未配置時は辞書へフォールバックし、辞書未設定時はかな入力のまま。モデルの取得・設定・ビルド依存関係・操作は **[docs/zenz.md](zenz.md)** を参照。辞書のみでライブ変換する場合は `conversion = {backend = "dictionary"}`。
 
+### 変換履歴の学習
+
+確定した変換を記録し、次の変換から優先する。既定で有効。履歴は `settings.lua` と同じフォルダーの `learning.tsv` に追記する（初回の確定時に作成）。
+
+```lua
+-- settings.lua の return {...} の中（すべて省略可）
+learning = {
+  enabled = true,
+  path = "learning.tsv",  -- settings.lua からの相対パス、絶対パス、~/... も可
+  zenz_margin = 2.0,      -- 学習した表記を zenz が上書きするのに必要な確信度（0〜100）
+},
+```
+
+- 候補を選び直した・カナ化した文節は強く、そのまま確定した文節は弱く学習する。そのまま確定した分は3回分で頭打ちになり、1回の手動選択を上回らない。時間による減衰はない。
+- 隣り合う文節の組も学習する。例えば「ちちのおもい」を「父の想い」と確定すると、「父」「想い」に加えて「直前の文節が『父の』のときの おもい→想い」を記録し、直前が「父の」のときだけ追加で優先する（「彼のおもい」には効かない）。慣用表現や決まった言い回しに効く。組は、どちらかの文節を選び直していれば強く、そうでなければ弱く学習する。間に固定表記などがある文節同士は組にしない。直前の文節は、同じ入力内（ライブ変換）と文節編集中の前の文節（選択中の表記）を見る。前回確定した文字列は見ない。
+- 学習するのは通常の文節だけ。固定表記・OR入力・それらを含む文節、かなを含まない読み（記号など）、パスワード等の欄（Windows: TSF の入力スコープ、fcitx5: Password/Sensitive）では記録しない。
+- 変換中に `forget_candidate`（標準 `Ctrl>Delete`）で、選択中の候補を含む**最後の確定1件**だけを履歴から消す（[keyevent.md](keyevent.md)）。
+- zenz 使用時、zenz の判断が学習と食い違っても、確信度の差が `zenz_margin`（学習の強さに比例）に満たなければ学習を優先する。`zenz_margin = 0` なら zenz が常に優先、大きくするほど学習が優先される。
+- 同じ履歴ファイルを使う別プロセス（Windows では別アプリ）の学習は、新しい入力セッションの開始時や確定時に取り込む。
+- 学習した文節・組の一覧・削除・全消去は [kakiume ツール](tool.md#学習履歴) で行う（他のアプリにも反映される）。
+- 履歴は入力した文章の一部を含む平文ファイル。共有・同期する場合は注意する。ファイルを削除した場合は、IMEを使う全アプリ（Linux では fcitx5）の再起動後に反映する。実行中にファイルを手で編集しない（追記以外の変更は全体を読み直すが、長さが増える置き換えは検出しない）。
+- 両OSで同じ形式。辞書の品詞IDは保存しないので、辞書を替えても使える。
+
+### ユーザー辞書
+
+[kakiume ツール](tool.md#ユーザー辞書)で登録した語を、辞書の語と同じように変換に使う。既定で有効。ファイルは `settings.lua` と同じフォルダーの `user_dictionary.tsv`（無ければ空として扱う）。
+
+```lua
+-- settings.lua の return {...} の中（すべて省略可）
+user_dictionary = {
+  enabled = true,
+  path = "user_dictionary.tsv",  -- settings.lua からの相対パス、絶対パス、~/... も可
+},
+```
+
+- 品詞は `名詞`・`固有名詞`・`人名`・`地名`・`短縮よみ`。辞書の品詞表から接続IDを決めるため、品詞表の無い古い `.kdict` では使われない（`kakiume-dict add-pos` で追加する。[tool.md](tool.md#辞書の品詞表)）。
+- ファイルが変わると、各アプリで新しい入力セッションを始めたときに読み直す。読めない行は読み飛ばす（入力は止めない）。
+- 両OSで同じ形式。
+
 ### 辞書の事前コンパイル
 
-Mozc OSSの `src/data/dictionary_oss/`（`dictionary00.txt`～`dictionary09.txt`、`id.def`、`connection_single_column.txt`）を入手した場合は、**同じ版のファイルを揃えて**コンパイルできる。Mozc OSSはGoogle日本語入力の非公開辞書とは異なり、語彙の多くはIPADIC由来。追加辞書・学習・n-gramはまだ未実装。
+Mozc OSSの `src/data/dictionary_oss/`（`dictionary00.txt`～`dictionary09.txt`、`id.def`、`connection_single_column.txt`）を入手した場合は、**同じ版のファイルを揃えて**コンパイルできる。Mozc OSSはGoogle日本語入力の非公開辞書とは異なり、語彙の多くはIPADIC由来。追加辞書・n-gramはまだ未実装。
 
 ```sh
 cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- compile-mozc /path/to/mozc/src/data/dictionary_oss ~/.kakiume/mozc.kdict
@@ -232,7 +271,7 @@ cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- query 
 cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- query-boundary ~/.kakiume/mozc.kdict きょうはいいてんきですね 3
 ```
 
-`segmenter.dat` は [JapaneseKeyboard](https://github.com/KazumaProject/JapaneseKeyboard) がMozcの `boundary.def` / `segmenter.def` と `id.def` から生成している MSGM v1形式。**辞書の `id.def` と生成元の `id.def` が一致することを確認する**（サイズだけでは判別できない）。同梱すると境界フラグに応じて単語の接頭・接尾ペナルティを加える。全文変換の候補列挙は前向きDP＋後ろ向きA*で行い、かな候補を最後に残す。Spaceで最新のライブ結果の区切りを引き継ぎ、未到着なら結果を待って文節編集へ入る。`Shift>Left` でフォーカス中の文節を1文字縮めて右側を別文節に分割し、`Shift>Right` で右隣の文節から1文字取り込む（1文字文節を取り込むと結合）。読みと固定表記の対応が不明な内部では分割せず、対応の取れるまとまりを移動する。`Left` / `Right` は文節間のフォーカス移動。Space / ↑ / ↓ は**フォーカス中の文節の候補だけ**を選ぶ。`Henkan` は同文節をカタカナ候補に切り替え、Enterで全文を確定する。候補窓はフォーカス中の文節の候補だけを表示する。未確定文字列では対象文節に `appearance.converting`、それ以外の文節に `appearance.preedit` の色を使う（入力先アプリがTSFの表示属性に対応する場合）。変更していない文節の選択は維持し、拡縮した文節は再検索する。Escapeで全文を変換前に戻す。境界をまたぐ辞書語は使わない。辞書に一致する固定語を含む範囲では通常文節間も接続コストとMozc境界ペナルティを含めて評価する。それ以外は各文節の独立検索で、文節間の連接コストは共有しない。文節境界をMozcの許可フラグで厳密に制限する処理も未実装。ライブ結果の辞書経路から自動分割する。既存の辞書（v1/v2）も読み込める。`settings.lua` の `dictionaries` を `{{format="kakiume-binary", path="mozc.kdict"}}` に変更してアプリを再起動する。Windowsでも `build/windows-x64/kakiume-dict.exe compile-mozc <Mozc辞書フォルダー> [segmenter.dat] <出力.kdict>` が使える。元データと参照実装のライセンス表記を確認し、生成ファイルと共に管理すること。
+`segmenter.dat` は [JapaneseKeyboard](https://github.com/KazumaProject/JapaneseKeyboard) がMozcの `boundary.def` / `segmenter.def` と `id.def` から生成している MSGM v1形式。**辞書の `id.def` と生成元の `id.def` が一致することを確認する**（サイズだけでは判別できない）。同梱すると境界フラグに応じて単語の接頭・接尾ペナルティを加える。全文変換の候補列挙は前向きDP＋後ろ向きA*で行い、かな候補を最後に残す。Spaceで最新のライブ結果の区切りを引き継ぎ、未到着なら結果を待って文節編集へ入る。`Shift>Left` でフォーカス中の文節を1文字縮めて右側を別文節に分割し、`Shift>Right` で右隣の文節から1文字取り込む（1文字文節を取り込むと結合）。読みと固定表記の対応が不明な内部では分割せず、対応の取れるまとまりを移動する。`Left` / `Right` は文節間のフォーカス移動。Space / ↑ / ↓ は**フォーカス中の文節の候補だけ**を選ぶ。`Henkan` は同文節をカタカナ候補に切り替え、Enterで全文を確定する。候補窓はフォーカス中の文節の候補だけを表示する。未確定文字列では対象文節に `appearance.converting`、それ以外の文節に `appearance.preedit` の色を使う（入力先アプリがTSFの表示属性に対応する場合）。変更していない文節の選択は維持し、拡縮した文節は再検索する。Escapeで全文を変換前に戻す。境界をまたぐ辞書語は使わない。辞書に一致する固定語を含む範囲では通常文節間も接続コストとMozc境界ペナルティを含めて評価する。それ以外は各文節の独立検索で、文節間の連接コストは共有しない。文節境界をMozcの許可フラグで厳密に制限する処理も未実装。ライブ結果の辞書経路から自動分割する。既存の辞書（v1〜v3）も読み込める。現在の形式（v4）はユーザー辞書用の品詞表を含む。古い辞書には `kakiume-dict add-pos` で追加できる（[tool.md](tool.md#辞書の品詞表)）。`settings.lua` の `dictionaries` を `{{format="kakiume-binary", path="mozc.kdict"}}` に変更してアプリを再起動する。Windowsでも `build/windows-x64/kakiume-dict.exe compile-mozc <Mozc辞書フォルダー> [segmenter.dat] <出力.kdict>` が使える。元データと参照実装のライセンス表記を確認し、生成ファイルと共に管理すること。
 
 IPADICを使う場合、元データがEUC-JPなら**各CSVのみ** UTF-8へ変換し、`matrix.def` はそのままコピーする。Linuxの例（ライセンス条件を確認して入手したIPADICのディレクトリを `$src` に指定）:
 

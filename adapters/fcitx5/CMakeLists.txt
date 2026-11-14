@@ -1,5 +1,7 @@
 # fcitx5 adapter for kakiume. Build the Rust core first:
 #   cargo build --release --manifest-path core/Cargo.toml
+# and the editor started from the status area menu:
+#   cargo build --release --manifest-path tool/Cargo.toml
 # then: cmake -S adapters/fcitx5 -B build/fcitx5 && cmake --build build/fcitx5
 cmake_minimum_required(VERSION 3.16)
 project(kakiume_fcitx5 CXX)
@@ -23,6 +25,10 @@ add_library(kakiume MODULE kakiume_engine.cpp)
 set_target_properties(kakiume PROPERTIES PREFIX "" BUILD_RPATH "${KAKIUME_CORE_DIR}" INSTALL_RPATH "\$ORIGIN")
 target_include_directories(kakiume PRIVATE "${KAKIUME_ROOT}/include")
 target_link_libraries(kakiume PRIVATE Fcitx5::Core Fcitx5::Utils "${KAKIUME_CORE}")
+include(GNUInstallDirs)
+set(KAKIUME_TOOL "${KAKIUME_ROOT}/tool/target/release/kakiume-tool" CACHE FILEPATH "kakiume-tool executable to install")
+# The status area menu starts the installed tool by absolute path (fcitx5 may not see ~/.local/bin).
+target_compile_definitions(kakiume PRIVATE KAKIUME_TOOL_PATH="${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/kakiume-tool")
 
 # Headless tests (in-process fcitx5 instance); they do not touch the running fcitx5.
 enable_testing()
@@ -49,8 +55,12 @@ set_tests_properties(fcitx5_headless_abslib PROPERTIES TIMEOUT 60 ENVIRONMENT
 #   cmake --install build/fcitx5 --prefix ~/.local
 # The addon conf is written at install time with the absolute library path, so fcitx5 finds
 # the module outside its own libdir. libkakiume_core.so sits next to it (RPATH $ORIGIN).
-include(GNUInstallDirs)
 install(TARGETS kakiume LIBRARY DESTINATION lib/fcitx5)
+if(EXISTS "${KAKIUME_TOOL}")
+  install(PROGRAMS "${KAKIUME_TOOL}" DESTINATION ${CMAKE_INSTALL_BINDIR})
+else()
+  message(WARNING "kakiume-tool not built (${KAKIUME_TOOL}); the status area menu will not open it")
+endif()
 install(FILES "${KAKIUME_CORE}" DESTINATION lib/fcitx5)
 install(FILES kakiume-im.conf DESTINATION share/fcitx5/inputmethod RENAME kakiume.conf)
 install(CODE "

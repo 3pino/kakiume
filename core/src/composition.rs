@@ -2,8 +2,9 @@
 use crate::{
     config::{Command, RomajiRule},
     input::{render, render_input, render_with_pending, InputRun, InputText},
-    last_error, neural, restructure, search, KakiumeContext, Output,
+    last_error, learning, neural, restructure, search, KakiumeContext, Output,
 };
+use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub(super) struct ConversionSegment {
@@ -21,6 +22,20 @@ pub(super) struct ConversionSegment {
     pub(super) reading: String,
     pub(super) candidates: Vec<String>,
     pub(super) selected: usize,
+    // A surface removed from history in this conversion is not learned again
+    // when the conversion is committed with it still selected.
+    pub(super) forgotten: Option<String>,
+}
+
+// A clause chosen among conversions, as opposed to the user's own spelling.
+fn learnable(segment: &ConversionSegment) -> bool {
+    !segment.fixed
+        && segment.source.is_none()
+        && segment.alternatives.is_empty()
+        && segment
+            .reading
+            .chars()
+            .any(|ch| ('ぁ'..='ゖ').contains(&ch) || ('ァ'..='ヺ').contains(&ch))
 }
 
 #[derive(Clone)]
@@ -109,6 +124,7 @@ fn input_segment(run: InputRun) -> ConversionSegment {
         reading: run.text,
         alternatives: run.alternatives,
         selected: 0,
+        forgotten: None,
     }
 }
 
@@ -133,6 +149,7 @@ fn source_segment(
         reading: prepared.reading.clone(),
         candidates: vec![prepared.literal().to_owned()],
         selected: 0,
+        forgotten: None,
     }
 }
 
@@ -289,7 +306,71 @@ impl KakiumeContext {
             .join("｜")
     }
 
+    fn learned(&self) -> Option<Arc<learning::Index>> {
+        self.settings.learning.as_ref().map(|store| store.index())
+    }
+
+    fn user_words(&self) -> Option<Arc<crate::userdict::Words>> {
+        self.settings
+            .user_dictionary
+            .as_ref()
+            .map(|store| store.words())
+    }
+
+    // The selected clause right before a segment, as context for its search.
+    pub(super) fn clause_before(&self, index: usize) -> Option<(String, String)> {
+        let segment = self.segments.get(index.checked_sub(1)?)?;
+        learnable(segment).then(|| {
+            (
+                segment.reading.clone(),
+                segment.candidates[segment.selected].clone(),
+            )
+        })
+    }
+
+    // Plain clauses of the text about to be committed. Fixed text, OR input and
+    // clauses with protected fragments are the user's own spelling, not a choice
+    // among conversions, and a partially converted live preview is not learned.
+    // Adjacent learned clauses are marked so the pair is learned too.
+    fn committed_clauses(&self) -> Vec<learning::Clause> {
+        if self.sensitive || self.settings.learning.is_none() {
+            return Vec::new();
+        }
+        let clauses = |segments: &[ConversionSegment], live: bool| {
+            let mut result = Vec::new();
+            let mut joined = false;
+            for segment in segments {
+                let surface = &segment.candidates[segment.selected];
+                if !learnable(segment) || segment.forgotten.as_ref() == Some(surface) {
+                    joined = false;
+                    continue;
+                }
+                result.push(learning::Clause {
+                    reading: segment.reading.clone(),
+                    surface: surface.clone(),
+                    manual: !live && segment.manual,
+                    joined,
+                });
+                joined = true;
+            }
+            result
+        };
+        if self.in_conversion() {
+            return clauses(&self.segments, false);
+        }
+        let Some(preview) = &self.live_preview else {
+            return Vec::new();
+        };
+        let mut input = self.kana.clone();
+        input.extend(render_input(&self.raw, true, &self.settings));
+        if preview.input != input {
+            return Vec::new();
+        }
+        clauses(&preview.segments, true)
+    }
+
     pub(super) fn finish(&mut self) -> String {
+        let clauses = self.committed_clauses();
         let text = if self.in_conversion() {
             self.conversion_text()
         } else {
@@ -300,6 +381,11 @@ impl KakiumeContext {
             })
         };
         self.discard();
+        if let Some(store) = &self.settings.learning {
+            if let Err(error) = store.learn(self.settings.dictionary.as_ref(), &clauses) {
+                last_error(&error);
+            }
+        }
         text
     }
 
@@ -366,6 +452,7 @@ impl KakiumeContext {
                     reading: segment.reading.clone(),
                     source: segment.source.clone(),
                     candidates,
+                    before: self.clause_before(self.focused_segment),
                     left: self.segments[..self.focused_segment]
                         .iter()
                         .map(|part| part.candidates[part.selected].as_str())
@@ -576,9 +663,18 @@ impl KakiumeContext {
                 }
             }
         }
+        let learned = self.learned();
+        let user = self.user_words();
+        let before = self.clause_before(index);
         let dictionary = self.settings.dictionary.as_ref().map_or_else(
             || vec![reading.to_owned()],
             |dict| {
+                let lexicon = search::Lexicon {
+                    dict,
+                    learned: learned.as_deref(),
+                    user: user.as_deref(),
+                    before: before.as_ref().map(|(r, s)| (r.as_str(), s.as_str())),
+                };
                 let parts: Vec<_> = self
                     .segments
                     .iter()
@@ -594,8 +690,8 @@ impl KakiumeContext {
                         fixed_surface: segment.fixed.then_some(segment.candidates[0].as_str()),
                     })
                     .collect();
-                search::contextual_candidates(dict, &parts, index, 9)
-                    .unwrap_or_else(|| dict.candidates(reading, 9))
+                search::contextual_candidates(lexicon, &parts, index, 9)
+                    .unwrap_or_else(|| search::candidates(lexicon, reading, 9))
             },
         );
         for choice in dictionary {
@@ -609,14 +705,23 @@ impl KakiumeContext {
     pub(super) fn refresh_segment(&mut self, index: usize) {
         if let Some(source) = &self.segments[index].source {
             let prepared = restructure::Prepared::new(source, self.settings.dictionary.as_ref());
+            let learned = self.learned();
+            let user = self.user_words();
+            let before = self.clause_before(index);
             let candidates = if self.segments[index].fixed {
                 vec![prepared.literal().to_owned()]
             } else {
                 self.settings.dictionary.as_ref().map_or_else(
                     || vec![prepared.literal().to_owned()],
                     |dict| {
+                        let lexicon = search::Lexicon {
+                            dict,
+                            learned: learned.as_deref(),
+                            user: user.as_deref(),
+                            before: before.as_ref().map(|(r, s)| (r.as_str(), s.as_str())),
+                        };
                         prepared
-                            .paths(dict, 9, None)
+                            .paths(lexicon, 9, None)
                             .into_iter()
                             .map(|p| p.text)
                             .collect()
@@ -890,6 +995,20 @@ impl KakiumeContext {
                     return false;
                 }
                 commit.push_str(&self.finish());
+            }
+            Command::ForgetCandidate
+                if self.in_conversion() && self.segments[self.focused_segment].focusable() =>
+            {
+                let Some(store) = self.settings.learning.clone() else {
+                    return false;
+                };
+                let segment = &self.segments[self.focused_segment];
+                let surface = segment.candidates[segment.selected].clone();
+                if let Err(error) = store.forget(&segment.reading, &surface) {
+                    last_error(&error);
+                }
+                // The candidate list and selection stay as published.
+                self.segments[self.focused_segment].forgotten = Some(surface);
             }
             Command::ModifiersPass => self.keyboard.hold_modifiers = false,
             Command::ModifiersHold => self.keyboard.hold_modifiers = true,

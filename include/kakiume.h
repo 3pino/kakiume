@@ -145,6 +145,15 @@ uint8_t kakiume_has_pending(const KakiumeContext *context);
 /* Invalidate inference and pending strokes/repeats on focus loss; keeps preedit.
  * Delivery obligations for already forwarded presses are retained. */
 void kakiume_suspend(KakiumeContext *context);
+/* Password/PIN/private field: while nonzero, commits do not record conversion
+ * history. Adapters set it from the focused field (TSF input scope, fcitx5
+ * Password/Sensitive capability). Default 0. */
+void kakiume_set_sensitive(KakiumeContext *context, uint8_t sensitive);
+/* Japanese input on (1) or off (0): the adapters' あ/A indicator. */
+uint8_t kakiume_ime_enabled(const KakiumeContext *context);
+/* Switch from outside the key bindings (tray indicator). Turning input off
+ * commits the composition. Apply the result like a key result; NULL on error. */
+KakiumeResult *kakiume_set_ime_enabled(KakiumeContext *context, uint8_t enabled);
 void kakiume_result_destroy(KakiumeResult *result);
 
 #ifdef __cplusplus

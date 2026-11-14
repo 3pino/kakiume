@@ -140,7 +140,10 @@ fn lua_fences_in_docs_use_the_current_loaders() {
             } else {
                 // Configuration fragments are labelled as fields inside return {...}.
                 assert!(
-                    first.starts_with("appearance") || first.starts_with("dictionaries"),
+                    first.starts_with("appearance")
+                        || first.starts_with("dictionaries")
+                        || first.starts_with("learning")
+                        || first.starts_with("user_dictionary"),
                     "unclassified example in {name}: {first}"
                 );
                 fixture

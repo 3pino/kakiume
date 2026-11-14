@@ -1,0 +1,671 @@
+//! Conversion history: lattice bonuses, the journal, forgetting, and how a
+//! learned choice and a zenz correction are arbitrated.
+use super::*;
+use crate::dictionary::Word;
+use crate::learning::{Clause, Store, ACCEPTED_BONUS, ACCEPTED_CAP, MANUAL_BONUS};
+use crate::neural::{Disagreement, Evaluation, Evaluator, Guard};
+use crate::search::{self, Lexicon};
+use std::time::{Duration, Instant};
+
+fn dictionary() -> Dictionary {
+    let mut dict = Dictionary::default();
+    dict.left_count = 2;
+    dict.matrix = vec![0; 4];
+    for (reading, surfaces) in [
+        ("はし", vec!["箸", "橋"]),
+        ("を", vec!["を"]),
+        ("わたる", vec!["渡る"]),
+        ("よい", vec!["良い"]),
+        ("と", vec!["と"]),
+    ] {
+        dict.max_reading = dict.max_reading.max(reading.len());
+        dict.words.insert(
+            reading.into(),
+            surfaces
+                .into_iter()
+                .enumerate()
+                .map(|(cost, text)| Word {
+                    surface: text.into(),
+                    left: 1,
+                    right: 1,
+                    cost: cost as i32,
+                })
+                .collect(),
+        );
+    }
+    dict
+}
+fn clause(reading: &str, surface: &str, manual: bool) -> Clause {
+    Clause {
+        reading: reading.into(),
+        surface: surface.into(),
+        manual,
+        joined: false,
+    }
+}
+fn joined(reading: &str, surface: &str, manual: bool) -> Clause {
+    Clause {
+        joined: true,
+        ..clause(reading, surface, manual)
+    }
+}
+fn ranked(store: &Store, dict: &Dictionary, reading: &str) -> Vec<String> {
+    let index = store.index();
+    search::candidates(
+        Lexicon {
+            dict,
+            learned: Some(&index),
+            user: None,
+            before: None,
+        },
+        reading,
+        9,
+    )
+}
+fn bonus(store: &Store, reading: &str, surface: &str) -> Option<i64> {
+    store
+        .index()
+        .get(reading, surface)
+        .map(|learned| learned.bonus)
+}
+struct TempFile(std::path::PathBuf);
+impl TempFile {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "kakiume-learning-{name}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+    fn path(&self) -> std::path::PathBuf {
+        self.0.join("learning.tsv")
+    }
+}
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn manual_choice_ranks_first_and_unchanged_commits_are_capped() {
+    let dict = dictionary();
+    let store = Store::memory(2.0);
+    assert_eq!(ranked(&store, &dict, "はし")[0], "箸");
+    store
+        .learn(Some(&dict), &[clause("はし", "橋", true)])
+        .unwrap();
+    assert_eq!(ranked(&store, &dict, "はし")[0], "橋");
+    assert_eq!(ranked(&store, &dict, "はしをわたる")[0], "橋を渡る");
+    for _ in 0..10 {
+        store
+            .learn(Some(&dict), &[clause("はし", "箸", false)])
+            .unwrap();
+    }
+    assert_eq!(
+        bonus(&store, "はし", "箸"),
+        Some(ACCEPTED_BONUS * i64::from(ACCEPTED_CAP))
+    );
+    // Ten unchanged commits do not outweigh one explicit choice.
+    assert_eq!(ranked(&store, &dict, "はし")[0], "橋");
+}
+
+#[test]
+fn clause_is_learned_strongly_and_its_words_only_weakly() {
+    let dict = dictionary();
+    let store = Store::memory(2.0);
+    store
+        .learn(Some(&dict), &[clause("はしを", "橋を", true)])
+        .unwrap();
+    assert_eq!(bonus(&store, "はしを", "橋を"), Some(MANUAL_BONUS));
+    assert_eq!(bonus(&store, "はし", "橋"), Some(ACCEPTED_BONUS));
+    assert_eq!(bonus(&store, "を", "を"), Some(ACCEPTED_BONUS));
+    // The clause node competes in the lattice; its words alone are not enough
+    // to flip a different context, but the clause reading converts as learned.
+    assert_eq!(ranked(&store, &dict, "はしを")[0], "橋を");
+}
+
+// 重い is the dictionary's choice; 想い is far behind, so one manual choice of
+// 想い alone does not flip it, but the same choice after 父の does.
+fn idiom_dictionary() -> Dictionary {
+    let mut dict = Dictionary::default();
+    dict.left_count = 2;
+    dict.matrix = vec![0; 4];
+    for (reading, surfaces) in [
+        ("ちち", vec![("乳", 0), ("父", 500)]),
+        ("かれ", vec![("彼", 0)]),
+        ("の", vec![("の", 0)]),
+        ("おもい", vec![("重い", 0), ("思い", 1000), ("想い", 3000)]),
+    ] {
+        dict.max_reading = dict.max_reading.max(reading.len());
+        dict.words.insert(
+            reading.into(),
+            surfaces
+                .into_iter()
+                .map(|(text, cost)| Word {
+                    surface: text.into(),
+                    left: 1,
+                    right: 1,
+                    cost,
+                })
+                .collect(),
+        );
+    }
+    dict
+}
+fn after(store: &Store, dict: &Dictionary, before: (&str, &str), reading: &str) -> String {
+    let index = store.index();
+    search::candidates(
+        Lexicon {
+            dict,
+            learned: Some(&index),
+            user: None,
+            before: Some(before),
+        },
+        reading,
+        9,
+    )
+    .remove(0)
+}
+
+#[test]
+fn a_clause_pair_applies_only_after_the_learned_previous_clause() {
+    let dict = idiom_dictionary();
+    let store = Store::memory(2.0);
+    assert_eq!(ranked(&store, &dict, "ちちのおもい")[0], "乳の重い");
+    store
+        .learn(
+            Some(&dict),
+            &[
+                clause("ちちの", "父の", true),
+                joined("おもい", "想い", true),
+            ],
+        )
+        .unwrap();
+    let index = store.index();
+    let pair = index.pair("ちちのおもい", "父の想い").unwrap();
+    assert_eq!(pair.bonus, MANUAL_BONUS);
+    assert_eq!(ranked(&store, &dict, "ちちのおもい")[0], "父の想い");
+    assert_eq!(ranked(&store, &dict, "かれのおもい")[0], "彼の重い");
+    // Words inside a clause are weak evidence elsewhere.
+    assert_eq!(bonus(&store, "ちち", "父"), Some(ACCEPTED_BONUS));
+    // The pair node keeps the clause boundary for segment editing.
+    let path = search::paths(
+        Lexicon {
+            dict: &dict,
+            learned: Some(&index),
+            user: None,
+            before: None,
+        },
+        "ちちのおもい",
+        2,
+    )
+    .remove(0);
+    let pieces: Vec<_> = path
+        .pieces
+        .iter()
+        .map(|piece| {
+            (
+                piece.start,
+                piece.end,
+                piece.text.as_str(),
+                piece.boundary_before,
+            )
+        })
+        .collect();
+    assert_eq!(pieces, [(0, 3, "父の", true), (3, 6, "想い", true)]);
+    // A segment searched alone uses the previous segment as context.
+    assert_eq!(after(&store, &dict, ("ちちの", "父の"), "おもい"), "想い");
+    assert_eq!(after(&store, &dict, ("ちちの", "乳の"), "おもい"), "重い");
+    assert_eq!(after(&store, &dict, ("かれの", "彼の"), "おもい"), "重い");
+    // The zenz guard covers both clauses of a reproduced pair.
+    let pair_guard = learning::guards(Some(&index), "ちちのおもい", &path.pieces)
+        .into_iter()
+        .find(|guard| guard.bytes == (0.."父の想い".len()));
+    assert_eq!(pair_guard.map(|guard| guard.min_margin), Some(2.0));
+}
+
+#[test]
+fn clause_pairs_are_journaled_and_forgotten_with_their_commit() {
+    let dir = TempFile::new("pairs");
+    let dict = idiom_dictionary();
+    let store = Store::open(dir.path(), 2.0).unwrap();
+    store
+        .learn(
+            Some(&dict),
+            &[
+                clause("ちちの", "父の", false),
+                joined("おもい", "想い", true),
+                // Not adjacent (e.g. a fixed clause between): no pair.
+                clause("かれの", "彼の", false),
+            ],
+        )
+        .unwrap();
+    let reopened = Store::open(dir.path(), 2.0).unwrap();
+    let index = reopened.index();
+    assert_eq!(
+        index
+            .pair("ちちのおもい", "父の想い")
+            .map(|pair| pair.bonus),
+        Some(MANUAL_BONUS),
+        "a pair is manual if either clause was chosen"
+    );
+    assert!(index.pairs("おもいかれの").is_empty());
+    assert_eq!(index.following("ちちの", "父の").len(), 1);
+    assert!(reopened.forget("おもい", "想い").unwrap());
+    assert!(reopened.index().is_empty());
+    assert!(Store::open(dir.path(), 2.0).unwrap().index().is_empty());
+}
+
+#[test]
+fn katakana_choice_becomes_a_lattice_node() {
+    let dict = dictionary();
+    let store = Store::memory(2.0);
+    store
+        .learn(Some(&dict), &[clause("はし", "ハシ", true)])
+        .unwrap();
+    let learned = store.index().get("はし", "ハシ").unwrap();
+    assert!(learned.shape(&dict, "はし", "ハシ").is_some());
+    assert_eq!(ranked(&store, &dict, "はしをわたる")[0], "ハシを渡る");
+}
+
+#[test]
+fn forgetting_removes_only_the_latest_record_and_survives_reload() {
+    let dir = TempFile::new("forget");
+    let dict = dictionary();
+    let store = Store::open(dir.path(), 2.0).unwrap();
+    // 「これは良いと思う」, then 「あれは良いとはいえない」: both contain 良い.
+    store
+        .learn(
+            Some(&dict),
+            &[clause("よいと", "良いと", true), clause("はし", "橋", true)],
+        )
+        .unwrap();
+    store
+        .learn(
+            Some(&dict),
+            &[
+                clause("よいと", "良いと", true),
+                clause("わたる", "渡る", true),
+            ],
+        )
+        .unwrap();
+    assert_eq!(
+        bonus(&store, "よい", "良い"),
+        Some(2 * ACCEPTED_BONUS),
+        "word evidence from both records"
+    );
+    assert!(store.forget("よい", "良い").unwrap());
+    let check = |store: &Store| {
+        assert_eq!(bonus(store, "よい", "良い"), Some(ACCEPTED_BONUS));
+        assert_eq!(bonus(store, "よいと", "良いと"), Some(MANUAL_BONUS));
+        assert_eq!(bonus(store, "はし", "橋"), Some(MANUAL_BONUS));
+        assert_eq!(
+            bonus(store, "わたる", "渡る"),
+            None,
+            "latest record removed"
+        );
+    };
+    check(&store);
+    let reopened = Store::open(dir.path(), 2.0).unwrap();
+    check(&reopened);
+    // A second forget reaches the earlier record; a third finds nothing.
+    assert!(reopened.forget("よい", "良い").unwrap());
+    assert_eq!(bonus(&reopened, "はし", "橋"), None);
+    assert!(!reopened.forget("よい", "良い").unwrap());
+    assert!(reopened.index().is_empty());
+}
+
+#[test]
+fn processes_share_one_journal_and_damaged_lines_are_skipped() {
+    let dir = TempFile::new("share");
+    let dict = dictionary();
+    let a = Store::open(dir.path(), 2.0).unwrap();
+    let b = Store::open(dir.path(), 2.0).unwrap();
+    a.learn(Some(&dict), &[clause("はし", "橋", true)]).unwrap();
+    assert_eq!(bonus(&b, "はし", "橋"), None);
+    b.refresh().unwrap();
+    assert_eq!(bonus(&b, "はし", "橋"), Some(MANUAL_BONUS));
+    // Reading back our own lines does not count them twice.
+    a.refresh().unwrap();
+    assert_eq!(bonus(&a, "はし", "橋"), Some(MANUAL_BONUS));
+    assert!(b.forget("はし", "橋").unwrap());
+    a.refresh().unwrap();
+    assert_eq!(bonus(&a, "はし", "橋"), None);
+    // A torn write without a newline must not swallow the next record.
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(dir.path())
+        .unwrap()
+        .write_all(b"R\tbroken\tM\t")
+        .unwrap();
+    a.learn(Some(&dict), &[clause("は\tし", "橋\\", true)])
+        .unwrap();
+    let reopened = Store::open(dir.path(), 2.0).unwrap();
+    assert_eq!(bonus(&reopened, "は\tし", "橋\\"), Some(MANUAL_BONUS));
+    assert_eq!(bonus(&reopened, "はし", "橋"), None);
+}
+
+#[test]
+fn learned_guard_vetoes_weak_corrections_only() {
+    let evaluation = Evaluation {
+        disagreements: vec![
+            Disagreement {
+                span: 0..3,
+                margin: 1.0,
+                prefix: "箸".as_bytes().to_vec(),
+            },
+            Disagreement {
+                span: 6..9,
+                margin: 0.5,
+                prefix: "橋を和".as_bytes().to_vec(),
+            },
+        ],
+    };
+    let guard = |min_margin| Guard {
+        bytes: 0..3,
+        min_margin,
+    };
+    assert_eq!(evaluation.correction(&[]), Some("箸".as_bytes()));
+    // Rejecting the guarded one moves on to the next, unguarded disagreement.
+    assert_eq!(
+        evaluation.correction(&[guard(2.0)]),
+        Some("橋を和".as_bytes())
+    );
+    assert_eq!(evaluation.correction(&[guard(0.9)]), Some("箸".as_bytes()));
+    // Guards come from the pieces of the draft that reproduce history.
+    let dict = dictionary();
+    let store = Store::memory(2.0);
+    store
+        .learn(Some(&dict), &[clause("はし", "橋", true)])
+        .unwrap();
+    let index = store.index();
+    let path = search::exact_path(&dict, "はしを", "橋を").unwrap();
+    assert_eq!(
+        learning::guards(Some(&index), "はしを", &path.pieces),
+        vec![Guard {
+            bytes: 0.."橋".len(),
+            min_margin: 2.0
+        }]
+    );
+}
+
+/// The model always prefers 箸 over a 橋 draft, with a fixed confidence.
+struct PrefersChopsticks(f32);
+impl Evaluator for PrefersChopsticks {
+    fn evaluate(
+        &mut self,
+        reading: &str,
+        _: &str,
+        _: &str,
+        text: &str,
+    ) -> Result<Evaluation, String> {
+        let disagree = reading.starts_with("はし") && text.starts_with('橋');
+        Ok(Evaluation {
+            disagreements: disagree
+                .then(|| Disagreement {
+                    span: 0.."橋".len(),
+                    margin: self.0,
+                    prefix: "箸".as_bytes().to_vec(),
+                })
+                .into_iter()
+                .collect(),
+        })
+    }
+}
+fn context(store: &Arc<Store>, margin: f32) -> KakiumeContext {
+    let mut settings = config::test_settings().unwrap();
+    settings.dictionary = Some(dictionary());
+    settings.learning = Some(store.clone());
+    let settings = Arc::new(settings);
+    let mut ctx = KakiumeContext::with_settings(settings.clone());
+    ctx.neural = neural::Client::with_evaluator(settings, Box::new(PrefersChopsticks(margin)));
+    ctx
+}
+fn text(ctx: &mut KakiumeContext, input: &str) {
+    for ch in input.chars() {
+        ctx.handle(&KakiumeKeyEvent {
+            kind: TEXT,
+            codepoint: ch as u32,
+            modifiers: 0,
+        });
+    }
+}
+fn key(ctx: &mut KakiumeContext, codepoint: u32) -> String {
+    let mut commit = String::new();
+    for kind in [KEY_DOWN, KEY_UP] {
+        commit += &ctx
+            .handle(&KakiumeKeyEvent {
+                kind,
+                codepoint,
+                modifiers: 0,
+            })
+            .commit;
+    }
+    commit
+}
+fn drain(ctx: &mut KakiumeContext) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ctx.neural.pending() {
+        assert!(Instant::now() < deadline, "worker timed out");
+        ctx.poll_neural();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+// Convert, pick 橋 by hand, commit.
+fn choose_bridge(ctx: &mut KakiumeContext) {
+    text(ctx, "hashiwowataru");
+    drain(ctx);
+    assert_eq!(ctx.preedit(), "箸を渡る");
+    key(ctx, b' ' as u32);
+    drain(ctx);
+    key(ctx, b' ' as u32);
+    assert_eq!(ctx.preedit(), "橋を渡る");
+    assert_eq!(key(ctx, config::ENTER_KEY), "橋を渡る");
+}
+
+#[test]
+fn committed_choice_beats_a_weak_model_correction_but_not_a_confident_one() {
+    let store = Arc::new(Store::memory(2.0));
+    let mut ctx = context(&store, 1.0);
+    choose_bridge(&mut ctx);
+    assert_eq!(bonus(&store, "はし", "橋"), Some(MANUAL_BONUS));
+    assert_eq!(bonus(&store, "わたる", "渡る"), Some(ACCEPTED_BONUS));
+    // Adjacent clauses of the commit are pairs; one chosen by hand makes it strong.
+    let index = store.index();
+    let pair = |reading, surface| index.pair(reading, surface).map(|pair| pair.bonus);
+    assert_eq!(pair("はしを", "橋を"), Some(MANUAL_BONUS));
+    assert_eq!(pair("をわたる", "を渡る"), Some(ACCEPTED_BONUS));
+    text(&mut ctx, "hashiwowataru");
+    drain(&mut ctx);
+    assert_eq!(ctx.preedit(), "橋を渡る", "margin 1.0 < guard 2.0");
+    key(&mut ctx, config::ESCAPE_KEY);
+
+    let mut confident = context(&store, 3.0);
+    text(&mut confident, "hashiwowataru");
+    drain(&mut confident);
+    assert_eq!(confident.preedit(), "箸を渡る", "margin 3.0 > guard 2.0");
+}
+
+#[test]
+fn sensitive_fields_and_forgotten_choices_are_not_learned() {
+    let store = Arc::new(Store::memory(2.0));
+    let mut ctx = context(&store, 0.0);
+    ctx.sensitive = true;
+    choose_bridge(&mut ctx);
+    assert!(store.index().is_empty());
+
+    ctx.sensitive = false;
+    choose_bridge(&mut ctx);
+    assert_eq!(bonus(&store, "はし", "橋"), Some(MANUAL_BONUS));
+    // Live conversion now drafts 橋; select it in conversion and forget it.
+    text(&mut ctx, "hashiwowataru");
+    drain(&mut ctx);
+    key(&mut ctx, b' ' as u32);
+    drain(&mut ctx);
+    assert_eq!(ctx.segments[0].candidates[ctx.segments[0].selected], "橋");
+    let consumed = ctx.handle(&KakiumeKeyEvent {
+        kind: KEY_DOWN,
+        codepoint: config::CTRL_KEY,
+        modifiers: config::CTRL,
+    });
+    assert!(consumed.consumed);
+    for kind in [KEY_DOWN, KEY_UP] {
+        ctx.handle(&KakiumeKeyEvent {
+            kind,
+            codepoint: config::DELETE_KEY,
+            modifiers: config::CTRL,
+        });
+    }
+    ctx.handle(&KakiumeKeyEvent {
+        kind: KEY_UP,
+        codepoint: config::CTRL_KEY,
+        modifiers: 0,
+    });
+    assert_eq!(bonus(&store, "はし", "橋"), None);
+    assert_eq!(ctx.preedit(), "橋を渡る", "display is unchanged");
+    // Committing the forgotten surface does not learn it again.
+    assert_eq!(key(&mut ctx, config::ENTER_KEY), "橋を渡る");
+    assert_eq!(bonus(&store, "はし", "橋"), None);
+}
+
+#[test]
+fn learning_settings_are_strict() {
+    let dir = TempFile::new("settings");
+    std::fs::write(dir.0.join("romaji.lua"), "return {romaji={}}").unwrap();
+    let load = |learning: &str| {
+        let path = dir.0.join("settings.lua");
+        std::fs::write(&path, format!("return {{romaji='romaji.lua', {learning}}}")).unwrap();
+        config::load(&path, false)
+    };
+    // Unit tests keep history off unless configured.
+    assert!(load("").unwrap().learning.is_none());
+    assert!(load("learning={enabled=false}").unwrap().learning.is_none());
+    let settings = load("learning={path='history.tsv', zenz_margin=1.5}").unwrap();
+    assert!(settings.learning.is_some());
+    for invalid in [
+        "learning=true",
+        "learning={enabled='yes'}",
+        "learning={zenz_margin=-1}",
+        "learning={limit=10}",
+        "learning={path=''}",
+    ] {
+        assert!(load(invalid).is_err(), "{invalid}");
+    }
+}
+
+/// The model agrees with every draft.
+struct Agrees;
+impl Evaluator for Agrees {
+    fn evaluate(&mut self, _: &str, _: &str, _: &str, _: &str) -> Result<Evaluation, String> {
+        Ok(Evaluation {
+            disagreements: Vec::new(),
+        })
+    }
+}
+
+#[test]
+fn segment_editing_ranks_a_clause_by_the_selected_previous_clause() {
+    let store = Arc::new(Store::memory(2.0));
+    let mut settings = config::test_settings().unwrap();
+    settings.dictionary = Some(idiom_dictionary());
+    settings.learning = Some(store.clone());
+    let settings = Arc::new(settings);
+    let mut ctx = KakiumeContext::with_settings(settings.clone());
+    ctx.neural = neural::Client::with_evaluator(settings, Box::new(Agrees));
+    store
+        .learn(
+            ctx.settings.dictionary.as_ref(),
+            &[
+                clause("ちちの", "父の", true),
+                joined("おもい", "想い", true),
+            ],
+        )
+        .unwrap();
+    text(&mut ctx, "chichinoomoi");
+    drain(&mut ctx);
+    assert_eq!(ctx.preedit(), "父の想い");
+    key(&mut ctx, b' ' as u32);
+    drain(&mut ctx);
+    let readings: Vec<_> = ctx.segments.iter().map(|s| s.reading.as_str()).collect();
+    assert_eq!(readings, ["ちちの", "おもい"]);
+    assert_eq!(ctx.choices("おもい", false, 1)[0], "想い");
+    let milk = ctx.segments[0]
+        .candidates
+        .iter()
+        .position(|candidate| candidate == "乳の")
+        .unwrap();
+    ctx.segments[0].selected = milk;
+    assert_eq!(ctx.choices("おもい", false, 1)[0], "重い");
+}
+
+#[test]
+fn the_history_editor_lists_deletes_and_clears_for_every_process() {
+    let dir = TempFile::new("editor");
+    let dict = dictionary();
+    let ime = Store::open(dir.path(), 2.0).unwrap();
+    let tool = Store::open(dir.path(), 2.0).unwrap();
+    ime.learn(
+        Some(&dict),
+        &[
+            clause("はしを", "橋を", true),
+            joined("わたる", "渡る", false),
+        ],
+    )
+    .unwrap();
+    ime.learn(Some(&dict), &[clause("はしを", "橋を", false)])
+        .unwrap();
+    let items = tool.items().unwrap();
+    let find = |items: &[learning::Item], before: bool, reading: &str| {
+        items
+            .iter()
+            .find(|item| item.before.is_some() == before && item.reading == reading)
+            .cloned()
+    };
+    let clause_item = find(&items, false, "はしを").unwrap();
+    assert_eq!(
+        (
+            clause_item.surface.as_str(),
+            clause_item.manual,
+            clause_item.accepted
+        ),
+        ("橋を", 1, 1)
+    );
+    let pair_item = find(&items, true, "わたる").unwrap();
+    assert_eq!(pair_item.before, Some(("はしを".into(), "橋を".into())));
+    // Words inside the clause are listed as their own items.
+    assert!(find(&items, false, "はし").is_some());
+
+    // Deleting a clause removes it from every commit, not just the latest.
+    tool.delete(&[clause_item]).unwrap();
+    assert!(find(&tool.items().unwrap(), false, "はしを").is_none());
+    ime.refresh().unwrap();
+    assert_eq!(bonus(&ime, "はしを", "橋を"), None);
+    assert!(
+        ime.index().pair("はしをわたる", "橋を渡る").is_some(),
+        "the pair stays"
+    );
+    // Replaying our own deletion must not undo a later commit.
+    tool.learn(Some(&dict), &[clause("はしを", "橋を", true)])
+        .unwrap();
+    tool.refresh().unwrap();
+    assert_eq!(bonus(&tool, "はしを", "橋を"), Some(MANUAL_BONUS));
+    ime.refresh().unwrap();
+    assert_eq!(bonus(&ime, "はしを", "橋を"), Some(MANUAL_BONUS));
+
+    tool.clear().unwrap();
+    tool.learn(Some(&dict), &[clause("よい", "良い", true)])
+        .unwrap();
+    for store in [&tool, &ime] {
+        store.refresh().unwrap();
+        let items = store.items().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].surface, "良い");
+    }
+    let reopened = Store::open(dir.path(), 2.0).unwrap();
+    assert_eq!(reopened.items().unwrap(), tool.items().unwrap());
+}

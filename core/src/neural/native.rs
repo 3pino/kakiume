@@ -173,9 +173,12 @@ impl Evaluator for Native<'_> {
         self.context
             .decode(&mut batch)
             .map_err(|error| error.to_string())?;
-        // Only the first disagreement with the draft matters: it is where the model
-        // would write something else, so everything up to it is the repaired prefix.
+        // Under teacher forcing every position is conditioned on the draft, so
+        // all disagreements come from this one decode. The caller takes the first
+        // that learned history does not veto; its prefix is the repaired draft.
         // get_logits_ith indexes batch positions, not the compact output rows.
+        let mut disagreements = Vec::new();
+        let mut start = 0;
         for (index, &expected) in output.iter().enumerate() {
             let logits = self
                 .context
@@ -188,24 +191,32 @@ impl Evaluator for Native<'_> {
             if !max.is_finite() || expected.0 < 0 || expected.0 as usize >= logits.len() {
                 return Err("invalid zenz logits".into());
             }
-            if best == expected.0 as usize {
-                continue;
-            }
-            let token = LlamaToken(best as i32);
-            // An EOS disagreement cannot be represented by a prefix alone.
-            // Do not silently truncate the reading or invent a completion.
-            if repairable && !vocab.is_eog(token) && !vocab.is_control(token) {
+            let end = if index + 1 < output.len() {
+                vocab.detokenize(&output[..=index], false, false).len()
+            } else {
+                normalized.len()
+            };
+            if best != expected.0 as usize {
+                let token = LlamaToken(best as i32);
+                // An EOS disagreement cannot be represented by a prefix alone.
+                // Do not silently truncate the reading or invent a completion.
+                if !repairable || vocab.is_eog(token) || vocab.is_control(token) {
+                    break;
+                }
                 let mut prefix = vocab.detokenize(&output[..index], false, false);
                 prefix.extend(vocab.token_to_piece(token, false, None));
-                if !prefix.is_empty() {
-                    return Ok(Evaluation {
-                        correction: Some(prefix),
-                    });
+                if prefix.is_empty() {
+                    break;
                 }
+                disagreements.push(Disagreement {
+                    span: start..end.max(start),
+                    margin: max - logits[expected.0 as usize],
+                    prefix,
+                });
             }
-            break;
+            start = end;
         }
-        Ok(Evaluation { correction: None })
+        Ok(Evaluation { disagreements })
     }
 }
 

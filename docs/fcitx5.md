@@ -8,13 +8,14 @@
 sudo apt install build-essential cmake libclang-dev clang \
   libfcitx5core-dev libfcitx5utils-dev libfcitx5config-dev fcitx5-modules-dev extra-cmake-modules
 cargo build --release --manifest-path core/Cargo.toml
+cargo build --release --manifest-path tool/Cargo.toml   # 学習履歴・ユーザー辞書の編集ツール
 cmake -S adapters/fcitx5 -B build/fcitx5
 cmake --build build/fcitx5
 ctest --test-dir build/fcitx5 --output-on-failure   # 常駐中の fcitx5 には触れない
 cmake --install build/fcitx5 --prefix ~/.local       # root 不要
 ```
 
-`--prefix ~/.local` の導入は `~/.local/lib/fcitx5/{kakiume.so,libkakiume_core.so}`、`~/.local/share/fcitx5/addon/kakiume.conf`、`.../inputmethod/kakiume.conf` を作る。addon 設定の `Library=` に絶対パスを書くため、`FCITX_ADDON_DIRS` は不要。システム全体に入れる場合は `sudo cmake --install build/fcitx5 --prefix /usr`。
+`--prefix ~/.local` の導入は `~/.local/lib/fcitx5/{kakiume.so,libkakiume_core.so}`、`~/.local/bin/kakiume-tool`、`~/.local/share/fcitx5/addon/kakiume.conf`、`.../inputmethod/kakiume.conf` を作る。addon 設定の `Library=` に絶対パスを書くため、`FCITX_ADDON_DIRS` は不要。システム全体に入れる場合は `sudo cmake --install build/fcitx5 --prefix /usr`。
 
 導入後は `fcitx5-remote -r`（または fcitx5 の再起動）で読み込み、`fcitx5-configtool` で「Kakiume」を入力メソッドに追加する。`~/.kakiume/` に設定・romaji・辞書・モデルが必要（[zenz.md](zenz.md)）。設定を変えたら fcitx5 を再起動する（KDE Plasma の Wayland では `fcitx5 -r` を使わず、仮想キーボード設定から再起動する。[configuration.md](configuration.md#windows-と-linux-の違い) を参照）。
 
@@ -26,7 +27,12 @@ cmake --install build/fcitx5 --prefix ~/.local       # root 不要
 - 候補はフォーカス文節の候補を 9 件ずつのページで表示し、選択位置はコアの値に合わせる。選択はコアのキー操作（Space・↑↓ 等）で行う。
 - ライブ変換・Space 待機は `kakiume_has_pending` が真の間 16ms ごとに `kakiume_poll`（fcitx5 のイベントループのタイマー）。フォーカス中のコンテキストだけを更新する。
 - 入力コンテキストごとにコアのコンテキストを持つ。zenz のワーカーとモデルは、常駐コンテキストを 1 つ保持して共有する。
-- `reset`（フォーカス喪失・入力メソッド切替）は、未確定があればコアのコンテキストを作り直して破棄する（クライアントも未確定を消すため）。未確定が無ければ保留中の物理キーを取消して `kakiume_suspend` する。IME のオン／オフ状態は新しいコンテキストでオンに戻る。
+- `reset`（フォーカス喪失・入力メソッド切替）は、未確定があればコアのコンテキストを作り直して破棄する（クライアントも未確定を消すため）。未確定が無ければ保留中の物理キーを取消して `kakiume_suspend` する。IME のオン／オフ状態は作り直したコンテキストへ引き継ぐ。
+
+## 入力モードの表示とメニュー
+
+- 入力メソッドのラベル（`subModeLabel`）と状態表示エリアの項目で、日本語入力のオン／オフを `あ`／`A` で表示する。項目をクリックすると切り替える（オフにするときは未確定文字列を確定する）。キー操作で切り替えた場合も更新する。
+- 状態表示エリア（fcitx5 のトレイアイコンのメニュー・パネル）の「kakiume ツール」から、[kakiume ツール](tool.md)の「学習履歴...」「ユーザー辞書...」「設定...」を開く。ツールは導入先の `<prefix>/bin/kakiume-tool` を絶対パスで起動する（`cargo build` でツールを作ってから `cmake` を実行する。無い場合は警告を出して導入しない）。
 
 デバッグログ（キーコード・サイズのみ。入力文字・未確定内容は出さない）: `fcitx5 --verbose 'kakiume=5'`。設定エラーは `Error` レベルで出る。
 

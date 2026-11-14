@@ -1,0 +1,924 @@
+//! Conversion history. Committed clauses are appended to a journal that every
+//! process using the same settings shares (Windows loads the IME into each
+//! application). Learned costs enter the common dictionary search, so the live
+//! draft already prefers them; zenz may still replace a learned choice, but
+//! only when its logit margin exceeds the guard derived from the history.
+//!
+//! Besides single clauses, adjacent clause pairs are learned (父の + おもい→想い).
+//! A pair only applies when the previous clause is exactly the learned one:
+//! inside one search it is a lattice node spanning both clauses, and at the
+//! start of a search it applies when the caller knows the previous clause.
+use crate::dictionary::Dictionary;
+use crate::neural::Guard;
+use crate::search::{self, Piece};
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+
+/// Cost bonus of the first manual choice; repeated choices grow logarithmically.
+pub(crate) const MANUAL_BONUS: i64 = 2000;
+const MANUAL_STEP: f64 = 1000.0;
+/// Committing a conversion unchanged is weak evidence and capped, so the
+/// model's own choices cannot reinforce themselves without bound.
+pub(crate) const ACCEPTED_BONUS: i64 = 300;
+pub(crate) const ACCEPTED_CAP: u32 = 3;
+/// Longest learned clause span checked as a zenz guard, in path pieces.
+const GUARD_PIECES: usize = 8;
+const HEADER: &str = "# kakiume-learning 1";
+
+/// Lattice node data for a learned surface that is not one dictionary word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Shape {
+    pub left: usize,
+    pub right: usize,
+    pub cost: i64,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Learned {
+    /// Subtracted from the word (or clause node) cost.
+    pub bonus: i64,
+    /// Logit margin zenz needs before it may replace this choice.
+    pub margin: f32,
+    // Computed on first use: loading a long history in every process must not
+    // run a dictionary search per clause. Shared by index snapshots.
+    shape: Arc<OnceLock<Option<Shape>>>,
+}
+impl Learned {
+    /// Lattice node data, for a surface that is not one dictionary word.
+    pub(crate) fn shape(&self, dict: &Dictionary, reading: &str, surface: &str) -> Option<Shape> {
+        *self.shape.get_or_init(|| shape(dict, reading, surface))
+    }
+}
+
+/// A clause learned together with the clause right before it.
+#[derive(Clone, Debug)]
+pub(crate) struct Pair {
+    pub before_reading: String,
+    pub before_surface: String,
+    pub reading: String,
+    pub surface: String,
+    /// Added on top of the two clauses' own bonuses.
+    pub bonus: i64,
+    pub margin: f32,
+    shapes: Arc<OnceLock<Option<(Shape, Shape)>>>,
+}
+impl Pair {
+    /// Node data of the previous clause and of this clause.
+    pub(crate) fn shapes(&self, dict: &Dictionary) -> Option<(Shape, Shape)> {
+        *self.shapes.get_or_init(|| {
+            Some((
+                clause_shape(dict, &self.before_reading, &self.before_surface)?,
+                clause_shape(dict, &self.reading, &self.surface)?,
+            ))
+        })
+    }
+}
+
+/// Immutable snapshot used by searches; a commit replaces it copy-on-write.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Index {
+    // Surfaces are kept sorted so lattice construction is deterministic.
+    entries: HashMap<String, Vec<(String, Learned)>>,
+    // Pairs by the reading of both clauses, and by the previous clause.
+    spans: HashMap<String, Vec<Pair>>,
+    following: HashMap<(String, String), Vec<Pair>>,
+    pub(crate) max_reading: usize,
+}
+impl Index {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty() && self.spans.is_empty()
+    }
+    /// Pairs whose two clauses together read `reading`.
+    pub(crate) fn pairs(&self, reading: &str) -> &[Pair] {
+        self.spans.get(reading).map_or(&[], Vec::as_slice)
+    }
+    /// Pairs whose previous clause is this one.
+    pub(crate) fn following(&self, reading: &str, surface: &str) -> &[Pair] {
+        self.following
+            .get(&(reading.to_owned(), surface.to_owned()))
+            .map_or(&[], Vec::as_slice)
+    }
+    /// The pair whose two clauses read `reading` and write `surface`.
+    pub(crate) fn pair(&self, reading: &str, surface: &str) -> Option<&Pair> {
+        self.pairs(reading).iter().find(|pair| {
+            surface
+                .strip_prefix(pair.before_surface.as_str())
+                .is_some_and(|rest| rest == pair.surface)
+        })
+    }
+    pub(crate) fn bonus(&self, reading: &str, surface: &str) -> i64 {
+        self.get(reading, surface)
+            .map_or(0, |learned| learned.bonus)
+    }
+    fn set_pair(&mut self, key: &PairKey, learned: Option<(i64, f32)>) {
+        let (before_reading, before_surface, reading, surface) = key;
+        let span = format!("{before_reading}{reading}");
+        let same = |pair: &Pair| {
+            &pair.before_reading == before_reading
+                && &pair.before_surface == before_surface
+                && &pair.reading == reading
+                && &pair.surface == surface
+        };
+        let shapes = self
+            .pairs(&span)
+            .iter()
+            .find(|pair| same(pair))
+            .map_or_else(Arc::default, |pair| pair.shapes.clone());
+        let previous = (before_reading.clone(), before_surface.clone());
+        if let Some(list) = self.spans.get_mut(&span) {
+            list.retain(|pair| !same(pair));
+            if list.is_empty() {
+                self.spans.remove(&span);
+            }
+        }
+        if let Some(list) = self.following.get_mut(&previous) {
+            list.retain(|pair| !same(pair));
+            if list.is_empty() {
+                self.following.remove(&previous);
+            }
+        }
+        let Some((bonus, margin)) = learned else {
+            return;
+        };
+        let pair = Pair {
+            before_reading: before_reading.clone(),
+            before_surface: before_surface.clone(),
+            reading: reading.clone(),
+            surface: surface.clone(),
+            bonus,
+            margin,
+            shapes,
+        };
+        self.max_reading = self.max_reading.max(span.len());
+        let order = |pair: &Pair| (pair.before_surface.clone(), pair.surface.clone());
+        for list in [
+            self.spans.entry(span).or_default(),
+            self.following.entry(previous).or_default(),
+        ] {
+            let at = list.partition_point(|known| order(known) < order(&pair));
+            list.insert(at, pair.clone());
+        }
+    }
+    pub(crate) fn surfaces(&self, reading: &str) -> &[(String, Learned)] {
+        self.entries.get(reading).map_or(&[], Vec::as_slice)
+    }
+    pub(crate) fn get(&self, reading: &str, surface: &str) -> Option<Learned> {
+        self.surfaces(reading)
+            .iter()
+            .find(|(learned, _)| learned == surface)
+            .map(|(_, learned)| learned.clone())
+    }
+    fn set(&mut self, reading: &str, surface: &str, learned: Option<Learned>) {
+        let Some(learned) = learned else {
+            if let Some(list) = self.entries.get_mut(reading) {
+                list.retain(|(known, _)| known != surface);
+                if list.is_empty() {
+                    self.entries.remove(reading);
+                }
+            }
+            return;
+        };
+        self.max_reading = self.max_reading.max(reading.len());
+        let list = self.entries.entry(reading.to_owned()).or_default();
+        match list.binary_search_by(|(known, _)| known.as_str().cmp(surface)) {
+            Ok(at) => list[at].1 = learned,
+            Err(at) => list.insert(at, (surface.to_owned(), learned)),
+        }
+    }
+}
+
+/// One committed clause: its reading, the committed surface, and whether the
+/// user picked it (candidate selection, katakana/hiragana) or accepted it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Clause {
+    pub reading: String,
+    pub surface: String,
+    pub manual: bool,
+    /// Directly follows the previous clause of the same commit: the two are
+    /// also learned as a pair.
+    pub joined: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Entry {
+    manual: bool,
+    /// The previous clause (reading, surface) of a pair entry.
+    before: Option<(String, String)>,
+    reading: String,
+    surface: String,
+}
+
+type PairKey = (String, String, String, String);
+
+/// One learned clause (or clause pair) as shown in the history editor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Item {
+    /// The previous clause (reading, surface) of a pair.
+    pub before: Option<(String, String)>,
+    pub reading: String,
+    pub surface: String,
+    /// Commits where the user picked it.
+    pub manual: u32,
+    /// Commits that accepted it unchanged.
+    pub accepted: u32,
+}
+
+struct Record {
+    id: String,
+    entries: Vec<Entry>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Count {
+    manual: u32,
+    accepted: u32,
+}
+
+#[derive(Default)]
+struct State {
+    // Commit order; forgetting removes the latest record containing a surface.
+    records: Vec<Record>,
+    seen: HashSet<String>,
+    counts: HashMap<(String, String), Count>,
+    pair_counts: HashMap<PairKey, Count>,
+    index: Arc<Index>,
+    // Bytes of the journal already applied. Records are idempotent by ID, so
+    // reading back our own appended lines is harmless.
+    offset: u64,
+    next_id: u64,
+}
+
+pub struct Store {
+    path: Option<PathBuf>,
+    zenz_margin: f32,
+    state: Mutex<State>,
+}
+impl std::fmt::Debug for Store {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Store")
+            .field("path", &self.path)
+            .field("zenz_margin", &self.zenz_margin)
+            .finish_non_exhaustive()
+    }
+}
+
+fn chars(text: &str, start: usize, end: usize) -> Option<&str> {
+    let mut positions = text
+        .char_indices()
+        .map(|(at, _)| at)
+        .chain(std::iter::once(text.len()));
+    let from = positions.nth(start)?;
+    let to = if end == start {
+        from
+    } else {
+        positions.nth(end - start - 1)?
+    };
+    Some(&text[from..to])
+}
+
+fn is_word(dict: &Dictionary, reading: &str, surface: &str) -> bool {
+    dict.words
+        .get(reading)
+        .is_some_and(|words| words.iter().any(|word| word.surface == surface))
+}
+
+// The whole clause carries the evidence. Its dictionary words are also learned,
+// but only as accepted (weak, capped): a manual 来た must not turn every き into 来.
+fn entries(dict: Option<&Dictionary>, clauses: &[Clause]) -> Vec<Entry> {
+    let mut result: Vec<Entry> = Vec::new();
+    let mut add = |manual: bool, before: Option<&Clause>, reading: &str, surface: &str| {
+        let before = before.map(|clause| (clause.reading.clone(), clause.surface.clone()));
+        if let Some(entry) = result.iter_mut().find(|entry| {
+            entry.before == before && entry.reading == reading && entry.surface == surface
+        }) {
+            entry.manual |= manual;
+        } else {
+            result.push(Entry {
+                manual,
+                before,
+                reading: reading.to_owned(),
+                surface: surface.to_owned(),
+            });
+        }
+    };
+    let valid = |clause: &Clause| !clause.reading.is_empty() && !clause.surface.is_empty();
+    for (index, clause) in clauses.iter().enumerate() {
+        if !valid(clause) {
+            continue;
+        }
+        add(clause.manual, None, &clause.reading, &clause.surface);
+        // The pair is a choice the user made or accepted in this context.
+        if let Some(before) = index
+            .checked_sub(1)
+            .map(|at| &clauses[at])
+            .filter(|before| clause.joined && valid(before))
+        {
+            add(
+                clause.manual || before.manual,
+                Some(before),
+                &clause.reading,
+                &clause.surface,
+            );
+        }
+        let Some(dict) = dict else {
+            continue;
+        };
+        let Some(path) = search::exact_path(dict, &clause.reading, &clause.surface) else {
+            continue;
+        };
+        let words: Option<Vec<_>> = path
+            .pieces
+            .iter()
+            .map(|piece| {
+                chars(&clause.reading, piece.start, piece.end)
+                    .filter(|reading| is_word(dict, reading, &piece.text))
+                    .map(|reading| (reading, piece.text.as_str()))
+            })
+            .collect();
+        if let Some(words) = words.filter(|words| words.len() > 1) {
+            for (reading, surface) in words {
+                add(false, None, reading, surface);
+            }
+        }
+    }
+    result
+}
+
+// Node data of a clause: a dictionary word's own, or its learned shape.
+fn clause_shape(dict: &Dictionary, reading: &str, surface: &str) -> Option<Shape> {
+    if let Some(word) = dict.words.get(reading).and_then(|words| {
+        words
+            .iter()
+            .filter(|word| word.surface == surface)
+            .min_by_key(|word| word.cost)
+    }) {
+        return Some(Shape {
+            left: word.left,
+            right: word.right,
+            cost: i64::from(word.cost),
+        });
+    }
+    shape(dict, reading, surface)
+}
+
+// A clause node replaces the dictionary path it was built from: same outer
+// context IDs and the same internal cost, before the learned bonus.
+fn shape(dict: &Dictionary, reading: &str, surface: &str) -> Option<Shape> {
+    if is_word(dict, reading, surface) {
+        return None;
+    }
+    let path = search::exact_path(dict, reading, surface)
+        .filter(|path| {
+            path.pieces.iter().all(|piece| {
+                chars(reading, piece.start, piece.end)
+                    .is_some_and(|reading| is_word(dict, reading, &piece.text))
+            })
+        })
+        // Katakana, kana and other non-dictionary choices take the shape of
+        // the best dictionary path for the same reading.
+        .or_else(|| search::paths(dict, reading, 2).into_iter().next())?;
+    let mut cost = 0;
+    for (index, piece) in path.pieces.iter().enumerate() {
+        cost += piece.cost;
+        if index > 0 {
+            let previous = &path.pieces[index - 1];
+            cost += i64::from(dict.matrix[previous.right * dict.left_count + piece.left]);
+        }
+    }
+    Some(Shape {
+        left: path.pieces.first()?.left,
+        right: path.pieces.last()?.right,
+        cost,
+    })
+}
+
+pub(crate) fn escape(text: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '\\' => result.push_str("\\\\"),
+            '\t' => result.push_str("\\t"),
+            '\n' => result.push_str("\\n"),
+            '\r' => result.push_str("\\r"),
+            _ => result.push(ch),
+        }
+    }
+    result
+}
+
+pub(crate) fn unescape(text: &str) -> Option<String> {
+    let mut result = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            result.push(ch);
+            continue;
+        }
+        result.push(match chars.next()? {
+            '\\' => '\\',
+            't' => '\t',
+            'n' => '\n',
+            'r' => '\r',
+            _ => return None,
+        });
+    }
+    Some(result)
+}
+
+fn record_line(record: &Record) -> String {
+    let mut line = format!("R\t{}", escape(&record.id));
+    for entry in &record.entries {
+        entry_fields(entry, &mut line);
+    }
+    line
+}
+
+enum Line {
+    Record(Record),
+    Forget(String),
+    /// Removes every contribution of these entries (the history editor).
+    Delete(String, Vec<Entry>),
+    /// Removes the whole history.
+    Clear(String),
+}
+
+fn entry_fields(entry: &Entry, line: &mut String) {
+    let kind = match (&entry.before, entry.manual) {
+        (None, true) => "M",
+        (None, false) => "A",
+        (Some(_), true) => "PM",
+        (Some(_), false) => "PA",
+    };
+    line.push('\t');
+    line.push_str(kind);
+    if let Some((reading, surface)) = &entry.before {
+        for field in [reading, surface] {
+            line.push('\t');
+            line.push_str(&escape(field));
+        }
+    }
+    line.push('\t');
+    line.push_str(&escape(&entry.reading));
+    line.push('\t');
+    line.push_str(&escape(&entry.surface));
+}
+
+// Entries: M|A reading surface, or PM|PA before-reading before-surface
+// reading surface (a clause after a clause).
+fn parse_entries(mut rest: &[String]) -> Option<Vec<Entry>> {
+    let mut entries = Vec::new();
+    while let Some(kind) = rest.first() {
+        let (manual, pair) = match kind.as_str() {
+            "M" => (true, false),
+            "A" => (false, false),
+            "PM" => (true, true),
+            "PA" => (false, true),
+            _ => return None,
+        };
+        let width = if pair { 5 } else { 3 };
+        let entry = rest.get(..width)?;
+        if entry[1..].iter().any(String::is_empty) {
+            return None;
+        }
+        entries.push(Entry {
+            manual,
+            before: pair.then(|| (entry[1].clone(), entry[2].clone())),
+            reading: entry[width - 2].clone(),
+            surface: entry[width - 1].clone(),
+        });
+        rest = &rest[width..];
+    }
+    (!entries.is_empty()).then_some(entries)
+}
+
+// Damaged or unknown lines are skipped; history must never block input.
+fn parse_line(line: &str) -> Option<Line> {
+    if line.is_empty() || line.starts_with('#') {
+        return None;
+    }
+    let fields = line.split('\t').map(unescape).collect::<Option<Vec<_>>>()?;
+    match fields[0].as_str() {
+        "F" if fields.len() == 2 && !fields[1].is_empty() => Some(Line::Forget(fields[1].clone())),
+        "R" if fields.len() >= 5 && !fields[1].is_empty() => Some(Line::Record(Record {
+            id: fields[1].clone(),
+            entries: parse_entries(&fields[2..])?,
+        })),
+        "D" if fields.len() >= 5 && !fields[1].is_empty() => Some(Line::Delete(
+            fields[1].clone(),
+            parse_entries(&fields[2..])?,
+        )),
+        "C" if fields.len() == 2 && !fields[1].is_empty() => Some(Line::Clear(fields[1].clone())),
+        _ => None,
+    }
+}
+
+impl State {
+    fn new_id(&mut self) -> String {
+        self.next_id += 1;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |time| time.as_nanos());
+        format!("{:x}-{nanos:x}-{:x}", std::process::id(), self.next_id)
+    }
+    fn count(&mut self, entry: &Entry) -> &mut Count {
+        match &entry.before {
+            None => self
+                .counts
+                .entry((entry.reading.clone(), entry.surface.clone()))
+                .or_default(),
+            Some((reading, surface)) => self
+                .pair_counts
+                .entry((
+                    reading.clone(),
+                    surface.clone(),
+                    entry.reading.clone(),
+                    entry.surface.clone(),
+                ))
+                .or_default(),
+        }
+    }
+}
+
+impl Store {
+    /// Reads the journal if it exists; the file is created on the first commit.
+    pub fn open(path: PathBuf, zenz_margin: f32) -> Result<Self, String> {
+        let store = Self {
+            path: Some(path),
+            zenz_margin,
+            state: Mutex::default(),
+        };
+        store.sync(&mut store.lock())?;
+        Ok(store)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn memory(zenz_margin: f32) -> Self {
+        Self {
+            path: None,
+            zenz_margin,
+            state: Mutex::default(),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    pub(crate) fn index(&self) -> Arc<Index> {
+        self.lock().index.clone()
+    }
+
+    /// Applies records appended by other processes since the last read.
+    pub(crate) fn refresh(&self) -> Result<(), String> {
+        self.sync(&mut self.lock())
+    }
+
+    /// The in-memory history is updated even if the journal cannot be written.
+    pub(crate) fn learn(
+        &self,
+        dict: Option<&Dictionary>,
+        clauses: &[Clause],
+    ) -> Result<(), String> {
+        let entries = entries(dict, clauses);
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let mut state = self.lock();
+        let synced = self.sync(&mut state);
+        let record = Record {
+            id: state.new_id(),
+            entries,
+        };
+        let written = self.append(&mut state, &record_line(&record));
+        self.apply_record(&mut state, record);
+        synced.and(written)
+    }
+
+    /// Every learned clause and pair, sorted by reading.
+    pub fn items(&self) -> Result<Vec<Item>, String> {
+        let mut state = self.lock();
+        let synced = self.sync(&mut state);
+        let mut items: Vec<Item> = state
+            .counts
+            .iter()
+            .map(|((reading, surface), count)| (None, reading, surface, count))
+            .chain(
+                state
+                    .pair_counts
+                    .iter()
+                    .map(|((br, bs, reading, surface), count)| {
+                        (Some((br.clone(), bs.clone())), reading, surface, count)
+                    }),
+            )
+            .filter(|(_, _, _, count)| count.manual + count.accepted > 0)
+            .map(|(before, reading, surface, count)| Item {
+                before,
+                reading: reading.clone(),
+                surface: surface.clone(),
+                manual: count.manual,
+                accepted: count.accepted,
+            })
+            .collect();
+        items.sort_by(|a, b| {
+            (&a.reading, &a.before, &a.surface).cmp(&(&b.reading, &b.before, &b.surface))
+        });
+        synced.map(|()| items)
+    }
+
+    /// Removes these clauses or pairs from every commit, for every process.
+    pub fn delete(&self, items: &[Item]) -> Result<(), String> {
+        let entries: Vec<Entry> = items
+            .iter()
+            .map(|item| Entry {
+                manual: false,
+                before: item.before.clone(),
+                reading: item.reading.clone(),
+                surface: item.surface.clone(),
+            })
+            .filter(|entry| !entry.reading.is_empty() && !entry.surface.is_empty())
+            .collect();
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let mut state = self.lock();
+        let synced = self.sync(&mut state);
+        let id = state.new_id();
+        let mut line = format!("D\t{}", escape(&id));
+        for entry in &entries {
+            entry_fields(entry, &mut line);
+        }
+        let written = self.append(&mut state, &line);
+        self.apply_delete(&mut state, &id, &entries);
+        synced.and(written)
+    }
+
+    /// Removes the whole history, for every process.
+    pub fn clear(&self) -> Result<(), String> {
+        let mut state = self.lock();
+        let synced = self.sync(&mut state);
+        let id = state.new_id();
+        let written = self.append(&mut state, &format!("C\t{}", escape(&id)));
+        Self::apply_clear(&mut state, &id);
+        synced.and(written)
+    }
+
+    /// Removes only the latest record that contains this reading and surface.
+    /// Returns whether a record was found.
+    pub(crate) fn forget(&self, reading: &str, surface: &str) -> Result<bool, String> {
+        let mut state = self.lock();
+        let synced = self.sync(&mut state);
+        let Some(id) = state
+            .records
+            .iter()
+            .rev()
+            .find(|record| {
+                record.entries.iter().any(|entry| {
+                    entry.before.is_none() && entry.reading == reading && entry.surface == surface
+                })
+            })
+            .map(|record| record.id.clone())
+        else {
+            return synced.map(|()| false);
+        };
+        let written = self.append(&mut state, &format!("F\t{}", escape(&id)));
+        self.apply_forget(&mut state, &id);
+        synced.and(written).map(|()| true)
+    }
+
+    // Our own line is already applied: skip it when the journal was read up
+    // to where it was written, so replaying it cannot undo later changes.
+    fn append(&self, state: &mut State, line: &str) -> Result<(), String> {
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
+        let error = |error: std::io::Error| format!("{}: {error}", path.display());
+        let mut options = OpenOptions::new();
+        options.read(true).append(true).create(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.open(path).map_err(error)?;
+        let mut data = String::new();
+        let length = file.metadata().map_err(error)?.len();
+        if length == 0 {
+            data.push_str(HEADER);
+            data.push('\n');
+        } else {
+            // Keep a torn line from an interrupted writer separate from this one.
+            let mut last = [0];
+            file.seek(SeekFrom::End(-1)).map_err(error)?;
+            file.read_exact(&mut last).map_err(error)?;
+            if last[0] != b'\n' {
+                data.push('\n');
+            }
+        }
+        data.push_str(line);
+        data.push('\n');
+        // One append-mode write per record; concurrent processes do not interleave.
+        file.write_all(data.as_bytes()).map_err(error)?;
+        if length == state.offset {
+            let end = file.stream_position().map_err(error)?;
+            if end == length + data.len() as u64 {
+                state.offset = end;
+            }
+        }
+        Ok(())
+    }
+
+    fn sync(&self, state: &mut State) -> Result<(), String> {
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
+        let error = |error: std::io::Error| format!("{}: {error}", path.display());
+        let mut file = match fs::File::open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(format!("{}: {error}", path.display())),
+        };
+        let length = file.metadata().map_err(error)?.len();
+        if length < state.offset {
+            // Replaced or truncated: rebuild from the beginning.
+            let next_id = state.next_id;
+            *state = State {
+                next_id,
+                ..State::default()
+            };
+        }
+        if length == state.offset {
+            return Ok(());
+        }
+        file.seek(SeekFrom::Start(state.offset)).map_err(error)?;
+        let mut data = Vec::new();
+        file.take(length - state.offset)
+            .read_to_end(&mut data)
+            .map_err(error)?;
+        // A trailing line without a newline is still being written.
+        let Some(end) = data.iter().rposition(|&byte| byte == b'\n') else {
+            return Ok(());
+        };
+        state.offset += end as u64 + 1;
+        for line in data[..end].split(|&byte| byte == b'\n') {
+            let Ok(line) = std::str::from_utf8(line) else {
+                continue;
+            };
+            match parse_line(line.trim_end_matches('\r')) {
+                Some(Line::Record(record)) => self.apply_record(state, record),
+                Some(Line::Forget(id)) => self.apply_forget(state, &id),
+                Some(Line::Delete(id, entries)) => self.apply_delete(state, &id, &entries),
+                Some(Line::Clear(id)) => Self::apply_clear(state, &id),
+                None => (),
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_record(&self, state: &mut State, record: Record) {
+        if !state.seen.insert(record.id.clone()) {
+            return;
+        }
+        for entry in &record.entries {
+            let count = state.count(entry);
+            if entry.manual {
+                count.manual += 1;
+            } else {
+                count.accepted += 1;
+            }
+            self.update(state, entry);
+        }
+        state.records.push(record);
+    }
+
+    fn apply_forget(&self, state: &mut State, id: &str) {
+        state.seen.insert(id.to_owned());
+        let Some(at) = state.records.iter().rposition(|record| record.id == id) else {
+            return;
+        };
+        let record = state.records.remove(at);
+        for entry in &record.entries {
+            let count = state.count(entry);
+            if entry.manual {
+                count.manual = count.manual.saturating_sub(1);
+            } else {
+                count.accepted = count.accepted.saturating_sub(1);
+            }
+            self.update(state, entry);
+        }
+    }
+
+    fn apply_delete(&self, state: &mut State, id: &str, entries: &[Entry]) {
+        if !state.seen.insert(id.to_owned()) {
+            return;
+        }
+        let same = |a: &Entry, b: &Entry| {
+            a.before == b.before && a.reading == b.reading && a.surface == b.surface
+        };
+        for record in &mut state.records {
+            record
+                .entries
+                .retain(|entry| !entries.iter().any(|deleted| same(entry, deleted)));
+        }
+        state.records.retain(|record| !record.entries.is_empty());
+        for entry in entries {
+            *state.count(entry) = Count::default();
+            self.update(state, entry);
+        }
+    }
+
+    fn apply_clear(state: &mut State, id: &str) {
+        let mut seen = std::mem::take(&mut state.seen);
+        seen.insert(id.to_owned());
+        *state = State {
+            seen,
+            offset: state.offset,
+            next_id: state.next_id,
+            ..State::default()
+        };
+    }
+
+    fn weigh(&self, count: Count) -> Option<(i64, f32)> {
+        let mut bonus = ACCEPTED_BONUS * i64::from(count.accepted.min(ACCEPTED_CAP));
+        if count.manual > 0 {
+            bonus += MANUAL_BONUS + (MANUAL_STEP * f64::from(count.manual).ln()) as i64;
+        }
+        (bonus > 0).then(|| (bonus, self.zenz_margin * bonus as f32 / MANUAL_BONUS as f32))
+    }
+
+    fn update(&self, state: &mut State, entry: &Entry) {
+        let (reading, surface) = (entry.reading.as_str(), entry.surface.as_str());
+        if let Some((before_reading, before_surface)) = &entry.before {
+            let key = (
+                before_reading.clone(),
+                before_surface.clone(),
+                entry.reading.clone(),
+                entry.surface.clone(),
+            );
+            let count = state.pair_counts.get(&key).copied().unwrap_or_default();
+            let learned = self.weigh(count);
+            if learned.is_none() {
+                state.pair_counts.remove(&key);
+            }
+            Arc::make_mut(&mut state.index).set_pair(&key, learned);
+            return;
+        }
+        let key = (reading.to_owned(), surface.to_owned());
+        let count = state.counts.get(&key).copied().unwrap_or_default();
+        let learned = self.weigh(count).map(|(bonus, margin)| Learned {
+            bonus,
+            margin,
+            // The shape depends only on the dictionary; keep a computed one.
+            shape: state
+                .index
+                .get(reading, surface)
+                .map_or_else(Arc::default, |known| known.shape),
+        });
+        if learned.is_none() {
+            state.counts.remove(&key);
+        }
+        Arc::make_mut(&mut state.index).set(reading, surface, learned);
+    }
+}
+
+/// Byte ranges of `text` (the concatenated piece surfaces) that reproduce a
+/// learned clause or word, with the margin zenz needs to replace each.
+pub(crate) fn guards(index: Option<&Index>, reading: &str, pieces: &[Piece]) -> Vec<Guard> {
+    let Some(index) = index.filter(|index| !index.is_empty()) else {
+        return Vec::new();
+    };
+    let positions: Vec<usize> = reading
+        .char_indices()
+        .map(|(at, _)| at)
+        .chain(std::iter::once(reading.len()))
+        .collect();
+    let mut offsets = vec![0];
+    for piece in pieces {
+        offsets.push(offsets.last().unwrap() + piece.text.len());
+    }
+    let mut guards = Vec::new();
+    for first in 0..pieces.len() {
+        let mut surface = String::new();
+        for last in first..pieces.len().min(first + GUARD_PIECES) {
+            if last > first && pieces[last].start != pieces[last - 1].end {
+                break;
+            }
+            surface.push_str(&pieces[last].text);
+            let (Some(&start), Some(&end)) = (
+                positions.get(pieces[first].start),
+                positions.get(pieces[last].end),
+            ) else {
+                break;
+            };
+            let reading = &reading[start..end];
+            let learned = index.get(reading, &surface).map(|learned| learned.margin);
+            let pair = index.pair(reading, &surface).map(|pair| pair.margin);
+            for margin in [learned, pair].into_iter().flatten() {
+                guards.push(Guard {
+                    bytes: offsets[first]..offsets[last + 1],
+                    min_margin: margin,
+                });
+            }
+        }
+    }
+    guards
+}

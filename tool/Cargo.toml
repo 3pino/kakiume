@@ -1,0 +1,10 @@
+[package]
+name = "kakiume-tool"
+version = "0.1.0"
+edition = "2021"
+description = "History and user dictionary editor for kakiume"
+
+[dependencies]
+kakiume_core = { path = "../core", default-features = false }
+eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "wayland", "x11"] }
+egui_extras = "0.37"

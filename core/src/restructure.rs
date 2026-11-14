@@ -219,22 +219,23 @@ impl Prepared {
         reachable[surface.len()]
     }
 
-    pub(crate) fn paths(
+    pub(crate) fn paths<'a>(
         &self,
-        dict: &Dictionary,
+        lexicon: impl Into<search::Lexicon<'a>>,
         limit: usize,
         prefix: Option<&[u8]>,
     ) -> Vec<search::Candidate> {
+        let lexicon = lexicon.into();
         if self.units.iter().all(|unit| !unit.run.fixed) {
             return prefix.map_or_else(
-                || search::paths(dict, &self.reading, limit),
+                || search::paths(lexicon, &self.reading, limit),
                 |prefix| {
-                    search::with_prefix(dict, &self.reading, prefix)
+                    search::with_prefix(lexicon, &self.reading, prefix)
                         .into_iter()
                         .collect()
                 },
             );
         }
-        search::protected_paths(dict, self, limit, prefix)
+        search::protected_paths(lexicon, self, limit, prefix)
     }
 }

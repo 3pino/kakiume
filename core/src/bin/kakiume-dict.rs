@@ -19,6 +19,13 @@ fn run() -> Result<(), String> {
             dictionary.write_compiled(Path::new(target))?;
             println!("compiled with segmenter: {target}");
         }
+        [_, "add-pos", path, source, target] => {
+            // Older .kdict files lack the part-of-speech table user words need.
+            let mut dictionary = Dictionary::load_compiled(Path::new(path))?;
+            dictionary.add_pos(Path::new(source))?;
+            dictionary.write_compiled(Path::new(target))?;
+            println!("added part-of-speech table: {target}");
+        }
         [_, "query", path, reading] => {
             let dictionary = Dictionary::load_compiled(Path::new(path))?;
             for (i, candidate) in dictionary.candidates(reading, 9).iter().enumerate() {
@@ -35,7 +42,7 @@ fn run() -> Result<(), String> {
                 println!("{}. {candidate}", i + 1);
             }
         }
-        _ => return Err("usage: kakiume-dict compile <UTF-8 IPADIC directory> <output.kdict>\n       kakiume-dict compile-mozc <Mozc dictionary_oss directory> [matching segmenter.dat] <output.kdict>\n       kakiume-dict query <dictionary.kdict> <hiragana reading>\n       kakiume-dict query-boundary <dictionary.kdict> <hiragana reading> <split character offset>".into()),
+        _ => return Err("usage: kakiume-dict compile <UTF-8 IPADIC directory> <output.kdict>\n       kakiume-dict compile-mozc <Mozc dictionary_oss directory> [matching segmenter.dat] <output.kdict>\n       kakiume-dict add-pos <dictionary.kdict> <Mozc id.def | UTF-8 IPADIC directory> <output.kdict>\n       kakiume-dict query <dictionary.kdict> <hiragana reading>\n       kakiume-dict query-boundary <dictionary.kdict> <hiragana reading> <split character offset>".into()),
     }
     Ok(())
 }

@@ -3,6 +3,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <msctf.h>
+#include <InputScope.h>
 #include <wrl/client.h>
 #include <string>
 #include <list>
@@ -20,6 +21,7 @@
 #include <algorithm>
 #include "candidate_window.h"
 #include "composition_text.h"
+#include "language_bar.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -28,6 +30,8 @@ static const CLSID kService = {0x409a49a3, 0xd87c, 0x4712, {0xa1, 0x5a, 0x19, 0x
 static const GUID kProfile = {0xbb44f392, 0x37db, 0x44e0, {0x87, 0x83, 0xef, 0xb4, 0xe8, 0x80, 0xbd, 0xa5}};
 static const GUID kPreeditAttribute = {0xe387b448, 0xa108, 0x4826, {0x90, 0x12, 0x04, 0x68, 0x93, 0x8b, 0x55, 0xa2}};
 static const GUID kConversionAttribute = {0xe387b449, 0xa108, 0x4826, {0x90, 0x12, 0x04, 0x68, 0x93, 0x8b, 0x55, 0xa2}};
+// InputScope.h only declares this GUID (no import library defines it).
+static const GUID kInputScopeProperty = {0x1713dd5a, 0x68e7, 0x4a5b, {0x9a, 0xf6, 0x59, 0x2a, 0x59, 0x5c, 0x77, 0x8d}};
 static HMODULE g_module;
 static volatile LONG g_objects = 0;
 static volatile LONG g_locks = 0;
@@ -69,6 +73,44 @@ static void trace(const char* format, ...) {
 }
 
 class Service;
+
+// Password, PIN and private (e.g. InPrivate browsing) fields. The core then
+// commits without recording conversion history. Unknown scopes are not sensitive.
+static bool kakiume_sensitive_field(ITfContext* context, TfEditCookie cookie) {
+    TF_SELECTION selection{};
+    ULONG fetched = 0;
+    if (FAILED(context->GetSelection(cookie, TF_DEFAULT_SELECTION, 1, &selection, &fetched)) || !fetched ||
+        !selection.range)
+        return false;
+    ComPtr<ITfRange> range;
+    range.Attach(selection.range);
+    ComPtr<ITfProperty> property;
+    if (FAILED(context->GetProperty(kInputScopeProperty, &property)) || !property) return false;
+    VARIANT value;
+    VariantInit(&value);
+    bool sensitive = false;
+    if (SUCCEEDED(property->GetValue(cookie, range.Get(), &value)) && value.vt == VT_UNKNOWN && value.punkVal) {
+        ComPtr<ITfInputScope> scope;
+        InputScope* scopes = nullptr;
+        UINT count = 0;
+        if (SUCCEEDED(value.punkVal->QueryInterface(IID_PPV_ARGS(&scope))) &&
+            SUCCEEDED(scope->GetInputScopes(&scopes, &count)) && scopes) {
+            for (UINT i = 0; i < count; ++i) {
+                switch (scopes[i]) {
+                case IS_PASSWORD: case IS_PRIVATE: case IS_NUMERIC_PASSWORD:
+                case IS_NUMERIC_PIN: case IS_ALPHANUMERIC_PIN: case IS_ALPHANUMERIC_PIN_SET:
+                    sensitive = true;
+                    break;
+                default:
+                    break;
+                }
+            }
+            CoTaskMemFree(scopes);
+        }
+    }
+    VariantClear(&value);
+    return sensitive;
+}
 static thread_local std::vector<Service*> g_input_services;
 static LRESULT CALLBACK input_message_proc(int code,WPARAM removed,LPARAM data);
 
@@ -174,6 +216,7 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
     UINT candidates_dpi_ = 0;
     KakiumeCandidateFrame candidates_frame_;
     HHOOK input_message_hook_ = nullptr;
+    KakiumeModeButton* mode_button_ = nullptr; // あ/A in the taskbar indicator.
     KakiumeContext* keepalive_ = nullptr; // Keeps the shared inference worker loaded across sessions.
     bool updates_timer_ = false;
     HWND updates_window_ = nullptr;
@@ -259,6 +302,7 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
         }
     public:
         bool consumed = false;
+        int toggle = -1; // 0/1: switch Japanese input off/on instead of a key.
         std::vector<INPUT> replay; // Deliver only after the edit lock is released.
         Edit(Service* service, ITfContext* context, KakiumePhysicalKeyEvent event, bool polling = false, unsigned long long serial = 0)
             : service_(service), context_(context), event_(event), polling_(polling), serial_(serial) { service_->AddRef(); }
@@ -295,7 +339,11 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
                 if (!current) return S_FALSE;
             }
             if (!current) return E_OUTOFMEMORY;
-            KakiumeResult* output = polling_ ? kakiume_poll(current->core) : kakiume_handle_physical_key(current->core, &event_);
+            if (!polling_)
+                kakiume_set_sensitive(current->core, kakiume_sensitive_field(context_.Get(), cookie) ? 1 : 0);
+            KakiumeResult* output = toggle >= 0 ? kakiume_set_ime_enabled(current->core, static_cast<uint8_t>(toggle))
+                : polling_ ? kakiume_poll(current->core) : kakiume_handle_physical_key(current->core, &event_);
+            if (toggle >= 0) service_->refresh_mode();
             if (!output && polling_) return S_OK;
             if (!output) { service_->abort_edit(current, cookie); return E_FAIL; }
             trace("core session=%p kind=%u code=%u mods=%u status=%u consumed=%u preedit_bytes=%zu commit_bytes=%zu choices=%zu composition=%d core_ms=%llu",
@@ -466,6 +514,56 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
         return DefWindowProcW(window, message, wparam, lparam);
     }
 
+    // The focused session, without creating one.
+    Session* focused_session() {
+        if (!manager_) return nullptr;
+        ComPtr<ITfDocumentMgr> document;
+        ComPtr<ITfContext> top;
+        if (FAILED(manager_->GetFocus(&document)) || !document || FAILED(document->GetTop(&top)) || !top) return nullptr;
+        for (auto& item : sessions_)
+            if (!item.retired && item.context.Get() == top.Get()) return &item;
+        return nullptr;
+    }
+
+    void mode_command(UINT command, POINT point) {
+        trace("langbar_command %u", command);
+        switch (command) {
+        case kKakiumeMenuOpen: {
+            DWORD error = 0;
+            UINT chosen = kakiume_mode_menu(!mode_button_ || mode_button_->enabled(), point, g_module, &error);
+            trace("langbar_menu chosen=%u error=%lu", chosen, static_cast<unsigned long>(error));
+            if (chosen) mode_command(chosen, point);
+            break;
+        }
+        case kKakiumeMenuHiragana: case kKakiumeMenuDirect: {
+            if (!manager_) return;
+            ComPtr<ITfDocumentMgr> document;
+            ComPtr<ITfContext> context;
+            if (FAILED(manager_->GetFocus(&document)) || !document || FAILED(document->GetTop(&context)) || !context) return;
+            Session* current = session(context.Get());
+            if (!current) return;
+            Edit* edit = new (std::nothrow) Edit(this, context.Get(), {}, false, current->serial);
+            if (!edit) return;
+            edit->toggle = command == kKakiumeMenuHiragana ? 1 : 0;
+            HRESULT edit_hr = E_FAIL;
+            // Outside key handling TSF may only grant an asynchronous edit session.
+            context->RequestEditSession(client_, edit, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, &edit_hr);
+            edit->Release();
+            break;
+        }
+        case kKakiumeMenuHistory: case kKakiumeMenuDictionary: case kKakiumeMenuSettings: {
+            const wchar_t* page = command == kKakiumeMenuHistory ? L"history"
+                : command == kKakiumeMenuDictionary ? L"dictionary" : L"settings";
+            if (!kakiume_launch_tool(g_module, page))
+                MessageBoxW(nullptr, L"kakiume-tool.exe を起動できませんでした。",
+                    L"kakiume", MB_OK | MB_ICONERROR);
+            break;
+        }
+        default:
+            break;
+        }
+    }
+
     void suspend_updates() {
         hide_candidates();
         for (auto& item : sessions_) if (item.core) kakiume_suspend(item.core);
@@ -473,6 +571,12 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
     }
 
 public:
+    // Shows the focused session's input mode; a new session starts on.
+    void refresh_mode() {
+        if (!mode_button_) return;
+        Session* current = focused_session();
+        mode_button_->set_enabled(!current || !current->core || kakiume_ime_enabled(current->core));
+    }
     Service() { InterlockedIncrement(&g_objects); }
     ~Service() {
         if (manager_) Deactivate();
@@ -618,12 +722,34 @@ public:
         }
         InterlockedIncrement(&g_locks); // A live callback must keep this DLL loaded.
         g_input_services.push_back(this);
+        ComPtr<ITfLangBarItemMgr> bar;
+        if (SUCCEEDED(manager_.As(&bar))) {
+            mode_button_ = new (std::nothrow) KakiumeModeButton(kService, [this](UINT command, POINT point) {
+                AddRef();
+                mode_command(command, point);
+                Release();
+            });
+            HRESULT added = mode_button_ ? bar->AddItem(mode_button_) : E_OUTOFMEMORY;
+            trace("langbar_add hr=%08lx", static_cast<unsigned long>(added));
+            if (mode_button_ && FAILED(added)) {
+                mode_button_->detach();
+                mode_button_->Release();
+                mode_button_ = nullptr;
+            }
+        }
         trace("input_delivery_ready thread=%lu", GetCurrentThreadId());
         trace("activate_done service=%p", this);
         return hr;
     }
     STDMETHODIMP Deactivate() override {
         trace("deactivate service=%p", this);
+        if (mode_button_) {
+            ComPtr<ITfLangBarItemMgr> bar;
+            if (manager_ && SUCCEEDED(manager_.As(&bar))) bar->RemoveItem(mode_button_);
+            mode_button_->detach(); // TSF may still hold it; never call back into this service.
+            mode_button_->Release();
+            mode_button_ = nullptr;
+        }
         g_input_services.erase(std::remove(g_input_services.begin(),g_input_services.end(),this),g_input_services.end());
         if (input_message_hook_) {
             if (UnhookWindowsHookEx(input_message_hook_)) InterlockedDecrement(&g_locks);
@@ -661,7 +787,7 @@ public:
     }
     STDMETHODIMP OnInitDocumentMgr(ITfDocumentMgr*) override { return S_OK; }
     STDMETHODIMP OnUninitDocumentMgr(ITfDocumentMgr*) override { return S_OK; }
-    STDMETHODIMP OnSetFocus(ITfDocumentMgr*, ITfDocumentMgr*) override { suspend_updates(); return S_OK; }
+    STDMETHODIMP OnSetFocus(ITfDocumentMgr*, ITfDocumentMgr*) override { suspend_updates(); refresh_mode(); return S_OK; }
     STDMETHODIMP OnPushContext(ITfContext*) override { suspend_updates(); return S_OK; }
     STDMETHODIMP OnPopContext(ITfContext* context) override {
         trace("pop_context context=%p", context);
@@ -783,6 +909,7 @@ public:
         --key_dispatch_depth_;
         prune_sessions();
         schedule_updates();
+        refresh_mode(); // ime_on / ime_off bindings.
         return S_OK;
     }
     STDMETHODIMP OnTestKeyDown(ITfContext*, WPARAM, LPARAM, BOOL* e) override { return native_tsf(e); }
@@ -906,8 +1033,9 @@ STDAPI DllRegisterServer() {
     ComPtr<ITfCategoryMgr> category;
     hr = CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&category));
     if (FAILED(hr)) { std::fprintf(stderr, "CategoryMgr activation: %08lx\n", (unsigned long)hr); return hr; }
-    hr = category->RegisterCategory(kService, GUID_TFCAT_TIP_KEYBOARD, kService);
-    if (SUCCEEDED(hr)) hr = category->RegisterCategory(kService, GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER, kService);
+    // SYSTRAYSUPPORT: without it Windows 8+ hides the input mode item (あ/A) in the taskbar.
+    for (const GUID* type : {&GUID_TFCAT_TIP_KEYBOARD, &GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER, &GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT})
+        if (SUCCEEDED(hr)) hr = category->RegisterCategory(kService, *type, kService);
     if (FAILED(hr)) std::fprintf(stderr, "RegisterCategory: %08lx\n", (unsigned long)hr);
     return hr;
 }
@@ -918,6 +1046,7 @@ STDAPI DllUnregisterServer() {
     if (SUCCEEDED(CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&category))))
         category->UnregisterCategory(kService, GUID_TFCAT_TIP_KEYBOARD, kService);
     if (category) category->UnregisterCategory(kService, GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER, kService);
+    if (category) category->UnregisterCategory(kService, GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT, kService);
     ComPtr<ITfInputProcessorProfileMgr> profiles;
     if (SUCCEEDED(CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&profiles))))
         profiles->UnregisterProfile(kService, MAKELANGID(LANG_JAPANESE, SUBLANG_JAPANESE_JAPAN), kProfile, 0);

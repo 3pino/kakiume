@@ -298,9 +298,9 @@ impl neural::Evaluator for Repair {
             !text.contains("無い"),
             "unprotected draft reached zenz: {text}"
         );
-        Ok(neural::Evaluation {
-            correction: Some(self.prefix.as_bytes().to_vec()),
-        })
+        Ok(neural::Evaluation::repair(Some(
+            self.prefix.as_bytes().to_vec(),
+        )))
     }
 }
 

@@ -1,6 +1,6 @@
 //! Shared background inference. The queue holds at most one waiting task per
 //! context; replies are revision checked, and no worker touches a UI/core pointer.
-use crate::{config::Settings, input::InputText, restructure, search};
+use crate::{config::Settings, input::InputText, learning, restructure, search};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex, OnceLock, Weak};
@@ -41,6 +41,8 @@ pub(crate) enum Task {
         reading: String,
         source: Option<InputText>,
         candidates: Vec<String>,
+        /// The previous clause (reading, surface), for learned pairs.
+        before: Option<(String, String)>,
         left: String,
         right: String,
     },
@@ -52,6 +54,7 @@ fn same_task(before: Option<&Task>, after: Option<&Task>) -> bool {
                 reading: a,
                 source: ai,
                 candidates: ac,
+                before: ab,
                 left: al,
                 right: ar,
             }),
@@ -59,12 +62,14 @@ fn same_task(before: Option<&Task>, after: Option<&Task>) -> bool {
                 reading: b,
                 source: bi,
                 candidates: bc,
+                before: bb,
                 left: bl,
                 right: br,
             }),
         ) => {
             a == b
                 && ai == bi
+                && ab == bb
                 && al == bl
                 && ar == br
                 && ac.len() == bc.len()
@@ -236,8 +241,57 @@ fn shared_worker(settings: &Arc<Settings>) -> Arc<Worker> {
     worker
 }
 
+/// A draft token the model would not have written (teacher forcing).
+#[derive(Clone, Debug)]
+pub(crate) struct Disagreement {
+    /// Draft bytes covered by the disputed token.
+    pub span: std::ops::Range<usize>,
+    /// Logit of the model's token minus the logit of the draft token.
+    pub margin: f32,
+    /// Draft bytes before the token followed by the model's token.
+    pub prefix: Vec<u8>,
+}
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Evaluation {
-    pub correction: Option<Vec<u8>>,
+    /// In draft order. Later entries are conditioned on the draft, not on the
+    /// earlier corrections, so they stay valid when an earlier one is rejected.
+    pub disagreements: Vec<Disagreement>,
+}
+/// Draft bytes that reproduce learned history. zenz may change them only when
+/// its margin reaches `min_margin`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Guard {
+    pub bytes: std::ops::Range<usize>,
+    pub min_margin: f32,
+}
+impl Evaluation {
+    /// An unconditional correction (no margin information).
+    #[cfg(test)]
+    pub fn repair(prefix: Option<Vec<u8>>) -> Self {
+        Self {
+            disagreements: prefix
+                .into_iter()
+                .map(|prefix| Disagreement {
+                    span: 0..0,
+                    margin: f32::INFINITY,
+                    prefix,
+                })
+                .collect(),
+        }
+    }
+    /// The first correction that no learned guard vetoes.
+    pub fn correction(&self, guards: &[Guard]) -> Option<&[u8]> {
+        self.disagreements
+            .iter()
+            .find(|disagreement| {
+                !guards.iter().any(|guard| {
+                    disagreement.span.start < guard.bytes.end
+                        && guard.bytes.start < disagreement.span.end
+                        && disagreement.margin < guard.min_margin
+                })
+            })
+            .map(|disagreement| disagreement.prefix.as_slice())
+    }
 }
 pub(crate) trait Evaluator {
     fn evaluate(
@@ -295,6 +349,11 @@ fn run_queue(
         };
         let current = || mailbox.lock().expect("mailbox").revision == revision;
         let mut warning = None;
+        // One history snapshot per task: draft, guards and repairs agree.
+        let learned = settings.learning.as_ref().map(|store| store.index());
+        let learned = learned.as_deref();
+        let user = settings.user_dictionary.as_ref().map(|store| store.words());
+        let user = user.as_deref();
         let reply = match task {
             Task::Live(input) => {
                 let mut left = String::new();
@@ -310,7 +369,13 @@ fn run_queue(
                         .all(|run| run.alternatives.is_empty() && (!run.fixed || run.restruct))
                     {
                         settings.dictionary.as_ref().and_then(|dict| {
-                            let mut best = prepared.paths(dict, 9, None).into_iter().next()?;
+                            let lexicon = search::Lexicon {
+                                dict,
+                                learned,
+                                user,
+                                before: None,
+                            };
+                            let mut best = prepared.paths(lexicon, 9, None).into_iter().next()?;
                             if settings.conversion.backend == Backend::Zenz
                                 && input.0.iter().any(|run| !run.fixed)
                                 && japanese(&prepared.reading)
@@ -323,9 +388,14 @@ fn run_queue(
                                     &best.text,
                                 ) {
                                     Ok(evaluation) => {
-                                        if let Some(prefix) = evaluation.correction {
+                                        let guards = learning::guards(
+                                            learned,
+                                            &prepared.reading,
+                                            &best.pieces,
+                                        );
+                                        if let Some(prefix) = evaluation.correction(&guards) {
                                             if let Some(fixed) = prepared
-                                                .paths(dict, 2, Some(&prefix))
+                                                .paths(lexicon, 2, Some(prefix))
                                                 .into_iter()
                                                 .next()
                                             {
@@ -353,6 +423,7 @@ fn run_queue(
                 reading,
                 source,
                 candidates,
+                before,
                 left,
                 right,
             } => {
@@ -368,20 +439,27 @@ fn run_queue(
                         let prepared = source.as_ref().map(|input| {
                             restructure::Prepared::new(input, settings.dictionary.as_ref())
                         });
+                        let before = before.as_ref().map(|(r, s)| (r.as_str(), s.as_str()));
+                        let lexicon = search::Lexicon {
+                            dict,
+                            learned,
+                            user,
+                            before,
+                        };
                         let mut draft = first.clone();
                         for _ in 0..settings.conversion.inference_limit {
                             if !current() {
                                 break;
                             }
-                            match evaluate(&mut *evaluator, &reading, &left, &right, &draft) {
-                                Ok(Evaluation {
-                                    correction: Some(prefix),
-                                    ..
-                                }) => {
+                            let evaluation =
+                                evaluate(&mut *evaluator, &reading, &left, &right, &draft);
+                            let guards = focus_guards(learned, dict, before, &reading, &draft);
+                            match evaluation.as_ref().map(|e| e.correction(&guards)) {
+                                Ok(Some(prefix)) => {
                                     let path = prepared.as_ref().map_or_else(
-                                        || search::with_prefix(dict, &reading, &prefix),
+                                        || search::with_prefix(lexicon, &reading, prefix),
                                         |input| {
-                                            input.paths(dict, 2, Some(&prefix)).into_iter().next()
+                                            input.paths(lexicon, 2, Some(prefix)).into_iter().next()
                                         },
                                     );
                                     let Some(path) = path else {
@@ -392,9 +470,9 @@ fn run_queue(
                                     }
                                     draft = path.text;
                                 }
-                                Ok(_) => break,
+                                Ok(None) => break,
                                 Err(error) => {
-                                    warning = Some(error);
+                                    warning = Some(error.clone());
                                     break;
                                 }
                             }
@@ -428,6 +506,39 @@ fn run_queue(
     }
 }
 
+// A focused clause draft is only a string: recover its dictionary pieces to
+// find learned words inside it, and guard the whole clause if it was learned.
+fn focus_guards(
+    learned: Option<&learning::Index>,
+    dict: &crate::dictionary::Dictionary,
+    before: Option<(&str, &str)>,
+    reading: &str,
+    draft: &str,
+) -> Vec<Guard> {
+    let Some(index) = learned.filter(|index| !index.is_empty()) else {
+        return Vec::new();
+    };
+    let mut guards = search::exact_path(dict, reading, draft)
+        .map(|path| learning::guards(Some(index), reading, &path.pieces))
+        .unwrap_or_default();
+    let whole = index.get(reading, draft).map(|learned| learned.margin);
+    // A pair learned after the previous clause protects the whole clause.
+    let pair = before.and_then(|(before_reading, before_surface)| {
+        index
+            .following(before_reading, before_surface)
+            .iter()
+            .find(|pair| pair.reading == reading && pair.surface == draft)
+            .map(|pair| pair.margin)
+    });
+    for margin in [whole, pair].into_iter().flatten() {
+        guards.push(Guard {
+            bytes: 0..draft.len(),
+            min_margin: margin,
+        });
+    }
+    guards
+}
+
 #[cfg(feature = "zenz")]
 mod native;
 
@@ -444,6 +555,7 @@ mod tests {
             reading: "A".into(),
             source: None,
             candidates: vec!["A".into()],
+            before: None,
             left: String::new(),
             right: String::new(),
         });
@@ -476,6 +588,7 @@ mod tests {
                 reading: text.into(),
                 source: None,
                 candidates: vec![text.into()],
+                before: None,
                 left: String::new(),
                 right: String::new(),
             })

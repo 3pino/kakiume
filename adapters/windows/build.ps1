@@ -19,7 +19,10 @@ if ($NoZenz) {
 }
 & cargo build --release --manifest-path (Join-Path $root 'core/Cargo.toml') --target $target @cargoOptions
 if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
-$rustOut = Join-Path $root "core/target/$target/release"
+# zenz (llama.cpp/MSBuild) fails under a WSL UNC target directory; set
+# CARGO_TARGET_DIR to a local Windows path in that case.
+$targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'core/target' }
+$rustOut = Join-Path $targetDir "$target/release"
 $out = Join-Path $root 'build/windows-x64'
 New-Item -ItemType Directory -Force $out | Out-Null
 & cl.exe /nologo /std:c++17 /EHsc /utf-8 /LD /Fo:"$(Join-Path $out 'tsf.obj')" /I"$(Join-Path $root 'include')" `
@@ -57,5 +60,15 @@ if ($LASTEXITCODE -ne 0) { throw 'Candidate layout test failed' }
 if ($LASTEXITCODE -ne 0) { throw 'Composition text test build failed' }
 & (Join-Path $out 'windows_composition_text.exe')
 if ($LASTEXITCODE -ne 0) { throw 'Composition text test failed' }
+& cl.exe /nologo /std:c++17 /EHsc /utf-8 /Fo:"$(Join-Path $out 'windows_language_bar.obj')" `
+    /Fe:"$(Join-Path $out 'windows_language_bar.exe')" "$(Join-Path $root 'tests/windows_language_bar.cpp')" /link user32.lib gdi32.lib advapi32.lib oleaut32.lib
+if ($LASTEXITCODE -ne 0) { throw 'Language bar test build failed' }
+& (Join-Path $out 'windows_language_bar.exe')
+if ($LASTEXITCODE -ne 0) { throw 'Language bar test failed' }
+# History and user dictionary editor, started from the taskbar menu.
+& cargo build --release --manifest-path (Join-Path $root 'tool/Cargo.toml') --target $target
+if ($LASTEXITCODE -ne 0) { throw 'kakiume-tool build failed' }
+$toolTarget = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'tool/target' }
+Copy-Item (Join-Path $toolTarget "$target/release/kakiume-tool.exe") $out -Force
 Write-Host "Built: $out\kakiume_tsf.dll"
 Write-Host 'Register from an elevated Windows PowerShell: adapters/windows/register.ps1'

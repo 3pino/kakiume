@@ -30,10 +30,10 @@ impl Evaluator for Mock {
         if self.fail {
             return Err("test backend unavailable".into());
         }
-        Ok(Evaluation {
-            correction: (reading.starts_with("はし") && !text.starts_with('橋'))
+        Ok(Evaluation::repair(
+            (reading.starts_with("はし") && !text.starts_with('橋'))
                 .then(|| "橋".as_bytes().to_vec()),
-        })
+        ))
     }
 }
 fn dictionary() -> Dictionary {

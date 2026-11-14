@@ -21,6 +21,15 @@ enum Model {
     Mozc,
 }
 
+/// Parts of speech a user dictionary word can take, by their dictionary
+/// features (IPADIC style; Mozc's id.def uses the same names).
+pub(crate) const POS_FEATURES: [&[&str]; 4] = [
+    &["名詞", "一般"],
+    &["名詞", "固有名詞", "一般"],
+    &["名詞", "固有名詞", "人名", "一般"],
+    &["名詞", "固有名詞", "地域", "一般"],
+];
+
 #[derive(Debug, Default)]
 pub struct Dictionary {
     model: Model,
@@ -29,6 +38,19 @@ pub struct Dictionary {
     pub(super) matrix: Vec<i16>,
     pub(super) left_count: usize,
     pub(super) max_reading: usize,
+    /// Context IDs (left, right) of each `POS_FEATURES` entry, if known.
+    pub(super) pos: [Option<(usize, usize)>; POS_FEATURES.len()],
+}
+
+// Whether `features` (comma separated) is exactly this part of speech: the
+// named fields followed only by "*" (no conjugation or lexical form).
+fn pos_class<'a>(features: impl IntoIterator<Item = &'a str>) -> Option<usize> {
+    let features: Vec<_> = features.into_iter().collect();
+    POS_FEATURES.iter().position(|pos| {
+        features.len() >= pos.len()
+            && features[..pos.len()] == pos[..]
+            && features[pos.len()..].iter().all(|field| *field == "*")
+    })
 }
 
 fn csv_fields(line: &str) -> Result<Vec<String>, String> {
@@ -116,24 +138,7 @@ impl Dictionary {
     pub fn load_mozc_oss(dir: &Path) -> Result<Self, String> {
         let ids = fs::read_to_string(dir.join("id.def"))
             .map_err(|e| format!("{}: {e}", dir.join("id.def").display()))?;
-        let size = ids
-            .lines()
-            .enumerate()
-            .try_fold(0usize, |count, (index, line)| {
-                let id = line
-                    .split_whitespace()
-                    .next()
-                    .ok_or("id.def: empty entry")?
-                    .parse::<usize>()
-                    .map_err(|_| "id.def: invalid ID")?;
-                if index != id {
-                    return Err("id.def: IDs must be consecutive");
-                }
-                Ok(count + 1)
-            })?;
-        if size == 0 || size > 10_000 || size > u16::MAX as usize {
-            return Err("id.def: invalid number of IDs".into());
-        }
+        let (size, pos) = mozc_ids(&ids)?;
         let matrix_path = dir.join("connection_single_column.txt");
         let matrix_file =
             fs::File::open(&matrix_path).map_err(|e| format!("{}: {e}", matrix_path.display()))?;
@@ -167,6 +172,7 @@ impl Dictionary {
             matrix,
             left_count: size,
             max_reading: 0,
+            pos,
         };
         for index in 0..10 {
             let path = dir.join(format!("dictionary{index:02}.txt"));
@@ -277,7 +283,11 @@ impl Dictionary {
             matrix,
             left_count,
             max_reading: 0,
+            pos: Default::default(),
         };
+        // The most common context IDs of each user part of speech.
+        let mut pos_counts: Vec<HashMap<(usize, usize), usize>> =
+            vec![HashMap::new(); POS_FEATURES.len()];
         let mut files: Vec<_> = fs::read_dir(dir)
             .map_err(|e| format!("{}: {e}", dir.display()))?
             .map(|entry| entry.map(|entry| entry.path()))
@@ -326,6 +336,9 @@ impl Dictionary {
                         number + 1
                     ));
                 }
+                if let Some(class) = pos_class(fields[4..10].iter().map(String::as_str)) {
+                    *pos_counts[class].entry((left, right)).or_default() += 1;
+                }
                 if fields[11] == "*" || fields[11].is_empty() || fields[0].is_empty() {
                     continue;
                 }
@@ -339,8 +352,44 @@ impl Dictionary {
                 });
             }
         }
+        for (class, counts) in pos_counts.into_iter().enumerate() {
+            dictionary.pos[class] = counts
+                .into_iter()
+                .max_by_key(|&(ids, count)| (count, std::cmp::Reverse(ids)))
+                .map(|(ids, _)| ids);
+        }
         dictionary.normalize_words();
         Ok(dictionary)
+    }
+
+    /// Context IDs of a user part of speech (an index into `POS_FEATURES`).
+    pub(crate) fn pos_ids(&self, class: usize) -> Option<(usize, usize)> {
+        self.pos.get(class).copied().flatten()
+    }
+
+    /// Adds the part-of-speech table to a dictionary compiled without one,
+    /// from the id.def (Mozc) or CSV directory (IPADIC) it was built from.
+    pub fn add_pos(&mut self, source: &Path) -> Result<(), String> {
+        let pos = if source.is_dir() {
+            let ipadic = Self::load_ipadic(source)?;
+            if ipadic.model != self.model || ipadic.left_count != self.left_count {
+                return Err("the IPADIC source does not match the dictionary".into());
+            }
+            ipadic.pos
+        } else {
+            let ids =
+                fs::read_to_string(source).map_err(|e| format!("{}: {e}", source.display()))?;
+            let (size, pos) = mozc_ids(&ids)?;
+            if self.model != Model::Mozc || size != self.left_count {
+                return Err("id.def does not match the dictionary".into());
+            }
+            pos
+        };
+        if pos.iter().all(Option::is_none) {
+            return Err("no user part of speech found in the source".into());
+        }
+        self.pos = pos;
+        Ok(())
     }
 
     /// String-only view of the shared lattice search (also used by the CLI).
@@ -361,12 +410,44 @@ impl Dictionary {
     }
 }
 
+// Mozc id.def: consecutive "ID features" lines. Returns the number of IDs and
+// the user parts of speech found.
+type PosTable = [Option<(usize, usize)>; POS_FEATURES.len()];
+fn mozc_ids(ids: &str) -> Result<(usize, PosTable), String> {
+    let mut pos: PosTable = Default::default();
+    let mut size = 0;
+    for (index, line) in ids.lines().enumerate() {
+        let mut fields = line.split_whitespace();
+        let id = fields
+            .next()
+            .ok_or("id.def: empty entry")?
+            .parse::<usize>()
+            .map_err(|_| "id.def: invalid ID")?;
+        if index != id {
+            return Err("id.def: IDs must be consecutive".into());
+        }
+        if let Some(class) = fields
+            .next()
+            .and_then(|features| pos_class(features.split(',')))
+        {
+            pos[class].get_or_insert((id, id));
+        }
+        size += 1;
+    }
+    if size == 0 || size > 10_000 || size > u16::MAX as usize {
+        return Err("id.def: invalid number of IDs".into());
+    }
+    Ok((size, pos))
+}
+
 // Portable, versioned format: magic, version, model, dimensions, word count,
 // matrix (LE i16), sorted UTF-8 reading groups, then (left, right, cost, surface).
-// v3 appends an optional Mozc segmenter; v1/v2 remain readable.
+// v3 appends an optional Mozc segmenter; v4 always has a segmenter length
+// (0 = none) followed by the user part-of-speech table. v1-v3 remain readable.
 // Never deserialize native Rust layouts or trust sizes from the file.
 const MAGIC: &[u8; 8] = b"KAKIDIC\0";
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
+const SEGMENTER_VERSION: u32 = 3;
 const MAX_FILE: u64 = 256 * 1024 * 1024;
 const MAX_WORDS: u32 = 2_000_000;
 
@@ -436,8 +517,15 @@ impl Dictionary {
         }
         let mut bytes = Vec::new();
         bytes.extend_from_slice(MAGIC);
+        let has_pos = self.pos.iter().any(Option::is_some);
         for value in [
-            if self.segmenter.is_some() { VERSION } else { 2 },
+            if has_pos {
+                VERSION
+            } else if self.segmenter.is_some() {
+                SEGMENTER_VERSION
+            } else {
+                2
+            },
             match self.model {
                 Model::Ipadic => 0,
                 Model::Mozc => 1,
@@ -468,11 +556,41 @@ impl Dictionary {
             let raw = segmenter.raw();
             bytes.extend_from_slice(&(raw.len() as u32).to_le_bytes());
             bytes.extend_from_slice(raw);
+        } else if has_pos {
+            bytes.extend_from_slice(&0u32.to_le_bytes());
+        }
+        if has_pos {
+            let known: Vec<_> = self
+                .pos
+                .iter()
+                .enumerate()
+                .filter_map(|(class, ids)| ids.map(|ids| (class, ids)))
+                .collect();
+            bytes.extend_from_slice(&(known.len() as u32).to_le_bytes());
+            for (class, (left, right)) in known {
+                bytes.extend_from_slice(&(class as u32).to_le_bytes());
+                bytes.extend_from_slice(&(left as u16).to_le_bytes());
+                bytes.extend_from_slice(&(right as u16).to_le_bytes());
+            }
         }
         if bytes.len() as u64 > MAX_FILE {
             return Err("compiled dictionary too large".into());
         }
         fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// Whether a compiled dictionary has the part-of-speech table user words
+    /// need. Reads only the header.
+    pub fn compiled_has_pos(path: &Path) -> Result<bool, String> {
+        use std::io::Read;
+        let mut header = [0u8; 12];
+        fs::File::open(path)
+            .and_then(|mut file| file.read_exact(&mut header))
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        if &header[..8] != MAGIC {
+            return Err(format!("{}: invalid dictionary magic", path.display()));
+        }
+        Ok(u32::from_le_bytes(header[8..].try_into().unwrap()) >= VERSION)
     }
 
     pub fn load_compiled(path: &Path) -> Result<Self, String> {
@@ -499,7 +617,7 @@ impl Dictionary {
         let version = r.u32()?;
         let model = match version {
             1 => Model::Ipadic, // Existing IPADIC .kdict files remain usable.
-            2 | VERSION => match r.u32()? {
+            2 | SEGMENTER_VERSION | VERSION => match r.u32()? {
                 0 => Model::Ipadic,
                 1 => Model::Mozc,
                 _ => return Err("unsupported dictionary model".into()),
@@ -534,6 +652,7 @@ impl Dictionary {
             matrix,
             left_count,
             max_reading: 0,
+            pos: Default::default(),
         };
         let mut remaining = count;
         for _ in 0..groups {
@@ -566,13 +685,34 @@ impl Dictionary {
         if remaining != 0 {
             return Err("invalid dictionary word count".into());
         }
-        if version == VERSION {
-            if model != Model::Mozc {
-                return Err("segmenter requires Mozc model".into());
-            }
+        if version >= SEGMENTER_VERSION {
             let size = r.u32()? as usize;
-            let raw = r.take(size)?.to_vec();
-            dictionary.segmenter = Some(Segmenter::parse(raw, left_count)?);
+            if size > 0 || version == SEGMENTER_VERSION {
+                if model != Model::Mozc {
+                    return Err("segmenter requires Mozc model".into());
+                }
+                let raw = r.take(size)?.to_vec();
+                dictionary.segmenter = Some(Segmenter::parse(raw, left_count)?);
+            }
+        }
+        if version >= VERSION {
+            let count = r.u32()? as usize;
+            if count > POS_FEATURES.len() {
+                return Err("invalid part-of-speech table".into());
+            }
+            for _ in 0..count {
+                let class = r.u32()? as usize;
+                let left = r.u16()? as usize;
+                let right = r.u16()? as usize;
+                if class >= POS_FEATURES.len()
+                    || dictionary.pos[class].is_some()
+                    || left >= left_count
+                    || right >= right_count
+                {
+                    return Err("invalid part-of-speech table".into());
+                }
+                dictionary.pos[class] = Some((left, right));
+            }
         }
         if r.offset != source.len() {
             return Err("invalid dictionary size".into());
@@ -591,7 +731,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(
             dir.join("id.def"),
-            "0 BOS/EOS,*,*,*,*,*,*\n1 名詞,*,*,*,*,*,*\n2 名詞,*,*,*,*,*,*\n",
+            "0 BOS/EOS,*,*,*,*,*,*\n1 名詞,一般,*,*,*,*,*\n2 名詞,一般,*,*,*,*,京\n",
         )
         .unwrap();
         // Row-major by previous right ID and next left ID. EOS cost differs by right ID.
@@ -605,6 +745,9 @@ mod tests {
             fs::write(dir.join(format!("dictionary{index:02}.txt")), "").unwrap();
         }
         let mut dic = Dictionary::load_mozc_oss(&dir).unwrap();
+        // Only the plain feature string is the user noun; 京 is a lexical form.
+        assert_eq!(dic.pos_ids(0), Some((1, 1)));
+        assert_eq!(dic.pos_ids(2), None);
         assert_eq!(dic.candidates("かんじ", 9), vec!["漢字", "感じ", "かんじ"]);
         assert_eq!(dic.candidates("きょう", 9)[0], "京"); // EOS 0 vs 30 reverses raw word cost.
         let output = dir.join("mozc.kdict");
@@ -630,8 +773,22 @@ mod tests {
         dic.write_compiled(&output).unwrap(); // v3 stores segmenter data.
         let loaded = Dictionary::load_compiled(&output).unwrap();
         assert_eq!(loaded.candidates("かんじ", 9), dic.candidates("かんじ", 9));
+        assert!(loaded.segmenter.is_some());
+        assert_eq!(loaded.pos_ids(0), Some((1, 1)));
         let bytes = fs::read(&output).unwrap();
         assert!(Dictionary::decode(&bytes[..bytes.len() - 1]).is_err());
+        // A dictionary compiled before the table (v3) gets it from id.def.
+        dic.pos = Default::default();
+        dic.write_compiled(&output).unwrap();
+        assert!(!Dictionary::compiled_has_pos(&output).unwrap());
+        let mut old = Dictionary::load_compiled(&output).unwrap();
+        assert_eq!(old.pos_ids(0), None);
+        old.add_pos(&dir.join("id.def")).unwrap();
+        old.write_compiled(&output).unwrap();
+        assert!(Dictionary::compiled_has_pos(&output).unwrap());
+        let upgraded = Dictionary::load_compiled(&output).unwrap();
+        assert_eq!(upgraded.pos_ids(0), Some((1, 1)));
+        assert!(upgraded.segmenter.is_some());
         fs::write(
             dir.join("connection_single_column.txt"),
             "3\n0\n5\n5\n30\n0\n0\n0\n0\n",
@@ -738,6 +895,12 @@ mod tests {
         assert!(Dictionary::decode(&corrupt)
             .unwrap_err()
             .contains("version"));
+        // IPADIC rows give the most common context IDs of each part of speech.
+        assert_eq!(dictionary.pos_ids(0), Some((1, 1)));
+        assert_eq!(loaded.pos_ids(0), dictionary.pos_ids(0));
+        let mut plain = Dictionary::load_ipadic(&dir).unwrap();
+        plain.pos = Default::default();
+        plain.write_compiled(&compiled).unwrap();
         let mut v1 = fs::read(&compiled).unwrap();
         v1[8..12].copy_from_slice(&1u32.to_le_bytes());
         v1.drain(12..16); // v1 had no model tag.

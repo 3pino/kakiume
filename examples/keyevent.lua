@@ -11,6 +11,7 @@ bindings = {
         Henkan = "katakana", Left = "focus_prev", Right = "focus_next",
         ["Shift>Left"] = "segment_shorter", ["Shift>Right"] = "segment_longer",
         Enter = "commit", Escape = "cancel", Backspace = "cancel",
+        ["Ctrl>Delete"] = "forget_candidate",
     },
 }
 

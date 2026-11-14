@@ -356,6 +356,7 @@ pub enum Command {
     Cancel,
     ModifiersPass,
     ModifiersHold,
+    ForgetCandidate,
 }
 
 impl Command {
@@ -377,6 +378,7 @@ impl Command {
         (Self::Cancel, "cancel"),
         (Self::ModifiersPass, "modifiers_pass"),
         (Self::ModifiersHold, "modifiers_hold"),
+        (Self::ForgetCandidate, "forget_candidate"),
     ];
     pub(crate) fn parse(name: &str) -> Result<Self, String> {
         Self::ALL
@@ -437,6 +439,10 @@ pub struct Settings {
     pub trigger_on_press: bool,
     pub dictionary: Option<Dictionary>,
     pub conversion: crate::neural::Options,
+    /// Conversion history shared by every context using these settings.
+    pub learning: Option<Arc<crate::learning::Store>>,
+    /// Registered words, re-read by every new session when the file changed.
+    pub user_dictionary: Option<Arc<crate::userdict::Store>>,
     pub preedit_style: Style,
     pub converting_style: Style,
 }
@@ -991,6 +997,135 @@ fn parse_conversion(
     Ok(())
 }
 
+fn parse_learning(
+    settings: &Table,
+    base: &Path,
+) -> Result<Option<Arc<crate::learning::Store>>, String> {
+    let Some((path, zenz_margin)) = learning_options(settings, base)? else {
+        return Ok(None);
+    };
+    crate::learning::Store::open(path, zenz_margin).map(|store| Some(Arc::new(store)))
+}
+
+fn learning_options(settings: &Table, base: &Path) -> Result<Option<(PathBuf, f32)>, String> {
+    // Unit tests never read or write a history file unless they configure one.
+    let mut enabled = !cfg!(test);
+    let mut path = base.join("learning.tsv");
+    let mut zenz_margin = 2.0f32;
+    match settings
+        .get::<Value>("learning")
+        .map_err(|e| e.to_string())?
+    {
+        Value::Nil => (),
+        Value::Table(table) => {
+            enabled = true;
+            for field in table.clone().pairs::<Value, Value>() {
+                let (key, _) = field.map_err(|e| e.to_string())?;
+                if !matches!(key, Value::String(ref key) if key.to_str().is_ok_and(|key| matches!(key.as_ref(), "enabled" | "path" | "zenz_margin")))
+                {
+                    return Err("unknown learning field".into());
+                }
+            }
+            match table.get::<Value>("enabled").map_err(|e| e.to_string())? {
+                Value::Nil => (),
+                Value::Boolean(value) => enabled = value,
+                _ => return Err("learning.enabled must be a boolean".into()),
+            }
+            if let Some(file) = field_string(&table, "path")? {
+                if file.contains('\0') {
+                    return Err("learning.path contains NUL".into());
+                }
+                path = resolve(&file, base)?;
+            }
+            match table
+                .get::<Value>("zenz_margin")
+                .map_err(|e| e.to_string())?
+            {
+                Value::Nil => (),
+                Value::Integer(value) if (0..=100).contains(&value) => zenz_margin = value as f32,
+                Value::Number(value) if (0.0..=100.0).contains(&value) => {
+                    zenz_margin = value as f32
+                }
+                _ => return Err("learning.zenz_margin must be a number in 0..100".into()),
+            }
+        }
+        _ => return Err("learning must be a table".into()),
+    }
+    Ok(enabled.then_some((path, zenz_margin)))
+}
+
+fn user_dictionary_path(settings: &Table, base: &Path) -> Result<Option<PathBuf>, String> {
+    // Unit tests never read a user dictionary unless they configure one.
+    let mut enabled = !cfg!(test);
+    let mut path = base.join("user_dictionary.tsv");
+    match settings
+        .get::<Value>("user_dictionary")
+        .map_err(|e| e.to_string())?
+    {
+        Value::Nil => (),
+        Value::Table(table) => {
+            enabled = true;
+            for field in table.clone().pairs::<Value, Value>() {
+                let (key, _) = field.map_err(|e| e.to_string())?;
+                if !matches!(key, Value::String(ref key) if key.to_str().is_ok_and(|key| matches!(key.as_ref(), "enabled" | "path")))
+                {
+                    return Err("unknown user_dictionary field".into());
+                }
+            }
+            match table.get::<Value>("enabled").map_err(|e| e.to_string())? {
+                Value::Nil => (),
+                Value::Boolean(value) => enabled = value,
+                _ => return Err("user_dictionary.enabled must be a boolean".into()),
+            }
+            if let Some(file) = field_string(&table, "path")? {
+                if file.contains('\0') {
+                    return Err("user_dictionary.path contains NUL".into());
+                }
+                path = resolve(&file, base)?;
+            }
+        }
+        _ => return Err("user_dictionary must be a table".into()),
+    }
+    Ok(enabled.then_some(path))
+}
+
+/// Files the kakiume tool edits, as configured by a settings.lua.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PersonalFiles {
+    /// Conversion history journal, unless learning is disabled.
+    pub learning: Option<PathBuf>,
+    /// User dictionary, unless disabled.
+    pub user_dictionary: Option<PathBuf>,
+    /// The compiled dictionary (`kakiume-binary`), if one is configured.
+    pub dictionary: Option<PathBuf>,
+}
+
+/// Reads only the file locations from settings.lua; never loads dictionaries
+/// or models.
+pub fn personal_files(path: &Path) -> Result<PersonalFiles, String> {
+    let lua = execute(path)?;
+    let settings = returned_table(&lua)?;
+    let base = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut dictionary = None;
+    if let Value::Table(list) = settings
+        .get::<Value>("dictionaries")
+        .map_err(|e| e.to_string())?
+    {
+        for item in list.sequence_values::<Table>().flatten() {
+            if field_string(&item, "format")?.as_deref() == Some("kakiume-binary") {
+                if let Some(file) = field_string(&item, "path")? {
+                    dictionary = Some(resolve(&file, base)?);
+                }
+            }
+        }
+    }
+    Ok(PersonalFiles {
+        learning: learning_options(&settings, base)?.map(|(path, _)| path),
+        user_dictionary: user_dictionary_path(&settings, base)?,
+        dictionary,
+    })
+}
+
 pub fn defaults() -> Result<Settings, String> {
     let mut result = Settings::default();
     result.preedit_style.underline = Underline::Solid;
@@ -1101,6 +1236,11 @@ pub fn load(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
         _ => return Err("dictionaries must be a list".into()),
     }
     parse_conversion(&mut result.conversion, &settings, base)?;
+    result.learning = parse_learning(&settings, base)?;
+    result.user_dictionary = user_dictionary_path(&settings, base)?.map(|path| {
+        // Problems are reported when a session refreshes it; input still works.
+        Arc::new(crate::userdict::Store::new(path))
+    });
     reject_macros(&settings)?;
     if let Some(file) = field_string(&settings, "keyevent")? {
         let file = resolve(&file, base)?;

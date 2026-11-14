@@ -10,6 +10,18 @@
 #include <vector>
 
 static constexpr const char* romaji = "romaji={A='あ',KA='か',KO='こ',NN='ん',NI='に',CHI='ち',HA='は',N={final='ん'},NJ={'ん','j'},JI='じ'}";
+// Release-order recognition: the bundled script's bindings with trigger = "release".
+static constexpr const char* release_script = R"lua(
+trigger = "release"
+bindings = {
+    input = {Space="convert", Muhenkan="ime_off", Enter="commit", Backspace="delete_char", Escape="delete_all"},
+    imeoff = {Henkan="ime_on"},
+    conversion = {Space="candidate_next", Down="candidate_next", Up="candidate_prev", Henkan="katakana",
+        Left="focus_prev", Right="focus_next", ["Shift>Left"]="segment_shorter", ["Shift>Right"]="segment_longer",
+        Enter="commit", Escape="cancel", Backspace="cancel"},
+}
+function keyevent() default() end
+)lua";
 static_assert(sizeof(KakiumeStyle) == 12 && offsetof(KakiumeStyle, underline) == 10);
 static_assert(sizeof(KakiumeKeyEvent) == 12 && sizeof(KakiumePhysicalKeyEvent) == 16);
 struct Result {
@@ -47,7 +59,8 @@ static void underlines(const std::filesystem::path& dir) {
 int main() {
     auto dir=std::filesystem::temp_directory_path()/"kakiume-ffi-keyevent-smoke";
     std::filesystem::create_directories(dir); underlines(dir);
-    std::ofstream(dir/"settings.lua") << "return {" << romaji << "}";
+    std::ofstream(dir/"release.lua") << release_script;
+    std::ofstream(dir/"settings.lua") << "return {" << romaji << ",keyevent='release.lua'}";
     auto path=(dir/"settings.lua").u8string(); auto c=kakiume_context_create_with_settings(path.c_str()); assert(c);
     type(c,"konnnichiha"); { Result r(tap(c,KAKIUME_KEY_ENTER)); assert(std::strcmp(r.p->commit,"こんにちは")==0); }
     { Result r(key(c,KAKIUME_KEY_DOWN,'A')); assert(!*r.p->preedit); }
@@ -80,6 +93,15 @@ int main() {
     { Result r(kakiume_handle_physical_key(c,&ctrl)); assert(r.p->consumed); }
     forwarded=drain(c); assert(forwarded.size()==1 && forwarded[0].kind==KAKIUME_KEY_UP);
     kakiume_context_destroy(c);
+
+    // The bundled script runs plain keys when pressed; the release does nothing more.
+    std::ofstream(dir/"settings.lua") << "return {" << romaji << "}";
+    c=kakiume_context_create_with_settings(path.c_str()); assert(c);
+    { Result r(key(c,KAKIUME_KEY_DOWN,'A')); assert(std::strcmp(r.p->preedit,"あ")==0); }
+    { Result r(key(c,KAKIUME_KEY_UP,'A')); assert(std::strcmp(r.p->preedit,"あ")==0); }
+    { Result r(key(c,KAKIUME_KEY_DOWN,KAKIUME_KEY_ENTER)); assert(std::strcmp(r.p->commit,"あ")==0); }
+    { Result r(key(c,KAKIUME_KEY_UP,KAKIUME_KEY_ENTER)); assert(!*r.p->commit); }
+    assert(drain(c).empty()); kakiume_context_destroy(c);
 
     std::ofstream(dir/"keys.lua") << R"lua(
 bindings={input={Space='convert',Enter='commit',Backspace='delete_char',F2='modifiers_pass'},
@@ -126,7 +148,7 @@ end
     auto dictionary=dir/"dict"; std::filesystem::create_directories(dictionary);
     std::ofstream(dictionary/"matrix.def") << "2 2\n0 0 0\n1 0 -10\n0 1 5\n1 1 0\n";
     std::ofstream(dictionary/"noun.csv") << "漢字,1,1,10,名詞,一般,*,*,*,*,漢字,カンジ,カンジ\n感じ,1,1,20,名詞,一般,*,*,*,*,感じ,カンジ,カンジ\n";
-    std::ofstream(dir/"settings.lua") << "return {" << romaji << ",conversion={backend='dictionary'}, dictionaries={{format='mecab-ipadic',path='dict'}}}";
+    std::ofstream(dir/"settings.lua") << "return {" << romaji << ",keyevent='release.lua',conversion={backend='dictionary'}, dictionaries={{format='mecab-ipadic',path='dict'}}}";
     c=kakiume_context_create_with_settings(path.c_str()); assert(c); type(c,"kanji");
     bool updated=false; auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
     while(kakiume_has_pending(c)) {

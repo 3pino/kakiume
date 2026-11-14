@@ -24,15 +24,15 @@ impl Evaluator for DisagreeingFocus {
                 started.send(()).unwrap();
                 release.recv_timeout(Duration::from_secs(5)).unwrap();
             }
-            return Ok(Evaluation {
-                correction: (candidate == "幹事が").then(|| "感じが".as_bytes().to_vec()),
-            });
+            return Ok(Evaluation::repair(
+                (candidate == "幹事が").then(|| "感じが".as_bytes().to_vec()),
+            ));
         }
-        Ok(Evaluation {
-            correction: reading
+        Ok(Evaluation::repair(
+            reading
                 .starts_with("かんじが")
                 .then(|| "漢字が".as_bytes().to_vec()),
-        })
+        ))
     }
 }
 

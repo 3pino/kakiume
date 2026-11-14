@@ -4,10 +4,13 @@ mod dictionary;
 mod input;
 mod keyboard;
 mod keyscript;
+pub mod learning;
 mod neural;
 mod restructure;
 mod search;
 mod segmenter;
+pub mod userdict;
+pub use config::{default_path, personal_files, PersonalFiles};
 pub use dictionary::Dictionary;
 pub use keyboard::ForwardEvent;
 
@@ -48,6 +51,8 @@ pub struct KakiumeContext {
     settings: Arc<Settings>,
     keyboard: keyboard::Keyboard,
     key_runtime: Option<keyscript::Runtime>,
+    // Password or private field: commit without recording history.
+    sensitive: bool,
 }
 impl KakiumeContext {
     fn try_with_settings(settings: Arc<Settings>) -> Result<Self, String> {
@@ -74,6 +79,18 @@ impl KakiumeContext {
         {
             return Err("keyevent trigger must be deterministic across input contexts".into());
         }
+        if let Some(store) = &settings.learning {
+            // A new session picks up history committed in other processes.
+            if let Err(error) = store.refresh() {
+                last_error(&error);
+            }
+        }
+        if let Some(store) = &settings.user_dictionary {
+            // ... and words registered with the tool since the last session.
+            if let Err(error) = store.refresh(settings.dictionary.as_ref()) {
+                last_error(&error);
+            }
+        }
         Ok(Self {
             raw: String::new(),
             kana: InputText::default(),
@@ -87,6 +104,7 @@ impl KakiumeContext {
             settings,
             keyboard: keyboard::Keyboard::default(),
             key_runtime: Some(runtime),
+            sensitive: false,
         })
     }
     #[cfg(test)]
@@ -121,6 +139,16 @@ impl KakiumeContext {
             commit.push(ch);
         }
         true
+    }
+    fn set_ime_enabled(&mut self, enabled: bool) -> Output {
+        let mut commit = String::new();
+        if enabled != self.ime_enabled {
+            if !enabled {
+                commit = self.finish();
+            }
+            self.ime_enabled = enabled;
+        }
+        self.output(true, commit)
     }
     fn output(&self, consumed: bool, commit: String) -> Output {
         let (focus_start, focus_len) = self.focused_span();
@@ -412,6 +440,43 @@ pub unsafe extern "C" fn kakiume_suspend(context: *mut KakiumeContext) {
         }));
     }
 }
+/// Marks the focused field as a password/private field (or not). While set,
+/// commits do not record conversion history. Adapters set it on focus.
+/// # Safety
+/// Context is null or an exclusively accessed live context.
+#[no_mangle]
+pub unsafe extern "C" fn kakiume_set_sensitive(context: *mut KakiumeContext, sensitive: u8) {
+    if !context.is_null() {
+        (*context).sensitive = sensitive != 0;
+    }
+}
+/// Whether Japanese input is on (the adapters' あ/A indicator).
+/// # Safety
+/// Context is null or a live context, without concurrent mutation.
+#[no_mangle]
+pub unsafe extern "C" fn kakiume_ime_enabled(context: *const KakiumeContext) -> u8 {
+    if context.is_null() {
+        return 0;
+    }
+    u8::from((*context).ime_enabled)
+}
+/// Turns Japanese input on or off from outside the key bindings (the tray
+/// indicator). Turning it off commits the composition, like other IMEs.
+/// # Safety
+/// Context is null or an exclusively accessed live context; null returns null.
+#[no_mangle]
+pub unsafe extern "C" fn kakiume_set_ime_enabled(
+    context: *mut KakiumeContext,
+    enabled: u8,
+) -> *mut KakiumeResult {
+    if context.is_null() {
+        return std::ptr::null_mut();
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        ffi_result((*context).set_ime_enabled(enabled != 0))
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
 /// # Safety
 /// Result is null or a live result returned by the core, destroyed once.
 #[no_mangle]
@@ -453,6 +518,8 @@ mod fixed_input_tests;
 #[cfg(test)]
 mod key_tests;
 #[cfg(test)]
+mod learning_tests;
+#[cfg(test)]
 mod live_tests;
 #[cfg(test)]
 mod mejiro_tests;
@@ -468,3 +535,5 @@ mod revision_tests;
 mod style_tests;
 #[cfg(test)]
 mod timing_tests;
+#[cfg(test)]
+mod userdict_tests;

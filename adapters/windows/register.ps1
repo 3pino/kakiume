@@ -13,17 +13,28 @@ if ($Update) {
         New-Item -ItemType Directory -Force $release | Out-Null
         Copy-Item (Join-Path $source 'kakiume_core.dll') $release
         Copy-Item (Join-Path $source 'kakiume_tsf.dll') $release
+        Copy-Item (Join-Path $source 'kakiume-tool.exe') $release
         $key.SetValue('', (Join-Path $release 'kakiume_tsf.dll'), [Microsoft.Win32.RegistryValueKind]::String)
         Write-Host 'Updated COM path. Restart the application to load the new DLL.'
     } finally { $key.Close() }
-    return
+    # Categories (e.g. the taskbar indicator support) live under HKLM: an
+    # elevated update also re-registers, pointing at the new release.
+    $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+        [Security.Principal.WindowsBuiltInRole]::Administrator)
+    if ($admin) {
+        $dll = Join-Path $release 'kakiume_tsf.dll'
+    } else {
+        Write-Host 'Not elevated: TSF categories were not updated. Run -Update from an elevated PowerShell once after upgrading from a version without the taskbar indicator.'
+        return
+    }
 }
-if (-not $Unregister) {
+if (-not $Unregister -and -not $Update) {
     New-Item -ItemType Directory -Force $destination | Out-Null
     Copy-Item (Join-Path $source 'kakiume_core.dll') $destination -Force
     Copy-Item (Join-Path $source 'kakiume_tsf.dll') $destination -Force
+    Copy-Item (Join-Path $source 'kakiume-tool.exe') $destination -Force
 }
-$dll = Join-Path $destination 'kakiume_tsf.dll'
+if (-not $Update) { $dll = Join-Path $destination 'kakiume_tsf.dll' }
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
