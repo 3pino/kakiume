@@ -29,6 +29,7 @@ return {
     NK = {"ん", "k"},      -- nk → んk、さらに a で「んか」
     NN = "ん",              -- n を2文字消費して「ん」（残す入力なし）
     N = {final = "ん"},    -- 入力中は n、Enter や convert で「ん」
+    NQuote = "ん",         -- n'（Quote は ' のキー名）。ん の直後に母音が続く語（gohen'isei）用
   },
 }
 ```
