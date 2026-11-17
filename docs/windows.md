@@ -21,6 +21,19 @@
 
 `build/windows-x64/kakiume_tsf.dll` と `kakiume_core.dll` を同じフォルダーに出力し、`ffi_smoke.exe`、`windows_display_attributes.exe`、`windows_key_events.exe` を実行する。これらはOSへキーを注入しない。WSL からでも Windows 側の開発環境を呼び出せばビルドできる。リポジトリが WSL の UNC パス上にある場合、zenz 版は llama.cpp の MSBuild が UNC のビルド先で失敗するため、`CARGO_TARGET_DIR` を Windows のローカルパス（例 `%TEMP%\kakiume-target`）に設定してから実行する。DLL を移動する場合は両方一緒に移動し、登録前に配置先を確定する。
 
+### 32ビットのアプリ（32ビット版 Office など）
+
+32ビットのアプリには64ビットのDLLを読み込めない。言語バーには kakiume が出るのに入力できないときは、そのアプリが32ビット版である。32ビット版のDLLを別に作って登録する。
+
+```powershell
+# x86 Native Tools（または vcvarsall.bat x64_x86）の PowerShell で
+./adapters/windows/build.ps1 -Arch x86 -NoZenz   # build/windows-x86 に出力
+./adapters/windows/register.ps1 -Arch x86          # 32ビット側のCOM登録（%LOCALAPPDATA%\kakiume\x86）
+./adapters/windows/register.ps1 -Arch x86 -Update  # 更新（実行中のアプリを再起動する）
+```
+
+入力プロファイルとカテゴリは64ビット版と共有なので、先に64ビット版を登録しておく。32ビット版の登録・更新は COM クラスだけを扱う。`-Unregister` も32ビット側のクラスだけ消す。編集ツールは64ビット版のものを起動する（`-Arch x64` のビルドが先に必要）。
+
 ## 登録・試用
 
 この環境では通常権限での登録が `RegisterProfile: 0x80004005` で失敗した。昇格した Windows PowerShell（同じユーザーの「管理者として実行」）から、リポジトリの絶対パスを使って次を実行する。スクリプトは DLL を `%LOCALAPPDATA%\kakiume` に配置して登録し、失敗時には HRESULT を表示する。WSL の UNC パスも指定可能。

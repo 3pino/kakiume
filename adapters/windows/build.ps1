@@ -1,9 +1,11 @@
 # Run from "x64 Native Tools Command Prompt for VS 2022" (PowerShell inside it).
-param([switch]$NoZenz, [ValidateSet('cpu', 'cuda', 'vulkan')][string]$Backend = 'cpu')
+# -Arch x86: run from "x86 Native Tools Command Prompt" (or vcvarsall x64_x86) to build the
+# 32-bit DLLs that 32-bit applications (e.g. Office) load. Output: build/windows-x86.
+param([switch]$NoZenz, [ValidateSet('cpu', 'cuda', 'vulkan')][string]$Backend = 'cpu', [ValidateSet('x64', 'x86')][string]$Arch = 'x64')
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).ProviderPath
 if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) { throw 'Open an x64 Native Tools Command Prompt for Visual Studio first.' }
-$target = 'x86_64-pc-windows-msvc'
+$target = if ($Arch -eq 'x86') { 'i686-pc-windows-msvc' } else { 'x86_64-pc-windows-msvc' }
 & rustup target add $target
 if ($LASTEXITCODE -ne 0) { throw 'rustup target add failed' }
 $cargoOptions = @()
@@ -23,7 +25,7 @@ if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
 # CARGO_TARGET_DIR to a local Windows path in that case.
 $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'core/target' }
 $rustOut = Join-Path $targetDir "$target/release"
-$out = Join-Path $root 'build/windows-x64'
+$out = Join-Path $root "build/windows-$Arch"
 New-Item -ItemType Directory -Force $out | Out-Null
 & cl.exe /nologo /std:c++17 /EHsc /utf-8 /LD /Fo:"$(Join-Path $out 'tsf.obj')" /I"$(Join-Path $root 'include')" `
     "$(Join-Path $PSScriptRoot 'tsf.cpp')" /link /DEF:"$(Join-Path $PSScriptRoot 'tsf.def')" `
@@ -65,6 +67,12 @@ if ($LASTEXITCODE -ne 0) { throw 'Composition text test failed' }
 if ($LASTEXITCODE -ne 0) { throw 'Language bar test build failed' }
 & (Join-Path $out 'windows_language_bar.exe')
 if ($LASTEXITCODE -ne 0) { throw 'Language bar test failed' }
+if ($Arch -eq 'x86') {
+    # The editor is a separate 64-bit program; the 32-bit DLL starts the one from the x64 build.
+    Write-Host "Built: $out\kakiume_tsf.dll"
+    Write-Host 'Register with: adapters/windows/register.ps1 -Arch x86'
+    return
+}
 # History and user dictionary editor, started from the taskbar menu.
 & cargo build --release --manifest-path (Join-Path $root 'tool/Cargo.toml') --target $target
 if ($LASTEXITCODE -ne 0) { throw 'kakiume-tool build failed' }

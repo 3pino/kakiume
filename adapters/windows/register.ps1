@@ -1,8 +1,25 @@
-param([switch]$Unregister, [switch]$Update)
+# -Arch x86 registers the 32-bit DLL for 32-bit applications (e.g. 32-bit Office). It runs
+# in 32-bit PowerShell, so the COM registration lands in the 32-bit registry view.
+param([switch]$Unregister, [switch]$Update, [ValidateSet('x64', 'x86')][string]$Arch = 'x64')
 if ($Unregister -and $Update) { throw 'Use only one of -Unregister and -Update.' }
 $ErrorActionPreference = 'Stop'
-$source = (Resolve-Path (Join-Path $PSScriptRoot '../../build/windows-x64')).ProviderPath
+if ($Arch -eq 'x86' -and [Environment]::Is64BitProcess) {
+    $wow = Join-Path $env:WINDIR 'SysWOW64\WindowsPowerShell\v1.0\powershell.exe'
+    $forward = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '-Arch', 'x86')
+    if ($Unregister) { $forward += '-Unregister' }
+    if ($Update) { $forward += '-Update' }
+    & $wow @forward
+    exit $LASTEXITCODE
+}
+$source = (Resolve-Path (Join-Path $PSScriptRoot "../../build/windows-$Arch")).ProviderPath
 $destination = Join-Path $env:LOCALAPPDATA 'kakiume'
+if ($Arch -eq 'x86') { $destination = Join-Path $destination 'x86' }
+# The 32-bit DLL starts the 64-bit editor that sits next to it.
+$tool = Join-Path $PSScriptRoot '../../build/windows-x64/kakiume-tool.exe'
+function Copy-Tool($directory) {
+    if ($Arch -eq 'x86') { if (Test-Path $tool) { Copy-Item $tool $directory -Force } }
+    else { Copy-Item (Join-Path $source 'kakiume-tool.exe') $directory }
+}
 if ($Update) {
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey(
         'Software\Classes\CLSID\{409A49A3-D87C-4712-A15A-191D31F1D130}\InprocServer32', $true)
@@ -13,7 +30,7 @@ if ($Update) {
         New-Item -ItemType Directory -Force $release | Out-Null
         Copy-Item (Join-Path $source 'kakiume_core.dll') $release
         Copy-Item (Join-Path $source 'kakiume_tsf.dll') $release
-        Copy-Item (Join-Path $source 'kakiume-tool.exe') $release
+        Copy-Tool $release
         $key.SetValue('', (Join-Path $release 'kakiume_tsf.dll'), [Microsoft.Win32.RegistryValueKind]::String)
         Write-Host 'Updated COM path. Restart the application to load the new DLL.'
     } finally { $key.Close() }
@@ -32,7 +49,7 @@ if (-not $Unregister -and -not $Update) {
     New-Item -ItemType Directory -Force $destination | Out-Null
     Copy-Item (Join-Path $source 'kakiume_core.dll') $destination -Force
     Copy-Item (Join-Path $source 'kakiume_tsf.dll') $destination -Force
-    Copy-Item (Join-Path $source 'kakiume-tool.exe') $destination -Force
+    Copy-Tool $destination
 }
 if (-not $Update) { $dll = Join-Path $destination 'kakiume_tsf.dll' }
 Add-Type @'

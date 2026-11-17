@@ -1089,6 +1089,11 @@ STDAPI DllRegisterServer() {
     if (err == ERROR_SUCCESS) err = RegSetValueExW(handle, L"ThreadingModel", 0, REG_SZ, reinterpret_cast<const BYTE*>(model), sizeof(model));
     RegCloseKey(handle);
     if (err != ERROR_SUCCESS) return HRESULT_FROM_WIN32(err);
+#ifndef _WIN64
+    // The 32-bit build only adds its COM class (in the 32-bit registry view). The input
+    // profile and categories are shared with the 64-bit build, which registers them.
+    return S_OK;
+#endif
     ComPtr<ITfInputProcessorProfileMgr> profiles;
     HRESULT hr = CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&profiles));
     if (FAILED(hr)) { std::fprintf(stderr, "ProfileMgr activation: %08lx\n", (unsigned long)hr); return hr; }
@@ -1108,6 +1113,10 @@ STDAPI DllRegisterServer() {
 STDAPI DllUnregisterServer() {
     ComInit com;
     if (!com.ready()) return com.hr;
+#ifndef _WIN64
+    LONG removed = RegDeleteTreeW(HKEY_CURRENT_USER, registry_key().c_str()); // 32-bit view only
+    return (removed == ERROR_SUCCESS || removed == ERROR_FILE_NOT_FOUND) ? S_OK : HRESULT_FROM_WIN32(removed);
+#endif
     ComPtr<ITfCategoryMgr> category;
     if (SUCCEEDED(CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&category))))
         category->UnregisterCategory(kService, GUID_TFCAT_TIP_KEYBOARD, kService);
