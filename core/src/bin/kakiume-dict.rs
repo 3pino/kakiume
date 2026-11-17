@@ -32,6 +32,12 @@ fn run() -> Result<(), String> {
                 println!("{}. {candidate}", i + 1);
             }
         }
+        [_, "words", path, reading] => {
+            let dictionary = Dictionary::load_compiled(Path::new(path))?;
+            for (surface, left, right, cost) in dictionary.words_of(reading) {
+                println!("{surface}\t{left}\t{right}\t{cost}");
+            }
+        }
         [_, "query-boundary", path, reading, split] => {
             let split = split.parse::<usize>().map_err(|_| "split must be a character offset")?;
             if split == 0 || split >= reading.chars().count() {
@@ -42,7 +48,7 @@ fn run() -> Result<(), String> {
                 println!("{}. {candidate}", i + 1);
             }
         }
-        _ => return Err("usage: kakiume-dict compile <UTF-8 IPADIC directory> <output.kdict>\n       kakiume-dict compile-mozc <Mozc dictionary_oss directory> [matching segmenter.dat] <output.kdict>\n       kakiume-dict add-pos <dictionary.kdict> <Mozc id.def | UTF-8 IPADIC directory> <output.kdict>\n       kakiume-dict query <dictionary.kdict> <hiragana reading>\n       kakiume-dict query-boundary <dictionary.kdict> <hiragana reading> <split character offset>".into()),
+        _ => return Err("usage: kakiume-dict compile <UTF-8 IPADIC directory> <output.kdict>\n       kakiume-dict compile-mozc <Mozc dictionary_oss directory> [matching segmenter.dat] <output.kdict>\n       kakiume-dict add-pos <dictionary.kdict> <Mozc id.def | UTF-8 IPADIC directory> <output.kdict>\n       kakiume-dict query <dictionary.kdict> <hiragana reading>\n       kakiume-dict words <dictionary.kdict> <hiragana reading>\n       kakiume-dict query-boundary <dictionary.kdict> <hiragana reading> <split character offset>".into()),
     }
     Ok(())
 }

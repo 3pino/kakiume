@@ -81,5 +81,17 @@ int main() {
     DeleteObject(face);
     kakiume_destroy_candidate_window(window,module);
     assert(!IsWindow(window));
-    std::puts("PASS: candidate DPI layout, complete-frame rendering, unchanged-frame cache and hidden popup lifecycle");
+    // Placement: under the focused clause, above it near the bottom of the
+    // work area, and pulled back inside at the right edge.
+    RECT work{0, 0, 1000, 800};
+    SIZE list{200, 150};
+    POINT at = kakiume_candidate_position(RECT{300, 100, 340, 120}, list, work, 2);
+    assert(at.x == 300 && at.y == 122);
+    at = kakiume_candidate_position(RECT{300, 700, 340, 720}, list, work, 2);
+    assert(at.x == 300 && at.y == 700 - 2 - 150);
+    at = kakiume_candidate_position(RECT{950, 100, 990, 120}, list, work, 2);
+    assert(at.x == 800 && at.y == 122);
+    at = kakiume_candidate_position(RECT{10, 60, 40, 780}, list, work, 2); // Fits neither side.
+    assert(at.x == 10 && at.y == 800 - 150);
+    std::puts("PASS: candidate DPI layout, placement, complete-frame rendering, unchanged-frame cache and hidden popup lifecycle");
 }

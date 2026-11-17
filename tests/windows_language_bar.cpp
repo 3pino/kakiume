@@ -49,7 +49,7 @@ int main() {
     // whose taskbar icon was clicked: the menu must still appear.
     UINT_PTR timer = SetTimer(nullptr, 0, 20, close_menu);
     DWORD error = 0;
-    assert(timer && kakiume_mode_menu(true, POINT{200, 200}, GetModuleHandleW(nullptr), &error) == 0);
+    assert(timer && kakiume_mode_menu(true, 1, POINT{200, 200}, GetModuleHandleW(nullptr), &error) == 0);
     KillTimer(nullptr, timer);
     assert(g_menu_seen && error == 0);
 

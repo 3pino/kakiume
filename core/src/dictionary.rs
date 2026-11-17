@@ -394,6 +394,20 @@ impl Dictionary {
 
     /// String-only view of the shared lattice search (also used by the CLI).
     /// Zenz uses that same search with reading alignment and prefix constraints.
+    /// Dictionary words of one reading: (surface, left ID, right ID, cost),
+    /// cheapest first. For inspecting a dictionary (`kakiume-dict words`).
+    pub fn words_of(&self, reading: &str) -> Vec<(String, usize, usize, i32)> {
+        let mut words: Vec<_> = self
+            .words
+            .get(reading)
+            .into_iter()
+            .flatten()
+            .map(|word| (word.surface.clone(), word.left, word.right, word.cost))
+            .collect();
+        words.sort_by_key(|word| word.3);
+        words
+    }
+
     pub fn candidates(&self, reading: &str, limit: usize) -> Vec<String> {
         crate::search::candidates(self, reading, limit)
     }

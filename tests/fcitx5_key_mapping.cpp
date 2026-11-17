@@ -76,7 +76,7 @@ int main() {
     // Round trip of modifiers for replayed keys.
     assert(kakiume_key_states(KAKIUME_MOD_SHIFT | KAKIUME_MOD_CTRL) == (KeyStates(KeyState::Shift) | KeyState::Ctrl));
 
-    // Preedit: focused segment is highlighted by byte range; the cursor is at the end.
+    // Preedit: focused segment is highlighted by byte range; the cursor is at the end while typing.
     char preedit[] = "きょうは";
     KakiumeResult r{};
     r.preedit = preedit;
@@ -90,8 +90,9 @@ int main() {
     assert(!seg.formatAt(0).test(fcitx::TextFormatFlag::HighLight));
     assert(seg.formatAt(1).test(fcitx::TextFormatFlag::HighLight) && seg.formatAt(1).test(fcitx::TextFormatFlag::Underline));
     assert(!seg.formatAt(2).test(fcitx::TextFormatFlag::HighLight));
+    assert(seg.cursor() == 3); // The candidate window follows the focused segment.
     r.focus_start = 100; // Out of range: ignored, never reads past the string.
-    assert(kakiume_preedit_text(r).size() == 1);
+    assert(kakiume_preedit_text(r).size() == 1 && kakiume_preedit_text(r).cursor() == (int)strlen(preedit));
     char empty[] = "";
     r.preedit = empty; r.focus_start = 0; r.focus_len = 0;
     assert(kakiume_preedit_text(r).size() == 0);

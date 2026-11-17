@@ -16,6 +16,7 @@ inline constexpr GUID kKakiumeLangBarInputMode = {0x2c77a81e, 0x41cc, 0x4178, {0
 enum KakiumeMenuCommand : UINT {
     kKakiumeMenuHiragana = 1,
     kKakiumeMenuDirect = 2,
+    kKakiumeMenuPauseLearning = 3, // Toggles; shared by every app through the history file.
     kKakiumeMenuHistory = 10,
     kKakiumeMenuDictionary = 11,
     kKakiumeMenuSettings = 12,
@@ -90,11 +91,12 @@ inline HICON kakiume_mode_icon(bool enabled, int size, bool light) {
 inline constexpr wchar_t kKakiumeMenuOwnerClass[] = L"kakiumeMenuOwner";
 
 // The menu shown on a right click; returns the chosen command or 0 (then
-// *error holds GetLastError, 0 when the menu was dismissed).
+// *error holds GetLastError, 0 when the menu was dismissed). `paused` is the
+// learning state: 0 learning, 1 paused, anything else: learning disabled.
 // The click comes from the taskbar, so the host usually has no focused or
 // active window to own a menu: use a hidden window of our own, owned by the
 // host's top-level window so that activation returns there afterwards.
-inline UINT kakiume_mode_menu(bool enabled, POINT point, HMODULE module, DWORD* error) {
+inline UINT kakiume_mode_menu(bool enabled, int paused, POINT point, HMODULE module, DWORD* error) {
     *error = 0;
     WNDCLASSW type{};
     type.lpfnWndProc = DefWindowProcW; // No callback into an unloaded DLL.
@@ -115,6 +117,9 @@ inline UINT kakiume_mode_menu(bool enabled, POINT point, HMODULE module, DWORD* 
     if (menu) {
         AppendMenuW(menu, MF_STRING | (enabled ? MF_CHECKED : 0), kKakiumeMenuHiragana, L"\u3072\u3089\u304c\u306a (\u3042)");
         AppendMenuW(menu, MF_STRING | (enabled ? 0 : MF_CHECKED), kKakiumeMenuDirect, L"\u82f1\u6570 (A)");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING | (paused == 1 ? MF_CHECKED : 0) | (paused == 0 || paused == 1 ? 0 : MF_GRAYED),
+            kKakiumeMenuPauseLearning, L"\u5b66\u7fd2\u3092\u4e00\u6642\u505c\u6b62"); // 学習を一時停止
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, kKakiumeMenuHistory, L"\u5b66\u7fd2\u5c65\u6b74...");
         AppendMenuW(menu, MF_STRING, kKakiumeMenuDictionary, L"\u30e6\u30fc\u30b6\u30fc\u8f9e\u66f8...");

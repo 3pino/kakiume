@@ -23,6 +23,11 @@ return {
 | `input` | `Enter` | `commit` |
 | `input` | `Backspace` | `delete_char` |
 | `input` | `Escape` | `delete_all` |
+| `input` | `F6` | `hiragana` |
+| `input` | `F7` | `katakana` |
+| `input` | `F8` | `half_katakana` |
+| `input` | `F9` | `alphabet` |
+| `input` | `F10` | `half_alphabet` |
 | `imeoff` | `Henkan` | `ime_on` |
 | `conversion` | `Space` | `candidate_next` |
 | `conversion` | `Down` | `candidate_next` |
@@ -36,6 +41,33 @@ return {
 | `conversion` | `Escape` | `cancel` |
 | `conversion` | `Backspace` | `cancel` |
 | `conversion` | `Ctrl>Delete` | `forget_candidate` |
+| `conversion` | `F6` | `hiragana` |
+| `conversion` | `F7` | `katakana` |
+| `conversion` | `F8` | `half_katakana` |
+| `conversion` | `F9` | `alphabet` |
+| `conversion` | `F10` | `half_alphabet` |
+
+## bindings の書き方
+
+bindings はコンテキスト別のテーブルで、指定すると表全体を置き換える。以下はカスタム例。
+
+```lua
+-- keyevent.lua
+bindings = {
+  input = {Space="convert", Enter="commit", Backspace="delete_char", Escape="delete_all",
+           Muhenkan="ime_off"},
+  imeoff = {Henkan="ime_on"},
+  conversion = {Space="candidate_next", Enter="commit", Escape="cancel",
+                ["Shift>Left"]="segment_shorter", ["Shift>Right"]="segment_longer"},
+}
+function keyevent() default() end
+```
+
+- 同時押しは `+` で順不同、`>` で段階順を指定する。キー数に上限はない（同じキーは重複できない）。解放時に主キーと修飾キーを正確に照合する。A↓B↓A↑B↑は単押し2回、A↓B↓B↑A↑はA修飾のB。修飾付き入力に単独バインドを無条件適用しない。記号は現在の配列に従い、キー名は [key-names.md](key-names.md) を参照。
+- `context` は `input`（入力中）、`conversion`（文節編集中）、`imeoff`（IMEオフ）。`command` は `convert`、`candidate_next`、`candidate_prev`、`segment_shorter`、`segment_longer`、`focus_prev`、`focus_next`、`delete_char`、`delete_all`、`ime_off`、`ime_on`、`katakana`、`hiragana`、`half_katakana`、`alphabet`、`half_alphabet`、`commit`、`cancel`、`forget_candidate`。キー名は `docs/key-names.md` の名前に加え、`Enter`、`Backspace`、`Escape`、`Up`、`Down`、`Left`、`Right`、`Henkan`、`Muhenkan` を指定できる。異なるキー表記が同一コンテキストの同じ組み合わせへ正規化されるとエラー。bindings はローマ字表・`keyevent()` より常に優先する。入力が空等でコマンドを適用できない場合は `default()` へ戻す。配送切り替えの `modifiers_pass` / `modifiers_hold` も利用できる。
+- 入力中の `passthrough` 指定キー（既定は矢印とBackspace）は、bindings に一致しなければフックを呼ばずアプリへそのまま渡す。長押しもできる。詳細は [keyevent.md](keyevent.md#入力中にアプリへそのまま渡すキー)。
+- 既定では入力中の Backspace (`delete_char`) は元の入力の末尾1文字を消し（OR範囲は丸ごと）、Escape (`delete_all`) は未確定文字列を破棄する。いずれも確定しない。`ime_off` は未確定入力を全消去して英語モードへ切り替え、`Henkan` (`ime_on`) で再開できる（入力がない状態でも受け付ける）。変換中の `katakana` は読みを全角カタカナの候補にして選択する。Enter 等で確定するまで入力欄に確定しない。IMEオフ状態は入力コンテキストごとに保持する。
+- Space も他の保持キーと同じ。複合規則の先頭になる場合、単独コマンドは解放時まで保留され、`Space+E` 等が成立した場合は実行しない。単独バインドを使わず押したSpaceは通常の半角スペースとして扱う。Enter・Backspace の動作も `bindings` の設定のみで決まり、コアには専用の削除・確定イベントはない。
 
 ## bindings と前後フック
 
@@ -109,6 +141,7 @@ bindings はファイル読み込み時に確定する。設定検証時と各�
 
 ```lua
 default() -- 今回の論理入力を標準処理に渡す。
+default {script = "katakana"} -- 標準処理の結果をカタカナで入力する（下記）
 romaji("ka") -- ローマ字表に渡す文字列を追加
 -- preedit の文字列を追加
 insert("ない")
@@ -122,7 +155,7 @@ before / after / keyevent のいずれからも呼べる。呼び出しは操作
 
 `insert` は保持中のローマ字を確定読みへ展開し、未確定文字列を追加する。
 
-`convert` は表記の変換可否で、`{text=...}` 形式では省略時 `false`。通常変換には `convert=true` を指定する。文字列形式の `insert("…")` は変換対象になる。`restruct` は内部分割・前後との結合を許可するかを指定する。`restruct` の既定値は `convert` と同じ。通常の文字列挿入は再構成可能、固定表記は一つの編集単位として保持する。
+`convert` は表記の変換可否で、`{text=...}` 形式では省略時 `false`。通常変換には `convert=true` を指定する。文字列形式の `insert("…")` は変換対象になる。`split`（表記の内側に文節境界ができてよい）と `merge`（前後と同じ文節になってよい）で文節の扱いを指定し、`restruct` は両方をまとめて指定する。既定値は `convert` と同じ。通常の文字列挿入は両方 `true`、固定表記は一つの編集単位として保持する。詳細は [romaji.md](romaji.md#変換しない拡張入力)。
 
 `convert=false, restruct=true` は、挿入した表記を保ったまま辞書で区切りを解析する。前の動詞と「ない」が同じ単語・文節になる場合も、変換を制限するのは「ない」の部分だけ。カナ化・候補選択・文節の伸縮でも固定部分の表記を保つ。読みと表記が異なる範囲は辞書の一致経路から対応を取り、対応不明の内部は一まとまりで保持する。区切りの位置を強制する指定ではない。
 
@@ -137,6 +170,37 @@ OR入力は不可分であり、`restruct` を併用しない。
 今回の入力を通常処理する。文字は自分で定義したromaji表で処理し、IMEオフ中のキーやOSショートカット等はアプリへ渡す。bindingsとLuaコールバックは再実行しない。
 
 通常処理は1回だけ。例えばLを保持してCのLua処理で文字を挿入した後、Lを離してもLの通常入力を追加しない。同じ入力で `default()` を複数回呼んだ場合も出力は1回。
+
+### default {script = ...}
+
+今回のキーが作る文字を、指定した文字種で入力する。`default()` と同じ処理の後で、このキーで完成したローマ字の出力（かな）だけを変換する。それより前に打った文字は、ローマ字バッファに残っているものも含めてそのまま。
+
+| `script` | 出力 |
+|---|---|
+| `"hiragana"` | ローマ字表の出力のまま |
+| `"katakana"` | 全角カタカナ |
+| `"half_katakana"` | 半角カタカナ |
+| `"alphabet"` | 押した英数字そのものを全角で（ローマ字表を通さない） |
+| `"half_alphabet"` | 同じく半角 |
+
+かなの3種は**固定表記**になり、漢字などには変換されない（前後の文字とは同じ文節になれる。学習もしない）。
+
+`capital` は英字の大文字・小文字（`true` / `false`）。省略（`nil`）なら Shift を押していれば大文字。かなの文字種では無視する。一緒に押している他のキー（下の例の無変換）は文字種の切り替え用とみなし、入力にもアプリへの配送にも使わない。こうして入力した文字も打鍵したローマ字を保持するので、変換中の `alphabet` / `half_alphabet` で英字に戻せる。
+
+```lua
+-- 無変換を押しながら打つとカタカナ、L を押しながら打つと半角英字
+function keyevent()
+    if modifiers.Muhenkan then
+        default {script = "katakana"}
+    elseif modifiers.L then
+        default {script = "half_alphabet"}
+    else
+        default()
+    end
+end
+```
+
+子音だけのキー（`k` など）は、続く母音でかなが完成したときの `script` で決まる。`kya` の「きゃ」のように1回のキーで複数のかなが完成する場合も同じ。
 
 ### 同時押しを1つの和音として読む
 
@@ -175,6 +239,8 @@ press("Enter") -- そのキーが押されたものとして default() と同じ
 `delete_all`:  未確定入力を全消去
 `ime_off`:     未確定入力を全消去し、英語モードにする。
 
+`katakana` / `hiragana` / `half_katakana` / `alphabet` / `half_alphabet` は**入力中 (input)** にも使える（`input` の bindings に書く。標準では F6〜F10）。Space と同じように変換を始め、**すべての文節**を指定の表記にして文節編集へ入る。以降は変換後と同じで、Enter で確定、文節ごとの切り替えもできる。`hiragana` / `katakana` / `half_katakana` で選んだ表記は、手動で選んだ候補として学習する。`alphabet` / `half_alphabet` の対象は打鍵した部分だけで、`insert` や固定表記の部分はそのまま残る（学習しない）。入力が空のときは適用できず `default()` へ戻る。
+
 ### 文節編集中 (conversion)
 
 `candidate_next`:  次の候補を選ぶ
@@ -185,11 +251,16 @@ press("Enter") -- そのキーが押されたものとして default() と同じ
 `focus_next`:      次の文節に移動
 `katakana`:        読みをカタカナ候補にして選ぶ
 `hiragana`:        読みをひらがな候補にして選ぶ
+`half_katakana`:   読みを半角カタカナ候補にして選ぶ（濁点・半濁点は別の文字）
+`alphabet`:        読みを打鍵したローマ字の全角英字にして選ぶ。続けて押すと小文字 → 大文字 → 先頭だけ大文字の順に切り替わる
+`half_alphabet`:   同じく半角英字
 `forget_candidate`: 選択中の候補を変換履歴から1件だけ忘れる（下記）
 
 `convert` は表示中のライブ表記を維持して文節編集へ入る。ライブ変換で決まった文節は、その表記を先頭に、残りを辞書の順で並べた候補を**その場で**表示する（モデルの再評価は行わない）。文節の拡縮でできた新しい文節だけ、モデルが先頭の1つを決める（辞書の下書きを検証し、食い違えば接頭辞を満たす辞書経路を再検索する。候補数によらず推論は最大 `inference_limit` 回）。
 
 文節移動時は、再構成を許可していない固定文節をスキップする。拡縮でできた文節の候補窓は、先頭の決定が終わってから一度だけ表示する。表示後の候補列は固定し、他の文節から戻っても再評価しない。その間に候補選択やカナ化を行うと、手動選択として保持して結果を反映しない。
+
+`alphabet` / `half_alphabet` の対象は **romaji として打鍵した部分**だけ。`insert` で入れた文字列・固定表記・OR入力を含む文節には適用できない（`default()` へ戻る）。文節の境界が打鍵の途中（`kya` の き｜ゃ など）にある場合も適用できない。ローマ字は小文字で保持するので、Shift を押して打った文字も小文字から始まる。`half_katakana` は固定表記の部分をそのまま残す。`alphabet` / `half_alphabet` で選んだ表記は確定しても学習しない（`hiragana` / `katakana` / `half_katakana` は手動で選んだ候補と同じく学習する）。
 
 `forget_candidate` は、フォーカス中の文節の読みと選択中の表記を含む**最後に学習した確定1件**だけを履歴から削除する。例えば「これは良いと思う」「あれは良いとはいえない」の順に学習した後で「良い」を忘れると、後の「あれは良いとはいえない」の記録だけが消え、前の記録は残る。その確定で記録した文節の組（直前の文節との組）も一緒に消える。候補窓の並びと選択はその場では変えない。忘れた表記のまま確定しても、その文節は再学習しない。学習が無効（`learning = {enabled = false}`）なら適用不可。履歴の仕組みは [configuration.md](configuration.md#変換履歴の学習) を参照。
 

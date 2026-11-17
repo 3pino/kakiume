@@ -104,7 +104,7 @@ fn chord(ctx: &mut KakiumeContext, keys: &[u32]) -> Output {
 fn command(ctx: &mut KakiumeContext, cmd: Command) -> Output {
     let mut commit = String::new();
     assert!(ctx.execute_command(cmd, &mut commit));
-    if cmd == Command::Convert {
+    if cmd == Command::Convert || ctx.pending_conversion.is_some() {
         settle_conversion(ctx);
     }
     ctx.output(true, commit)
@@ -358,4 +358,112 @@ fn fixed_bracket_boundaries_never_offer_a_mismatched_pair() {
     let mut ctx = context();
     text(&mut ctx, "zc"); // Explicit convert=true is the ordinary output path.
     assert_eq!(command(&mut ctx, Command::Convert).preedit, "蚊");
+}
+
+#[test]
+fn readings_render_as_half_katakana_and_as_the_typed_alphabet() {
+    // nai typed, then ない inserted by the ZZ rule: two clauses with different provenance.
+    let mut ctx = context();
+    for ch in "naizz".chars() {
+        ctx.handle(&event(ch.to_ascii_uppercase() as u32));
+        ctx.handle(&KakiumeKeyEvent {
+            kind: KEY_UP,
+            codepoint: ch.to_ascii_uppercase() as u32,
+            modifiers: 0,
+        });
+    }
+    assert_eq!(ctx.preedit(), "ないない");
+    assert_eq!(command(&mut ctx, Command::Convert).preedit, "無いない");
+    assert_eq!(command(&mut ctx, Command::HalfKatakana).preedit, "ﾅｲない");
+    // F9 cycles lower → UPPER → Capitalized, full-width; F10 half-width.
+    assert_eq!(command(&mut ctx, Command::Alphabet).preedit, "ｎａｉない");
+    assert_eq!(command(&mut ctx, Command::Alphabet).preedit, "ＮＡＩない");
+    assert_eq!(command(&mut ctx, Command::Alphabet).preedit, "Ｎａｉない");
+    assert_eq!(command(&mut ctx, Command::Alphabet).preedit, "ｎａｉない");
+    assert_eq!(command(&mut ctx, Command::HalfAlphabet).preedit, "naiない");
+    assert_eq!(command(&mut ctx, Command::HalfAlphabet).preedit, "NAIない");
+    assert_eq!(command(&mut ctx, Command::Hiragana).preedit, "ないない");
+    assert_eq!(command(&mut ctx, Command::Commit).commit, "ないない");
+
+    // Inserted text (ZC: か, convertible) has no keystrokes: the alphabet
+    // commands do not apply to its clause, half-width katakana does.
+    let mut ctx = context();
+    for ch in "naizc".chars() {
+        ctx.handle(&event(ch.to_ascii_uppercase() as u32));
+        ctx.handle(&KakiumeKeyEvent {
+            kind: KEY_UP,
+            codepoint: ch.to_ascii_uppercase() as u32,
+            modifiers: 0,
+        });
+    }
+    assert_eq!(command(&mut ctx, Command::Convert).preedit, "無い蚊");
+    command(&mut ctx, Command::FocusNext);
+    assert_eq!(ctx.focused_segment, 1);
+    let mut commit = String::new();
+    assert!(!ctx.execute_command(Command::Alphabet, &mut commit));
+    assert!(!ctx.execute_command(Command::HalfAlphabet, &mut commit));
+    assert_eq!(command(&mut ctx, Command::HalfKatakana).preedit, "無いｶ");
+    command(&mut ctx, Command::FocusPrev);
+    assert_eq!(command(&mut ctx, Command::HalfAlphabet).preedit, "naiｶ");
+
+    // A clause cut inside typed text takes the keystrokes of its own part;
+    // ん belongs to the letters that produced it.
+    let mut ctx = context();
+    text(&mut ctx, "kannai");
+    assert_eq!(command(&mut ctx, Command::Convert).preedit, "蚊ん愛");
+    assert_eq!(command(&mut ctx, Command::HalfAlphabet).preedit, "kaん愛");
+    command(&mut ctx, Command::FocusNext);
+    assert_eq!(command(&mut ctx, Command::HalfAlphabet).preedit, "kann愛");
+    command(&mut ctx, Command::FocusNext);
+    assert_eq!(command(&mut ctx, Command::HalfAlphabet).preedit, "kannai");
+    assert_eq!(
+        command(&mut ctx, Command::SegmentShorter).preedit,
+        "kann亜胃"
+    );
+    assert_eq!(command(&mut ctx, Command::HalfAlphabet).preedit, "kanna胃");
+    command(&mut ctx, Command::FocusNext);
+    assert_eq!(command(&mut ctx, Command::Alphabet).preedit, "kannaｉ");
+    assert_eq!(ctx.segments.len(), 4);
+    assert_eq!(
+        crate::composition::half_katakana("パソコンヴァーｱ１"),
+        "ﾊﾟｿｺﾝｳﾞｧｰｱ1"
+    );
+}
+
+#[test]
+fn script_commands_convert_the_whole_input_while_typing() {
+    // The first key writes every clause; the conversion then goes on as usual.
+    for (cmd, expected) in [
+        (Command::Katakana, "カナイ"),
+        (Command::HalfKatakana, "ｶﾅｲ"),
+        (Command::Alphabet, "ｋａｎａｉ"),
+        (Command::HalfAlphabet, "kanai"),
+    ] {
+        let mut ctx = context();
+        text(&mut ctx, "kanai");
+        assert_eq!(ctx.preedit(), "かない");
+        assert_eq!(command(&mut ctx, cmd).preedit, expected, "{cmd:?}");
+        assert!(ctx.in_conversion());
+        assert_eq!(command(&mut ctx, Command::Commit).commit, expected);
+    }
+    let mut ctx = context();
+    text(&mut ctx, "kanai");
+    command(&mut ctx, Command::Katakana);
+    assert_eq!(command(&mut ctx, Command::Hiragana).preedit, "かナイ");
+    // F9 again moves only the focused clause to its next form.
+    let mut ctx = context();
+    text(&mut ctx, "kanai");
+    command(&mut ctx, Command::Alphabet);
+    assert_eq!(command(&mut ctx, Command::Alphabet).preedit, "ＫＡｎａｉ");
+
+    // Every clause is written, not only the first.
+    let mut ctx = context();
+    text(&mut ctx, "kannai");
+    assert_eq!(command(&mut ctx, Command::Katakana).preedit, "カンアイ");
+    assert!(ctx.segments.len() > 1);
+
+    // Nothing typed: nothing to rewrite.
+    let mut commit = String::new();
+    let mut ctx = context();
+    assert!(!ctx.execute_command(Command::Katakana, &mut commit));
 }

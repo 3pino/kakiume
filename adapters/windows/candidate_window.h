@@ -94,3 +94,19 @@ inline bool kakiume_present_candidates(HWND window, HFONT font, UINT dpi, POINT 
     if (show) ShowWindow(window, SW_SHOWNOACTIVATE);
     return true;
 }
+
+// Shows the list for the focused clause's rectangle on the monitor it is on.
+inline bool kakiume_present_candidates_near(HWND window, HFONT font, UINT dpi, RECT anchor,
+                                            const std::wstring& text, KakiumeCandidateFrame& frame) {
+    HDC dc = GetDC(nullptr);
+    if (!dc) return false;
+    SIZE size = kakiume_candidate_extent(dc, font, text.c_str(), dpi);
+    ReleaseDC(nullptr, dc);
+    RECT work{anchor.left - 100000, anchor.top - 100000, anchor.right + 100000, anchor.bottom + 100000};
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof(monitor);
+    if (HMONITOR handle = MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST); handle && GetMonitorInfoW(handle, &monitor))
+        work = monitor.rcWork;
+    POINT at = kakiume_candidate_position(anchor, size, work, MulDiv(2, static_cast<int>(dpi), 96));
+    return kakiume_present_candidates(window, font, dpi, at, text, frame);
+}

@@ -154,6 +154,12 @@ uint8_t kakiume_ime_enabled(const KakiumeContext *context);
 /* Switch from outside the key bindings (tray indicator). Turning input off
  * commits the composition. Apply the result like a key result; NULL on error. */
 KakiumeResult *kakiume_set_ime_enabled(KakiumeContext *context, uint8_t enabled);
+/* Learning paused for every process sharing the history: 1 paused, 0 learning,
+ * 2 learning disabled. The history is still used while paused. */
+uint8_t kakiume_learning_paused(const KakiumeContext *context);
+/* Returns 1 on success; 0 when learning is disabled or the journal cannot be
+ * written (kakiume_last_error). */
+uint8_t kakiume_set_learning_paused(KakiumeContext *context, uint8_t paused);
 void kakiume_result_destroy(KakiumeResult *result);
 
 #ifdef __cplusplus

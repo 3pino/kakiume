@@ -307,16 +307,20 @@ fn hiragana_and_katakana_are_manual_reading_choices() {
         InputRun {
             text: "固定".into(),
             fixed: true,
-            restruct: false,
+            split: false,
+            merge: false,
             reading: Some("こてい".into()),
             alternatives: vec![],
+            romaji: None,
         },
         InputRun {
             text: "ヴヷヽー".into(),
             fixed: false,
-            restruct: false,
+            split: false,
+            merge: false,
             reading: None,
             alternatives: vec!["ヴヷヽー".into(), "かな".into()],
+            romaji: None,
         },
     ]);
     assert!(ctx.execute_command(Command::Convert, &mut String::new()));
@@ -389,5 +393,39 @@ fn command_names_use_noun_then_direction_without_old_aliases() {
     }
     for name in ["next_candidate", "prev_candidate", "focus_previous"] {
         assert!(Command::parse(name).is_err());
+    }
+}
+
+#[cfg(feature = "zenz")]
+#[test]
+#[ignore = "set KAKIUME_ZENZ_MODEL and KAKIUME_TEST_DICTIONARY"]
+fn real_model_keeps_kana_words_unless_it_is_sure() {
+    let mut settings = config::test_settings().unwrap();
+    settings.dictionary = Some(
+        Dictionary::load_compiled(&std::path::PathBuf::from(
+            std::env::var_os("KAKIUME_TEST_DICTIONARY").expect("set KAKIUME_TEST_DICTIONARY"),
+        ))
+        .unwrap(),
+    );
+    settings.conversion.model = std::env::var_os("KAKIUME_ZENZ_MODEL")
+        .expect("set KAKIUME_ZENZ_MODEL")
+        .into();
+    let settings = Arc::new(settings);
+    // The dictionary's cheapest path for these is kana; the model's preference
+    // for kanji is a near tie (0.03 to 0.7 logits) and must not win.
+    for (typed, expected) in [
+        ("somosomo", "そもそも"),
+        ("arigatou", "ありがとう"),
+        ("toki", "とき"),
+        ("tokoro", "ところ"),
+        ("iru", "いる"),
+        // A confident correction (over 4 logits) still applies.
+        ("hasiwowataru", "橋を渡る"),
+    ] {
+        let mut ctx = KakiumeContext::with_settings(settings.clone());
+        text(&mut ctx, typed);
+        drain(&mut ctx);
+        assert_eq!(ctx.neural.error, "");
+        assert_eq!(ctx.preedit(), expected, "{typed}");
     }
 }

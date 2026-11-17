@@ -19,10 +19,10 @@ fn matches(filter: &str, texts: &[&str]) -> bool {
 pub struct History {
     store: Option<Result<learning::Store, String>>,
     items: Vec<HistoryItem>,
-    selected: HashSet<usize>,
     filter: String,
     status: Result<String, String>,
     confirm_clear: bool,
+    paused: bool,
 }
 
 impl History {
@@ -31,18 +31,18 @@ impl History {
             // The margin only matters for conversion, never for editing.
             store: path.map(|path| learning::Store::open(path, 0.0)),
             items: Vec::new(),
-            selected: HashSet::new(),
             filter: String::new(),
             status: Ok(String::new()),
             confirm_clear: false,
+            paused: false,
         };
         page.reload();
         page
     }
 
     fn reload(&mut self) {
-        self.selected.clear();
         if let Some(Ok(store)) = &self.store {
+            self.paused = store.paused();
             match store.items() {
                 Ok(items) => {
                     self.items = items;
@@ -66,26 +66,26 @@ impl History {
             Some(Ok(store)) => store,
         };
         let mut reload = false;
+        let prior_error = self.status.is_err();
         ui.horizontal(|ui| {
             ui.label("絞り込み");
             ui.add(egui::TextEdit::singleline(&mut self.filter).desired_width(160.0));
             if ui.button("再読み込み").clicked() {
                 reload = true;
             }
-            let delete = egui::Button::new(format!("選択を削除（{}）", self.selected.len()));
-            if ui.add_enabled(!self.selected.is_empty(), delete).clicked() {
-                let items: Vec<_> = self
-                    .selected
-                    .iter()
-                    .map(|&at| self.items[at].clone())
-                    .collect();
-                if let Err(error) = store.delete(&items) {
+            if ui.button("すべて削除…").clicked() {
+                self.confirm_clear = true;
+            }
+            ui.separator();
+            if ui
+                .checkbox(&mut self.paused, "学習を一時停止")
+                .on_hover_text("すべてのアプリで新しい学習を止める。履歴は変換に使い続ける。")
+                .changed()
+            {
+                if let Err(error) = store.set_paused(self.paused) {
                     self.status = Err(error);
                 }
                 reload = true;
-            }
-            if ui.button("すべて削除…").clicked() {
-                self.confirm_clear = true;
             }
         });
         if self.confirm_clear {
@@ -109,23 +109,17 @@ impl History {
                     });
                 });
         }
-        if reload {
-            let error = self.status.clone().err();
-            self.reload();
-            if let Some(error) = error {
-                self.status = Err(error);
-            }
-        }
         match &self.status {
             Ok(status) => {
                 ui.label(format!(
-                    "{status}　手動＝候補を選び直して確定した回数、確定＝そのまま確定した回数。\
+                    "{status}　新しい確定が上。手動＝候補を選び直して確定した回数、確定＝そのまま確定した回数。\
                      「組」は直前の文節があるときだけ効く学習。"
                 ));
             }
             Err(error) => error_label(ui, error),
         }
         ui.separator();
+        let mut delete = reload;
         let visible: Vec<usize> = (0..self.items.len())
             .filter(|&at| {
                 let item = &self.items[at];
@@ -145,7 +139,7 @@ impl History {
             .striped(true)
             .resizable(true)
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-            .column(Column::exact(24.0))
+            .column(Column::exact(48.0))
             .column(Column::initial(48.0))
             .column(Column::initial(140.0))
             .column(Column::initial(160.0))
@@ -165,13 +159,11 @@ impl History {
                     let at = visible[row.index()];
                     let item = &self.items[at];
                     row.col(|ui| {
-                        let mut checked = self.selected.contains(&at);
-                        if ui.checkbox(&mut checked, "").changed() {
-                            if checked {
-                                self.selected.insert(at);
-                            } else {
-                                self.selected.remove(&at);
+                        if ui.small_button("削除").clicked() {
+                            if let Err(error) = store.delete(std::slice::from_ref(item)) {
+                                self.status = Err(error);
                             }
+                            delete = true;
                         }
                     });
                     row.col(|ui| {
@@ -200,6 +192,14 @@ impl History {
                     });
                 });
             });
+        if delete {
+            // Keep an error from this frame visible across the reload.
+            let error = self.status.clone().err().filter(|_| !prior_error);
+            self.reload();
+            if let Some(error) = error {
+                self.status = Err(error);
+            }
+        }
     }
 }
 

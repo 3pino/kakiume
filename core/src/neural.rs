@@ -20,6 +20,8 @@ pub(crate) struct Options {
     pub inference_limit: usize,
     pub threads: i32,
     pub gpu_layers: u32,
+    /// Logit margin the model needs before it replaces the dictionary's draft.
+    pub margin: f32,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -30,6 +32,7 @@ impl Default for Options {
             inference_limit: 2,
             threads: 2,
             gpu_layers: 0,
+            margin: 1.0,
         }
     }
 }
@@ -279,16 +282,19 @@ impl Evaluation {
                 .collect(),
         }
     }
-    /// The first correction that no learned guard vetoes.
-    pub fn correction(&self, guards: &[Guard]) -> Option<&[u8]> {
+    /// The first correction the model is sure enough of: its margin reaches
+    /// `floor` (a near tie leaves the dictionary's draft alone) and no learned
+    /// guard vetoes it.
+    pub fn correction(&self, guards: &[Guard], floor: f32) -> Option<&[u8]> {
         self.disagreements
             .iter()
             .find(|disagreement| {
-                !guards.iter().any(|guard| {
-                    disagreement.span.start < guard.bytes.end
-                        && guard.bytes.start < disagreement.span.end
-                        && disagreement.margin < guard.min_margin
-                })
+                disagreement.margin >= floor
+                    && !guards.iter().any(|guard| {
+                        disagreement.span.start < guard.bytes.end
+                            && guard.bytes.start < disagreement.span.end
+                            && disagreement.margin < guard.min_margin
+                    })
             })
             .map(|disagreement| disagreement.prefix.as_slice())
     }
@@ -363,11 +369,9 @@ fn run_queue(
                         break;
                     }
                     let prepared = restructure::Prepared::new(&input, settings.dictionary.as_ref());
-                    let path = if input
-                        .0
-                        .iter()
-                        .all(|run| run.alternatives.is_empty() && (!run.fixed || run.restruct))
-                    {
+                    let path = if input.0.iter().all(|run| {
+                        run.alternatives.is_empty() && (!run.fixed || run.split || run.merge)
+                    }) {
                         settings.dictionary.as_ref().and_then(|dict| {
                             let lexicon = search::Lexicon {
                                 dict,
@@ -393,7 +397,9 @@ fn run_queue(
                                             &prepared.reading,
                                             &best.pieces,
                                         );
-                                        if let Some(prefix) = evaluation.correction(&guards) {
+                                        if let Some(prefix) = evaluation
+                                            .correction(&guards, settings.conversion.margin)
+                                        {
                                             if let Some(fixed) = prepared
                                                 .paths(lexicon, 2, Some(prefix))
                                                 .into_iter()
@@ -454,7 +460,10 @@ fn run_queue(
                             let evaluation =
                                 evaluate(&mut *evaluator, &reading, &left, &right, &draft);
                             let guards = focus_guards(learned, dict, before, &reading, &draft);
-                            match evaluation.as_ref().map(|e| e.correction(&guards)) {
+                            match evaluation
+                                .as_ref()
+                                .map(|e| e.correction(&guards, settings.conversion.margin))
+                            {
                                 Ok(Some(prefix)) => {
                                     let path = prepared.as_ref().map_or_else(
                                         || search::with_prefix(lexicon, &reading, prefix),

@@ -22,9 +22,9 @@ pub(super) struct ConversionSegment {
     pub(super) reading: String,
     pub(super) candidates: Vec<String>,
     pub(super) selected: usize,
-    // A surface removed from history in this conversion is not learned again
-    // when the conversion is committed with it still selected.
-    pub(super) forgotten: Option<String>,
+    // A surface that is not learned when committed: one removed from history
+    // in this conversion, or an alphabet / half-width katakana rendering.
+    pub(super) unlearned: Option<String>,
 }
 
 // A clause chosen among conversions, as opposed to the user's own spelling.
@@ -36,6 +36,48 @@ fn learnable(segment: &ConversionSegment) -> bool {
             .reading
             .chars()
             .any(|ch| ('ぁ'..='ゖ').contains(&ch) || ('ァ'..='ヺ').contains(&ch))
+}
+
+// Input characters a segment covers, in the order segments were cut.
+fn segment_width(segment: &ConversionSegment) -> usize {
+    segment.source.as_ref().map_or_else(
+        || segment.reading.chars().count(),
+        |source| source.text().chars().count(),
+    )
+}
+
+// Whether every character of a segment was typed as romaji (not inserted).
+fn typed(segments: &[ConversionSegment], index: usize, input: &InputText) -> bool {
+    let start: usize = segments[..index].iter().map(segment_width).sum();
+    let end = start + segment_width(&segments[index]);
+    let mut at = 0;
+    for run in &input.0 {
+        let len = run.text.chars().count();
+        if at < end && start < at + len && run.romaji.is_none() {
+            return false;
+        }
+        at += len;
+    }
+    true
+}
+
+// Whether the end of `left` and the start of `right` may share a clause.
+fn joins(left: &InputText, right: &InputText) -> bool {
+    left.0.last().is_some_and(|run| run.merge) && right.0.first().is_some_and(|run| run.merge)
+}
+
+// The reading and selected surface of any segment, as context for the
+// clause after it. OR input has no single reading.
+fn clause_key(segment: &ConversionSegment) -> Option<(String, String)> {
+    if !segment.alternatives.is_empty() {
+        return None;
+    }
+    let reading = segment
+        .fixed_reading
+        .clone()
+        .unwrap_or_else(|| segment.reading.clone());
+    let surface = segment.candidates[segment.selected].clone();
+    (!reading.is_empty() && !surface.is_empty()).then_some((reading, surface))
 }
 
 #[derive(Clone)]
@@ -104,6 +146,87 @@ fn kana_text(reading: &str, hiragana: bool) -> String {
     kana
 }
 
+// Half-width katakana (JIS X 0201) of full-width katakana; voiced marks
+// become separate characters. Other characters stay as they are, except
+// full-width ASCII, which becomes ASCII.
+pub(super) fn half_katakana(text: &str) -> String {
+    const PLAIN: &str = "ｧｱｨｲｩｳｪｴｫｵｶｶｷｷｸｸｹｹｺｺｻｻｼｼｽｽｾｾｿｿﾀﾀﾁﾁｯﾂﾂﾃﾃﾄﾄﾅﾆﾇﾈﾉﾊﾊﾊﾋﾋﾋﾌﾌﾌﾍﾍﾍﾎﾎﾎﾏﾐﾑﾒﾓｬﾔｭﾕｮﾖﾗﾘﾙﾚﾛﾜﾜｲｴｦﾝｳｶｹﾜｲｴｦ";
+    // ァ(U+30A1)..ヺ(U+30FA): the base letter, and whether it is voiced (゛) or semi-voiced (゜).
+    const VOICED: &str = "000000000001010101010101010101010100101010000001201201201201200000000000000000000001001111";
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        let code = ch as u32;
+        if (0x30A1..=0x30FA).contains(&code) {
+            let at = (code - 0x30A1) as usize;
+            out.push(PLAIN.chars().nth(at).unwrap());
+            match VOICED.as_bytes()[at] {
+                b'1' => out.push('ﾞ'),
+                b'2' => out.push('ﾟ'),
+                _ => {}
+            }
+        } else if let Some(half) = match ch {
+            'ー' => Some('ｰ'),
+            '。' => Some('｡'),
+            '、' => Some('､'),
+            '「' => Some('｢'),
+            '」' => Some('｣'),
+            '・' => Some('･'),
+            '゛' => Some('ﾞ'),
+            '゜' => Some('ﾟ'),
+            '　' => Some(' '),
+            _ => None,
+        } {
+            out.push(half);
+        } else if (0xFF01..=0xFF5E).contains(&code) {
+            out.push(char::from_u32(code - 0xFEE0).unwrap());
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+pub(super) fn fullwidth(ch: char) -> char {
+    match ch {
+        ' ' => '　',
+        '!'..='~' => char::from_u32(ch as u32 + 0xFEE0).unwrap(),
+        other => other,
+    }
+}
+
+// Text produced by the romaji table, written in a script (`default {script = ...}`).
+pub(super) fn in_script(text: &str, kind: crate::keyscript::ScriptKind) -> String {
+    use crate::keyscript::ScriptKind;
+    match kind {
+        ScriptKind::Hiragana => kana_text(text, true),
+        ScriptKind::Katakana => kana_text(text, false),
+        ScriptKind::HalfKatakana => half_katakana(&kana_text(text, false)),
+        ScriptKind::Alphabet => text.chars().map(fullwidth).collect(),
+        ScriptKind::HalfAlphabet => text.to_owned(),
+    }
+}
+
+// The typed keys as text: lower case, UPPER CASE and Capitalized, full-width
+// unless `half`. Pressing the command again moves to the next form.
+fn alphabet_forms(romaji: &str, half: bool) -> [String; 3] {
+    let width = |text: String| {
+        if half {
+            return text;
+        }
+        text.chars().map(fullwidth).collect()
+    };
+    let lower = romaji.to_ascii_lowercase();
+    let mut capitalized = lower.clone();
+    if let Some(first) = capitalized.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    [
+        width(lower),
+        width(romaji.to_ascii_uppercase()),
+        width(capitalized),
+    ]
+}
+
 fn input_segment(run: InputRun) -> ConversionSegment {
     ConversionSegment {
         fixed: run.fixed,
@@ -124,7 +247,7 @@ fn input_segment(run: InputRun) -> ConversionSegment {
         reading: run.text,
         alternatives: run.alternatives,
         selected: 0,
-        forgotten: None,
+        unlearned: None,
     }
 }
 
@@ -133,7 +256,8 @@ fn source_segment(
     dict: Option<&crate::dictionary::Dictionary>,
 ) -> ConversionSegment {
     if input.0.len() == 1
-        && (!input.0[0].alternatives.is_empty() || input.0[0].fixed && !input.0[0].restruct)
+        && (!input.0[0].alternatives.is_empty()
+            || input.0[0].fixed && !input.0[0].split && !input.0[0].merge)
     {
         return input_segment(input.0.into_iter().next().unwrap());
     }
@@ -149,7 +273,7 @@ fn source_segment(
         reading: prepared.reading.clone(),
         candidates: vec![prepared.literal().to_owned()],
         selected: 0,
-        forgotten: None,
+        unlearned: None,
     }
 }
 
@@ -172,14 +296,18 @@ impl ConversionSegment {
             || self
                 .source
                 .as_ref()
-                .is_some_and(|s| s.0.iter().all(|r| r.restruct))
+                .is_some_and(|s| s.0.iter().all(|r| r.split || r.merge))
     }
     fn editable_source(&self) -> Option<InputText> {
         if !self.alternatives.is_empty() {
             return None;
         }
         if let Some(input) = &self.source {
-            return input.0.iter().all(|r| r.restruct).then(|| input.clone());
+            return input
+                .0
+                .iter()
+                .all(|r| r.split || r.merge)
+                .then(|| input.clone());
         }
         if self.fixed {
             return None;
@@ -215,7 +343,7 @@ impl KakiumeContext {
     // "g" left behind by "gta" still combines with the next vowel ("ga" -> が).
     // None when no shorter romaji prefix displays exactly that shortened text.
     fn raw_without_last_character(&self) -> Option<String> {
-        fn shape(input: &InputText) -> Vec<(&str, bool, bool, &[String])> {
+        fn shape(input: &InputText) -> Vec<(&str, bool, bool, bool, &[String])> {
             input
                 .0
                 .iter()
@@ -223,7 +351,8 @@ impl KakiumeContext {
                     (
                         run.text.as_str(),
                         run.fixed,
-                        run.restruct,
+                        run.split,
+                        run.merge,
                         &run.alternatives[..],
                     )
                 })
@@ -318,55 +447,53 @@ impl KakiumeContext {
     }
 
     // The selected clause right before a segment, as context for its search.
+    // Inserted and fixed text counts too: it is what the user wrote before.
     pub(super) fn clause_before(&self, index: usize) -> Option<(String, String)> {
-        let segment = self.segments.get(index.checked_sub(1)?)?;
-        learnable(segment).then(|| {
-            (
-                segment.reading.clone(),
-                segment.candidates[segment.selected].clone(),
-            )
-        })
+        clause_key(self.segments.get(index.checked_sub(1)?)?)
     }
 
-    // Plain clauses of the text about to be committed. Fixed text, OR input and
-    // clauses with protected fragments are the user's own spelling, not a choice
-    // among conversions, and a partially converted live preview is not learned.
-    // Adjacent learned clauses are marked so the pair is learned too.
+    // Plain typed clauses of the text about to be committed are learned. Fixed
+    // text, OR input, clauses with protected fragments and inserted text are the
+    // user's own spelling, not a choice among conversions: they are kept only as
+    // the context of the clause after them. A partially converted live preview
+    // is not learned. Adjacent clauses are marked so the pair is learned too.
     fn committed_clauses(&self) -> Vec<learning::Clause> {
         if self.sensitive || self.settings.learning.is_none() {
             return Vec::new();
         }
-        let clauses = |segments: &[ConversionSegment], live: bool| {
+        let clauses = |segments: &[ConversionSegment], input: &InputText, live: bool| {
             let mut result = Vec::new();
-            let mut joined = false;
-            for segment in segments {
+            let mut previous = false; // The segment before was pushed.
+            for (index, segment) in segments.iter().enumerate() {
                 let surface = &segment.candidates[segment.selected];
-                if !learnable(segment) || segment.forgotten.as_ref() == Some(surface) {
-                    joined = false;
+                let learn = learnable(segment)
+                    && segment.unlearned.as_ref() != Some(surface)
+                    && typed(segments, index, input);
+                let Some((reading, surface)) = clause_key(segment) else {
+                    previous = false;
                     continue;
-                }
+                };
                 result.push(learning::Clause {
-                    reading: segment.reading.clone(),
-                    surface: surface.clone(),
-                    manual: !live && segment.manual,
-                    joined,
+                    reading,
+                    surface,
+                    manual: learn && !live && segment.manual,
+                    joined: previous,
+                    learn,
                 });
-                joined = true;
+                previous = true;
             }
             result
         };
         if self.in_conversion() {
-            return clauses(&self.segments, false);
+            return clauses(&self.segments, &self.full_input(), false);
         }
         let Some(preview) = &self.live_preview else {
             return Vec::new();
         };
-        let mut input = self.kana.clone();
-        input.extend(render_input(&self.raw, true, &self.settings));
-        if preview.input != input {
+        if preview.input != self.full_input() {
             return Vec::new();
         }
-        clauses(&preview.segments, true)
+        clauses(&preview.segments, &preview.input, true)
     }
 
     pub(super) fn finish(&mut self) -> String {
@@ -389,6 +516,57 @@ impl KakiumeContext {
         text
     }
 
+    // The whole input under conversion, as typed.
+    fn full_input(&self) -> InputText {
+        let mut input = self.kana.clone();
+        input.extend(render_input(&self.raw, true, &self.settings));
+        input
+    }
+
+    // The romaji that produced a segment's reading; `None` when any of it was
+    // inserted, fixed or an OR input, or when the segment cuts a romaji unit.
+    fn segment_romaji(&self, index: usize) -> Option<String> {
+        let width = |segment: &ConversionSegment| {
+            segment.source.as_ref().map_or_else(
+                || segment.reading.chars().count(),
+                |source| source.text().chars().count(),
+            )
+        };
+        let segment = &self.segments[index];
+        if segment.fixed || !segment.alternatives.is_empty() {
+            return None;
+        }
+        let start: usize = self.segments[..index].iter().map(width).sum();
+        let end = start + width(segment);
+        let mut romaji = String::new();
+        let mut at = 0;
+        for run in &self.full_input().0 {
+            let len = run.text.chars().count();
+            let (from, to) = (at.max(start), (at + len).min(end));
+            at += len;
+            if from >= to {
+                continue;
+            }
+            if run.fixed || !run.alternatives.is_empty() {
+                return None;
+            }
+            let keys = run.romaji.as_deref()?;
+            let (from, to) = (from - (at - len), to - (at - len));
+            // Rendering a prefix of the keys must give exactly the text before
+            // the cut (so ん, っ and kya are not split in the middle). The
+            // longest such prefix keeps nn with its ん rather than with the next kana.
+            let cut = |chars: usize| {
+                let target: String = run.text.chars().take(chars).collect();
+                (0..=keys.len())
+                    .rev()
+                    .find(|&i| render(&keys[..i], true, &self.settings) == target)
+            };
+            let (i, j) = (cut(from)?, cut(to)?);
+            romaji.push_str(&keys[i..j]);
+        }
+        Some(romaji)
+    }
+
     pub(super) fn discard(&mut self) {
         self.clear_conversion();
         self.kana.clear();
@@ -396,6 +574,7 @@ impl KakiumeContext {
         self.live_preview = None;
         self.conversion_layout = None;
         self.pending_conversion = None;
+        self.pending_script = None;
         self.keyboard.discard_sequence();
         self.neural.submit(&self.settings, None);
     }
@@ -519,10 +698,12 @@ impl KakiumeContext {
                     };
                     let prepared =
                         restructure::Prepared::new(&part.input, self.settings.dictionary.as_ref());
-                    let atomic = part.input.0.iter().any(|run| !run.restruct);
                     let mut clauses: Vec<(usize, usize, String)> = Vec::new();
                     for piece in path.pieces {
-                        if (!piece.boundary_before || atomic) && !clauses.is_empty() {
+                        // No clause ends inside fixed text or text inserted with split = false.
+                        if (!piece.boundary_before || !prepared.boundary(piece.start))
+                            && !clauses.is_empty()
+                        {
                             let clause = clauses.last_mut().unwrap();
                             clause.1 = piece.end;
                             clause.2.push_str(&piece.text);
@@ -540,10 +721,18 @@ impl KakiumeContext {
                     }
                 }
                 let converting = self.pending_conversion.as_ref() == Some(&input);
+                let script = self
+                    .pending_script
+                    .take()
+                    .filter(|(wanted, _)| converting && *wanted == input)
+                    .map(|(_, command)| command);
                 self.live_preview = Some(LivePreview { input, segments });
                 if converting {
                     self.pending_conversion = None;
                     self.execute_command(Command::Convert, &mut String::new());
+                    if let Some(command) = script.filter(|_| self.in_conversion()) {
+                        self.apply_to_all_segments(command);
+                    }
                     self.sync_neural();
                 }
             }
@@ -810,6 +999,10 @@ impl KakiumeContext {
         };
         let dict = self.settings.dictionary.as_ref();
         let prepared = restructure::Prepared::new(&current, dict);
+        // The clause after the resized one is searched with the resized clause
+        // as its context (registered words and learned pairs), so it is
+        // refreshed after it.
+        let mut refresh_next = false;
         if longer {
             let Some(next) = self
                 .segments
@@ -818,6 +1011,9 @@ impl KakiumeContext {
             else {
                 return;
             };
+            if !joins(&current, &next) {
+                return; // merge = false: no clause shared with a neighbour.
+            }
             let right = restructure::Prepared::new(&next, dict);
             let Some(split) = (1..=right.len()).find(|&at| right.boundary(at)) else {
                 return;
@@ -830,7 +1026,7 @@ impl KakiumeContext {
             } else {
                 self.segments[index + 1] =
                     source_segment(right.slice(split, right.len()).unwrap(), dict);
-                self.refresh_segment(index + 1);
+                refresh_next = true;
             }
         } else {
             let Some(split) = (1..prepared.len()).rev().find(|&at| prepared.boundary(at)) else {
@@ -842,15 +1038,49 @@ impl KakiumeContext {
                 .segments
                 .get(index + 1)
                 .and_then(ConversionSegment::editable_source)
+                .filter(|next| joins(&tail, next))
             {
                 tail.extend(next);
                 self.segments[index + 1] = source_segment(tail, dict);
             } else {
                 self.segments.insert(index + 1, source_segment(tail, dict));
             }
-            self.refresh_segment(index + 1);
+            refresh_next = true;
         }
         self.refresh_segment(index);
+        if refresh_next {
+            self.refresh_segment(index + 1);
+        }
+    }
+
+    // F6–F10 while typing: start the conversion as Space does, then apply the
+    // command to every clause. The clauses are then edited like any converted
+    // text (Enter commits them), and F6–F8 are learned like manual picks.
+    fn rewrite_input(&mut self, command: Command) -> bool {
+        if !self.execute_command(Command::Convert, &mut String::new()) {
+            return false;
+        }
+        if self.in_conversion() {
+            self.apply_to_all_segments(command);
+        } else if let Some(input) = self.pending_conversion.clone() {
+            // The model's answer has not arrived: finish when it does.
+            self.pending_script = Some((input, command));
+        }
+        true
+    }
+
+    fn apply_to_all_segments(&mut self, command: Command) {
+        for index in 0..self.segments.len() {
+            if !self.segments[index].fixed {
+                self.focused_segment = index;
+                self.execute_command(command, &mut String::new());
+            }
+        }
+        self.focused_segment = self
+            .segments
+            .iter()
+            .position(ConversionSegment::focusable)
+            .unwrap_or(0);
     }
 
     pub(super) fn execute_command(&mut self, command: Command, commit: &mut String) -> bool {
@@ -862,7 +1092,11 @@ impl KakiumeContext {
                     return false;
                 }
                 // Fixed-only input stays editable without a conversion UI.
-                if input.0.iter().all(|run| run.fixed && !run.restruct) {
+                if input
+                    .0
+                    .iter()
+                    .all(|run| run.fixed && !run.split && !run.merge)
+                {
                     return true;
                 }
                 let restore = self
@@ -880,6 +1114,7 @@ impl KakiumeContext {
                     self.kana = input.clone();
                     self.raw.clear();
                     self.pending_conversion = Some(input);
+                    self.pending_script = None;
                     self.sync_neural();
                     return true;
                 }
@@ -990,6 +1225,55 @@ impl KakiumeContext {
                 self.prefer(self.focused_segment, kana);
                 self.segments[self.focused_segment].manual = true;
             }
+            Command::HalfKatakana
+                if self.in_conversion() && !self.segments[self.focused_segment].fixed =>
+            {
+                let segment = &self.segments[self.focused_segment];
+                let kana = segment.source.as_ref().map_or_else(
+                    || half_katakana(&kana_text(&segment.reading, false)),
+                    |source| {
+                        source
+                            .0
+                            .iter()
+                            .map(|run| {
+                                if run.fixed {
+                                    run.text.clone()
+                                } else {
+                                    half_katakana(&kana_text(&run.text, false))
+                                }
+                            })
+                            .collect()
+                    },
+                );
+                self.prefer(self.focused_segment, kana);
+                self.segments[self.focused_segment].manual = true;
+            }
+            Command::Alphabet | Command::HalfAlphabet if self.in_conversion() => {
+                let Some(romaji) = self.segment_romaji(self.focused_segment) else {
+                    return false;
+                };
+                let forms = alphabet_forms(&romaji, command == Command::HalfAlphabet);
+                let segment = &self.segments[self.focused_segment];
+                let current = &segment.candidates[segment.selected];
+                let next = forms
+                    .iter()
+                    .position(|form| form == current)
+                    .map_or(0, |at| (at + 1) % forms.len());
+                let text = forms[next].clone();
+                self.prefer(self.focused_segment, text.clone());
+                let segment = &mut self.segments[self.focused_segment];
+                segment.manual = true;
+                segment.unlearned = Some(text);
+            }
+            Command::Katakana
+            | Command::Hiragana
+            | Command::HalfKatakana
+            | Command::Alphabet
+            | Command::HalfAlphabet
+                if self.ime_enabled && !self.in_conversion() =>
+            {
+                return self.rewrite_input(command);
+            }
             Command::Commit => {
                 if !self.in_conversion() && self.raw.is_empty() && self.kana.is_empty() {
                     return false;
@@ -1008,7 +1292,7 @@ impl KakiumeContext {
                     last_error(&error);
                 }
                 // The candidate list and selection stay as published.
-                self.segments[self.focused_segment].forgotten = Some(surface);
+                self.segments[self.focused_segment].unlearned = Some(surface);
             }
             Command::ModifiersPass => self.keyboard.hold_modifiers = false,
             Command::ModifiersHold => self.keyboard.hold_modifiers = true,

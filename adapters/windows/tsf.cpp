@@ -223,6 +223,10 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
     std::wstring updates_class_;
     bool foreground_ = true;
     unsigned long long next_session_ = 0;
+    // The input mode belongs to this thread, not to a document context: contexts
+    // are recreated (focus changes, popped contexts, aborted edits) and a new one
+    // must not silently switch Japanese input back on.
+    bool ime_on_ = true;
     struct Session {
         ComPtr<ITfContext> context;
         KakiumeContext* core;
@@ -264,10 +268,19 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
         current->shown.clear();
     }
 
+    // A fresh core starts on; give it the thread's mode.
+    void adopt_mode(KakiumeContext* core) {
+        if (!core || ime_on_) return;
+        if (KakiumeResult* result = kakiume_set_ime_enabled(core, 0)) kakiume_result_destroy(result);
+    }
+    void remember_mode(KakiumeContext* core) {
+        if (core) ime_on_ = kakiume_ime_enabled(core) != 0;
+    }
+
     Session* session(ITfContext* context) {
         for (auto& item : sessions_) if (item.context.Get() == context) {
             if (item.retired) return nullptr;
-            if (!item.core) { item.core = kakiume_context_create(); item.serial = ++next_session_; }
+            if (!item.core) { item.core = kakiume_context_create(); item.serial = ++next_session_; adopt_mode(item.core); }
             return item.core ? &item : nullptr;
         }
         Session item{};
@@ -275,6 +288,7 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
         item.core = kakiume_context_create();
         item.serial = ++next_session_;
         if (!item.core) return nullptr;
+        adopt_mode(item.core);
         sessions_.push_back(std::move(item));
         return &sessions_.back();
     }
@@ -343,6 +357,7 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
                 kakiume_set_sensitive(current->core, kakiume_sensitive_field(context_.Get(), cookie) ? 1 : 0);
             KakiumeResult* output = toggle >= 0 ? kakiume_set_ime_enabled(current->core, static_cast<uint8_t>(toggle))
                 : polling_ ? kakiume_poll(current->core) : kakiume_handle_physical_key(current->core, &event_);
+            service_->remember_mode(current->core);
             if (toggle >= 0) service_->refresh_mode();
             if (!output && polling_) return S_OK;
             if (!output) { service_->abort_edit(current, cookie); return E_FAIL; }
@@ -525,12 +540,22 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
         return nullptr;
     }
 
+    // Any live core of this thread: the learning pause is shared state.
+    KakiumeContext* any_core() {
+        if (Session* current = focused_session(); current && current->core) return current->core;
+        for (auto& item : sessions_)
+            if (!item.retired && item.core) return item.core;
+        return nullptr;
+    }
+
     void mode_command(UINT command, POINT point) {
         trace("langbar_command %u", command);
         switch (command) {
         case kKakiumeMenuOpen: {
             DWORD error = 0;
-            UINT chosen = kakiume_mode_menu(!mode_button_ || mode_button_->enabled(), point, g_module, &error);
+            KakiumeContext* core = any_core();
+            int paused = core ? kakiume_learning_paused(core) : 2;
+            UINT chosen = kakiume_mode_menu(!mode_button_ || mode_button_->enabled(), paused, point, g_module, &error);
             trace("langbar_menu chosen=%u error=%lu", chosen, static_cast<unsigned long>(error));
             if (chosen) mode_command(chosen, point);
             break;
@@ -549,6 +574,16 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
             // Outside key handling TSF may only grant an asynchronous edit session.
             context->RequestEditSession(client_, edit, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, &edit_hr);
             edit->Release();
+            break;
+        }
+        case kKakiumeMenuPauseLearning: {
+            KakiumeContext* core = any_core();
+            if (!core) break;
+            uint8_t paused = kakiume_learning_paused(core);
+            if (paused > 1) break;
+            if (!kakiume_set_learning_paused(core, paused ? 0 : 1))
+                MessageBoxW(nullptr, L"\u5b66\u7fd2\u306e\u8a2d\u5b9a\u3092\u66f8\u304d\u8fbc\u3081\u307e\u305b\u3093\u3067\u3057\u305f\u3002",
+                    L"kakiume", MB_OK | MB_ICONERROR); // 学習の設定を書き込めませんでした。
             break;
         }
         case kKakiumeMenuHistory: case kKakiumeMenuDictionary: case kKakiumeMenuSettings: {
@@ -575,7 +610,7 @@ public:
     void refresh_mode() {
         if (!mode_button_) return;
         Session* current = focused_session();
-        mode_button_->set_enabled(!current || !current->core || kakiume_ime_enabled(current->core));
+        mode_button_->set_enabled(ime_on_);
     }
     Service() { InterlockedIncrement(&g_objects); }
     ~Service() {
@@ -644,13 +679,34 @@ public:
         return apply_style(context, cookie, focused_range.Get(), core, true);
     }
     void hide_candidates() { if (candidates_window_) ShowWindow(candidates_window_, SW_HIDE); }
+    // `range` still holds the previous text: its layout is the only one this
+    // edit session can query. The text before the focused clause is the same
+    // in both, so the clause starts at the same offset in the old text.
     void show_candidates(ITfContext* context, TfEditCookie cookie, ITfRange* range, KakiumeResult* output) {
         if (!output->candidate_count) { hide_candidates(); return; }
         ComPtr<ITfContextView> view;
         RECT rect{}; BOOL clipped = FALSE;
-        if (FAILED(context->GetActiveView(&view)) || FAILED(view->GetTextExt(cookie, range, &rect, &clipped))) {
-            hide_candidates(); return;
+        if (FAILED(context->GetActiveView(&view))) { hide_candidates(); return; }
+        ComPtr<ITfRange> focused;
+        RECT focused_rect{};
+        bool positioned = false;
+        std::string utf8(output->preedit);
+        if (output->focus_start <= utf8.size() && SUCCEEDED(range->Clone(&focused))) {
+            LONG prefix = static_cast<LONG>(wide(utf8.substr(0, output->focus_start).c_str()).size());
+            LONG shifted = 0;
+            // The first character of the focused clause (or the end of the old text).
+            if (SUCCEEDED(focused->ShiftStart(cookie, prefix, &shifted, nullptr))
+                && SUCCEEDED(focused->Collapse(cookie, TF_ANCHOR_START))
+                && SUCCEEDED(focused->ShiftEnd(cookie, 1, &shifted, nullptr))
+                && SUCCEEDED(view->GetTextExt(cookie, focused.Get(), &focused_rect, &clipped))
+                && focused_rect.bottom > focused_rect.top)
+                positioned = true;
         }
+        if (FAILED(view->GetTextExt(cookie, range, &rect, &clipped))) {
+            if (!positioned) { hide_candidates(); return; }
+            rect = focused_rect;
+        }
+        if (positioned) { rect.left = focused_rect.left; rect.top = focused_rect.top; rect.bottom = focused_rect.bottom; }
         std::wstring text;
         for (uintptr_t i = 0; i < output->candidate_count; ++i) {
             if (i) text += L"\r\n";
@@ -668,8 +724,8 @@ public:
             candidates_font_ = font;
             candidates_dpi_ = dpi;
         }
-        if (!kakiume_present_candidates(candidates_window_, candidates_font_, dpi,
-                POINT{rect.left, rect.bottom + 2}, text, candidates_frame_)) hide_candidates();
+        if (!kakiume_present_candidates_near(candidates_window_, candidates_font_, dpi, rect, text, candidates_frame_))
+            hide_candidates();
     }
     STDMETHODIMP Activate(ITfThreadMgr* manager, TfClientId client) override {
         if (!manager) return E_INVALIDARG;
@@ -787,7 +843,17 @@ public:
     }
     STDMETHODIMP OnInitDocumentMgr(ITfDocumentMgr*) override { return S_OK; }
     STDMETHODIMP OnUninitDocumentMgr(ITfDocumentMgr*) override { return S_OK; }
-    STDMETHODIMP OnSetFocus(ITfDocumentMgr*, ITfDocumentMgr*) override { suspend_updates(); refresh_mode(); return S_OK; }
+    STDMETHODIMP OnSetFocus(ITfDocumentMgr*, ITfDocumentMgr*) override {
+        suspend_updates();
+        // An idle context that was left in another mode follows the thread's mode.
+        if (Session* current = focused_session(); current && current->core && !current->composition &&
+            (kakiume_ime_enabled(current->core) != 0) != ime_on_) {
+            if (ime_on_) { if (KakiumeResult* result = kakiume_set_ime_enabled(current->core, 1)) kakiume_result_destroy(result); }
+            else adopt_mode(current->core);
+        }
+        refresh_mode();
+        return S_OK;
+    }
     STDMETHODIMP OnPushContext(ITfContext*) override { suspend_updates(); return S_OK; }
     STDMETHODIMP OnPopContext(ITfContext* context) override {
         trace("pop_context context=%p", context);

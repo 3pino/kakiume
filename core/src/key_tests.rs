@@ -3,7 +3,12 @@ use crate::config::{self, KeyScript};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn script(source: &str) -> KakiumeContext {
+    script_with(source, None)
+}
+fn script_with(source: &str, dictionary: Option<crate::dictionary::Dictionary>) -> KakiumeContext {
     let mut s = config::test_settings().unwrap();
+    s.dictionary = dictionary;
+    s.conversion.backend = crate::neural::Backend::Dictionary;
     let def = KeyScript {
         source: Arc::from(source.as_bytes()),
         source_name: "test-keyevent.lua".into(),
@@ -883,4 +888,147 @@ fn passthrough_setting_is_a_list_of_single_non_modifier_keys() {
         keyscript::Runtime::load(&empty).unwrap().passthrough(),
         Some(&Vec::new())
     );
+}
+
+#[test]
+fn default_with_a_script_writes_the_key_in_that_script() {
+    // Muhenkan held: katakana; L held: half-width alphabet following Shift.
+    let mut c = script(
+        r#"
+function keyevent()
+    if modifiers.Muhenkan then default {script = "katakana"}
+    elseif modifiers.L and modifiers.Shift then default {script = "half_alphabet"}
+    elseif modifiers.L then default {script = "alphabet", capital = true}
+    else default() end
+end
+"#,
+    );
+    // Text typed before the script keeps its own script, even when it is
+    // still in the romaji buffer (ka) or incomplete (k).
+    for key in [b'K', b'A', b'K'] {
+        tap(&mut c, u32::from(key));
+    }
+    assert_eq!(c.preedit(), "かk");
+    down(&mut c, config::MUHENKAN_KEY);
+    for key in [b'I', b'T', b'T', b'E'] {
+        event(&mut c, KEY_DOWN, u32::from(key), 0);
+        event(&mut c, KEY_UP, u32::from(key), 0);
+    }
+    up(&mut c, config::MUHENKAN_KEY);
+    assert_eq!(c.preedit(), "かキッテ");
+    assert_eq!(
+        forwarded(&mut c),
+        vec![],
+        "the held key is the script's modifier, not input"
+    );
+    tap(&mut c, b'N' as u32);
+    tap(&mut c, b'O' as u32);
+    assert_eq!(c.preedit(), "かキッテの");
+    // Alphabet scripts write the letter itself, without the romaji table.
+    down(&mut c, b'L' as u32);
+    for key in [b'A', b'B'] {
+        event(&mut c, KEY_DOWN, u32::from(key), 0);
+        event(&mut c, KEY_UP, u32::from(key), 0);
+    }
+    event(&mut c, KEY_DOWN, config::SHIFT_KEY, config::SHIFT);
+    event(&mut c, KEY_DOWN, b'C' as u32, config::SHIFT);
+    event(&mut c, KEY_UP, b'C' as u32, config::SHIFT);
+    event(&mut c, KEY_DOWN, b'D' as u32, config::SHIFT);
+    event(&mut c, KEY_UP, b'D' as u32, config::SHIFT);
+    event(&mut c, KEY_UP, config::SHIFT_KEY, 0);
+    up(&mut c, b'L' as u32);
+    assert_eq!(c.preedit(), "かキッテのＡＢCD");
+    assert!(
+        c.kana.0.iter().all(|run| run.romaji.is_some()),
+        "typed text stays convertible to alphabet"
+    );
+    assert_eq!(tap(&mut c, config::ENTER_KEY).commit, "かキッテのＡＢCD");
+    // Arguments are validated when the script runs.
+    let mut c = script(r#"function keyevent() default {script = "kanji"} end"#);
+    tap(&mut c, b'A' as u32);
+    assert!(LAST_ERROR.with(|e| e.borrow().to_str().unwrap().contains("script must be")));
+    assert_eq!(c.preedit(), "");
+}
+
+#[test]
+fn hiragana_script_is_fixed_and_never_converted() {
+    let mut dict = crate::dictionary::Dictionary::default();
+    dict.left_count = 2;
+    dict.matrix = vec![0; 4];
+    dict.max_reading = 4;
+    for (reading, surface) in [("か", "蚊"), ("ふ", "札")] {
+        dict.words
+            .entry(reading.into())
+            .or_default()
+            .push(crate::dictionary::Word {
+                surface: surface.into(),
+                left: 1,
+                right: 1,
+                cost: 1,
+            });
+    }
+    let mut c = script_with(
+        r#"
+function keyevent()
+    if modifiers.Muhenkan then default {script = "hiragana"} else default() end
+end
+"#,
+        Some(dict),
+    );
+    // Typed normally, "か" converts; typed with the key held it stays hiragana.
+    tap(&mut c, b'K' as u32);
+    tap(&mut c, b'A' as u32);
+    drain_live(&mut c);
+    assert_eq!(c.preedit(), "蚊");
+    down(&mut c, config::MUHENKAN_KEY);
+    tap(&mut c, b'H' as u32);
+    tap(&mut c, b'U' as u32);
+    up(&mut c, config::MUHENKAN_KEY);
+    drain_live(&mut c);
+    assert_eq!(c.preedit(), "蚊ふ");
+    assert_eq!(tap(&mut c, config::ENTER_KEY).commit, "蚊ふ");
+}
+
+#[test]
+fn katakana_script_is_fixed_and_never_converted() {
+    let mut dict = crate::dictionary::Dictionary::default();
+    dict.left_count = 2;
+    dict.matrix = vec![0; 4];
+    dict.max_reading = 4;
+    for (reading, surface) in [("か", "蚊"), ("ふ", "札")] {
+        dict.words
+            .entry(reading.into())
+            .or_default()
+            .push(crate::dictionary::Word {
+                surface: surface.into(),
+                left: 1,
+                right: 1,
+                cost: 1,
+            });
+    }
+    let mut c = script_with(
+        r#"
+function keyevent()
+    if modifiers.Muhenkan then default {script = "katakana"} else default() end
+end
+"#,
+        Some(dict),
+    );
+    tap(&mut c, b'K' as u32);
+    tap(&mut c, b'A' as u32);
+    down(&mut c, config::MUHENKAN_KEY);
+    tap(&mut c, b'H' as u32);
+    tap(&mut c, b'U' as u32);
+    up(&mut c, config::MUHENKAN_KEY);
+    drain_live(&mut c);
+    assert_eq!(c.preedit(), "蚊フ");
+    assert_eq!(tap(&mut c, config::ENTER_KEY).commit, "蚊フ");
+}
+fn drain_live(c: &mut KakiumeContext) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while c.neural.pending() {
+        assert!(std::time::Instant::now() < deadline, "worker timed out");
+        c.poll_neural();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
 }

@@ -273,7 +273,10 @@ pub(crate) fn parse_chord(name: &str) -> Result<Chord, String> {
 pub struct TextOutput {
     pub text: String,
     pub convert: bool,
-    pub restruct: bool,
+    /// Clause boundaries may fall inside the text.
+    pub split: bool,
+    /// The text may share a clause with the text before and after it.
+    pub merge: bool,
     pub reading: Option<String>,
     pub alternatives: Vec<String>,
 }
@@ -283,7 +286,8 @@ impl From<String> for TextOutput {
         Self {
             text,
             convert: true,
-            restruct: true,
+            split: true,
+            merge: true,
             reading: None,
             alternatives: Vec::new(),
         }
@@ -352,6 +356,9 @@ pub enum Command {
     ImeOn,
     Katakana,
     Hiragana,
+    HalfKatakana,
+    Alphabet,
+    HalfAlphabet,
     Commit,
     Cancel,
     ModifiersPass,
@@ -374,6 +381,9 @@ impl Command {
         (Self::ImeOn, "ime_on"),
         (Self::Katakana, "katakana"),
         (Self::Hiragana, "hiragana"),
+        (Self::HalfKatakana, "half_katakana"),
+        (Self::Alphabet, "alphabet"),
+        (Self::HalfAlphabet, "half_alphabet"),
         (Self::Commit, "commit"),
         (Self::Cancel, "cancel"),
         (Self::ModifiersPass, "modifiers_pass"),
@@ -641,7 +651,8 @@ pub(crate) fn parse_alternatives(value: Value) -> Result<TextOutput, String> {
     Ok(TextOutput {
         text: alternatives[0].clone(),
         convert: true,
-        restruct: false,
+        split: false,
+        merge: false,
         reading: None,
         alternatives,
     })
@@ -668,7 +679,7 @@ pub(crate) fn parse_rule(value: Value, name: &str, key: &str) -> Result<RomajiRu
             if !matches!(text, Value::Nil) {
                 for field in table.clone().pairs::<Value, Value>() {
                     let (field, _) = field.map_err(|e| e.to_string())?;
-                    if !matches!(field, Value::String(ref s) if s.to_str().is_ok_and(|s| matches!(s.as_ref(), "text" | "convert" | "reading" | "restruct")))
+                    if !matches!(field, Value::String(ref s) if s.to_str().is_ok_and(|s| matches!(s.as_ref(), "text" | "convert" | "reading" | "restruct" | "split" | "merge")))
                     {
                         return Err(format!("{name}: invalid text rule for {key:?}"));
                     }
@@ -681,14 +692,17 @@ pub(crate) fn parse_rule(value: Value, name: &str, key: &str) -> Result<RomajiRu
                     Value::Boolean(value) => value,
                     _ => return Err(format!("{name}: convert for {key:?} must be a boolean")),
                 };
-                let restruct = match table
-                    .raw_get::<Value>("restruct")
-                    .map_err(|e| e.to_string())?
-                {
-                    Value::Nil => convert,
-                    Value::Boolean(value) => value,
-                    _ => return Err(format!("{name}: restruct for {key:?} must be a boolean")),
+                // restruct sets both; split and merge refine it.
+                let flag = |field: &str, default: bool| -> Result<bool, String> {
+                    match table.raw_get::<Value>(field).map_err(|e| e.to_string())? {
+                        Value::Nil => Ok(default),
+                        Value::Boolean(value) => Ok(value),
+                        _ => Err(format!("{name}: {field} for {key:?} must be a boolean")),
+                    }
                 };
+                let restruct = flag("restruct", convert)?;
+                let split = flag("split", restruct)?;
+                let merge = flag("merge", restruct)?;
                 let reading = match table
                     .raw_get::<Value>("reading")
                     .map_err(|e| e.to_string())?
@@ -704,7 +718,8 @@ pub(crate) fn parse_rule(value: Value, name: &str, key: &str) -> Result<RomajiRu
                 return Ok(RomajiRule::Text(TextOutput {
                     text: rule_string(text, name, key)?,
                     convert,
-                    restruct,
+                    split,
+                    merge,
                     reading,
                     alternatives: Vec::new(),
                 }));
@@ -956,7 +971,7 @@ fn parse_conversion(
     };
     for field in table.clone().pairs::<Value, Value>() {
         let (key, _) = field.map_err(|e| e.to_string())?;
-        if !matches!(key, Value::String(ref key) if key.to_str().is_ok_and(|key| matches!(key.as_ref(), "backend" | "model" | "model_version" | "inference_limit" | "threads" | "gpu_layers")))
+        if !matches!(key, Value::String(ref key) if key.to_str().is_ok_and(|key| matches!(key.as_ref(), "backend" | "model" | "model_version" | "inference_limit" | "threads" | "gpu_layers" | "margin")))
         {
             return Err("unknown conversion field".into());
         }
@@ -994,6 +1009,12 @@ fn parse_conversion(
         integer("inference_limit", options.inference_limit as i64, 1, 8)? as usize;
     options.threads = integer("threads", options.threads as i64, 1, 64)? as i32;
     options.gpu_layers = integer("gpu_layers", options.gpu_layers as i64, 0, 999)? as u32;
+    match table.get::<Value>("margin").map_err(|e| e.to_string())? {
+        Value::Nil => (),
+        Value::Integer(value) if (0..=100).contains(&value) => options.margin = value as f32,
+        Value::Number(value) if (0.0..=100.0).contains(&value) => options.margin = value as f32,
+        _ => return Err("conversion.margin must be a number in 0..100".into()),
+    }
     Ok(())
 }
 
@@ -1281,7 +1302,8 @@ mod tests {
         use super::*;
         let defaults = defaults().unwrap();
         assert_eq!(defaults.conversion.backend, crate::neural::Backend::Zenz);
-        let lua = execute_source(br#"return {conversion={backend='zenz',model='models/test.gguf',model_version='v3.2',inference_limit=3,threads=4,gpu_layers=10}}"#, "test").unwrap();
+        assert_eq!(defaults.conversion.margin, 1.0);
+        let lua = execute_source(br#"return {conversion={backend='zenz',model='models/test.gguf',model_version='v3.2',inference_limit=3,threads=4,gpu_layers=10,margin=0.5}}"#, "test").unwrap();
         let mut options = crate::neural::Options::default();
         parse_conversion(
             &mut options,
@@ -1295,7 +1317,10 @@ mod tests {
             (options.inference_limit, options.threads, options.gpu_layers),
             (3, 4, 10)
         );
+        assert_eq!(options.margin, 0.5);
         for source in [
+            "return {conversion={margin=-1}}",
+            "return {conversion={margin='1'}}",
             "return {conversion=false}",
             "return {conversion={backend='unknown'}}",
             "return {conversion={live='true'}}",

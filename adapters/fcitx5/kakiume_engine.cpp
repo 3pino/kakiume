@@ -99,6 +99,21 @@ public:
             instance_->userInterfaceManager().registerAction("kakiume-tool-" + name, action);
             tool_menu_.addAction(action);
         }
+        // Pause learning for every app sharing the history; unavailable while
+        // learning is disabled.
+        pause_action_.setShortText("学習を一時停止");
+        pause_action_.setCheckable(true);
+        pause_action_.connect<fcitx::SimpleAction::Activated>([this](fcitx::InputContext* ic) {
+            auto* state = ic->propertyFor(&factory_);
+            if (!ensure_core(state)) return;
+            uint8_t paused = kakiume_learning_paused(state->core);
+            if (paused > 1) return;
+            if (!kakiume_set_learning_paused(state->core, paused ? 0 : 1))
+                KAKIUME_ERROR() << "cannot change learning pause: " << kakiume_last_error();
+            update_pause(ic, state);
+        });
+        instance_->userInterfaceManager().registerAction("kakiume-pause-learning", &pause_action_);
+        tool_menu_.addAction(&pause_action_);
         tool_action_.setShortText("kakiume ツール");
         tool_action_.setIcon("configure");
         tool_action_.setMenu(&tool_menu_);
@@ -117,6 +132,7 @@ public:
         ic->statusArea().addAction(fcitx::StatusGroup::InputMethod, &mode_action_);
         ic->statusArea().addAction(fcitx::StatusGroup::InputMethod, &tool_action_);
         update_mode(ic, ic->propertyFor(&factory_));
+        update_pause(ic, ic->propertyFor(&factory_));
     }
 
     std::string subModeLabelImpl(const fcitx::InputMethodEntry&, fcitx::InputContext& ic) override {
@@ -177,6 +193,14 @@ private:
             ResultPtr off(kakiume_set_ime_enabled(state->core, 0)); // Nothing to commit yet.
         }
         return state->core != nullptr;
+    }
+
+    void update_pause(fcitx::InputContext* ic, KakiumeState* state) {
+        // Before the first key there is no core yet: show the plain item.
+        uint8_t paused = state->core ? kakiume_learning_paused(state->core) : 0;
+        pause_action_.setChecked(paused == 1);
+        pause_action_.setShortText(paused > 1 ? "学習を一時停止（学習は無効）" : "学習を一時停止");
+        pause_action_.update(ic);
     }
 
     void update_mode(fcitx::InputContext* ic, KakiumeState* state) {
@@ -275,7 +299,7 @@ private:
     fcitx::Instance* instance_;
     fcitx::LambdaInputContextPropertyFactory<KakiumeState> factory_;
     fcitx::SimpleAction mode_action_;
-    fcitx::SimpleAction tool_action_, history_action_, dictionary_action_, settings_action_;
+    fcitx::SimpleAction tool_action_, history_action_, dictionary_action_, settings_action_, pause_action_;
     fcitx::Menu tool_menu_;
     KakiumeContext* keepalive_ = nullptr;
     std::unique_ptr<fcitx::EventSourceTime> timer_;

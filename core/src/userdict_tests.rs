@@ -207,3 +207,126 @@ fn the_tray_switch_commits_and_reports_the_state() {
     assert_eq!((on.commit.as_str(), on.preedit.as_str()), ("", ""));
     assert_eq!(enabled(&ctx), 1);
 }
+
+fn dictionary_with_electron() -> Dictionary {
+    let mut dict = dictionary();
+    for (reading, surface, cost) in [("でんし", "電子", 3000), ("きゅういん", "吸引", 3000)]
+    {
+        dict.max_reading = dict.max_reading.max(reading.len());
+        dict.words.entry(reading.into()).or_default().push(Word {
+            surface: surface.into(),
+            left: 1,
+            right: 1,
+            cost,
+        });
+    }
+    dict
+}
+fn ranked_after(
+    store: &Store,
+    dict: &Dictionary,
+    before: (&str, &str),
+    reading: &str,
+) -> Vec<String> {
+    let words = store.words();
+    search::candidates(
+        Lexicon {
+            dict,
+            learned: None,
+            user: Some(&words),
+            before: Some(before),
+        },
+        reading,
+        9,
+    )
+}
+
+#[test]
+fn a_registered_word_ranks_its_second_part_first_after_its_first_part() {
+    let dir = temp_dir("split");
+    let path = dir.join("user_dictionary.tsv");
+    let dict = dictionary_with_electron();
+    let store = Store::new(path.clone());
+    // Split by the dictionary: でんし → 電子 leaves きゅういん → 求引.
+    // Marks the user wrote win and give the same result.
+    for (reading, surface) in [
+        ("でんしきゅういん", "電子求引"),
+        ("でんし|きゅういん", "電子|求引"),
+    ] {
+        userdict::write(&path, &[entry(reading, surface, Pos::Noun)]).unwrap();
+        store.refresh(Some(&dict)).unwrap();
+        // The whole word still converts as one.
+        assert_eq!(ranked(&store, &dict, "でんしきゅういん")[0], "電子求引");
+        // Alone, the second part is not registered: the ordinary word stays first.
+        assert_eq!(ranked(&store, &dict, "きゅういん")[0], "吸引");
+        let after = ranked_after(&store, &dict, ("でんし", "電子"), "きゅういん");
+        assert_eq!(after[0], "求引", "{reading}");
+        assert!(after.contains(&"吸引".to_owned()));
+        // After any other clause nothing changes.
+        let other = ranked_after(&store, &dict, ("やま", "山"), "きゅういん");
+        assert_eq!(other[0], "吸引");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn split_marks_must_match_in_reading_and_surface() {
+    let path = temp_dir("marks").join("user_dictionary.tsv");
+    for (reading, surface) in [
+        ("でんし|きゅういん", "電子求引"),
+        ("でんしきゅういん", "電子|求引"),
+        ("|でんし", "|電子"),
+        ("でんし|", "電子|"),
+    ] {
+        assert!(
+            userdict::write(&path, &[entry(reading, surface, Pos::Noun)]).is_err(),
+            "{reading} {surface}"
+        );
+    }
+    userdict::write(&path, &[entry("でんし|きゅういん", "電子|求引", Pos::Noun)]).unwrap();
+    assert_eq!(
+        userdict::read(&path).unwrap().0[0].plain_surface(),
+        "電子求引"
+    );
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn resizing_a_clause_searches_the_next_one_after_it() {
+    let dir = temp_dir("resize");
+    std::fs::copy("../examples/romaji.lua", dir.join("romaji.lua")).unwrap();
+    std::fs::write(
+        dir.join("settings.lua"),
+        "return {romaji='romaji.lua', user_dictionary={path='words.tsv'}, learning={enabled=false}, conversion={backend='dictionary'}}",
+    )
+    .unwrap();
+    userdict::write(
+        &dir.join("words.tsv"),
+        &[entry("でんしきゅういん", "電子求引", Pos::Noun)],
+    )
+    .unwrap();
+    let mut settings = config::load(&dir.join("settings.lua"), false).unwrap();
+    settings.dictionary = Some(dictionary_with_electron());
+    let mut ctx = KakiumeContext::with_settings(Arc::new(settings));
+    for ch in "denshikyuuinn".chars() {
+        ctx.handle(&KakiumeKeyEvent {
+            kind: TEXT,
+            codepoint: ch as u32,
+            modifiers: 0,
+        });
+    }
+    let mut commit = String::new();
+    ctx.execute_command(Command::Convert, &mut commit);
+    settle_conversion(&mut ctx);
+    assert_eq!(ctx.conversion_text(), "電子求引");
+    // Shrink the first clause to でんし: the clause after it follows 電子.
+    for _ in 0..5 {
+        ctx.execute_command(Command::SegmentShorter, &mut commit);
+        settle_conversion(&mut ctx);
+    }
+    assert_eq!(ctx.segments.len(), 2);
+    assert_eq!(ctx.segments[0].candidates[0], "電子");
+    assert_eq!(ctx.segments[1].candidates[0], "求引");
+    assert!(ctx.segments[1].candidates.contains(&"吸引".to_owned()));
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -4,6 +4,8 @@ bindings = {
     input = {
         Space = "convert", Muhenkan = "ime_off",
         Enter = "commit", Backspace = "delete_char", Escape = "delete_all",
+        -- 入力中も、読みの表記を切り替える（入力全体を固定表記にする）。
+        F6 = "hiragana", F7 = "katakana", F8 = "half_katakana", F9 = "alphabet", F10 = "half_alphabet",
     },
     imeoff = {Henkan = "ime_on"},
     conversion = {
@@ -12,6 +14,8 @@ bindings = {
         ["Shift>Left"] = "segment_shorter", ["Shift>Right"] = "segment_longer",
         Enter = "commit", Escape = "cancel", Backspace = "cancel",
         ["Ctrl>Delete"] = "forget_candidate",
+        -- 読みの表記を切り替える。F9/F10 は続けて押すと小文字 → 大文字 → 先頭だけ大文字。
+        F6 = "hiragana", F7 = "katakana", F8 = "half_katakana", F9 = "alphabet", F10 = "half_alphabet",
     },
 }
 

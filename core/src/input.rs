@@ -10,9 +10,15 @@ pub(crate) struct InputText(pub(crate) Vec<InputRun>);
 pub(crate) struct InputRun {
     pub(crate) text: String,
     pub(crate) fixed: bool,
-    pub(crate) restruct: bool,
+    /// Clause boundaries may fall inside this run.
+    pub(crate) split: bool,
+    /// This run may share a clause with its neighbours.
+    pub(crate) merge: bool,
     pub(crate) reading: Option<String>,
     pub(crate) alternatives: Vec<String>,
+    /// The romaji keystrokes this text was rendered from; `None` for text
+    /// from `insert` and fixed output. Only typed text converts to alphabet.
+    pub(crate) romaji: Option<String>,
 }
 
 impl InputText {
@@ -35,7 +41,8 @@ impl InputText {
             let new = &self.0[index];
             if index + 1 == prefix.0.len()
                 && !old.fixed
-                && old.restruct == new.restruct
+                && old.split == new.split
+                && old.merge == new.merge
                 && old.alternatives.is_empty()
                 && !new.fixed
                 && new.alternatives.is_empty()
@@ -55,31 +62,48 @@ impl InputText {
             return;
         }
         if !run.fixed && run.alternatives.is_empty() {
+            // Typed and inserted text stay separate runs: only typed text has romaji.
             if let Some(last) = self.0.last_mut().filter(|last| {
-                !last.fixed && last.restruct && run.restruct && last.alternatives.is_empty()
+                !last.fixed
+                    && last.split
+                    && last.merge
+                    && run.split
+                    && run.merge
+                    && last.alternatives.is_empty()
+                    && last.romaji.is_some() == run.romaji.is_some()
             }) {
                 last.text.push_str(&run.text);
+                if let (Some(last), Some(romaji)) = (&mut last.romaji, &run.romaji) {
+                    last.push_str(romaji);
+                }
                 return;
             }
         }
         self.0.push(run);
     }
     pub(crate) fn push_str(&mut self, text: &str) {
+        self.push_typed(text, None);
+    }
+    fn push_typed(&mut self, text: &str, romaji: Option<&str>) {
         self.append(InputRun {
             text: text.to_owned(),
             fixed: false,
-            restruct: true,
+            split: true,
+            merge: true,
             reading: None,
             alternatives: Vec::new(),
+            romaji: romaji.map(str::to_owned),
         });
     }
     pub(crate) fn push_output(&mut self, output: &TextOutput) {
         self.append(InputRun {
             text: output.text.clone(),
             fixed: !output.convert,
-            restruct: output.restruct,
+            split: output.split,
+            merge: output.merge,
             reading: output.reading.clone(),
             alternatives: output.alternatives.clone(),
+            romaji: None,
         });
     }
     pub(crate) fn push_key_output(&mut self, output: &KeyOutput) {
@@ -101,6 +125,13 @@ impl InputText {
         }
         let ch = last.text.pop()?;
         last.reading = None; // A shortened surface has no reliable reading.
+                             // An unrecognized letter is its own keystroke; a kana's keystrokes are unknown.
+        match &mut last.romaji {
+            Some(romaji) if ch.is_ascii() && romaji.ends_with(ch) => {
+                romaji.pop();
+            }
+            romaji => *romaji = None,
+        }
         if last.text.is_empty() {
             self.0.pop();
         }
@@ -160,29 +191,31 @@ pub(crate) fn render_with_pending(
         let found = compound_symbol.or_else(find_rule);
         if let Some((len, rule)) = found {
             tail.clear();
+            let key = pending[..len].to_owned();
             match rule {
                 RomajiRule::Text(output) => {
                     out.push_output(output);
                     pending.drain(..len);
                 }
                 RomajiRule::Output(text) | RomajiRule::Final(text) => {
-                    out.push_str(text);
+                    out.push_typed(text, Some(&key));
                     pending.drain(..len);
                 }
                 RomajiRule::Candidates(choices) => {
-                    out.push_str(&choices[0]);
+                    out.push_typed(&choices[0], Some(&key));
                     pending.drain(..len);
                 }
                 RomajiRule::Pairs(pairs) => {
-                    out.push_str(&pairs[0].0);
-                    out.push_str(&pairs[0].1);
+                    out.push_typed(&format!("{}{}", pairs[0].0, pairs[0].1), Some(&key));
                     pending.drain(..len);
                 }
                 RomajiRule::Carry {
                     output,
                     pending: carry,
                 } => {
-                    out.push_str(output);
+                    // kk + a: っ comes from the first k; the carried k is read again.
+                    let consumed = key.strip_suffix(carry.as_str()).unwrap_or(&key);
+                    out.push_typed(output, Some(consumed));
                     pending.replace_range(..len, carry);
                 }
             }
@@ -190,7 +223,7 @@ pub(crate) fn render_with_pending(
             // Keep incomplete/unknown sequences visible and lossless.
             let ch = pending.remove(0);
             tail.push(ch);
-            out.push_str(&ch.to_string());
+            out.push_typed(&ch.to_string(), Some(&ch.to_string()));
         }
     }
     (out, tail)

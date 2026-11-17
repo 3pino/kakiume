@@ -120,23 +120,29 @@ fn deletion_after_cancel_preserves_fixed_attributes_and_removes_or_atomically() 
         InputRun {
             text: "はし".into(),
             fixed: false,
-            restruct: true,
+            split: true,
+            merge: true,
             reading: None,
             alternatives: vec![],
+            romaji: None,
         },
         InputRun {
             text: "ない".into(),
             fixed: true,
-            restruct: true,
+            split: true,
+            merge: true,
             reading: Some("ない".into()),
             alternatives: vec![],
+            romaji: None,
         },
         InputRun {
             text: "かえり".into(),
             fixed: false,
-            restruct: false,
+            split: false,
+            merge: false,
             reading: None,
             alternatives: vec!["かえり".into(), "かえ".into()],
+            romaji: None,
         },
     ]);
     command(&mut ctx, b' ' as u32, 0);
@@ -146,7 +152,12 @@ fn deletion_after_cancel_preserves_fixed_attributes_and_removes_or_atomically() 
     assert_eq!(ctx.kana.text(), "はしない");
     command(&mut ctx, config::BACKSPACE_KEY, 0);
     assert_eq!(ctx.kana.text(), "はしな");
-    assert!(ctx.kana.0[1].fixed && ctx.kana.0[1].restruct && ctx.kana.0[1].reading.is_none());
+    assert!(
+        ctx.kana.0[1].fixed
+            && ctx.kana.0[1].split
+            && ctx.kana.0[1].merge
+            && ctx.kana.0[1].reading.is_none()
+    );
     command(&mut ctx, config::BACKSPACE_KEY, 0);
     command(&mut ctx, config::BACKSPACE_KEY, 0);
     assert_eq!(ctx.kana.text(), "は");

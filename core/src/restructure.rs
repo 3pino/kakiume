@@ -6,17 +6,17 @@ use crate::{
     search,
 };
 
+// Runs that may share a clause form one group; a group is searched as one
+// reading. `merge` controls joining, `split` (in `Prepared::boundary`) where
+// clause boundaries may fall inside a run.
 pub(crate) fn groups(input: InputText) -> Vec<InputText> {
     let mut result: Vec<InputText> = Vec::new();
     for run in input.0 {
-        let flexible = run.restruct && run.alternatives.is_empty();
+        let flexible = run.merge && run.alternatives.is_empty();
         if flexible
-            && result.last().is_some_and(|group| {
-                group
-                    .0
-                    .iter()
-                    .all(|r| r.restruct && r.alternatives.is_empty())
-            })
+            && result
+                .last()
+                .is_some_and(|group| group.0.iter().all(|r| r.merge && r.alternatives.is_empty()))
         {
             result.last_mut().unwrap().append(run);
         } else {
@@ -27,7 +27,10 @@ pub(crate) fn groups(input: InputText) -> Vec<InputText> {
 }
 
 pub(crate) fn attributed(input: &InputText) -> bool {
-    input.0.iter().any(|run| run.fixed || !run.restruct)
+    input
+        .0
+        .iter()
+        .any(|run| run.fixed || !run.split || !run.merge)
 }
 
 struct Unit {
@@ -127,7 +130,17 @@ impl Prepared {
         &self.literal
     }
 
+    // Where a clause may end: not inside fixed text, nor inside text inserted
+    // with `split = false`. Words of one clause may still be found inside.
     pub(crate) fn boundary(&self, at: usize) -> bool {
+        !self
+            .units
+            .iter()
+            .any(|u| (u.run.fixed || !u.run.split) && u.start < at && at < u.end)
+    }
+
+    // Where a lattice node may end: only fixed text is indivisible for words.
+    fn node_boundary(&self, at: usize) -> bool {
         !self
             .units
             .iter()
@@ -166,7 +179,7 @@ impl Prepared {
     }
 
     pub(crate) fn accepts(&self, start: usize, end: usize, surface: &str) -> bool {
-        if !self.boundary(start) || !self.boundary(end) {
+        if !self.node_boundary(start) || !self.node_boundary(end) {
             return false;
         }
         // None is a nonempty free surface. Adjacent fixed atoms form one exact

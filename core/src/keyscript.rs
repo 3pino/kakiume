@@ -8,9 +8,26 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 type Bindings = HashMap<(Chord, Context), Command>;
+/// How `default {script = ...}` writes the text of the current key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ScriptKind {
+    Hiragana,
+    Katakana,
+    HalfKatakana,
+    Alphabet,
+    HalfAlphabet,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Script {
+    pub kind: ScriptKind,
+    /// Alphabet case; `None` follows Shift.
+    pub capital: Option<bool>,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum Operation {
-    Default,
+    /// `default()`; with a script, the key's romaji output is written in that script.
+    Default(Option<Script>),
     Romaji(String),
     Insert(KeyOutput),
     Command(Command),
@@ -98,11 +115,46 @@ impl Runtime {
             let q = queue.clone();
             globals.set(
                 "default",
-                lua.create_function(move |_, args: MultiValue| {
-                    if !args.is_empty() {
-                        return Err(mlua::Error::runtime("default takes no arguments"));
-                    }
-                    q.borrow_mut().push(Operation::Default)
+                lua.create_function(move |_, mut args: MultiValue| {
+                    let script = match args.pop_front() {
+                        None => None,
+                        Some(Value::Table(table)) if args.is_empty() => {
+                            for field in table.clone().pairs::<Value, Value>() {
+                                let (field, _) = field?;
+                                if !matches!(field, Value::String(ref s) if s.to_str().is_ok_and(|s| matches!(s.as_ref(), "script" | "capital")))
+                                {
+                                    return Err(mlua::Error::runtime(
+                                        "default accepts {script = ..., capital = ...}",
+                                    ));
+                                }
+                            }
+                            let kind = match table.raw_get::<Value>("script")? {
+                                Value::String(name) => match name.to_str()?.as_ref() {
+                                    "hiragana" => ScriptKind::Hiragana,
+                                    "katakana" => ScriptKind::Katakana,
+                                    "half_katakana" => ScriptKind::HalfKatakana,
+                                    "alphabet" => ScriptKind::Alphabet,
+                                    "half_alphabet" => ScriptKind::HalfAlphabet,
+                                    _ => return Err(mlua::Error::runtime(
+                                        "script must be hiragana, katakana, half_katakana, alphabet or half_alphabet",
+                                    )),
+                                },
+                                _ => return Err(mlua::Error::runtime("default requires script")),
+                            };
+                            let capital = match table.raw_get::<Value>("capital")? {
+                                Value::Nil => None,
+                                Value::Boolean(value) => Some(value),
+                                _ => return Err(mlua::Error::runtime("capital must be a boolean")),
+                            };
+                            Some(Script { kind, capital })
+                        }
+                        Some(_) => {
+                            return Err(mlua::Error::runtime(
+                                "default takes no arguments or {script = ..., capital = ...}",
+                            ))
+                        }
+                    };
+                    q.borrow_mut().push(Operation::Default(script))
                 })?,
             )?;
             let q = queue.clone();

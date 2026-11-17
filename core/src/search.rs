@@ -396,6 +396,14 @@ fn search_paths(
         }
         _ => &[],
     };
+    // Registered words split into parts: the second part ranks first when its
+    // first part is the clause right before.
+    let user_following = match before {
+        Some((reading, surface)) if constraints.focus.is_none_or(|(start, _)| start == 0) => {
+            user.following(reading, surface)
+        }
+        _ => &[],
+    };
     let max_reading = dict
         .max_reading
         .max(learned.map_or(0, |index| index.max_reading))
@@ -504,11 +512,21 @@ fn search_paths(
                     .filter(|pair| start == 0 && pair.reading == key && pair.surface == surface)
                     .map(|pair| pair.bonus)
                     .sum::<i64>();
+                let registered = if start == 0 {
+                    user_following
+                        .iter()
+                        .filter(|next| next.reading == key && next.word.surface == surface)
+                        .map(|_| Words::PAIR_BONUS)
+                        .sum::<i64>()
+                } else {
+                    0
+                };
                 history
                     .iter()
                     .find(|(learned, _)| learned == surface)
                     .map_or(0, |(_, learned)| learned.bonus)
                     + pair
+                    + registered
             };
             for word in words.into_iter().flatten().chain(user_words) {
                 ending[end].push(nodes.len());
@@ -522,6 +540,28 @@ fn search_paths(
                     forward: i64::MAX,
                     split: None,
                 });
+            }
+            // The rest of a registered word right after its first part: its own
+            // arc, unless the same surface is already a word of this reading.
+            if start == 0 {
+                for next in user_following.iter().filter(|next| next.reading == key) {
+                    let present = words
+                        .is_some_and(|words| words.iter().any(|w| w.surface == next.word.surface))
+                        || user_words.iter().any(|w| w.surface == next.word.surface);
+                    if !present {
+                        ending[end].push(nodes.len());
+                        nodes.push(Node {
+                            start,
+                            end,
+                            surface: next.word.surface.clone(),
+                            left: next.word.left,
+                            right: next.word.right,
+                            cost: i64::from(next.word.cost),
+                            forward: i64::MAX,
+                            split: None,
+                        });
+                    }
+                }
             }
             // A learned surface that is not one dictionary word (a clause, or a
             // katakana / kana choice) is one node shaped like its dictionary path.
@@ -745,15 +785,18 @@ fn search_paths(
                 previous = states[id].node;
                 cursor = states[id].next;
             }
-            if (surface != fallback || constraints.protected.is_some())
-                && unique.insert(surface.clone())
-            {
+            // The reading itself ranks like any other path: a kana word
+            // (そもそも, やはり) may be the best conversion. When no path
+            // produces it, it is still appended as the fallback.
+            if unique.insert(surface.clone()) {
                 result.push(Candidate {
                     text: surface,
                     pieces,
                 });
             }
-            if result.len() >= limit.saturating_sub(1) {
+            // One slot stays reserved for the fallback until a path produced it.
+            let reserved = usize::from(!unique.contains(fallback));
+            if result.len() >= limit.saturating_sub(reserved) {
                 break;
             }
         } else {
@@ -900,7 +943,7 @@ mod tests {
     use crate::segmenter::Segmenter;
 
     #[test]
-    fn n_best_shares_context_and_kana_is_last() {
+    fn n_best_shares_context_and_kana_ranks_by_cost() {
         let mut dic = Dictionary::default();
         dic.left_count = 2;
         dic.matrix = vec![0; 4];
@@ -948,15 +991,19 @@ mod tests {
                 },
             ],
         );
+        // The kana word is the cheapest path and is not pushed to the end.
         assert_eq!(
             dic.candidates("かな", 4),
-            vec!["甲名", "課名", "仮名", "かな"]
+            vec!["かな", "甲名", "課名", "仮名"]
         );
         assert_eq!(dic.candidates("かな", 1), vec!["かな"]);
+        let kanai = dic.candidates("かない", 4); // かな + unknown い: the reading is a real path, listed once.
+        assert_eq!(kanai.iter().filter(|text| *text == "かない").count(), 1);
+        assert_eq!(kanai.len(), 4);
         let forced = dic.candidates_with_boundary("かな", 6, 1);
         assert!(!forced.contains(&"仮名".to_owned())); // a node must not straddle the split.
         assert_eq!(&forced[..2], &["甲名", "課名"]);
-        assert_eq!(dic.candidates("かない", 4)[0], "甲名い"); // unknown arc exists beside dictionary nodes
+        assert_eq!(dic.candidates("かない", 4)[1], "甲名い"); // unknown arc exists beside dictionary nodes
         dic.words.insert(
             "a".into(),
             vec![Word {

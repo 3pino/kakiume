@@ -41,6 +41,7 @@ fn clause(reading: &str, surface: &str, manual: bool) -> Clause {
         surface: surface.into(),
         manual,
         joined: false,
+        learn: true,
     }
 }
 fn joined(reading: &str, surface: &str, manual: bool) -> Clause {
@@ -370,13 +371,20 @@ fn learned_guard_vetoes_weak_corrections_only() {
         bytes: 0..3,
         min_margin,
     };
-    assert_eq!(evaluation.correction(&[]), Some("箸".as_bytes()));
+    assert_eq!(evaluation.correction(&[], 0.0), Some("箸".as_bytes()));
     // Rejecting the guarded one moves on to the next, unguarded disagreement.
     assert_eq!(
-        evaluation.correction(&[guard(2.0)]),
+        evaluation.correction(&[guard(2.0)], 0.0),
         Some("橋を和".as_bytes())
     );
-    assert_eq!(evaluation.correction(&[guard(0.9)]), Some("箸".as_bytes()));
+    assert_eq!(
+        evaluation.correction(&[guard(0.9)], 0.0),
+        Some("箸".as_bytes())
+    );
+    // A near tie is not a correction: the dictionary's draft stays.
+    assert_eq!(evaluation.correction(&[], 1.0), Some("箸".as_bytes()));
+    assert_eq!(evaluation.correction(&[guard(2.0)], 1.0), None);
+    assert_eq!(evaluation.correction(&[], 1.5), None);
     // Guards come from the pieces of the draft that reproduce history.
     let dict = dictionary();
     let store = Store::memory(2.0);
@@ -620,6 +628,33 @@ fn the_history_editor_lists_deletes_and_clears_for_every_process() {
     ime.learn(Some(&dict), &[clause("はしを", "橋を", false)])
         .unwrap();
     let items = tool.items().unwrap();
+    // The most recent commit comes first: はしを was committed again last.
+    let position = |reading: &str| {
+        items
+            .iter()
+            .position(|item| item.reading == reading)
+            .unwrap()
+    };
+    assert!(position("はしを") < position("わたる"));
+    // Inside one commit the sentence's order is kept: not alphabetical order.
+    let ordered = Store::memory(2.0);
+    ordered
+        .learn(
+            Some(&dict),
+            &[
+                clause("わたる", "渡る", true),
+                joined("はしを", "橋を", true),
+            ],
+        )
+        .unwrap();
+    let order: Vec<_> = ordered
+        .items()
+        .unwrap()
+        .into_iter()
+        .filter(|item| item.before.is_none())
+        .map(|item| item.reading)
+        .collect();
+    assert_eq!(order, ["わたる", "はしを", "はし", "を"]);
     let find = |items: &[learning::Item], before: bool, reading: &str| {
         items
             .iter()
@@ -668,4 +703,133 @@ fn the_history_editor_lists_deletes_and_clears_for_every_process() {
     }
     let reopened = Store::open(dir.path(), 2.0).unwrap();
     assert_eq!(reopened.items().unwrap(), tool.items().unwrap());
+}
+
+#[test]
+fn inserted_text_is_not_learned_but_is_the_context_of_the_next_clause() {
+    let store = Arc::new(Store::memory(2.0));
+    let mut settings = config::test_settings().unwrap();
+    settings.dictionary = Some(idiom_dictionary());
+    settings.learning = Some(store.clone());
+    let settings = Arc::new(settings);
+    let mut ctx = KakiumeContext::with_settings(settings.clone());
+    ctx.neural = neural::Client::with_evaluator(settings, Box::new(Agrees));
+    // 父の inserted as fixed text, おもい typed and chosen as 想い.
+    let mut commit = String::new();
+    ctx.append_output(
+        &config::KeyOutput::Text(config::TextOutput {
+            text: "父の".into(),
+            convert: false,
+            split: false,
+            merge: false,
+            reading: Some("ちちの".into()),
+            alternatives: Vec::new(),
+        }),
+        &mut commit,
+    );
+    text(&mut ctx, "omoi");
+    drain(&mut ctx);
+    key(&mut ctx, b' ' as u32);
+    drain(&mut ctx);
+    let focused = &mut ctx.segments[ctx.focused_segment];
+    assert_eq!(focused.reading, "おもい");
+    focused.selected = focused
+        .candidates
+        .iter()
+        .position(|candidate| candidate == "想い")
+        .unwrap();
+    focused.manual = true;
+    assert_eq!(key(&mut ctx, config::ENTER_KEY), "父の想い");
+    assert_eq!(
+        bonus(&store, "ちちの", "父の"),
+        None,
+        "inserted text is not learned"
+    );
+    assert_eq!(bonus(&store, "おもい", "想い"), Some(MANUAL_BONUS));
+    let dict = ctx.settings.dictionary.as_ref().unwrap();
+    assert_eq!(after(&store, dict, ("ちちの", "父の"), "おもい"), "想い");
+    let items = store.items().unwrap();
+    assert!(items
+        .iter()
+        .any(|item| item.before == Some(("ちちの".into(), "父の".into()))));
+
+    // Inserted convertible text is not learned either, even inside typed text.
+    let store = Arc::new(Store::memory(2.0));
+    let mut settings = config::test_settings().unwrap();
+    settings.dictionary = Some(idiom_dictionary());
+    settings.learning = Some(store.clone());
+    let settings = Arc::new(settings);
+    let mut ctx = KakiumeContext::with_settings(settings.clone());
+    ctx.neural = neural::Client::with_evaluator(settings, Box::new(Agrees));
+    text(&mut ctx, "chichino");
+    ctx.append_output(&config::KeyOutput::Text("おもい".into()), &mut commit);
+    drain(&mut ctx);
+    key(&mut ctx, b' ' as u32);
+    drain(&mut ctx);
+    let readings: Vec<_> = ctx.segments.iter().map(|s| s.reading.as_str()).collect();
+    assert_eq!(readings, ["ちち", "の", "おもい"]);
+    key(&mut ctx, config::ENTER_KEY);
+    assert!(bonus(&store, "ちち", "乳").is_some());
+    assert!(store
+        .items()
+        .unwrap()
+        .iter()
+        .all(|item| item.reading != "おもい"));
+}
+
+#[test]
+fn pausing_learning_is_shared_and_keeps_the_history_in_use() {
+    let dir = TempFile::new("pause");
+    let dict = dictionary();
+    let ime = Store::open(dir.path(), 2.0).unwrap();
+    let tool = Store::open(dir.path(), 2.0).unwrap();
+    ime.learn(Some(&dict), &[clause("はし", "橋", true)])
+        .unwrap();
+    tool.set_paused(true).unwrap();
+    assert!(tool.paused() && ime.paused());
+    ime.learn(Some(&dict), &[clause("はし", "箸", true)])
+        .unwrap();
+    assert_eq!(bonus(&ime, "はし", "箸"), None, "paused: not recorded");
+    assert_eq!(
+        ranked(&ime, &dict, "はし")[0],
+        "橋",
+        "history still applies"
+    );
+    tool.clear().unwrap();
+    assert!(ime.paused(), "clearing the history keeps the pause");
+    tool.set_paused(false).unwrap();
+    ime.learn(Some(&dict), &[clause("はし", "箸", true)])
+        .unwrap();
+    tool.refresh().unwrap();
+    assert_eq!(bonus(&tool, "はし", "箸"), Some(MANUAL_BONUS));
+    let reopened = Store::open(dir.path(), 2.0).unwrap();
+    assert!(!reopened.paused());
+}
+
+#[test]
+fn kana_scripts_chosen_while_typing_are_learned_like_manual_picks() {
+    use crate::config::Command;
+    let store = Arc::new(Store::memory(2.0));
+    let mut ctx = context(&store, 1.0);
+    text(&mut ctx, "hashi");
+    drain(&mut ctx);
+    let mut commit = String::new();
+    assert!(ctx.execute_command(Command::Katakana, &mut commit));
+    drain(&mut ctx);
+    assert_eq!(ctx.preedit(), "ハシ");
+    assert_eq!(key(&mut ctx, config::ENTER_KEY), "ハシ");
+    assert_eq!(bonus(&store, "はし", "ハシ"), Some(MANUAL_BONUS));
+    // Half-width katakana is a choice like any other; the alphabet is not learned.
+    text(&mut ctx, "hashi");
+    drain(&mut ctx);
+    assert!(ctx.execute_command(Command::HalfKatakana, &mut commit));
+    drain(&mut ctx);
+    assert_eq!(key(&mut ctx, config::ENTER_KEY), "ﾊｼ");
+    assert_eq!(bonus(&store, "はし", "ﾊｼ"), Some(MANUAL_BONUS));
+    text(&mut ctx, "hashi");
+    drain(&mut ctx);
+    assert!(ctx.execute_command(Command::HalfAlphabet, &mut commit));
+    drain(&mut ctx);
+    assert_eq!(key(&mut ctx, config::ENTER_KEY), "hashi");
+    assert_eq!(bonus(&store, "はし", "hashi"), None);
 }

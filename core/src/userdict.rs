@@ -18,6 +18,12 @@ const LEAD: i32 = 500;
 /// An abbreviation reading is a shortcut: it wins by far.
 const ABBREVIATION_COST: i32 = 1000;
 const ABBREVIATION_LEAD: i32 = 2000;
+/// A word that follows its registered first part beats the cheapest dictionary
+/// word of the same reading by this much, and a dictionary word of the same
+/// surface gets this bonus.
+const PAIR_LEAD: i32 = 2000;
+/// Marks where a registered word splits into its parts (reading and surface).
+pub const SPLIT: char = '|';
 
 /// Parts of speech of a user word.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -70,6 +76,28 @@ pub struct Entry {
     pub comment: String,
 }
 impl Entry {
+    /// The reading without split marks.
+    pub fn plain_reading(&self) -> String {
+        self.reading.replace(SPLIT, "")
+    }
+    /// The surface without split marks.
+    pub fn plain_surface(&self) -> String {
+        self.surface.replace(SPLIT, "")
+    }
+    /// The parts given by the split marks in both fields, if any.
+    fn marked_parts(&self) -> Option<Vec<(String, String)>> {
+        if !self.reading.contains(SPLIT) && !self.surface.contains(SPLIT) {
+            return None;
+        }
+        let readings = self.reading.split(SPLIT);
+        let surfaces = self.surface.split(SPLIT);
+        Some(
+            readings
+                .map(str::to_owned)
+                .zip(surfaces.map(str::to_owned))
+                .collect(),
+        )
+    }
     /// Why this entry cannot be saved, if it cannot.
     pub fn problem(&self) -> Option<&'static str> {
         let invalid = |text: &str| text.chars().any(|ch| ch.is_control());
@@ -81,6 +109,12 @@ impl Entry {
             Some("表記が空です")
         } else if invalid(&self.surface) || invalid(&self.comment) {
             Some("改行やタブなどの制御文字は使えません")
+        } else if self.reading.matches(SPLIT).count() != self.surface.matches(SPLIT).count() {
+            Some("区切り「|」の数が読みと表記で違います")
+        } else if self.reading.split(SPLIT).any(str::is_empty)
+            || self.surface.split(SPLIT).any(str::is_empty)
+        {
+            Some("区切り「|」の前後は空にできません")
         } else if self.reading.len() > 4096 || self.surface.len() > 4096 {
             Some("長すぎます")
         } else {
@@ -166,43 +200,171 @@ pub fn write(path: &Path, entries: &[Entry]) -> Result<(), String> {
 #[derive(Debug, Default)]
 pub(crate) struct Words {
     entries: HashMap<String, Vec<Word>>,
+    // Second parts of registered words, by the first part (reading, surface).
+    following: HashMap<(String, String), Vec<Follower>>,
     pub(crate) max_reading: usize,
 }
+
+/// The rest of a registered word, applied when its first part is the clause
+/// right before the searched reading.
+#[derive(Debug)]
+pub(crate) struct Follower {
+    pub(crate) reading: String,
+    pub(crate) word: Word,
+}
+
 impl Words {
     pub(crate) fn get(&self, reading: &str) -> &[Word] {
         self.entries.get(reading).map_or(&[], Vec::as_slice)
+    }
+
+    /// Second parts of registered words whose first part is this clause.
+    pub(crate) fn following(&self, reading: &str, surface: &str) -> &[Follower] {
+        self.following
+            .get(&(reading.to_owned(), surface.to_owned()))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Bonus subtracted from the cost of a word right after its registered first part.
+    pub(crate) const PAIR_BONUS: i64 = PAIR_LEAD as i64 - LEAD as i64;
+
+    // Splits one registered word into its first part and the rest. The marks
+    // the user wrote win; otherwise the first part is the longest dictionary
+    // (or other registered) word that starts both the reading and the surface.
+    fn split(
+        dict: &Dictionary,
+        entries: &[Entry],
+        index: usize,
+    ) -> Option<((String, String), (String, String))> {
+        let entry = &entries[index];
+        if let Some(mut parts) = entry.marked_parts() {
+            if parts.len() < 2 {
+                return None;
+            }
+            let first = parts.remove(0);
+            let rest = parts
+                .iter()
+                .fold((String::new(), String::new()), |mut acc, part| {
+                    acc.0.push_str(&part.0);
+                    acc.1.push_str(&part.1);
+                    acc
+                });
+            return Some((first, rest));
+        }
+        let reading = &entry.reading;
+        let surface = &entry.surface;
+        let known = |part_reading: &str, part_surface: &str| {
+            dict.words
+                .get(part_reading)
+                .is_some_and(|words| words.iter().any(|word| word.surface == part_surface))
+                || entries.iter().enumerate().any(|(other, entry)| {
+                    other != index && entry.reading == part_reading && entry.surface == part_surface
+                })
+        };
+        // The first part must be at least two characters long.
+        let cuts: Vec<usize> = reading.char_indices().map(|(at, _)| at).collect();
+        for &cut in cuts.iter().skip(2).rev() {
+            if reading[cut..].chars().count() < 1 {
+                continue;
+            }
+            let first_reading = &reading[..cut];
+            let Some(words) = dict.words.get(first_reading) else {
+                // The first part may also be another registered word.
+                for other in entries {
+                    if other.reading == first_reading
+                        && surface.len() > other.surface.len()
+                        && surface.starts_with(&other.surface)
+                        && known(first_reading, &other.surface)
+                    {
+                        return Some((
+                            (first_reading.to_owned(), other.surface.clone()),
+                            (
+                                reading[cut..].to_owned(),
+                                surface[other.surface.len()..].to_owned(),
+                            ),
+                        ));
+                    }
+                }
+                continue;
+            };
+            let mut found: Option<&str> = None;
+            for word in words {
+                if surface.len() > word.surface.len()
+                    && surface.starts_with(&word.surface)
+                    && found.is_none_or(|best| word.surface.len() > best.len())
+                {
+                    found = Some(&word.surface);
+                }
+            }
+            if let Some(first_surface) = found {
+                return Some((
+                    (first_reading.to_owned(), first_surface.to_owned()),
+                    (
+                        reading[cut..].to_owned(),
+                        surface[first_surface.len()..].to_owned(),
+                    ),
+                ));
+            }
+        }
+        None
     }
 
     // Words whose part of speech the dictionary lacks are left out, with a warning.
     fn build(dict: &Dictionary, entries: &[Entry]) -> (Self, Option<String>) {
         let mut words = Self::default();
         let mut missing = false;
-        for entry in entries {
+        for (index, entry) in entries.iter().enumerate() {
             let Some((left, right)) = dict.pos_ids(entry.pos.class()) else {
                 missing = true;
                 continue;
             };
-            let known = dict
-                .words
-                .get(&entry.reading)
-                .and_then(|known| known.iter().map(|word| word.cost).min());
+            let reading = entry.plain_reading();
+            let surface = entry.plain_surface();
             let (base, lead) = if entry.pos == Pos::Abbreviation {
                 (ABBREVIATION_COST, ABBREVIATION_LEAD)
             } else {
                 (BASE_COST, LEAD)
             };
-            let cost = known.map_or(base, |known| base.min(known.saturating_sub(lead)));
-            let list = words.entries.entry(entry.reading.clone()).or_default();
-            if list.iter().any(|word| word.surface == entry.surface) {
-                continue;
+            let cheapest = |reading: &str| {
+                dict.words
+                    .get(reading)
+                    .and_then(|known| known.iter().map(|word| word.cost).min())
+            };
+            let cost =
+                cheapest(&reading).map_or(base, |known| base.min(known.saturating_sub(lead)));
+            let list = words.entries.entry(reading.clone()).or_default();
+            if !list.iter().any(|word| word.surface == surface) {
+                words.max_reading = words.max_reading.max(reading.len());
+                list.push(Word {
+                    surface: surface.clone(),
+                    left,
+                    right,
+                    cost,
+                });
             }
-            words.max_reading = words.max_reading.max(entry.reading.len());
-            list.push(Word {
-                surface: entry.surface.clone(),
-                left,
-                right,
-                cost,
-            });
+            // The second part ranks first right after the first part.
+            if entry.pos != Pos::Abbreviation {
+                if let Some((first, rest)) = Self::split(dict, entries, index) {
+                    let cost = cheapest(&rest.0)
+                        .map_or(base, |known| base.min(known.saturating_sub(PAIR_LEAD)));
+                    words.max_reading = words.max_reading.max(rest.0.len());
+                    let list = words.following.entry(first).or_default();
+                    if !list
+                        .iter()
+                        .any(|f| f.reading == rest.0 && f.word.surface == rest.1)
+                    {
+                        list.push(Follower {
+                            reading: rest.0,
+                            word: Word {
+                                surface: rest.1,
+                                left,
+                                right,
+                                cost,
+                            },
+                        });
+                    }
+                }
+            }
         }
         let warning = missing.then(|| {
             "user dictionary: the dictionary has no part-of-speech table for some words; \

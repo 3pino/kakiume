@@ -9,9 +9,11 @@ fn run(text: &str, fixed: bool, restruct: bool, reading: Option<&str>) -> InputR
     InputRun {
         text: text.into(),
         fixed,
-        restruct,
+        split: restruct,
+        merge: restruct,
         reading: reading.map(str::to_owned),
         alternatives: vec![],
+        romaji: None,
     }
 }
 fn dictionary() -> Dictionary {
@@ -66,21 +68,40 @@ fn readings(ctx: &KakiumeContext) -> Vec<&str> {
 #[test]
 fn parsing_restruct_is_orthogonal_to_conversion_and_defaults_follow_convert() {
     let lua = mlua::Lua::new();
-    for (fields, convert, restruct) in [
-        ("text='ない'", false, false),
-        ("text='ない',reading='ない'", false, false),
-        ("text='ない',convert=false", false, false),
-        ("text='ない',restruct=true", false, true),
-        ("text='ない',convert=false,restruct=true", false, true),
-        ("text='ない',convert=true", true, true),
-        ("text='ない',convert=true,restruct=false", true, false),
+    for (fields, convert, split, merge) in [
+        ("text='ない'", false, false, false),
+        ("text='ない',reading='ない'", false, false, false),
+        ("text='ない',convert=false", false, false, false),
+        ("text='ない',restruct=true", false, true, true),
+        ("text='ない',convert=false,restruct=true", false, true, true),
+        ("text='ない',convert=true", true, true, true),
+        (
+            "text='ない',convert=true,restruct=false",
+            true,
+            false,
+            false,
+        ),
+        // split / merge refine restruct.
+        ("text='ない',convert=true,split=false", true, false, true),
+        ("text='ない',convert=true,merge=false", true, true, false),
+        ("text='ない',restruct=true,split=false", false, false, true),
+        (
+            "text='ない',convert=true,restruct=false,merge=true",
+            true,
+            false,
+            true,
+        ),
     ] {
         let value = lua.load(format!("return {{{fields}}}")).eval().unwrap();
         let config::RomajiRule::Text(output) = config::parse_rule(value, "test", "A").unwrap()
         else {
             panic!()
         };
-        assert_eq!((output.convert, output.restruct), (convert, restruct));
+        assert_eq!(
+            (output.convert, output.split, output.merge),
+            (convert, split, merge),
+            "{fields}"
+        );
     }
     for fields in [
         "text='ない',restruct=1",
@@ -119,8 +140,12 @@ fn text_tables_default_to_fixed_while_strings_remain_convertible() {
             "{value}"
         );
         assert_eq!(
-            (ctx.kana.0[0].fixed, ctx.kana.0[0].restruct),
-            (fixed, restruct),
+            (
+                ctx.kana.0[0].fixed,
+                ctx.kana.0[0].split,
+                ctx.kana.0[0].merge
+            ),
+            (fixed, restruct, restruct),
             "{value}"
         );
     }
@@ -445,9 +470,57 @@ fn lua_insert_and_romaji_tables_share_the_attribute_and_keep_source_deletion() {
         codepoint: b'A' as u32,
         modifiers: 0,
     });
-    assert!(ctx.kana.0[0].fixed && ctx.kana.0[0].restruct);
+    assert!(ctx.kana.0[0].fixed && ctx.kana.0[0].split && ctx.kana.0[0].merge);
     command(&mut ctx, Command::DeleteChar);
     assert_eq!(ctx.kana.text(), "な");
-    assert!(ctx.kana.0[0].fixed && ctx.kana.0[0].restruct);
+    assert!(ctx.kana.0[0].fixed && ctx.kana.0[0].split && ctx.kana.0[0].merge);
     assert!(ctx.kana.0[0].reading.is_none());
+}
+
+fn flagged(text: &str, split: bool, merge: bool) -> InputRun {
+    InputRun {
+        split,
+        merge,
+        ..run(text, false, true, None)
+    }
+}
+
+#[test]
+fn split_and_merge_are_independent_flags() {
+    // merge without split: ない may share a clause with かか, but no clause
+    // ends between な and い.
+    let mut ctx = context(InputText(vec![
+        run("かか", false, true, None),
+        flagged("ない", false, true),
+    ]));
+    command(&mut ctx, Command::Convert);
+    assert_eq!(readings(&ctx), ["かかない"], "one group, one clause");
+    assert!(ctx.candidates().iter().any(|c| c == "書か無い"));
+    command(&mut ctx, Command::SegmentShorter);
+    assert_eq!(
+        readings(&ctx),
+        ["かか", "ない"],
+        "the boundary between the runs is allowed"
+    );
+    command(&mut ctx, Command::FocusNext);
+    let mut commit = String::new();
+    ctx.execute_command(Command::SegmentShorter, &mut commit);
+    assert_eq!(readings(&ctx), ["かか", "ない"], "no boundary inside ない");
+
+    // split without merge: ない is its own clause, but can be cut inside.
+    let mut ctx = context(InputText(vec![
+        run("かか", false, true, None),
+        flagged("ない", true, false),
+    ]));
+    command(&mut ctx, Command::Convert);
+    assert_eq!(readings(&ctx), ["かか", "ない"]);
+    assert!(ctx
+        .candidates()
+        .iter()
+        .all(|c| !c.contains("ない") && !c.contains("無い")));
+    command(&mut ctx, Command::SegmentLonger);
+    assert_eq!(readings(&ctx), ["かか", "ない"], "cannot take ない in");
+    command(&mut ctx, Command::FocusNext);
+    command(&mut ctx, Command::SegmentShorter);
+    assert_eq!(readings(&ctx), ["かか", "な", "い"]);
 }

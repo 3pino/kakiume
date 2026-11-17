@@ -309,23 +309,29 @@ fn fixed_and_or_provenance_survive_live_conversion_and_cancel() {
         InputRun {
             text: "Rust".into(),
             fixed: true,
-            restruct: false,
+            split: false,
+            merge: false,
             reading: None,
             alternatives: vec![],
+            romaji: None,
         },
         InputRun {
             text: "はし".into(),
             fixed: false,
-            restruct: false,
+            split: false,
+            merge: false,
             reading: None,
             alternatives: vec!["はし".into(), "ばし".into()],
+            romaji: None,
         },
         InputRun {
             text: "はし".into(),
             fixed: false,
-            restruct: false,
+            split: false,
+            merge: false,
             reading: None,
             alternatives: vec![],
+            romaji: None,
         },
     ]);
     let original = ctx.kana.clone();

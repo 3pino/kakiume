@@ -6,6 +6,7 @@
 
 // Builds the preedit shown in the client. The focused conversion segment
 // (a UTF-8 byte range of the preedit) is highlighted; everything is underlined.
+// The cursor marks the focused segment so the candidate window follows it.
 // fcitx5 text formats carry no colors, so appearance colors are not applied.
 static inline fcitx::Text kakiume_preedit_text(const KakiumeResult& result) {
     using fcitx::TextFormatFlag;
@@ -19,6 +20,9 @@ static inline fcitx::Text kakiume_preedit_text(const KakiumeResult& result) {
         text.append(preedit.substr(start, len), fcitx::TextFormatFlags(TextFormatFlag::Underline) | TextFormatFlag::HighLight);
         if (start + len < preedit.size()) text.append(preedit.substr(start + len), TextFormatFlag::Underline);
     }
-    text.setCursor(static_cast<int>(preedit.size()));
+    // Clients place the candidate window at the preedit cursor: put it at the
+    // focused clause while converting, at the end while typing.
+    bool converting = len != 0 && start <= preedit.size() && len <= preedit.size() - start;
+    text.setCursor(static_cast<int>(converting ? start : preedit.size()));
     return text;
 }

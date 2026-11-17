@@ -23,7 +23,7 @@ cmake --install build/fcitx5 --prefix ~/.local       # root 不要
 
 - fcitx5 のキーイベント（押下・解放）を `kakiume_handle_physical_key` へ渡す。物理トークンは X キーコード。キーシンボルを [key-names.md](key-names.md) のコードへ変換する（英字は大文字、記号は配列解決後の文字、円記号は `Backslash`）。変換できないキー（デッドキー・CapsLock 等）はコアへ渡さずアプリに任せる。
 - コアが消費したキーだけ fcitx5 へ「処理済み」を返す。コアは通常のキー押下を解放まで保留することがあり、その場合は解放時に `kakiume_take_forward_event` の再送を `forwardKey` でアプリへ返す（fcitx5 は再送を IME へ再配送しない）。
-- 確定文字列は `commitString`、未確定文字列は `clientPreedit`（非対応クライアントでは UI 側 preedit）。フォーカス文節は `HighLight`＋`Underline`、ほかは `Underline`。
+- 確定文字列は `commitString`、未確定文字列は `clientPreedit`（非対応クライアントでは UI 側 preedit）。フォーカス文節は `HighLight`＋`Underline`、ほかは `Underline`。preedit のカーソルは変換中はフォーカス文節の先頭、入力中は末尾に置く。クライアントは候補窓をカーソル位置に出すので、候補窓がフォーカス文節の下に来る（対応はクライアントの IM モジュールに依存）。
 - 候補はフォーカス文節の候補を 9 件ずつのページで表示し、選択位置はコアの値に合わせる。選択はコアのキー操作（Space・↑↓ 等）で行う。
 - ライブ変換・Space 待機は `kakiume_has_pending` が真の間 16ms ごとに `kakiume_poll`（fcitx5 のイベントループのタイマー）。フォーカス中のコンテキストだけを更新する。
 - 入力コンテキストごとにコアのコンテキストを持つ。zenz のワーカーとモデルは、常駐コンテキストを 1 つ保持して共有する。
@@ -32,7 +32,7 @@ cmake --install build/fcitx5 --prefix ~/.local       # root 不要
 ## 入力モードの表示とメニュー
 
 - 入力メソッドのラベル（`subModeLabel`）と状態表示エリアの項目で、日本語入力のオン／オフを `あ`／`A` で表示する。項目をクリックすると切り替える（オフにするときは未確定文字列を確定する）。キー操作で切り替えた場合も更新する。
-- 状態表示エリア（fcitx5 のトレイアイコンのメニュー・パネル）の「kakiume ツール」から、[kakiume ツール](tool.md)の「学習履歴...」「ユーザー辞書...」「設定...」を開く。ツールは導入先の `<prefix>/bin/kakiume-tool` を絶対パスで起動する（`cargo build` でツールを作ってから `cmake` を実行する。無い場合は警告を出して導入しない）。
+- 状態表示エリア（fcitx5 のトレイアイコンのメニュー・パネル）の「kakiume ツール」から、[kakiume ツール](tool.md)の「学習履歴...」「ユーザー辞書...」「設定...」を開く。同じメニューの「学習を一時停止」で学習を止める（チェックで状態を表示。すべてのアプリで共有）。ツールは導入先の `<prefix>/bin/kakiume-tool` を絶対パスで起動する（`cargo build` でツールを作ってから `cmake` を実行する。無い場合は警告を出して導入しない）。
 
 デバッグログ（キーコード・サイズのみ。入力文字・未確定内容は出さない）: `fcitx5 --verbose 'kakiume=5'`。設定エラーは `Error` レベルで出る。
 

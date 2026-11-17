@@ -12,6 +12,7 @@ const DOCS: &[(&str, &str)] = &[
         include_str!("../../docs/configuration.md"),
     ),
     ("keyevent.md", include_str!("../../docs/keyevent.md")),
+    ("romaji.md", include_str!("../../docs/romaji.md")),
     ("key-names.md", include_str!("../../docs/key-names.md")),
     ("windows.md", include_str!("../../docs/windows.md")),
     ("zenz.md", include_str!("../../docs/zenz.md")),

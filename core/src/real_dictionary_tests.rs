@@ -88,7 +88,11 @@ fn fixed_context_with_real_dictionary() {
             .expect("real dictionary must contain this reading/surface pair");
         assert!(!contextual.is_empty());
         assert!(contextual.len() <= 9);
-        assert_eq!(contextual.last().unwrap(), reading);
+        // The reading is always offered, ranked by its cost like any other path.
+        assert!(
+            contextual.iter().any(|text| text == reading),
+            "{contextual:?}"
+        );
         if independent != contextual {
             changed += 1;
         }
@@ -123,7 +127,8 @@ fn fixed_context_with_real_dictionary() {
             text: "漢字".into(),
             reading: Some("かんじ".into()),
             convert: false,
-            restruct: false,
+            split: false,
+            merge: false,
             alternatives: Vec::new(),
         }),
     );
@@ -161,4 +166,66 @@ fn fixed_context_with_real_dictionary() {
     assert!(ctx.execute_command(Command::Convert, &mut commit));
     assert!(ctx.execute_command(Command::Commit, &mut commit));
     assert!(commit.contains("漢字"));
+}
+
+#[test]
+#[ignore]
+fn temporary_probe_kyuukaku() {
+    let src = std::path::Path::new("/mnt/c/Users/san3p/.kakiume");
+    let dir = std::env::temp_dir().join(format!("kk-probe-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in ["romaji.lua", "keyevent.lua", "user_dictionary.tsv"] {
+        std::fs::copy(src.join(f), dir.join(f)).unwrap();
+    }
+    std::fs::write(dir.join("settings.lua"), "return {romaji='romaji.lua',keyevent='keyevent.lua',conversion={backend='zenz',model='/mnt/c/Users/san3p/.kakiume/models/zenz-v3-small-Q5_K_M.gguf',model_version='v3',threads=2,inference_limit=2},dictionaries={{format='kakiume-binary',path='/mnt/c/Users/san3p/.kakiume/mozc.kdict'}},user_dictionary={enabled=true}}").unwrap();
+    let settings = Arc::new(config::load(&dir.join("settings.lua"), true).unwrap());
+    let probe = KakiumeContext::with_settings(settings.clone());
+    let w = settings.user_dictionary.as_ref().unwrap().words();
+    let _ = &probe;
+    println!(
+        "USER きゅうかく={} いたばし={}",
+        w.get("きゅうかく").len(),
+        w.get("いたばし").len()
+    );
+    for reading in ["きゅうかく", "きゅうかくこうげき", "きゅうかくこうげきを"]
+    {
+        let mut ctx = KakiumeContext::with_settings(settings.clone());
+        for ch in reading_romaji(reading).chars() {
+            ctx.handle(&KakiumeKeyEvent {
+                kind: TEXT,
+                codepoint: ch as u32,
+                modifiers: 0,
+            });
+        }
+        let mut commit = String::new();
+        ctx.execute_command(Command::Convert, &mut commit);
+        settle_conversion(&mut ctx);
+        println!(
+            "{reading}: {} | {:?}",
+            ctx.conversion_text(),
+            ctx.candidates()
+        );
+    }
+}
+
+fn reading_romaji(r: &str) -> String {
+    match r {
+        "きゅうかく" => "kyuukaku",
+        "きゅうかくこうげき" => "kyuukakukougeki",
+        _ => "kyuukakukougekio",
+    }
+    .into()
+}
+
+#[test]
+#[ignore]
+fn temporary_has_pos() {
+    println!(
+        "HASPOS {:?}",
+        Dictionary::compiled_has_pos(Path::new("/mnt/c/Users/san3p/.kakiume/mozc.kdict"))
+    );
+    println!(
+        "HASPOS ipadic {:?}",
+        Dictionary::compiled_has_pos(Path::new("/mnt/c/Users/san3p/.kakiume/ipadic.kdict"))
+    );
 }

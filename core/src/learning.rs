@@ -200,6 +200,9 @@ pub(crate) struct Clause {
     /// Directly follows the previous clause of the same commit: the two are
     /// also learned as a pair.
     pub joined: bool,
+    /// Learned on its own. `false` for text the user inserted rather than
+    /// converted: it is only context for the pair with the clause after it.
+    pub learn: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -245,6 +248,8 @@ struct State {
     counts: HashMap<(String, String), Count>,
     pair_counts: HashMap<PairKey, Count>,
     index: Arc<Index>,
+    // Learning is paused (shared through the journal, like the history).
+    paused: bool,
     // Bytes of the journal already applied. Records are idempotent by ID, so
     // reading back our own appended lines is harmless.
     offset: u64,
@@ -306,7 +311,7 @@ fn entries(dict: Option<&Dictionary>, clauses: &[Clause]) -> Vec<Entry> {
     };
     let valid = |clause: &Clause| !clause.reading.is_empty() && !clause.surface.is_empty();
     for (index, clause) in clauses.iter().enumerate() {
-        if !valid(clause) {
+        if !valid(clause) || !clause.learn {
             continue;
         }
         add(clause.manual, None, &clause.reading, &clause.surface);
@@ -443,6 +448,8 @@ enum Line {
     Delete(String, Vec<Entry>),
     /// Removes the whole history.
     Clear(String),
+    /// Pauses (true) or resumes learning for every process.
+    Pause(String, bool),
 }
 
 fn entry_fields(entry: &Entry, line: &mut String) {
@@ -511,6 +518,12 @@ fn parse_line(line: &str) -> Option<Line> {
             parse_entries(&fields[2..])?,
         )),
         "C" if fields.len() == 2 && !fields[1].is_empty() => Some(Line::Clear(fields[1].clone())),
+        "P" if fields.len() == 3
+            && !fields[1].is_empty()
+            && matches!(fields[2].as_str(), "0" | "1") =>
+        {
+            Some(Line::Pause(fields[1].clone(), fields[2] == "1"))
+        }
         _ => None,
     }
 }
@@ -588,6 +601,9 @@ impl Store {
         }
         let mut state = self.lock();
         let synced = self.sync(&mut state);
+        if state.paused {
+            return synced;
+        }
         let record = Record {
             id: state.new_id(),
             entries,
@@ -597,10 +613,27 @@ impl Store {
         synced.and(written)
     }
 
-    /// Every learned clause and pair, sorted by reading.
+    /// Every learned clause and pair, the most recently committed first.
     pub fn items(&self) -> Result<Vec<Item>, String> {
         let mut state = self.lock();
         let synced = self.sync(&mut state);
+        // Rank by the latest commit that contains the entry; entries of one commit
+        // stay in the order they were written (the sentence's order).
+        type Key = (Option<(String, String)>, String, String);
+        let mut ranks: HashMap<Key, usize> = HashMap::new();
+        let mut rank = 0;
+        for record in state.records.iter().rev() {
+            for entry in &record.entries {
+                ranks
+                    .entry((
+                        entry.before.clone(),
+                        entry.reading.clone(),
+                        entry.surface.clone(),
+                    ))
+                    .or_insert(rank);
+                rank += 1;
+            }
+        }
         let mut items: Vec<Item> = state
             .counts
             .iter()
@@ -622,8 +655,20 @@ impl Store {
                 accepted: count.accepted,
             })
             .collect();
+        let rank = |item: &Item| {
+            ranks
+                .get(&(
+                    item.before.clone(),
+                    item.reading.clone(),
+                    item.surface.clone(),
+                ))
+                .copied()
+                .unwrap_or(usize::MAX)
+        };
         items.sort_by(|a, b| {
-            (&a.reading, &a.before, &a.surface).cmp(&(&b.reading, &b.before, &b.surface))
+            rank(a).cmp(&rank(b)).then_with(|| {
+                (&a.reading, &a.before, &a.surface).cmp(&(&b.reading, &b.before, &b.surface))
+            })
         });
         synced.map(|()| items)
     }
@@ -652,6 +697,30 @@ impl Store {
         }
         let written = self.append(&mut state, &line);
         self.apply_delete(&mut state, &id, &entries);
+        synced.and(written)
+    }
+
+    /// Whether learning is paused (by any process).
+    pub fn paused(&self) -> bool {
+        let mut state = self.lock();
+        let _ = self.sync(&mut state);
+        state.paused
+    }
+
+    /// Pauses or resumes learning, for every process. The history is kept and
+    /// still used for conversion.
+    pub fn set_paused(&self, paused: bool) -> Result<(), String> {
+        let mut state = self.lock();
+        let synced = self.sync(&mut state);
+        if state.paused == paused {
+            return synced;
+        }
+        let id = state.new_id();
+        let written = self.append(
+            &mut state,
+            &format!("P\t{}\t{}", escape(&id), u8::from(paused)),
+        );
+        Self::apply_pause(&mut state, &id, paused);
         synced.and(written)
     }
 
@@ -768,6 +837,7 @@ impl Store {
                 Some(Line::Forget(id)) => self.apply_forget(state, &id),
                 Some(Line::Delete(id, entries)) => self.apply_delete(state, &id, &entries),
                 Some(Line::Clear(id)) => Self::apply_clear(state, &id),
+                Some(Line::Pause(id, paused)) => Self::apply_pause(state, &id, paused),
                 None => (),
             }
         }
@@ -833,8 +903,15 @@ impl Store {
             seen,
             offset: state.offset,
             next_id: state.next_id,
+            paused: state.paused,
             ..State::default()
         };
+    }
+
+    fn apply_pause(state: &mut State, id: &str, paused: bool) {
+        if state.seen.insert(id.to_owned()) {
+            state.paused = paused;
+        }
     }
 
     fn weigh(&self, count: Count) -> Option<(i64, f32)> {

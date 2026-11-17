@@ -1,6 +1,6 @@
 //! Release-order recognition and delivery ownership. No Lua is run by preflight.
 use crate::config::{self, Chord, Command, Context, KeyOutput};
-use crate::keyscript::{Operation, Runtime, Snapshot};
+use crate::keyscript::{Operation, Runtime, Script, ScriptKind, Snapshot};
 use crate::{last_error, KakiumeContext, KakiumeKeyEvent, Output, KEY_DOWN, KEY_UP, TEXT};
 use std::collections::VecDeque;
 
@@ -738,7 +738,8 @@ impl KakiumeContext {
         let operations = runtime.call(name, self.snapshot(s, binding, executed))?;
         for op in operations {
             match op {
-                Operation::Default => self.default_stroke(s, commit),
+                Operation::Default(None) => self.default_stroke(s, commit),
+                Operation::Default(Some(script)) => self.scripted_stroke(s, script, commit),
                 Operation::Romaji(text) => {
                     if self.in_conversion() {
                         commit.push_str(&self.finish());
@@ -816,6 +817,93 @@ impl KakiumeContext {
             .extend(crate::input::render_input(&self.raw, true, &self.settings));
         self.raw.clear();
         self.kana.push_key_output(output);
+    }
+    // Moves the completed part of the romaji buffer into the input, written in
+    // `script` (typed runs only); the incomplete tail stays in the buffer.
+    fn flush_typed(&mut self, script: Option<Script>) {
+        let (mut rendered, pending) =
+            crate::input::render_with_pending(&self.raw, false, &self.settings);
+        for _ in pending.chars() {
+            rendered.pop();
+        }
+        if rendered.is_empty() {
+            return;
+        }
+        if let Some(script) = script {
+            for run in &mut rendered.0 {
+                if run.romaji.is_some() && !run.fixed {
+                    run.text = crate::composition::in_script(&run.text, script.kind);
+                    if !matches!(script.kind, ScriptKind::Alphabet | ScriptKind::HalfAlphabet) {
+                        // Kana stay in the chosen script: fixed text that never
+                        // becomes kanji, but may still share a clause with its
+                        // neighbours ("食べ" + "ない").
+                        run.fixed = true;
+                        run.split = false;
+                        run.merge = true;
+                    }
+                }
+            }
+        }
+        self.kana.extend(rendered);
+        self.raw = pending;
+    }
+    // `default {script = ...}`: text typed with this key comes out in the script.
+    // Kana scripts convert what the romaji table produces (fixed, so they are
+    // never converted to kanji); the alphabet scripts
+    // write the letter itself (upper case with Shift unless `capital` says).
+    fn scripted_stroke(&mut self, s: &Stroke, script: Script, commit: &mut String) {
+        // Text typed before this key keeps its own script.
+        self.flush_typed(None);
+        // Other held keys of the stroke (the script's own modifier) write nothing.
+        let letter = char::from_u32(s.main().event.codepoint)
+            .filter(|ch| ch.is_ascii_alphanumeric())
+            .filter(|_| {
+                s.mask & (config::CTRL | config::ALT | config::WIN) == 0
+                    && self.ime_enabled
+                    && !self.keyboard.press(s.main().id).is_some_and(|p| p.claimed)
+            });
+        match (script.kind, letter) {
+            (ScriptKind::Alphabet | ScriptKind::HalfAlphabet, Some(letter)) => {
+                if self.in_conversion() {
+                    commit.push_str(&self.finish());
+                }
+                let upper = script.capital.unwrap_or(s.mask & config::SHIFT != 0);
+                let letter = if upper {
+                    letter.to_ascii_uppercase()
+                } else {
+                    letter.to_ascii_lowercase()
+                };
+                let text = if script.kind == ScriptKind::Alphabet {
+                    crate::composition::fullwidth(letter)
+                } else {
+                    letter
+                };
+                self.kana.append(crate::input::InputRun {
+                    text: text.to_string(),
+                    fixed: false,
+                    split: true,
+                    merge: true,
+                    reading: None,
+                    alternatives: Vec::new(),
+                    romaji: Some(letter.to_ascii_lowercase().to_string()),
+                });
+                if let Some(p) = self.keyboard.press_mut(s.main().id) {
+                    p.claimed = true;
+                }
+                self.keyboard.mark_claimed(s);
+            }
+            _ => {
+                for p in &s.keys {
+                    if p.id != s.main().id {
+                        if let Some(p) = self.keyboard.press_mut(p.id) {
+                            p.claimed = true;
+                        }
+                    }
+                }
+                self.default_stroke(s, commit);
+                self.flush_typed(Some(script));
+            }
+        }
     }
     fn default_stroke(&mut self, s: &Stroke, commit: &mut String) {
         if self.keyboard.press(s.main().id).is_some_and(|p| p.claimed) {

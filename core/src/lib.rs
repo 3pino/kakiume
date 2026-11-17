@@ -47,6 +47,8 @@ pub struct KakiumeContext {
     live_preview: Option<LivePreview>,
     conversion_layout: Option<LivePreview>,
     pending_conversion: Option<InputText>,
+    /// F6–F10 pressed while the conversion was still being prepared.
+    pending_script: Option<(InputText, config::Command)>,
     ime_enabled: bool,
     settings: Arc<Settings>,
     keyboard: keyboard::Keyboard,
@@ -100,6 +102,7 @@ impl KakiumeContext {
             live_preview: None,
             conversion_layout: None,
             pending_conversion: None,
+            pending_script: None,
             ime_enabled: true,
             settings,
             keyboard: keyboard::Keyboard::default(),
@@ -459,6 +462,46 @@ pub unsafe extern "C" fn kakiume_ime_enabled(context: *const KakiumeContext) -> 
         return 0;
     }
     u8::from((*context).ime_enabled)
+}
+/// Whether learning is paused: 1 paused, 0 learning, 2 learning disabled or
+/// context null.
+/// # Safety
+/// Context is null or a live context, without concurrent mutation.
+#[no_mangle]
+pub unsafe extern "C" fn kakiume_learning_paused(context: *const KakiumeContext) -> u8 {
+    if context.is_null() {
+        return 2;
+    }
+    let context = &*context;
+    match &context.settings.learning {
+        Some(store) => u8::from(store.paused()),
+        None => 2,
+    }
+}
+/// Pauses or resumes learning for every process sharing the history (the
+/// tray menu). Returns 1 on success, 0 when learning is disabled or the
+/// journal cannot be written (see `kakiume_last_error`).
+/// # Safety
+/// Context is null or a live context, without concurrent mutation.
+#[no_mangle]
+pub unsafe extern "C" fn kakiume_set_learning_paused(
+    context: *mut KakiumeContext,
+    paused: u8,
+) -> u8 {
+    if context.is_null() {
+        return 0;
+    }
+    let context = &*context;
+    let Some(store) = &context.settings.learning else {
+        return 0;
+    };
+    match store.set_paused(paused != 0) {
+        Ok(()) => 1,
+        Err(error) => {
+            last_error(&error);
+            0
+        }
+    }
 }
 /// Turns Japanese input on or off from outside the key bindings (the tray
 /// indicator). Turning it off commits the composition, like other IMEs.
