@@ -26,6 +26,9 @@ const PAIR_LEAD: i32 = 2000;
 /// (see `Guard`). The model does not know the word, so even a wrong draft can
 /// differ from it by 8 or more: the default is above that.
 pub(crate) const DEFAULT_GUARD_MARGIN: f32 = 10.0;
+/// A marked part of a registered word ranks this far behind the dictionary's
+/// cheapest word of the same reading.
+const PART_LAG: i32 = 1000;
 /// Marks where a registered word splits into its parts (reading and surface).
 pub const SPLIT: char = '|';
 
@@ -351,6 +354,29 @@ impl Words {
                     right,
                     cost,
                 });
+            }
+            // Every marked part is a word of its own (互変|異性|体): offered for
+            // its reading, though after the dictionary's own best word.
+            if let Some(parts) = entry.marked_parts().filter(|parts| parts.len() > 1) {
+                for (part_reading, part_surface) in parts {
+                    let known = dict
+                        .words
+                        .get(&part_reading)
+                        .is_some_and(|known| known.iter().any(|word| word.surface == part_surface));
+                    let list = words.entries.entry(part_reading.clone()).or_default();
+                    if known || list.iter().any(|word| word.surface == part_surface) {
+                        continue;
+                    }
+                    let cost = cheapest(&part_reading)
+                        .map_or(base, |known| base.min(known.saturating_add(PART_LAG)));
+                    words.max_reading = words.max_reading.max(part_reading.len());
+                    list.push(Word {
+                        surface: part_surface,
+                        left,
+                        right,
+                        cost,
+                    });
+                }
             }
             // The second part ranks first right after the first part.
             if entry.pos != Pos::Abbreviation {

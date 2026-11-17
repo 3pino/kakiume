@@ -416,3 +416,24 @@ fn zenz_replaces_a_registered_word_only_beyond_the_threshold() {
     assert!(config::load(&dir.join("settings.lua"), false).is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn marked_parts_are_candidates_of_their_own_after_the_dictionary_word() {
+    let dir = temp_dir("parts");
+    let path = dir.join("user_dictionary.tsv");
+    let dict = dictionary_with_electron();
+    userdict::write(
+        &path,
+        &[entry("でんし|きゅういん|せい", "電子|求引|性", Pos::Noun)],
+    )
+    .unwrap();
+    let store = Store::new(path, userdict::DEFAULT_GUARD_MARGIN);
+    store.refresh(Some(&dict)).unwrap();
+    // The part the dictionary lacks is offered, behind its dictionary word.
+    let candidates = ranked(&store, &dict, "きゅういん");
+    assert_eq!(&candidates[..2], ["吸引", "求引"]);
+    // A part the dictionary knows is not duplicated; one it has no word for leads.
+    assert_eq!(ranked(&store, &dict, "でんし")[0], "電子");
+    assert_eq!(ranked(&store, &dict, "せい")[0], "性");
+    std::fs::remove_dir_all(dir).unwrap();
+}
