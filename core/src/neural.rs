@@ -531,10 +531,12 @@ fn focus_guards(
         .map(|path| learning::guards(learned, user, reading, &path.pieces))
         .unwrap_or_default();
     // The dictionary path cannot contain a registered word: guard the clause itself.
-    if user.is_some_and(|user| user.get(reading).iter().any(|word| word.surface == draft)) {
+    if let Some(user) =
+        user.filter(|user| user.get(reading).iter().any(|word| word.surface == draft))
+    {
         guards.push(Guard {
             bytes: 0..draft.len(),
-            min_margin: crate::userdict::GUARD_MARGIN,
+            min_margin: user.guard_margin,
         });
     }
     let Some(index) = learned.filter(|index| !index.is_empty()) else {

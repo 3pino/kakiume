@@ -1003,7 +1003,7 @@ pub(crate) fn guards(
             // A word the user registered is meant: zenz must be quite sure.
             let registered = user
                 .filter(|user| user.get(reading).iter().any(|word| word.surface == surface))
-                .map(|_| crate::userdict::GUARD_MARGIN);
+                .map(|user| user.guard_margin);
             for margin in [learned, pair, registered].into_iter().flatten() {
                 guards.push(Guard {
                     bytes: offsets[first]..offsets[last + 1],

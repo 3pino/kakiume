@@ -22,9 +22,10 @@ const ABBREVIATION_LEAD: i32 = 2000;
 /// word of the same reading by this much, and a dictionary word of the same
 /// surface gets this bonus.
 const PAIR_LEAD: i32 = 2000;
-/// A registered word is never replaced by a zenz correction (see `Guard`): the
-/// model does not know the word, so its confidence against it means nothing.
-pub(crate) const GUARD_MARGIN: f32 = f32::INFINITY;
+/// How sure zenz must be to replace a registered word in a conversion draft
+/// (see `Guard`). The model does not know the word, so even a wrong draft can
+/// differ from it by 8 or more: the default is above that.
+pub(crate) const DEFAULT_GUARD_MARGIN: f32 = 10.0;
 /// Marks where a registered word splits into its parts (reading and surface).
 pub const SPLIT: char = '|';
 
@@ -206,6 +207,8 @@ pub(crate) struct Words {
     // Second parts of registered words, by the first part (reading, surface).
     following: HashMap<(String, String), Vec<Follower>>,
     pub(crate) max_reading: usize,
+    /// `user_dictionary.zenz_margin`.
+    pub(crate) guard_margin: f32,
 }
 
 /// The rest of a registered word, applied when its first part is the clause
@@ -391,6 +394,7 @@ struct State {
 
 pub struct Store {
     path: PathBuf,
+    guard_margin: f32,
     state: Mutex<State>,
 }
 impl std::fmt::Debug for Store {
@@ -402,9 +406,10 @@ impl std::fmt::Debug for Store {
 }
 impl Store {
     /// The file is read by the first `refresh`.
-    pub(crate) fn new(path: PathBuf) -> Self {
+    pub(crate) fn new(path: PathBuf, guard_margin: f32) -> Self {
         Self {
             path,
+            guard_margin,
             state: Mutex::default(),
         }
     }
@@ -430,10 +435,11 @@ impl Store {
         }
         state.stamp = stamp;
         let (entries, _) = read(&self.path)?;
-        let (words, warning) = match dict {
+        let (mut words, warning) = match dict {
             Some(dict) if !entries.is_empty() => Words::build(dict, &entries),
             _ => (Words::default(), None),
         };
+        words.guard_margin = self.guard_margin;
         state.words = Arc::new(words);
         warning.map_or(Ok(()), Err)
     }

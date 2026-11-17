@@ -92,7 +92,7 @@ fn registered_words_rank_first_with_their_part_of_speech() {
     let dir = temp_dir("rank");
     let path = dir.join("user_dictionary.tsv");
     let dict = dictionary();
-    let store = Store::new(path.clone());
+    let store = Store::new(path.clone(), userdict::DEFAULT_GUARD_MARGIN);
     store.refresh(Some(&dict)).unwrap();
     assert_eq!(ranked(&store, &dict, "かきうめ")[0], "柿梅");
     userdict::write(
@@ -246,7 +246,7 @@ fn a_registered_word_ranks_its_second_part_first_after_its_first_part() {
     let dir = temp_dir("split");
     let path = dir.join("user_dictionary.tsv");
     let dict = dictionary_with_electron();
-    let store = Store::new(path.clone());
+    let store = Store::new(path.clone(), userdict::DEFAULT_GUARD_MARGIN);
     // Split by the dictionary: でんし → 電子 leaves きゅういん → 求引.
     // Marks the user wrote win and give the same result.
     for (reading, surface) in [
@@ -356,16 +356,11 @@ impl crate::neural::Evaluator for PrefersDictionary {
 }
 
 #[test]
-fn zenz_never_replaces_a_registered_word() {
+fn zenz_replaces_a_registered_word_only_beyond_the_threshold() {
     let dir = temp_dir("guard");
     std::fs::write(
         dir.join("romaji.lua"),
         config::test_romaji("return {romaji={}}"),
-    )
-    .unwrap();
-    std::fs::write(
-        dir.join("settings.lua"),
-        "return {romaji='romaji.lua', user_dictionary={path='words.tsv'}, learning={enabled=false}, conversion={backend='zenz', margin=1.0}}",
     )
     .unwrap();
     userdict::write(
@@ -373,11 +368,22 @@ fn zenz_never_replaces_a_registered_word() {
         &[entry("かきうめ", "書埋", Pos::Noun)],
     )
     .unwrap();
-    let mut settings = config::load(&dir.join("settings.lua"), false).unwrap();
-    settings.dictionary = Some(dictionary());
-    let settings = Arc::new(settings);
-    for margin in [3.0, 8.0, 1000.0] {
-        let expected = "書埋";
+    // (settings, the model's margin, expected text)
+    for (options, margin, expected) in [
+        ("", 3.0, "書埋"),
+        ("", 8.0, "書埋"),
+        ("", 12.0, "柿梅"),
+        (", zenz_margin=20", 12.0, "書埋"),
+        (", zenz_margin=2", 3.0, "柿梅"),
+    ] {
+        std::fs::write(
+            dir.join("settings.lua"),
+            format!("return {{romaji='romaji.lua', user_dictionary={{path='words.tsv'{options}}}, learning={{enabled=false}}, conversion={{backend='zenz', margin=1.0}}}}"),
+        )
+        .unwrap();
+        let mut settings = config::load(&dir.join("settings.lua"), false).unwrap();
+        settings.dictionary = Some(dictionary());
+        let settings = Arc::new(settings);
         let mut ctx = KakiumeContext::with_settings(settings.clone());
         ctx.neural = crate::neural::Client::with_evaluator(
             settings.clone(),
@@ -392,11 +398,21 @@ fn zenz_never_replaces_a_registered_word() {
         }
         // Live preview, then the explicit conversion.
         settle_conversion(&mut ctx);
-        assert_eq!(ctx.preedit(), expected, "live, margin {margin}");
+        assert_eq!(ctx.preedit(), expected, "live, {options} margin {margin}");
         let mut commit = String::new();
         ctx.execute_command(Command::Convert, &mut commit);
         settle_conversion(&mut ctx);
-        assert_eq!(ctx.preedit(), expected, "converted, margin {margin}");
+        assert_eq!(
+            ctx.preedit(),
+            expected,
+            "converted, {options} margin {margin}"
+        );
     }
+    std::fs::write(
+        dir.join("settings.lua"),
+        "return {romaji='romaji.lua', user_dictionary={zenz_margin=101}}",
+    )
+    .unwrap();
+    assert!(config::load(&dir.join("settings.lua"), false).is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }

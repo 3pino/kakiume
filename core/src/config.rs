@@ -1075,10 +1075,14 @@ fn learning_options(settings: &Table, base: &Path) -> Result<Option<(PathBuf, f3
     Ok(enabled.then_some((path, zenz_margin)))
 }
 
-fn user_dictionary_path(settings: &Table, base: &Path) -> Result<Option<PathBuf>, String> {
+fn user_dictionary_options(
+    settings: &Table,
+    base: &Path,
+) -> Result<Option<(PathBuf, f32)>, String> {
     // Unit tests never read a user dictionary unless they configure one.
     let mut enabled = !cfg!(test);
     let mut path = base.join("user_dictionary.tsv");
+    let mut zenz_margin = crate::userdict::DEFAULT_GUARD_MARGIN;
     match settings
         .get::<Value>("user_dictionary")
         .map_err(|e| e.to_string())?
@@ -1088,7 +1092,7 @@ fn user_dictionary_path(settings: &Table, base: &Path) -> Result<Option<PathBuf>
             enabled = true;
             for field in table.clone().pairs::<Value, Value>() {
                 let (key, _) = field.map_err(|e| e.to_string())?;
-                if !matches!(key, Value::String(ref key) if key.to_str().is_ok_and(|key| matches!(key.as_ref(), "enabled" | "path")))
+                if !matches!(key, Value::String(ref key) if key.to_str().is_ok_and(|key| matches!(key.as_ref(), "enabled" | "path" | "zenz_margin")))
                 {
                     return Err("unknown user_dictionary field".into());
                 }
@@ -1104,10 +1108,21 @@ fn user_dictionary_path(settings: &Table, base: &Path) -> Result<Option<PathBuf>
                 }
                 path = resolve(&file, base)?;
             }
+            match table
+                .get::<Value>("zenz_margin")
+                .map_err(|e| e.to_string())?
+            {
+                Value::Nil => (),
+                Value::Integer(value) if (0..=100).contains(&value) => zenz_margin = value as f32,
+                Value::Number(value) if (0.0..=100.0).contains(&value) => {
+                    zenz_margin = value as f32
+                }
+                _ => return Err("user_dictionary.zenz_margin must be a number in 0..100".into()),
+            }
         }
         _ => return Err("user_dictionary must be a table".into()),
     }
-    Ok(enabled.then_some(path))
+    Ok(enabled.then_some((path, zenz_margin)))
 }
 
 /// Files the kakiume tool edits, as configured by a settings.lua.
@@ -1142,7 +1157,7 @@ pub fn personal_files(path: &Path) -> Result<PersonalFiles, String> {
     }
     Ok(PersonalFiles {
         learning: learning_options(&settings, base)?.map(|(path, _)| path),
-        user_dictionary: user_dictionary_path(&settings, base)?,
+        user_dictionary: user_dictionary_options(&settings, base)?.map(|(path, _)| path),
         dictionary,
     })
 }
@@ -1258,9 +1273,9 @@ pub fn load(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
     }
     parse_conversion(&mut result.conversion, &settings, base)?;
     result.learning = parse_learning(&settings, base)?;
-    result.user_dictionary = user_dictionary_path(&settings, base)?.map(|path| {
+    result.user_dictionary = user_dictionary_options(&settings, base)?.map(|(path, margin)| {
         // Problems are reported when a session refreshes it; input still works.
-        Arc::new(crate::userdict::Store::new(path))
+        Arc::new(crate::userdict::Store::new(path, margin))
     });
     reject_macros(&settings)?;
     if let Some(file) = field_string(&settings, "keyevent")? {
