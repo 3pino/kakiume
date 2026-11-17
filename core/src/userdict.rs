@@ -22,6 +22,9 @@ const ABBREVIATION_LEAD: i32 = 2000;
 /// word of the same reading by this much, and a dictionary word of the same
 /// surface gets this bonus.
 const PAIR_LEAD: i32 = 2000;
+/// A registered word is never replaced by a zenz correction (see `Guard`): the
+/// model does not know the word, so its confidence against it means nothing.
+pub(crate) const GUARD_MARGIN: f32 = f32::INFINITY;
 /// Marks where a registered word splits into its parts (reading and surface).
 pub const SPLIT: char = '|';
 
@@ -214,6 +217,10 @@ pub(crate) struct Follower {
 }
 
 impl Words {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
     pub(crate) fn get(&self, reading: &str) -> &[Word] {
         self.entries.get(reading).map_or(&[], Vec::as_slice)
     }

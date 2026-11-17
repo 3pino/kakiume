@@ -330,3 +330,73 @@ fn resizing_a_clause_searches_the_next_one_after_it() {
     assert!(ctx.segments[1].candidates.contains(&"吸引".to_owned()));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// The model prefers the dictionary word 柿梅 over a draft starting with 書埋.
+struct PrefersDictionary(f32);
+impl crate::neural::Evaluator for PrefersDictionary {
+    fn evaluate(
+        &mut self,
+        _: &str,
+        _: &str,
+        _: &str,
+        text: &str,
+    ) -> Result<crate::neural::Evaluation, String> {
+        Ok(crate::neural::Evaluation {
+            disagreements: text
+                .starts_with("書埋")
+                .then(|| crate::neural::Disagreement {
+                    span: 0.."書埋".len(),
+                    margin: self.0,
+                    prefix: "柿梅".as_bytes().to_vec(),
+                })
+                .into_iter()
+                .collect(),
+        })
+    }
+}
+
+#[test]
+fn zenz_never_replaces_a_registered_word() {
+    let dir = temp_dir("guard");
+    std::fs::write(
+        dir.join("romaji.lua"),
+        config::test_romaji("return {romaji={}}"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("settings.lua"),
+        "return {romaji='romaji.lua', user_dictionary={path='words.tsv'}, learning={enabled=false}, conversion={backend='zenz', margin=1.0}}",
+    )
+    .unwrap();
+    userdict::write(
+        &dir.join("words.tsv"),
+        &[entry("かきうめ", "書埋", Pos::Noun)],
+    )
+    .unwrap();
+    let mut settings = config::load(&dir.join("settings.lua"), false).unwrap();
+    settings.dictionary = Some(dictionary());
+    let settings = Arc::new(settings);
+    for margin in [3.0, 8.0, 1000.0] {
+        let expected = "書埋";
+        let mut ctx = KakiumeContext::with_settings(settings.clone());
+        ctx.neural = crate::neural::Client::with_evaluator(
+            settings.clone(),
+            Box::new(PrefersDictionary(margin)),
+        );
+        for ch in "kakiume".chars() {
+            ctx.handle(&KakiumeKeyEvent {
+                kind: TEXT,
+                codepoint: ch as u32,
+                modifiers: 0,
+            });
+        }
+        // Live preview, then the explicit conversion.
+        settle_conversion(&mut ctx);
+        assert_eq!(ctx.preedit(), expected, "live, margin {margin}");
+        let mut commit = String::new();
+        ctx.execute_command(Command::Convert, &mut commit);
+        settle_conversion(&mut ctx);
+        assert_eq!(ctx.preedit(), expected, "converted, margin {margin}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

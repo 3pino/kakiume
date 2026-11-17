@@ -223,7 +223,7 @@ fn a_clause_pair_applies_only_after_the_learned_previous_clause() {
     assert_eq!(after(&store, &dict, ("ちちの", "乳の"), "おもい"), "重い");
     assert_eq!(after(&store, &dict, ("かれの", "彼の"), "おもい"), "重い");
     // The zenz guard covers both clauses of a reproduced pair.
-    let pair_guard = learning::guards(Some(&index), "ちちのおもい", &path.pieces)
+    let pair_guard = learning::guards(Some(&index), None, "ちちのおもい", &path.pieces)
         .into_iter()
         .find(|guard| guard.bytes == (0.."父の想い".len()));
     assert_eq!(pair_guard.map(|guard| guard.min_margin), Some(2.0));
@@ -394,7 +394,7 @@ fn learned_guard_vetoes_weak_corrections_only() {
     let index = store.index();
     let path = search::exact_path(&dict, "はしを", "橋を").unwrap();
     assert_eq!(
-        learning::guards(Some(&index), "はしを", &path.pieces),
+        learning::guards(Some(&index), None, "はしを", &path.pieces),
         vec![Guard {
             bytes: 0.."橋".len(),
             min_margin: 2.0

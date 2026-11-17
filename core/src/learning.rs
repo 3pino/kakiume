@@ -959,10 +959,17 @@ impl Store {
 
 /// Byte ranges of `text` (the concatenated piece surfaces) that reproduce a
 /// learned clause or word, with the margin zenz needs to replace each.
-pub(crate) fn guards(index: Option<&Index>, reading: &str, pieces: &[Piece]) -> Vec<Guard> {
-    let Some(index) = index.filter(|index| !index.is_empty()) else {
+pub(crate) fn guards(
+    index: Option<&Index>,
+    user: Option<&crate::userdict::Words>,
+    reading: &str,
+    pieces: &[Piece],
+) -> Vec<Guard> {
+    let index = index.filter(|index| !index.is_empty());
+    let user = user.filter(|user| !user.is_empty());
+    if index.is_none() && user.is_none() {
         return Vec::new();
-    };
+    }
     let positions: Vec<usize> = reading
         .char_indices()
         .map(|(at, _)| at)
@@ -987,9 +994,17 @@ pub(crate) fn guards(index: Option<&Index>, reading: &str, pieces: &[Piece]) -> 
                 break;
             };
             let reading = &reading[start..end];
-            let learned = index.get(reading, &surface).map(|learned| learned.margin);
-            let pair = index.pair(reading, &surface).map(|pair| pair.margin);
-            for margin in [learned, pair].into_iter().flatten() {
+            let learned = index
+                .and_then(|index| index.get(reading, &surface))
+                .map(|learned| learned.margin);
+            let pair = index
+                .and_then(|index| index.pair(reading, &surface))
+                .map(|pair| pair.margin);
+            // A word the user registered is meant: zenz must be quite sure.
+            let registered = user
+                .filter(|user| user.get(reading).iter().any(|word| word.surface == surface))
+                .map(|_| crate::userdict::GUARD_MARGIN);
+            for margin in [learned, pair, registered].into_iter().flatten() {
                 guards.push(Guard {
                     bytes: offsets[first]..offsets[last + 1],
                     min_margin: margin,

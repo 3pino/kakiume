@@ -394,6 +394,7 @@ fn run_queue(
                                     Ok(evaluation) => {
                                         let guards = learning::guards(
                                             learned,
+                                            user,
                                             &prepared.reading,
                                             &best.pieces,
                                         );
@@ -459,7 +460,8 @@ fn run_queue(
                             }
                             let evaluation =
                                 evaluate(&mut *evaluator, &reading, &left, &right, &draft);
-                            let guards = focus_guards(learned, dict, before, &reading, &draft);
+                            let guards =
+                                focus_guards(learned, user, dict, before, &reading, &draft);
                             match evaluation
                                 .as_ref()
                                 .map(|e| e.correction(&guards, settings.conversion.margin))
@@ -519,17 +521,25 @@ fn run_queue(
 // find learned words inside it, and guard the whole clause if it was learned.
 fn focus_guards(
     learned: Option<&learning::Index>,
+    user: Option<&crate::userdict::Words>,
     dict: &crate::dictionary::Dictionary,
     before: Option<(&str, &str)>,
     reading: &str,
     draft: &str,
 ) -> Vec<Guard> {
-    let Some(index) = learned.filter(|index| !index.is_empty()) else {
-        return Vec::new();
-    };
     let mut guards = search::exact_path(dict, reading, draft)
-        .map(|path| learning::guards(Some(index), reading, &path.pieces))
+        .map(|path| learning::guards(learned, user, reading, &path.pieces))
         .unwrap_or_default();
+    // The dictionary path cannot contain a registered word: guard the clause itself.
+    if user.is_some_and(|user| user.get(reading).iter().any(|word| word.surface == draft)) {
+        guards.push(Guard {
+            bytes: 0..draft.len(),
+            min_margin: crate::userdict::GUARD_MARGIN,
+        });
+    }
+    let Some(index) = learned.filter(|index| !index.is_empty()) else {
+        return guards;
+    };
     let whole = index.get(reading, draft).map(|learned| learned.margin);
     // A pair learned after the previous clause protects the whole clause.
     let pair = before.and_then(|(before_reading, before_surface)| {
