@@ -1,5 +1,5 @@
 //! The history and user dictionary tables.
-use crate::{HistoryItem, Pos, WordEntry};
+use crate::{HistoryCommit, Pos, WordEntry};
 use eframe::egui;
 use egui_extras::{Column, TableBuilder};
 use kakiume_core::{learning, userdict};
@@ -16,9 +16,28 @@ fn matches(filter: &str, texts: &[&str]) -> bool {
     filter.is_empty() || texts.iter().any(|text| text.contains(filter))
 }
 
+// What a commit taught: clauses and words as 読み→表記, a pair after its previous clause.
+fn details(commit: &HistoryCommit) -> String {
+    commit
+        .entries
+        .iter()
+        .map(|entry| {
+            let kind = if entry.manual { "手動" } else { "確定" };
+            match &entry.before {
+                Some(before) => format!(
+                    "{kind}　{before} | {}　（{}）",
+                    entry.surface, entry.reading
+                ),
+                None => format!("{kind}　{}　（{}）", entry.surface, entry.reading),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 pub struct History {
     store: Option<Result<learning::Store, String>>,
-    items: Vec<HistoryItem>,
+    commits: Vec<HistoryCommit>,
     filter: String,
     status: Result<String, String>,
     confirm_clear: bool,
@@ -30,7 +49,7 @@ impl History {
         let mut page = Self {
             // The margin only matters for conversion, never for editing.
             store: path.map(|path| learning::Store::open(path, 0.0)),
-            items: Vec::new(),
+            commits: Vec::new(),
             filter: String::new(),
             status: Ok(String::new()),
             confirm_clear: false,
@@ -43,10 +62,10 @@ impl History {
     fn reload(&mut self) {
         if let Some(Ok(store)) = &self.store {
             self.paused = store.paused();
-            match store.items() {
-                Ok(items) => {
-                    self.items = items;
-                    self.status = Ok(format!("{} 件", self.items.len()));
+            match store.commits() {
+                Ok(commits) => {
+                    self.commits = commits;
+                    self.status = Ok(format!("{} 件", self.commits.len()));
                 }
                 Err(error) => self.status = Err(error),
             }
@@ -112,27 +131,18 @@ impl History {
         match &self.status {
             Ok(status) => {
                 ui.label(format!(
-                    "{status}　新しい確定が上。手動＝候補を選び直して確定した回数、確定＝そのまま確定した回数。\
-                     「組」は直前の文節があるときだけ効く学習。"
+                    "{status}　確定ごとに1行（新しいものが上）。手動＝候補を選び直した文節の数、\
+                     確定＝そのまま確定した文節の数。表記にカーソルを合わせると、学習した中身が見える。"
                 ));
             }
             Err(error) => error_label(ui, error),
         }
         ui.separator();
         let mut delete = reload;
-        let visible: Vec<usize> = (0..self.items.len())
+        let visible: Vec<usize> = (0..self.commits.len())
             .filter(|&at| {
-                let item = &self.items[at];
-                let before = item.before.as_ref();
-                matches(
-                    &self.filter,
-                    &[
-                        &item.reading,
-                        &item.surface,
-                        before.map_or("", |(reading, _)| reading),
-                        before.map_or("", |(_, surface)| surface),
-                    ],
-                )
+                let commit = &self.commits[at];
+                matches(&self.filter, &[&commit.reading, &commit.surface])
             })
             .collect();
         TableBuilder::new(ui)
@@ -140,15 +150,12 @@ impl History {
             .resizable(true)
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
             .column(Column::exact(48.0))
-            .column(Column::initial(48.0))
-            .column(Column::initial(140.0))
-            .column(Column::initial(160.0))
-            .column(Column::initial(200.0))
+            .column(Column::initial(300.0))
+            .column(Column::initial(300.0))
             .column(Column::initial(48.0))
             .column(Column::remainder())
             .header(ROW, |mut header| {
-                for title in ["", "種類", "前の文節", "読み", "表記", "手動", "確定"]
-                {
+                for title in ["", "表記", "読み", "手動", "確定"] {
                     header.col(|ui| {
                         ui.strong(title);
                     });
@@ -157,38 +164,27 @@ impl History {
             .body(|body| {
                 body.rows(ROW, visible.len(), |mut row| {
                     let at = visible[row.index()];
-                    let item = &self.items[at];
+                    let commit = &self.commits[at];
                     row.col(|ui| {
                         if ui.small_button("削除").clicked() {
-                            if let Err(error) = store.delete(std::slice::from_ref(item)) {
+                            if let Err(error) = store.forget_commit(&commit.id) {
                                 self.status = Err(error);
                             }
                             delete = true;
                         }
                     });
                     row.col(|ui| {
-                        ui.label(if item.before.is_some() {
-                            "組"
-                        } else {
-                            "文節"
-                        });
+                        ui.add(egui::Label::new(&commit.surface).truncate())
+                            .on_hover_text(details(commit));
                     });
                     row.col(|ui| {
-                        if let Some((_, surface)) = &item.before {
-                            ui.label(surface);
-                        }
+                        ui.add(egui::Label::new(&commit.reading).truncate());
                     });
                     row.col(|ui| {
-                        ui.label(&item.reading);
+                        ui.label(commit.manual.to_string());
                     });
                     row.col(|ui| {
-                        ui.label(&item.surface);
-                    });
-                    row.col(|ui| {
-                        ui.label(item.manual.to_string());
-                    });
-                    row.col(|ui| {
-                        ui.label(item.accepted.to_string());
+                        ui.label(commit.accepted.to_string());
                     });
                 });
             });

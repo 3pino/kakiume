@@ -38,6 +38,27 @@ fn learnable(segment: &ConversionSegment) -> bool {
             .any(|ch| ('ぁ'..='ゖ').contains(&ch) || ('ァ'..='ヺ').contains(&ch))
 }
 
+// How many segments from `index` on are katakana typed as such (a kana script
+// held while typing, fixed text): never converted, but a choice the user made
+// by writing it, so it is accepted like a result they confirmed.
+fn katakana_run(segments: &[ConversionSegment], index: usize, input: &InputText) -> usize {
+    let katakana = |at: usize| {
+        let segment = &segments[at];
+        let surface = &segment.candidates[segment.selected];
+        segment.fixed
+            && segment.alternatives.is_empty()
+            && segment.unlearned.is_none()
+            && !surface.is_empty()
+            && surface
+                .chars()
+                .all(|ch| ('ァ'..='ヺ').contains(&ch) || ch == 'ー')
+            && typed(segments, at, input)
+    };
+    (index..segments.len())
+        .take_while(|&at| katakana(at))
+        .count()
+}
+
 // Input characters a segment covers, in the order segments were cut.
 fn segment_width(segment: &ConversionSegment) -> usize {
     segment.source.as_ref().map_or_else(
@@ -457,18 +478,46 @@ impl KakiumeContext {
     // user's own spelling, not a choice among conversions: they are kept only as
     // the context of the clause after them. A partially converted live preview
     // is not learned. Adjacent clauses are marked so the pair is learned too.
-    fn committed_clauses(&self) -> Vec<learning::Clause> {
+    pub(super) fn committed_clauses(&self) -> Vec<learning::Clause> {
         if self.sensitive || self.settings.learning.is_none() {
             return Vec::new();
         }
         let clauses = |segments: &[ConversionSegment], input: &InputText, live: bool| {
             let mut result = Vec::new();
             let mut previous = false; // The segment before was pushed.
-            for (index, segment) in segments.iter().enumerate() {
+            let mut index = 0;
+            while index < segments.len() {
+                // Katakana typed as such is accepted as written, word by word.
+                let words = katakana_run(segments, index, input);
+                if words > 0 {
+                    let surface: String = segments[index..index + words]
+                        .iter()
+                        .map(|segment| segment.candidates[segment.selected].as_str())
+                        .collect();
+                    let reading = kana_text(&surface, true);
+                    let dict = self.settings.dictionary.as_ref();
+                    for (reading, surface, learn) in
+                        learning::katakana_words(dict, &reading, &surface)
+                    {
+                        result.push(learning::Clause {
+                            reading,
+                            surface,
+                            manual: false,
+                            joined: previous,
+                            learn,
+                        });
+                        previous = true;
+                    }
+                    index += words;
+                    continue;
+                }
+                let at = index;
+                index += 1;
+                let segment = &segments[at];
                 let surface = &segment.candidates[segment.selected];
                 let learn = learnable(segment)
                     && segment.unlearned.as_ref() != Some(surface)
-                    && typed(segments, index, input);
+                    && typed(segments, at, input);
                 let Some((reading, surface)) = clause_key(segment) else {
                     previous = false;
                     continue;

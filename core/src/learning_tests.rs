@@ -833,3 +833,193 @@ fn kana_scripts_chosen_while_typing_are_learned_like_manual_picks() {
     assert_eq!(key(&mut ctx, config::ENTER_KEY), "hashi");
     assert_eq!(bonus(&store, "はし", "hashi"), None);
 }
+
+// Text typed in a kana script (the Muhenkan key held), like the keyevent.lua
+// that holds Escape for katakana.
+fn script_context(store: &Arc<Store>) -> KakiumeContext {
+    let mut settings = config::test_settings().unwrap();
+    let mut dict = dictionary();
+    for (reading, surface) in [
+        ("あめりか", "アメリカ"),
+        ("あめりか", "亜米利加"),
+        ("たい", "体"),
+        ("たい", "タイ"),
+    ] {
+        dict.max_reading = dict.max_reading.max(reading.len());
+        dict.words.entry(reading.into()).or_default().push(Word {
+            surface: surface.into(),
+            left: 1,
+            right: 1,
+            cost: 5,
+        });
+    }
+    settings.dictionary = Some(dict);
+    settings.learning = Some(store.clone());
+    settings.conversion.backend = neural::Backend::Dictionary;
+    let def = config::KeyScript {
+        source: Arc::from(
+            br#"function keyevent()
+                if modifiers.Muhenkan then default {script = "katakana"} else default() end
+            end"#
+                .as_slice(),
+        ),
+        source_name: "test-keyevent.lua".into(),
+    };
+    let vm = keyscript::Runtime::load(&def).unwrap();
+    settings.trigger_on_press = vm.trigger_on_press().unwrap_or_default();
+    settings.key_script = Some(def);
+    KakiumeContext::with_settings(Arc::new(settings))
+}
+
+// Types `romaji` with Muhenkan held (katakana) or not.
+fn type_keys(ctx: &mut KakiumeContext, romaji: &str, katakana: bool) {
+    if katakana {
+        ctx.handle(&KakiumeKeyEvent {
+            kind: KEY_DOWN,
+            codepoint: config::MUHENKAN_KEY,
+            modifiers: 0,
+        });
+    }
+    for ch in romaji.chars() {
+        for kind in [KEY_DOWN, KEY_UP] {
+            ctx.handle(&KakiumeKeyEvent {
+                kind,
+                codepoint: ch.to_ascii_uppercase() as u32,
+                modifiers: 0,
+            });
+        }
+    }
+    if katakana {
+        ctx.handle(&KakiumeKeyEvent {
+            kind: KEY_UP,
+            codepoint: config::MUHENKAN_KEY,
+            modifiers: 0,
+        });
+    }
+}
+
+#[test]
+fn katakana_typed_as_such_is_accepted_word_by_word() {
+    let store = Arc::new(Store::memory(2.0));
+    let mut ctx = script_context(&store);
+    type_keys(&mut ctx, "amerikatai", true);
+    drain(&mut ctx);
+    assert_eq!(ctx.preedit(), "アメリカタイ");
+    assert_eq!(key(&mut ctx, config::ENTER_KEY), "アメリカタイ");
+    // Counted as confirmed results, not as picks, and per dictionary word.
+    assert_eq!(bonus(&store, "あめりか", "アメリカ"), Some(ACCEPTED_BONUS));
+    assert_eq!(bonus(&store, "たい", "タイ"), Some(ACCEPTED_BONUS));
+    assert_eq!(bonus(&store, "あめりかたい", "アメリカタイ"), None);
+    // The words are adjacent: the second is also learned after the first.
+    assert!(store
+        .index()
+        .following("あめりか", "アメリカ")
+        .iter()
+        .any(|pair| pair.reading == "たい" && pair.surface == "タイ"));
+    // Unknown katakana is one clause; a single character is not learned.
+    type_keys(&mut ctx, "pokemo", true);
+    drain(&mut ctx);
+    assert_eq!(key(&mut ctx, config::ENTER_KEY), "ポケモ");
+    assert_eq!(bonus(&store, "ぽけも", "ポケモ"), Some(ACCEPTED_BONUS));
+    type_keys(&mut ctx, "no", true);
+    drain(&mut ctx);
+    assert_eq!(key(&mut ctx, config::ENTER_KEY), "ノ");
+    assert_eq!(bonus(&store, "の", "ノ"), None);
+    // Typed without the script key, the same reading is an ordinary conversion.
+    type_keys(&mut ctx, "amerika", false);
+    drain(&mut ctx);
+    key(&mut ctx, config::ENTER_KEY);
+    assert_eq!(bonus(&store, "あめりか", "あめりか"), None);
+}
+
+#[test]
+fn katakana_typed_next_to_converted_text_is_learned_with_it() {
+    let store = Arc::new(Store::memory(2.0));
+    let mut ctx = script_context(&store);
+    type_keys(&mut ctx, "hashi", false);
+    type_keys(&mut ctx, "amerika", true);
+    drain(&mut ctx);
+    assert_eq!(ctx.preedit(), "箸アメリカ");
+    key(&mut ctx, config::ENTER_KEY);
+    assert!(bonus(&store, "はし", "箸").is_some());
+    assert_eq!(bonus(&store, "あめりか", "アメリカ"), Some(ACCEPTED_BONUS));
+    assert!(store
+        .index()
+        .following("はし", "箸")
+        .iter()
+        .any(|pair| pair.surface == "アメリカ"));
+}
+
+#[test]
+fn a_composition_the_host_committed_is_learned_like_an_enter_commit() {
+    let store = Arc::new(Store::memory(2.0));
+    let mut ctx = context(&store, 1.0);
+    text(&mut ctx, "hashiwowataru");
+    drain(&mut ctx);
+    assert_eq!(ctx.preedit(), "箸を渡る");
+    // The host took Enter; the adapter reports it for the core it set aside.
+    unsafe { kakiume_learn_external_commit(&mut ctx) };
+    assert_eq!(ctx.preedit(), "");
+    assert_eq!(bonus(&store, "はし", "箸"), Some(ACCEPTED_BONUS));
+    assert!(bonus(&store, "わたる", "渡る").is_some());
+    // Nothing left to learn from a second report.
+    unsafe { kakiume_learn_external_commit(&mut ctx) };
+    assert_eq!(bonus(&store, "はし", "箸"), Some(ACCEPTED_BONUS));
+    // A password field is not recorded this way either.
+    let other = Arc::new(Store::memory(2.0));
+    let mut ctx = context(&other, 1.0);
+    ctx.sensitive = true;
+    text(&mut ctx, "hashiwowataru");
+    drain(&mut ctx);
+    unsafe { kakiume_learn_external_commit(&mut ctx) };
+    assert_eq!(bonus(&other, "はし", "箸"), None);
+}
+
+#[test]
+fn commits_show_the_learned_text_as_a_whole_and_forget_one_at_a_time() {
+    let store = Store::memory(2.0);
+    let dict = dictionary();
+    // A clause made of several dictionary words, then plain clauses.
+    store
+        .learn(
+            Some(&dict),
+            &[
+                clause("はしをわたる", "橋を渡る", true),
+                joined("よい", "良い", false),
+            ],
+        )
+        .unwrap();
+    store
+        .learn(Some(&dict), &[clause("はし", "箸", true)])
+        .unwrap();
+    let commits = store.commits().unwrap();
+    assert_eq!(commits.len(), 2);
+    // The latest commit first; words inside a clause and pairs are not clauses.
+    assert_eq!(
+        (commits[0].reading.as_str(), commits[0].surface.as_str()),
+        ("はし", "箸")
+    );
+    assert_eq!(commits[1].surface, "橋を渡る良い");
+    assert_eq!(commits[1].reading, "はしをわたるよい");
+    assert_eq!((commits[1].manual, commits[1].accepted), (1, 1));
+    // The details keep every learned entry, including the pair and the words.
+    assert!(commits[1]
+        .entries
+        .iter()
+        .any(|entry| entry.before.as_deref() == Some("橋を渡る") && entry.surface == "良い"));
+    assert!(commits[1]
+        .entries
+        .iter()
+        .any(|entry| entry.surface == "渡る"));
+    // Forgetting a commit removes only what it taught.
+    let id = commits[1].id.clone();
+    store.forget_commit(&id).unwrap();
+    assert_eq!(bonus(&store, "はしをわたる", "橋を渡る"), None);
+    assert_eq!(bonus(&store, "わたる", "渡る"), None);
+    assert_eq!(bonus(&store, "はし", "箸"), Some(MANUAL_BONUS));
+    assert_eq!(store.commits().unwrap().len(), 1);
+    // Forgetting again, or an unknown commit, is harmless.
+    store.forget_commit(&id).unwrap();
+    store.forget_commit("nothing").unwrap();
+    assert_eq!(store.commits().unwrap().len(), 1);
+}

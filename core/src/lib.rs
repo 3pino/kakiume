@@ -453,6 +453,20 @@ pub unsafe extern "C" fn kakiume_set_sensitive(context: *mut KakiumeContext, sen
         (*context).sensitive = sensitive != 0;
     }
 }
+/// The host committed the composition itself (an IMM-based application takes
+/// Enter before the IME sees it): records the conversion history as if Enter
+/// had committed it, and discards the composition. The text is not returned,
+/// the host already has it.
+/// # Safety
+/// Context is null or an exclusively accessed live context.
+#[no_mangle]
+pub unsafe extern "C" fn kakiume_learn_external_commit(context: *mut KakiumeContext) {
+    if !context.is_null() {
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            (*context).finish();
+        }));
+    }
+}
 /// Whether Japanese input is on (the adapters' あ/A indicator).
 /// # Safety
 /// Context is null or a live context, without concurrent mutation.

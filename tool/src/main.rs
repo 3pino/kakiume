@@ -257,5 +257,5 @@ fn main() -> eframe::Result {
 }
 
 // Keep the core's public types in view of the pages module.
-pub(crate) use learning::Item as HistoryItem;
+pub(crate) use learning::Commit as HistoryCommit;
 pub(crate) use userdict::{Entry as WordEntry, Pos};

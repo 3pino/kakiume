@@ -229,9 +229,67 @@ pub struct Item {
     pub accepted: u32,
 }
 
+/// One commit as shown in the history editor: the learned text as a whole, and
+/// what it was learned as.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Commit {
+    pub id: String,
+    pub reading: String,
+    pub surface: String,
+    /// Clauses the user picked / accepted unchanged.
+    pub manual: u32,
+    pub accepted: u32,
+    /// Everything learned from it: clauses, pairs and words.
+    pub entries: Vec<CommitEntry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommitEntry {
+    /// The previous clause's surface of a pair.
+    pub before: Option<String>,
+    pub reading: String,
+    pub surface: String,
+    pub manual: bool,
+}
+
 struct Record {
     id: String,
     entries: Vec<Entry>,
+}
+
+impl Record {
+    // The clauses of the commit in order. A clause's own words are stored after
+    // it (and its pair with the clause before it): they are not clauses.
+    // Repeats within a commit are stored once, so a repeated clause shows once.
+    fn clauses(&self) -> Vec<&Entry> {
+        let plain: Vec<&Entry> = self
+            .entries
+            .iter()
+            .filter(|entry| entry.before.is_none())
+            .collect();
+        let mut clauses = Vec::new();
+        let mut at = 0;
+        while at < plain.len() {
+            let clause = plain[at];
+            clauses.push(clause);
+            at += 1;
+            // Two or more entries that spell out the clause are its words.
+            let (mut reading, mut surface) = (String::new(), String::new());
+            let mut end = at;
+            while end < plain.len()
+                && clause.reading.starts_with(&reading)
+                && clause.reading.len() > reading.len()
+            {
+                reading.push_str(&plain[end].reading);
+                surface.push_str(&plain[end].surface);
+                end += 1;
+            }
+            if end - at >= 2 && reading == clause.reading && surface == clause.surface {
+                at = end;
+            }
+        }
+        clauses
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -282,6 +340,79 @@ fn chars(text: &str, start: usize, end: usize) -> Option<&str> {
         positions.nth(end - start - 1)?
     };
     Some(&text[from..to])
+}
+
+/// Longest stretch of katakana learned as one clause when the dictionary does
+/// not know its words.
+const KATAKANA_CLAUSE: usize = 12;
+
+/// Katakana the user typed as such, cut into words: the pieces are dictionary
+/// words written in katakana (アメリカ), and what lies between them stays one
+/// piece. Each is (reading, surface, learn); a piece of one character, or a
+/// long unknown stretch, is only context for its neighbours.
+pub(crate) fn katakana_words(
+    dict: Option<&Dictionary>,
+    reading: &str,
+    text: &str,
+) -> Vec<(String, String, bool)> {
+    let reading: Vec<char> = reading.chars().collect();
+    let text: Vec<char> = text.chars().collect();
+    if reading.len() != text.len() {
+        return Vec::new();
+    }
+    let piece = |from: usize, to: usize| {
+        (
+            reading[from..to].iter().collect::<String>(),
+            text[from..to].iter().collect::<String>(),
+        )
+    };
+    let len = text.len();
+    // best[i]: the cheapest cut of the first i characters; a dictionary word
+    // costs one, an unknown character three.
+    let mut best: Vec<(usize, Option<usize>)> = vec![(usize::MAX, None); len + 1];
+    best[0] = (0, None);
+    for to in 1..=len {
+        best[to] = (best[to - 1].0 + 3, None);
+        let Some(dict) = dict else {
+            continue;
+        };
+        for from in (0..to.saturating_sub(1)).rev() {
+            if dict.max_reading > 0 && (to - from) * 3 > dict.max_reading {
+                break;
+            }
+            let (word_reading, surface) = piece(from, to);
+            let cost = best[from].0 + 1;
+            if cost < best[to].0 && is_word(dict, &word_reading, &surface) {
+                best[to] = (cost, Some(from));
+            }
+        }
+    }
+    let mut cuts = Vec::new();
+    let mut at = len;
+    while at > 0 {
+        match best[at].1 {
+            Some(from) => {
+                cuts.push((from, at, true));
+                at = from;
+            }
+            None => {
+                // Unknown characters join the unknown piece before them.
+                match cuts.last_mut() {
+                    Some((from, _, false)) if *from == at => *from = at - 1,
+                    _ => cuts.push((at - 1, at, false)),
+                }
+                at -= 1;
+            }
+        }
+    }
+    cuts.reverse();
+    cuts.into_iter()
+        .map(|(from, to, known)| {
+            let (reading, surface) = piece(from, to);
+            let learn = to - from > 1 && (known || to - from <= KATAKANA_CLAUSE);
+            (reading, surface, learn)
+        })
+        .collect()
 }
 
 fn is_word(dict: &Dictionary, reading: &str, surface: &str) -> bool {
@@ -671,6 +802,51 @@ impl Store {
             })
         });
         synced.map(|()| items)
+    }
+
+    /// Every commit that taught something, the latest first.
+    pub fn commits(&self) -> Result<Vec<Commit>, String> {
+        let mut state = self.lock();
+        let synced = self.sync(&mut state);
+        let commits = state
+            .records
+            .iter()
+            .rev()
+            .filter(|record| !record.entries.is_empty())
+            .map(|record| {
+                let clauses = record.clauses();
+                Commit {
+                    id: record.id.clone(),
+                    reading: clauses.iter().map(|entry| entry.reading.as_str()).collect(),
+                    surface: clauses.iter().map(|entry| entry.surface.as_str()).collect(),
+                    manual: clauses.iter().filter(|entry| entry.manual).count() as u32,
+                    accepted: clauses.iter().filter(|entry| !entry.manual).count() as u32,
+                    entries: record
+                        .entries
+                        .iter()
+                        .map(|entry| CommitEntry {
+                            before: entry.before.as_ref().map(|(_, surface)| surface.clone()),
+                            reading: entry.reading.clone(),
+                            surface: entry.surface.clone(),
+                            manual: entry.manual,
+                        })
+                        .collect(),
+                }
+            })
+            .collect();
+        synced.map(|()| commits)
+    }
+
+    /// Removes one commit and what it taught, for every process.
+    pub fn forget_commit(&self, id: &str) -> Result<(), String> {
+        let mut state = self.lock();
+        let synced = self.sync(&mut state);
+        if !state.records.iter().any(|record| record.id == id) {
+            return synced;
+        }
+        let written = self.append(&mut state, &format!("F\t{}", escape(id)));
+        self.apply_forget(&mut state, id);
+        synced.and(written)
     }
 
     /// Removes these clauses or pairs from every commit, for every process.

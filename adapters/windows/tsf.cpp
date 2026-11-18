@@ -230,6 +230,9 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
     struct Session {
         ComPtr<ITfContext> context;
         KakiumeContext* core;
+        // The core of a composition the host ended on its own, kept until the key
+        // that ended it is known: Enter taken by an IMM-based host is a commit.
+        KakiumeContext* terminated = nullptr;
         ComPtr<ITfComposition> composition;
         bool ending = false; // Our own EndComposition must not discard the core state.
         bool retired = false; // OnPopContext can be called inside an edit session.
@@ -245,6 +248,7 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
         for (auto it = sessions_.begin(); it != sessions_.end();) {
             if (!it->retired) { ++it; continue; }
             kakiume_context_destroy(it->core);
+            kakiume_context_destroy(it->terminated);
             it = sessions_.erase(it);
         }
     }
@@ -299,6 +303,7 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
         ComPtr<ITfContext> context_;
         KakiumePhysicalKeyEvent event_;
         bool polling_;
+        bool sensitive_ = false; // Last input-scope check, for the trace.
         unsigned long long serial_;
 
         HRESULT move_caret_to_end(TfEditCookie cookie, ITfRange* range) {
@@ -353,17 +358,20 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
                 if (!current) return S_FALSE;
             }
             if (!current) return E_OUTOFMEMORY;
-            if (!polling_)
-                kakiume_set_sensitive(current->core, kakiume_sensitive_field(context_.Get(), cookie) ? 1 : 0);
+            if (!polling_) {
+                sensitive_ = kakiume_sensitive_field(context_.Get(), cookie);
+                kakiume_set_sensitive(current->core, sensitive_ ? 1 : 0);
+            }
             KakiumeResult* output = toggle >= 0 ? kakiume_set_ime_enabled(current->core, static_cast<uint8_t>(toggle))
                 : polling_ ? kakiume_poll(current->core) : kakiume_handle_physical_key(current->core, &event_);
             service_->remember_mode(current->core);
             if (toggle >= 0) service_->refresh_mode();
             if (!output && polling_) return S_OK;
             if (!output) { service_->abort_edit(current, cookie); return E_FAIL; }
-            trace("core session=%p kind=%u code=%u mods=%u status=%u consumed=%u preedit_bytes=%zu commit_bytes=%zu choices=%zu composition=%d core_ms=%llu",
+            trace("core session=%p kind=%u code=%u mods=%u status=%u consumed=%u preedit_bytes=%zu commit_bytes=%zu choices=%zu composition=%d sensitive=%d core_ms=%llu",
                 current, event_.kind, event_.codepoint, event_.modifiers, output->status, output->consumed,
                 std::strlen(output->preedit), std::strlen(output->commit), output->candidate_count, current->composition ? 1 : 0,
+                sensitive_ ? 1 : 0,
                 static_cast<unsigned long long>(GetTickCount64() - started));
             HRESULT hr = S_OK;
             bool host_changed = false;
@@ -615,7 +623,7 @@ public:
     Service() { InterlockedIncrement(&g_objects); }
     ~Service() {
         if (manager_) Deactivate();
-        for (auto& item : sessions_) kakiume_context_destroy(item.core);
+        for (auto& item : sessions_) { kakiume_context_destroy(item.core); kakiume_context_destroy(item.terminated); }
         InterlockedDecrement(&g_objects);
     }
     STDMETHODIMP QueryInterface(REFIID id, void** object) override {
@@ -835,6 +843,8 @@ public:
             item.composition.Reset();
             kakiume_context_destroy(item.core);
             item.core = nullptr;
+            kakiume_context_destroy(item.terminated);
+            item.terminated = nullptr;
         }
         sessions_.clear();
         kakiume_context_destroy(keepalive_); // Last context: joins the idle worker.
@@ -900,7 +910,18 @@ public:
         Session* current = session(context);
         KakiumePhysicalKeyEvent event{};
         if (!current) return S_OK;
-        if (kakiume_host_consumed_press(raw_vk, up, current->composition != nullptr)) {
+        // A composition the host ended just before this key: Enter commits it, so
+        // the conversion is learned; any other key (Esc) cancelled it. Releases
+        // of earlier keys may arrive in between and leave it alone.
+        KakiumeContext* terminated = nullptr;
+        if (!up) std::swap(terminated, current->terminated);
+        bool host_consumed = kakiume_host_consumed_press(raw_vk, up, current->composition != nullptr);
+        if (terminated && host_consumed && vk == VK_RETURN) {
+            trace("learn_external_commit");
+            kakiume_learn_external_commit(terminated);
+        }
+        kakiume_context_destroy(terminated);
+        if (host_consumed) {
             trace("key_host_consumed vk=%u", static_cast<unsigned>(vk));
             return S_OK;
         }
@@ -989,7 +1010,8 @@ public:
         for (auto& item : sessions_) if (item.composition.Get() == composition) {
             if (!item.ending) {
                 item.composition.Reset();
-                kakiume_context_destroy(item.core);
+                kakiume_context_destroy(item.terminated);
+                item.terminated = item.core; // Learned if the key that ended it was Enter.
                 item.core = nullptr; // External cancellation starts a fresh context.
                 item.serial = ++next_session_;
                 item.update_queued = false;

@@ -30,7 +30,8 @@
 | `key_host_consumed` | 変換中の状態がないときの `VK_PROCESSKEY` 押下。ホストが先に確定済みのため処理せず、再送もしない |
 | `composition_readback` | 変換中の文字列の書き込み直後にホストから読み返した結果（`match`）。トレース有効時のみの診断で、文字列は記録しない |
 | `key_stale` | 解放が別ウィンドウへ移った等の古い押下状態を、次の押下時に破棄した記録。解放処理やLuaを合成しない |
-| `core` | コアに実際に渡したイベントと結果。`kind=3` は押下、`kind=4` は解放。`code`、`mods`、`status`、`consumed`、文字列のバイト数、候補数等を記録 |
+| `core` | コアに実際に渡したイベントと結果。`kind=3` は押下、`kind=4` は解放。`code`、`mods`、`status`、`consumed`、文字列のバイト数、候補数、`sensitive`（パスワード・プライベート欄として履歴を記録しない状態）等を記録 |
+| `learn_external_commit` | 変換中にホストが Enter を先に処理して確定した（`composition_terminated` → `key_host_consumed vk=13`）ため、その変換を学習した記録 |
 | `edit_done` | ホストへの編集適用成功。`host_changed` と編集セッション処理時間 `ms` |
 | `edit_failed` / `abort` | ホスト反映の失敗とセッション破棄。`hr` はHRESULT |
 | `input_delivery_ready` / `input_delivery_failed` / `input_unhook_failed` | UIスレッドの実配送フック（`WH_GETMESSAGE`）の登録・解除結果 |

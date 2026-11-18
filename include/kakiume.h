@@ -149,6 +149,10 @@ void kakiume_suspend(KakiumeContext *context);
  * history. Adapters set it from the focused field (TSF input scope, fcitx5
  * Password/Sensitive capability). Default 0. */
 void kakiume_set_sensitive(KakiumeContext *context, uint8_t sensitive);
+/* The host committed the composition on its own (Windows applications whose IMM
+ * layer takes Enter before the IME): learns it like an Enter commit and discards
+ * the composition. The committed text is not returned. */
+void kakiume_learn_external_commit(KakiumeContext *context);
 /* Japanese input on (1) or off (0): the adapters' あ/A indicator. */
 uint8_t kakiume_ime_enabled(const KakiumeContext *context);
 /* Switch from outside the key bindings (tray indicator). Turning input off
