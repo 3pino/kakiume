@@ -971,7 +971,7 @@ fn parse_conversion(
     };
     for field in table.clone().pairs::<Value, Value>() {
         let (key, _) = field.map_err(|e| e.to_string())?;
-        if !matches!(key, Value::String(ref key) if key.to_str().is_ok_and(|key| matches!(key.as_ref(), "backend" | "model" | "model_version" | "inference_limit" | "threads" | "gpu_layers" | "margin")))
+        if !matches!(key, Value::String(ref key) if key.to_str().is_ok_and(|key| matches!(key.as_ref(), "backend" | "model" | "model_version" | "inference_limit" | "threads" | "gpu_layers" | "margin" | "live_window" | "live_context")))
         {
             return Err("unknown conversion field".into());
         }
@@ -1007,6 +1007,8 @@ fn parse_conversion(
     };
     options.inference_limit =
         integer("inference_limit", options.inference_limit as i64, 1, 8)? as usize;
+    options.live_window = integer("live_window", options.live_window as i64, 0, 400)? as usize;
+    options.live_context = integer("live_context", options.live_context as i64, 0, 128)? as usize;
     options.threads = integer("threads", options.threads as i64, 1, 64)? as i32;
     options.gpu_layers = integer("gpu_layers", options.gpu_layers as i64, 0, 999)? as u32;
     match table.get::<Value>("margin").map_err(|e| e.to_string())? {
@@ -1318,7 +1320,7 @@ mod tests {
         let defaults = defaults().unwrap();
         assert_eq!(defaults.conversion.backend, crate::neural::Backend::Zenz);
         assert_eq!(defaults.conversion.margin, 1.0);
-        let lua = execute_source(br#"return {conversion={backend='zenz',model='models/test.gguf',model_version='v3.2',inference_limit=3,threads=4,gpu_layers=10,margin=0.5}}"#, "test").unwrap();
+        let lua = execute_source(br#"return {conversion={backend='zenz',model='models/test.gguf',model_version='v3.2',inference_limit=3,threads=4,gpu_layers=10,margin=0.5,live_window=20,live_context=0}}"#, "test").unwrap();
         let mut options = crate::neural::Options::default();
         parse_conversion(
             &mut options,
@@ -1333,7 +1335,12 @@ mod tests {
             (3, 4, 10)
         );
         assert_eq!(options.margin, 0.5);
+        assert_eq!((options.live_window, options.live_context), (20, 0));
+        assert_eq!(defaults.conversion.live_window, 15);
+        assert_eq!(defaults.conversion.live_context, 15);
         for source in [
+            "return {conversion={live_window=-1}}",
+            "return {conversion={live_context=129}}",
             "return {conversion={margin=-1}}",
             "return {conversion={margin='1'}}",
             "return {conversion=false}",

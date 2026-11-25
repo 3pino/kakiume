@@ -579,6 +579,8 @@ mod learning_tests;
 #[cfg(test)]
 mod live_tests;
 #[cfg(test)]
+mod live_window_tests;
+#[cfg(test)]
 mod mejiro_tests;
 #[cfg(test)]
 mod or_input_tests;

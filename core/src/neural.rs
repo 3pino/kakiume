@@ -1,6 +1,7 @@
 //! Shared background inference. The queue holds at most one waiting task per
 //! context; replies are revision checked, and no worker touches a UI/core pointer.
 use crate::{config::Settings, input::InputText, learning, restructure, search};
+mod live;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex, OnceLock, Weak};
@@ -22,6 +23,12 @@ pub(crate) struct Options {
     pub gpu_layers: u32,
     /// Logit margin the model needs before it replaces the dictionary's draft.
     pub margin: f32,
+    /// Live conversion gives the model only the clauses that cover the last
+    /// `live_window` characters of the reading; 0 gives it all of it.
+    pub live_window: usize,
+    /// How many characters of converted text before the window the model sees
+    /// (whole clauses, so at least this many when there are that many).
+    pub live_context: usize,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -33,6 +40,8 @@ impl Default for Options {
             threads: 2,
             gpu_layers: 0,
             margin: 1.0,
+            live_window: 15,
+            live_context: 15,
         }
     }
 }
@@ -99,6 +108,9 @@ struct Mailbox {
     running: bool,
     request: Option<Task>,
     result: Option<(Reply, Option<String>)>,
+    /// What live conversion decided last, per input group; dropped with the input.
+    memos: Vec<Option<live::Memo>>,
+    epoch: u64,
 }
 
 pub(crate) struct Client {
@@ -165,6 +177,10 @@ impl Client {
         let mut mailbox = self.mailbox.lock().expect("mailbox");
         mailbox.revision = mailbox.revision.wrapping_add(1);
         mailbox.result = None;
+        if task.is_none() {
+            mailbox.memos.clear();
+            mailbox.epoch = mailbox.epoch.wrapping_add(1);
+        }
         mailbox.request = task;
         if mailbox.request.is_some() && !mailbox.queued {
             let worker = self.worker.get_or_insert_with(|| shared_worker(settings));
@@ -344,14 +360,15 @@ fn run_queue(
         let Some(mailbox) = mailbox.upgrade() else {
             continue;
         };
-        let (revision, task) = {
+        let (revision, task, mut memos, epoch) = {
             let mut state = mailbox.lock().expect("mailbox");
             state.queued = false;
             let Some(task) = state.request.take() else {
                 continue;
             };
             state.running = true;
-            (state.revision, task)
+            let memos = std::mem::take(&mut state.memos);
+            (state.revision, task, memos, state.epoch)
         };
         let current = || mailbox.lock().expect("mailbox").revision == revision;
         let mut warning = None;
@@ -364,7 +381,7 @@ fn run_queue(
             Task::Live(input) => {
                 let mut left = String::new();
                 let mut runs = Vec::new();
-                for input in restructure::groups(input) {
+                for (index, input) in restructure::groups(input).into_iter().enumerate() {
                     if !current() {
                         break;
                     }
@@ -384,31 +401,62 @@ fn run_queue(
                                 && input.0.iter().any(|run| !run.fixed)
                                 && japanese(&prepared.reading)
                             {
-                                match evaluate(
-                                    &mut *evaluator,
-                                    &prepared.reading,
+                                let options = &settings.conversion;
+                                let window = live::window(
+                                    options,
+                                    &prepared,
+                                    &best,
+                                    memos.get(index).and_then(Option::as_ref),
                                     &left,
-                                    "",
-                                    &best.text,
-                                ) {
+                                );
+                                let (reading, context, draft, pieces, before) = match &window {
+                                    Some(window) => (
+                                        window.reading.as_str(),
+                                        window.left.as_str(),
+                                        window.text.as_str(),
+                                        &window.pieces,
+                                        window.before.as_str(),
+                                    ),
+                                    None => (
+                                        prepared.reading.as_str(),
+                                        if options.live_window > 0 {
+                                            live::tail(&left, options.live_context)
+                                        } else {
+                                            left.as_str()
+                                        },
+                                        best.text.as_str(),
+                                        &best.pieces,
+                                        "",
+                                    ),
+                                };
+                                match evaluate(&mut *evaluator, reading, context, "", draft) {
                                     Ok(evaluation) => {
-                                        let guards = learning::guards(
-                                            learned,
-                                            user,
-                                            &prepared.reading,
-                                            &best.pieces,
-                                        );
-                                        if let Some(prefix) = evaluation
-                                            .correction(&guards, settings.conversion.margin)
+                                        let guards =
+                                            learning::guards(learned, user, reading, pieces);
+                                        let constraint = match evaluation
+                                            .correction(&guards, options.margin)
                                         {
-                                            if let Some(fixed) = prepared
-                                                .paths(lexicon, 2, Some(prefix))
+                                            // What precedes the window is kept as it is.
+                                            Some(prefix) => {
+                                                Some([before.as_bytes(), prefix].concat())
+                                            }
+                                            None if window.as_ref().is_some_and(|w| w.anchored) => {
+                                                Some([before, draft].concat().into_bytes())
+                                            }
+                                            None => None,
+                                        };
+                                        if let Some(fixed) = constraint.and_then(|constraint| {
+                                            prepared
+                                                .paths(lexicon, 2, Some(&constraint))
                                                 .into_iter()
                                                 .next()
-                                            {
-                                                best = fixed;
-                                            }
+                                        }) {
+                                            best = fixed;
                                         }
+                                        if memos.len() <= index {
+                                            memos.resize(index + 1, None);
+                                        }
+                                        memos[index] = Some(live::Memo::new(&prepared, &best));
                                     }
                                     Err(error) => warning = Some(error),
                                 }
@@ -511,6 +559,9 @@ fn run_queue(
         };
         let mut state = mailbox.lock().expect("mailbox");
         state.running = false;
+        if state.epoch == epoch {
+            state.memos = memos;
+        }
         if state.revision == revision {
             state.result = Some((reply, warning));
         }
