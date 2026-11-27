@@ -364,6 +364,7 @@ pub enum Command {
     ModifiersPass,
     ModifiersHold,
     ForgetCandidate,
+    ForgetLast,
 }
 
 impl Command {
@@ -389,6 +390,7 @@ impl Command {
         (Self::ModifiersPass, "modifiers_pass"),
         (Self::ModifiersHold, "modifiers_hold"),
         (Self::ForgetCandidate, "forget_candidate"),
+        (Self::ForgetLast, "forget_last"),
     ];
     pub(crate) fn parse(name: &str) -> Result<Self, String> {
         Self::ALL
@@ -971,7 +973,7 @@ fn parse_conversion(
     };
     for field in table.clone().pairs::<Value, Value>() {
         let (key, _) = field.map_err(|e| e.to_string())?;
-        if !matches!(key, Value::String(ref key) if key.to_str().is_ok_and(|key| matches!(key.as_ref(), "backend" | "model" | "model_version" | "inference_limit" | "threads" | "gpu_layers" | "margin" | "live_window" | "live_context")))
+        if !matches!(key, Value::String(ref key) if key.to_str().is_ok_and(|key| matches!(key.as_ref(), "backend" | "model" | "model_version" | "inference_limit" | "candidates" | "threads" | "gpu_layers" | "margin" | "live_window" | "live_context")))
         {
             return Err("unknown conversion field".into());
         }
@@ -1007,6 +1009,7 @@ fn parse_conversion(
     };
     options.inference_limit =
         integer("inference_limit", options.inference_limit as i64, 1, 8)? as usize;
+    options.candidates = integer("candidates", options.candidates as i64, 1, 200)? as usize;
     options.live_window = integer("live_window", options.live_window as i64, 0, 400)? as usize;
     options.live_context = integer("live_context", options.live_context as i64, 0, 128)? as usize;
     options.threads = integer("threads", options.threads as i64, 1, 64)? as i32;
@@ -1024,17 +1027,23 @@ fn parse_learning(
     settings: &Table,
     base: &Path,
 ) -> Result<Option<Arc<crate::learning::Store>>, String> {
-    let Some((path, zenz_margin)) = learning_options(settings, base)? else {
+    let Some((path, zenz_margin, min_length)) = learning_options(settings, base)? else {
         return Ok(None);
     };
-    crate::learning::Store::open(path, zenz_margin).map(|store| Some(Arc::new(store)))
+    crate::learning::Store::open(path, zenz_margin)
+        .map(|store| Some(Arc::new(store.with_min_length(min_length))))
 }
 
-fn learning_options(settings: &Table, base: &Path) -> Result<Option<(PathBuf, f32)>, String> {
+/// The history file, `zenz_margin` and `min_length`; `None` when learning is off.
+fn learning_options(
+    settings: &Table,
+    base: &Path,
+) -> Result<Option<(PathBuf, f32, usize)>, String> {
     // Unit tests never read or write a history file unless they configure one.
     let mut enabled = !cfg!(test);
     let mut path = base.join("learning.tsv");
     let mut zenz_margin = 2.0f32;
+    let mut min_length = 3usize;
     match settings
         .get::<Value>("learning")
         .map_err(|e| e.to_string())?
@@ -1044,7 +1053,7 @@ fn learning_options(settings: &Table, base: &Path) -> Result<Option<(PathBuf, f3
             enabled = true;
             for field in table.clone().pairs::<Value, Value>() {
                 let (key, _) = field.map_err(|e| e.to_string())?;
-                if !matches!(key, Value::String(ref key) if key.to_str().is_ok_and(|key| matches!(key.as_ref(), "enabled" | "path" | "zenz_margin")))
+                if !matches!(key, Value::String(ref key) if key.to_str().is_ok_and(|key| matches!(key.as_ref(), "enabled" | "path" | "zenz_margin" | "min_length")))
                 {
                     return Err("unknown learning field".into());
                 }
@@ -1071,10 +1080,18 @@ fn learning_options(settings: &Table, base: &Path) -> Result<Option<(PathBuf, f3
                 }
                 _ => return Err("learning.zenz_margin must be a number in 0..100".into()),
             }
+            match table
+                .get::<Value>("min_length")
+                .map_err(|e| e.to_string())?
+            {
+                Value::Nil => (),
+                Value::Integer(value) if (1..=20).contains(&value) => min_length = value as usize,
+                _ => return Err("learning.min_length must be an integer in 1..20".into()),
+            }
         }
         _ => return Err("learning must be a table".into()),
     }
-    Ok(enabled.then_some((path, zenz_margin)))
+    Ok(enabled.then_some((path, zenz_margin, min_length)))
 }
 
 fn user_dictionary_options(
@@ -1158,7 +1175,7 @@ pub fn personal_files(path: &Path) -> Result<PersonalFiles, String> {
         }
     }
     Ok(PersonalFiles {
-        learning: learning_options(&settings, base)?.map(|(path, _)| path),
+        learning: learning_options(&settings, base)?.map(|(path, ..)| path),
         user_dictionary: user_dictionary_options(&settings, base)?.map(|(path, _)| path),
         dictionary,
     })
@@ -1320,7 +1337,7 @@ mod tests {
         let defaults = defaults().unwrap();
         assert_eq!(defaults.conversion.backend, crate::neural::Backend::Zenz);
         assert_eq!(defaults.conversion.margin, 1.0);
-        let lua = execute_source(br#"return {conversion={backend='zenz',model='models/test.gguf',model_version='v3.2',inference_limit=3,threads=4,gpu_layers=10,margin=0.5,live_window=20,live_context=0}}"#, "test").unwrap();
+        let lua = execute_source(br#"return {conversion={backend='zenz',model='models/test.gguf',model_version='v3.2',inference_limit=3,threads=4,gpu_layers=10,margin=0.5,live_window=20,live_context=0,candidates=12}}"#, "test").unwrap();
         let mut options = crate::neural::Options::default();
         parse_conversion(
             &mut options,
@@ -1336,11 +1353,15 @@ mod tests {
         );
         assert_eq!(options.margin, 0.5);
         assert_eq!((options.live_window, options.live_context), (20, 0));
+        assert_eq!(options.candidates, 12);
+        assert_eq!(defaults.conversion.candidates, 50);
         assert_eq!(defaults.conversion.live_window, 15);
         assert_eq!(defaults.conversion.live_context, 15);
         for source in [
             "return {conversion={live_window=-1}}",
             "return {conversion={live_context=129}}",
+            "return {conversion={candidates=0}}",
+            "return {conversion={candidates=201}}",
             "return {conversion={margin=-1}}",
             "return {conversion={margin='1'}}",
             "return {conversion=false}",

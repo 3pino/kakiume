@@ -55,6 +55,8 @@ pub struct KakiumeContext {
     key_runtime: Option<keyscript::Runtime>,
     // Password or private field: commit without recording history.
     sensitive: bool,
+    /// A question the adapters show (`kakiume_notice`); it owns the next key.
+    confirm: Option<composition::Confirm>,
 }
 impl KakiumeContext {
     fn try_with_settings(settings: Arc<Settings>) -> Result<Self, String> {
@@ -108,6 +110,7 @@ impl KakiumeContext {
             keyboard: keyboard::Keyboard::default(),
             key_runtime: Some(runtime),
             sensitive: false,
+            confirm: None,
         })
     }
     #[cfg(test)]
@@ -150,6 +153,7 @@ impl KakiumeContext {
                 commit = self.finish();
             }
             self.ime_enabled = enabled;
+            self.confirm = None;
         }
         self.output(true, commit)
     }
@@ -438,6 +442,7 @@ pub unsafe extern "C" fn kakiume_suspend(context: *mut KakiumeContext) {
     if !context.is_null() {
         let _ = catch_unwind(AssertUnwindSafe(|| {
             (*context).keyboard.suspend();
+            (*context).confirm = None;
             (*context).pending_conversion = None;
             (*context).neural.submit(&(*context).settings, None);
         }));
@@ -466,6 +471,21 @@ pub unsafe extern "C" fn kakiume_learn_external_commit(context: *mut KakiumeCont
             (*context).finish();
         }));
     }
+}
+/// The question waiting for an answer, for the adapters to show next to the
+/// caret; empty when there is none. The next key answers it: Enter or Y accept,
+/// any other key declines. Valid until the next call on this context.
+/// # Safety
+/// Context is null or a live context, without concurrent mutation.
+#[no_mangle]
+pub unsafe extern "C" fn kakiume_notice(context: *const KakiumeContext) -> *const c_char {
+    if context.is_null() {
+        return c"".as_ptr();
+    }
+    (*context)
+        .confirm
+        .as_ref()
+        .map_or(c"".as_ptr(), |confirm| confirm.message.as_ptr())
 }
 /// Whether Japanese input is on (the adapters' あ/A indicator).
 /// # Safety

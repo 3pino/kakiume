@@ -4,6 +4,7 @@ use crate::{
     input::{render, render_input, render_with_pending, InputRun, InputText},
     last_error, learning, neural, restructure, search, KakiumeContext, Output,
 };
+use std::ffi::CString;
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -28,6 +29,12 @@ pub(super) struct ConversionSegment {
 }
 
 // A clause chosen among conversions, as opposed to the user's own spelling.
+/// A deletion of the latest learning, waiting for the user's answer.
+pub(super) struct Confirm {
+    id: String,
+    pub(super) message: CString,
+}
+
 fn learnable(segment: &ConversionSegment) -> bool {
     !segment.fixed
         && segment.source.is_none()
@@ -299,12 +306,12 @@ fn source_segment(
 }
 
 impl ConversionSegment {
-    fn trim_candidates(&mut self) {
+    fn trim_candidates(&mut self, limit: usize) {
         let fallback = self
             .source
             .as_ref()
             .map_or_else(|| self.reading.clone(), InputText::text);
-        while self.candidates.len() > 9 {
+        while self.candidates.len() > limit {
             let discard = (1..self.candidates.len())
                 .rev()
                 .find(|&i| self.candidates[i] != fallback)
@@ -616,6 +623,20 @@ impl KakiumeContext {
         Some(romaji)
     }
 
+    // Enter or Y deletes the learning the question named; any other key declines.
+    pub(super) fn answer_confirmation(&mut self, key: u32) {
+        let Some(confirm) = self.confirm.take() else {
+            return;
+        };
+        let accept =
+            key == crate::config::ENTER_KEY || matches!(char::from_u32(key), Some('y' | 'Y'));
+        if let (true, Some(store)) = (accept, &self.settings.learning) {
+            if let Err(error) = store.forget_commit(&confirm.id) {
+                last_error(&error);
+            }
+        }
+    }
+
     pub(super) fn discard(&mut self) {
         self.clear_conversion();
         self.kana.clear();
@@ -721,7 +742,7 @@ impl KakiumeContext {
             segment.selected = selected;
         } else {
             segment.candidates.insert(0, text);
-            segment.trim_candidates();
+            segment.trim_candidates(self.settings.conversion.candidates);
             segment.selected = 0;
         }
     }
@@ -791,7 +812,7 @@ impl KakiumeContext {
                     // The model decided the head of a clause that had no live choice
                     // (a resized or moved one). Publish the whole list once.
                     segment.candidates = candidates;
-                    segment.trim_candidates();
+                    segment.trim_candidates(self.settings.conversion.candidates);
                     segment.selected = 0;
                     segment.ranked = true;
                 }
@@ -811,6 +832,7 @@ impl KakiumeContext {
 
     pub(super) fn choices(&self, reading: &str, protect_pair: bool, index: usize) -> Vec<String> {
         let mut candidates = Vec::new();
+        let limit = self.settings.conversion.candidates;
         let pairs: Vec<_> = self
             .settings
             .romaji
@@ -878,7 +900,7 @@ impl KakiumeContext {
                     candidates.push(reading.to_owned());
                     for choice in choices {
                         let alternative = format!("{prefix}{choice}");
-                        if candidates.len() < 9 && !candidates.contains(&alternative) {
+                        if candidates.len() < limit && !candidates.contains(&alternative) {
                             candidates.push(alternative);
                         }
                     }
@@ -928,12 +950,12 @@ impl KakiumeContext {
                         fixed_surface: segment.fixed.then_some(segment.candidates[0].as_str()),
                     })
                     .collect();
-                search::contextual_candidates(lexicon, &parts, index, 9)
-                    .unwrap_or_else(|| search::candidates(lexicon, reading, 9))
+                search::contextual_candidates(lexicon, &parts, index, limit)
+                    .unwrap_or_else(|| search::candidates(lexicon, reading, limit))
             },
         );
         for choice in dictionary {
-            if !candidates.contains(&choice) && candidates.len() < 9 {
+            if !candidates.contains(&choice) && candidates.len() < limit {
                 candidates.push(choice);
             }
         }
@@ -959,7 +981,7 @@ impl KakiumeContext {
                             before: before.as_ref().map(|(r, s)| (r.as_str(), s.as_str())),
                         };
                         prepared
-                            .paths(lexicon, 9, None)
+                            .paths(lexicon, self.settings.conversion.candidates, None)
                             .into_iter()
                             .map(|p| p.text)
                             .collect()
@@ -1004,12 +1026,14 @@ impl KakiumeContext {
                 .map(|reading| self.choices(reading, protect_pair, index))
                 .collect();
             let mut choices = Vec::new();
-            // Interleave ranks, so later readings are not crowded out by nine
-            // candidates from the first reading. Configuration order breaks ties.
-            for rank in 0..9 {
+            // Interleave ranks, so later readings are not crowded out by the
+            // candidates of the first reading. Configuration order breaks ties.
+            for rank in 0..self.settings.conversion.candidates {
                 for branch in &branches {
                     if let Some(choice) = branch.get(rank) {
-                        if choices.len() < 9 && !choices.contains(choice) {
+                        if choices.len() < self.settings.conversion.candidates
+                            && !choices.contains(choice)
+                        {
                             choices.push(choice.clone());
                         }
                     }
@@ -1342,6 +1366,30 @@ impl KakiumeContext {
                 }
                 // The candidate list and selection stay as published.
                 self.segments[self.focused_segment].unlearned = Some(surface);
+            }
+            Command::ForgetLast if self.ime_enabled => {
+                let Some(store) = self.settings.learning.clone() else {
+                    return false;
+                };
+                let commit = match store.last_commit() {
+                    Ok(Some(commit)) => commit,
+                    Ok(None) => return false,
+                    Err(error) => {
+                        last_error(&error);
+                        return false;
+                    }
+                };
+                let mut shown: String = commit.surface.chars().take(30).collect();
+                if commit.surface.chars().count() > 30 {
+                    shown.push('…');
+                }
+                let message = format!(
+                    "直前の学習「{shown}」を削除しますか？  Enter / Y: 削除  ほかのキー: やめる"
+                );
+                self.confirm = Some(Confirm {
+                    id: commit.id,
+                    message: CString::new(message.replace('\0', "")).unwrap_or_default(),
+                });
             }
             Command::ModifiersPass => self.keyboard.hold_modifiers = false,
             Command::ModifiersHold => self.keyboard.hold_modifiers = true,

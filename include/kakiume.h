@@ -153,6 +153,12 @@ void kakiume_set_sensitive(KakiumeContext *context, uint8_t sensitive);
  * layer takes Enter before the IME): learns it like an Enter commit and discards
  * the composition. The committed text is not returned. */
 void kakiume_learn_external_commit(KakiumeContext *context);
+/* A question waiting for an answer (UTF-8; "" when none), e.g. the confirmation of
+ * the forget_last command. Adapters show it beside the caret after every result and
+ * hide it when it is empty. The core takes the next key as the answer (Enter or Y
+ * accept, anything else declines) and does not return it to the host. The pointer
+ * is valid until the next call on this context; do not free it. */
+const char *kakiume_notice(const KakiumeContext *context);
 /* Japanese input on (1) or off (0): the adapters' あ/A indicator. */
 uint8_t kakiume_ime_enabled(const KakiumeContext *context);
 /* Switch from outside the key bindings (tray indicator). Turning input off

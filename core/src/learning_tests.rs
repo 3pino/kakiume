@@ -976,6 +976,80 @@ fn a_composition_the_host_committed_is_learned_like_an_enter_commit() {
 }
 
 #[test]
+fn words_left_after_dropping_short_ones_are_not_shown_as_clauses() {
+    let store = Store::memory(2.0).with_min_length(3);
+    let dict = dictionary();
+    // はし and を are too short to be stored; わたる stays behind as a word.
+    store
+        .learn(
+            Some(&dict),
+            &[
+                clause("はしをわたる", "橋を渡る", true),
+                joined("つぎの", "次の", false),
+            ],
+        )
+        .unwrap();
+    let commit = &store.commits().unwrap()[0];
+    assert!(commit.entries.iter().any(|entry| entry.surface == "渡る"));
+    assert_eq!(commit.surface, "橋を渡る次の");
+    assert_eq!(commit.reading, "はしをわたるつぎの");
+    assert_eq!(
+        commit
+            .parts
+            .iter()
+            .map(|part| part.manual)
+            .collect::<Vec<_>>(),
+        [true, false]
+    );
+}
+
+#[test]
+fn a_commit_shows_the_whole_text_including_what_was_not_learned() {
+    let dir = TempFile::new("whole");
+    let dict = dictionary();
+    let store = Store::open(dir.path(), 2.0).unwrap().with_min_length(3);
+    let fixed = Clause {
+        learn: false,
+        ..clause("1", "1", false)
+    };
+    store
+        .learn(
+            Some(&dict),
+            &[
+                fixed,
+                joined("はしをわたる", "橋を渡る", true),
+                joined("を", "を", false),
+                joined("つぎの", "次の", false),
+            ],
+        )
+        .unwrap();
+    // Another process, and a later session, read the same text from the journal.
+    let reopened = Store::open(dir.path(), 2.0).unwrap();
+    for store in [&store, &reopened] {
+        let commit = &store.commits().unwrap()[0];
+        assert_eq!(commit.surface, "1橋を渡るを次の");
+        assert_eq!(commit.reading, "1はしをわたるをつぎの");
+        assert_eq!(
+            commit
+                .parts
+                .iter()
+                .map(|part| part.manual)
+                .collect::<Vec<_>>(),
+            [false, true, false, false]
+        );
+    }
+    // Nothing of the fixed or short parts is learned.
+    assert_eq!(bonus(&store, "1", "1"), None);
+    assert_eq!(bonus(&store, "を", "を"), None);
+    // A journal without the `T` line (an older version) still reads.
+    let old = TempFile::new("old");
+    std::fs::write(old.path(), "R\tx\tM\tはし\t橋\n").unwrap();
+    let commit = &Store::open(old.path(), 2.0).unwrap().commits().unwrap()[0];
+    assert_eq!(commit.surface, "橋");
+    assert!(commit.parts[0].manual);
+}
+
+#[test]
 fn commits_show_the_learned_text_as_a_whole_and_forget_one_at_a_time() {
     let store = Store::memory(2.0);
     let dict = dictionary();
@@ -1001,7 +1075,14 @@ fn commits_show_the_learned_text_as_a_whole_and_forget_one_at_a_time() {
     );
     assert_eq!(commits[1].surface, "橋を渡る良い");
     assert_eq!(commits[1].reading, "はしをわたるよい");
-    assert_eq!((commits[1].manual, commits[1].accepted), (1, 1));
+    assert_eq!(
+        commits[1]
+            .parts
+            .iter()
+            .map(|part| part.manual)
+            .collect::<Vec<_>>(),
+        [true, false]
+    );
     // The details keep every learned entry, including the pair and the words.
     assert!(commits[1]
         .entries
@@ -1022,4 +1103,106 @@ fn commits_show_the_learned_text_as_a_whole_and_forget_one_at_a_time() {
     store.forget_commit(&id).unwrap();
     store.forget_commit("nothing").unwrap();
     assert_eq!(store.commits().unwrap().len(), 1);
+}
+
+#[test]
+fn short_readings_are_not_learned_but_stay_context() {
+    let store = Store::memory(2.0).with_min_length(3);
+    let dict = dictionary();
+    store
+        .learn(
+            Some(&dict),
+            &[
+                clause("はし", "箸", true),
+                joined("わたる", "渡る", false),
+                joined("を", "を", false),
+            ],
+        )
+        .unwrap();
+    // Two characters or fewer: neither alone nor as a word of a clause.
+    assert_eq!(bonus(&store, "はし", "箸"), None);
+    assert_eq!(bonus(&store, "を", "を"), None);
+    // The three-character clause is learned, with the short one before it as
+    // context of a pair.
+    assert!(bonus(&store, "わたる", "渡る").is_some());
+    assert!(store
+        .index()
+        .following("はし", "箸")
+        .iter()
+        .any(|pair| pair.surface == "渡る"));
+    // A commit made only of short clauses leaves no record at all.
+    store
+        .learn(Some(&dict), &[clause("よい", "良い", true)])
+        .unwrap();
+    assert_eq!(store.commits().unwrap().len(), 1);
+    // Words inside a long clause follow the same rule.
+    let store = Store::memory(2.0).with_min_length(3);
+    store
+        .learn(Some(&dict), &[clause("はしをわたる", "橋を渡る", true)])
+        .unwrap();
+    assert!(bonus(&store, "はしをわたる", "橋を渡る").is_some());
+    assert_eq!(bonus(&store, "はし", "橋"), None);
+    assert!(bonus(&store, "わたる", "渡る").is_some());
+}
+
+fn press(ctx: &mut KakiumeContext, codepoint: u32, modifiers: u32) -> Output {
+    let mut last = None;
+    for kind in [KEY_DOWN, KEY_UP] {
+        last = Some(ctx.handle(&KakiumeKeyEvent {
+            kind,
+            codepoint,
+            modifiers,
+        }));
+    }
+    last.unwrap()
+}
+fn notice(ctx: &KakiumeContext) -> String {
+    unsafe { std::ffi::CStr::from_ptr(kakiume_notice(ctx)) }
+        .to_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn ctrl_delete_asks_before_deleting_the_latest_learning() {
+    let store = Arc::new(Store::memory(2.0));
+    let mut ctx = context(&store, 1.0);
+    // Nothing learned yet: no question (the key goes on to the application).
+    press(&mut ctx, config::DELETE_KEY, config::CTRL);
+    assert_eq!(notice(&ctx), "");
+    choose_bridge(&mut ctx);
+    assert!(bonus(&store, "はし", "橋").is_some());
+    // The question names the learning and holds the deletion back.
+    assert!(press(&mut ctx, config::DELETE_KEY, config::CTRL).consumed);
+    assert!(notice(&ctx).contains("橋を渡る"), "{}", notice(&ctx));
+    assert!(bonus(&store, "はし", "橋").is_some());
+    // Any other key declines, and is not typed.
+    assert!(press(&mut ctx, config::ESCAPE_KEY, 0).consumed);
+    assert_eq!(notice(&ctx), "");
+    assert!(bonus(&store, "はし", "橋").is_some());
+    assert_eq!(ctx.preedit(), "");
+    // Asking again and accepting with Enter deletes it.
+    press(&mut ctx, config::DELETE_KEY, config::CTRL);
+    assert_ne!(notice(&ctx), "");
+    let answer = press(&mut ctx, config::ENTER_KEY, 0);
+    assert!(answer.consumed);
+    assert_eq!(answer.commit, "");
+    assert_eq!(notice(&ctx), "");
+    assert_eq!(bonus(&store, "はし", "橋"), None);
+    assert!(store.commits().unwrap().is_empty());
+    // Y accepts too, while typing; the key answers and starts no input.
+    choose_bridge(&mut ctx);
+    text(&mut ctx, "ha");
+    press(&mut ctx, config::DELETE_KEY, config::CTRL);
+    assert_ne!(notice(&ctx), "");
+    press(&mut ctx, b'Y' as u32, 0);
+    assert_eq!(bonus(&store, "はし", "橋"), None);
+    assert_eq!(ctx.preedit(), "は");
+    // Losing focus drops the question.
+    press(&mut ctx, config::ESCAPE_KEY, 0);
+    choose_bridge(&mut ctx);
+    press(&mut ctx, config::DELETE_KEY, config::CTRL);
+    assert_ne!(notice(&ctx), "");
+    unsafe { kakiume_suspend(&mut ctx) };
+    assert_eq!(notice(&ctx), "");
 }

@@ -234,13 +234,21 @@ pub struct Item {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Commit {
     pub id: String,
+    /// The whole committed text, including what was not learned (fixed text, short clauses).
     pub reading: String,
     pub surface: String,
-    /// Clauses the user picked / accepted unchanged.
-    pub manual: u32,
-    pub accepted: u32,
+    /// The clauses of it in order; those the user picked are marked.
+    pub parts: Vec<CommitPart>,
     /// Everything learned from it: clauses, pairs and words.
     pub entries: Vec<CommitEntry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommitPart {
+    pub reading: String,
+    pub surface: String,
+    /// Picked again or converted to kana by the user (not accepted as it was).
+    pub manual: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -255,6 +263,17 @@ pub struct CommitEntry {
 struct Record {
     id: String,
     entries: Vec<Entry>,
+    /// Every clause of the committed text for the history editor (`T` line);
+    /// absent in records written before it existed.
+    shown: Vec<Shown>,
+}
+
+#[derive(Clone)]
+struct Shown {
+    reading: String,
+    surface: String,
+    manual: bool,
+    learned: bool,
 }
 
 impl Record {
@@ -273,19 +292,23 @@ impl Record {
             let clause = plain[at];
             clauses.push(clause);
             at += 1;
-            // Two or more entries that spell out the clause are its words.
-            let (mut reading, mut surface) = (String::new(), String::new());
-            let mut end = at;
-            while end < plain.len()
-                && clause.reading.starts_with(&reading)
-                && clause.reading.len() > reading.len()
-            {
-                reading.push_str(&plain[end].reading);
-                surface.push_str(&plain[end].surface);
-                end += 1;
-            }
-            if end - at >= 2 && reading == clause.reading && surface == clause.surface {
-                at = end;
+            // The entries that follow and lie inside the clause, in order, are its
+            // words. Short words (`min_length`) are not stored, so they need not
+            // spell the whole clause out.
+            let (mut reading, mut surface) = (0, 0);
+            while let Some(word) = plain.get(at) {
+                let (Some(r), Some(s)) = (
+                    clause.reading[reading..].find(&word.reading),
+                    clause.surface[surface..].find(&word.surface),
+                ) else {
+                    break;
+                };
+                if word.reading.len() >= clause.reading.len() {
+                    break;
+                }
+                reading += r + word.reading.len();
+                surface += s + word.surface.len();
+                at += 1;
             }
         }
         clauses
@@ -317,6 +340,9 @@ struct State {
 pub struct Store {
     path: Option<PathBuf>,
     zenz_margin: f32,
+    /// Readings shorter than this many characters are not learned (a short
+    /// stretch is likely a typo being fixed). They stay context for a pair.
+    min_length: usize,
     state: Mutex<State>,
 }
 impl std::fmt::Debug for Store {
@@ -423,7 +449,7 @@ fn is_word(dict: &Dictionary, reading: &str, surface: &str) -> bool {
 
 // The whole clause carries the evidence. Its dictionary words are also learned,
 // but only as accepted (weak, capped): a manual 来た must not turn every き into 来.
-fn entries(dict: Option<&Dictionary>, clauses: &[Clause]) -> Vec<Entry> {
+fn entries(dict: Option<&Dictionary>, clauses: &[Clause], min_length: usize) -> Vec<Entry> {
     let mut result: Vec<Entry> = Vec::new();
     let mut add = |manual: bool, before: Option<&Clause>, reading: &str, surface: &str| {
         let before = before.map(|clause| (clause.reading.clone(), clause.surface.clone()));
@@ -476,7 +502,9 @@ fn entries(dict: Option<&Dictionary>, clauses: &[Clause]) -> Vec<Entry> {
             .collect();
         if let Some(words) = words.filter(|words| words.len() > 1) {
             for (reading, surface) in words {
-                add(false, None, reading, surface);
+                if reading.chars().count() >= min_length {
+                    add(false, None, reading, surface);
+                }
             }
         }
     }
@@ -564,17 +592,56 @@ pub(crate) fn unescape(text: &str) -> Option<String> {
     Some(result)
 }
 
+// The `T` line follows its record in the same write and is optional: readers
+// that do not know it skip it.
 fn record_line(record: &Record) -> String {
     let mut line = format!("R\t{}", escape(&record.id));
     for entry in &record.entries {
         entry_fields(entry, &mut line);
     }
+    if !record.shown.is_empty() {
+        line.push_str(&format!("\nT\t{}", escape(&record.id)));
+        for part in &record.shown {
+            let kind = match (part.learned, part.manual) {
+                (false, _) => "N",
+                (true, true) => "M",
+                (true, false) => "A",
+            };
+            line.push_str(&format!(
+                "\t{kind}\t{}\t{}",
+                escape(&part.reading),
+                escape(&part.surface)
+            ));
+        }
+    }
     line
+}
+
+fn parse_shown(mut rest: &[String]) -> Option<Vec<Shown>> {
+    let mut parts = Vec::new();
+    while !rest.is_empty() {
+        let [kind, reading, surface, tail @ ..] = rest else {
+            return None;
+        };
+        if reading.is_empty() || surface.is_empty() || !matches!(kind.as_str(), "M" | "A" | "N") {
+            return None;
+        }
+        parts.push(Shown {
+            reading: reading.clone(),
+            surface: surface.clone(),
+            manual: kind == "M",
+            learned: kind != "N",
+        });
+        rest = tail;
+    }
+    Some(parts)
 }
 
 enum Line {
     Record(Record),
     Forget(String),
+    /// The whole text of a record.
+    Shown(String, Vec<Shown>),
     /// Removes every contribution of these entries (the history editor).
     Delete(String, Vec<Entry>),
     /// Removes the whole history.
@@ -643,7 +710,11 @@ fn parse_line(line: &str) -> Option<Line> {
         "R" if fields.len() >= 5 && !fields[1].is_empty() => Some(Line::Record(Record {
             id: fields[1].clone(),
             entries: parse_entries(&fields[2..])?,
+            shown: Vec::new(),
         })),
+        "T" if fields.len() >= 5 && !fields[1].is_empty() => {
+            Some(Line::Shown(fields[1].clone(), parse_shown(&fields[2..])?))
+        }
         "D" if fields.len() >= 5 && !fields[1].is_empty() => Some(Line::Delete(
             fields[1].clone(),
             parse_entries(&fields[2..])?,
@@ -692,10 +763,18 @@ impl Store {
         let store = Self {
             path: Some(path),
             zenz_margin,
+            min_length: 1,
             state: Mutex::default(),
         };
         store.sync(&mut store.lock())?;
         Ok(store)
+    }
+
+    /// Does not learn readings shorter than `min_length` characters.
+    #[must_use]
+    pub fn with_min_length(mut self, min_length: usize) -> Self {
+        self.min_length = min_length;
+        self
     }
 
     #[cfg(test)]
@@ -703,6 +782,7 @@ impl Store {
         Self {
             path: None,
             zenz_margin,
+            min_length: 1,
             state: Mutex::default(),
         }
     }
@@ -726,7 +806,24 @@ impl Store {
         dict: Option<&Dictionary>,
         clauses: &[Clause],
     ) -> Result<(), String> {
-        let entries = entries(dict, clauses);
+        let shown: Vec<Shown> = clauses
+            .iter()
+            .filter(|clause| !clause.reading.is_empty() && !clause.surface.is_empty())
+            .map(|clause| Shown {
+                reading: clause.reading.clone(),
+                surface: clause.surface.clone(),
+                manual: clause.manual,
+                learned: clause.learn && clause.reading.chars().count() >= self.min_length,
+            })
+            .collect();
+        let clauses: Vec<Clause> = clauses
+            .iter()
+            .map(|clause| Clause {
+                learn: clause.learn && clause.reading.chars().count() >= self.min_length,
+                ..clause.clone()
+            })
+            .collect();
+        let entries = entries(dict, &clauses, self.min_length);
         if entries.is_empty() {
             return Ok(());
         }
@@ -738,6 +835,7 @@ impl Store {
         let record = Record {
             id: state.new_id(),
             entries,
+            shown,
         };
         let written = self.append(&mut state, &record_line(&record));
         self.apply_record(&mut state, record);
@@ -814,13 +912,33 @@ impl Store {
             .rev()
             .filter(|record| !record.entries.is_empty())
             .map(|record| {
-                let clauses = record.clauses();
+                // Records written before the whole text was kept: only what was learned.
+                let parts: Vec<CommitPart> = if record.shown.is_empty() {
+                    record
+                        .clauses()
+                        .iter()
+                        .map(|entry| CommitPart {
+                            reading: entry.reading.clone(),
+                            surface: entry.surface.clone(),
+                            manual: entry.manual,
+                        })
+                        .collect()
+                } else {
+                    record
+                        .shown
+                        .iter()
+                        .map(|part| CommitPart {
+                            reading: part.reading.clone(),
+                            surface: part.surface.clone(),
+                            manual: part.manual && part.learned,
+                        })
+                        .collect()
+                };
                 Commit {
                     id: record.id.clone(),
-                    reading: clauses.iter().map(|entry| entry.reading.as_str()).collect(),
-                    surface: clauses.iter().map(|entry| entry.surface.as_str()).collect(),
-                    manual: clauses.iter().filter(|entry| entry.manual).count() as u32,
-                    accepted: clauses.iter().filter(|entry| !entry.manual).count() as u32,
+                    reading: parts.iter().map(|part| part.reading.as_str()).collect(),
+                    surface: parts.iter().map(|part| part.surface.as_str()).collect(),
+                    parts,
                     entries: record
                         .entries
                         .iter()
@@ -835,6 +953,11 @@ impl Store {
             })
             .collect();
         synced.map(|()| commits)
+    }
+
+    /// The latest commit that taught something.
+    pub fn last_commit(&self) -> Result<Option<Commit>, String> {
+        self.commits().map(|commits| commits.into_iter().next())
     }
 
     /// Removes one commit and what it taught, for every process.
@@ -1011,6 +1134,11 @@ impl Store {
             match parse_line(line.trim_end_matches('\r')) {
                 Some(Line::Record(record)) => self.apply_record(state, record),
                 Some(Line::Forget(id)) => self.apply_forget(state, &id),
+                Some(Line::Shown(id, shown)) => {
+                    if let Some(record) = state.records.iter_mut().rev().find(|r| r.id == id) {
+                        record.shown = shown;
+                    }
+                }
                 Some(Line::Delete(id, entries)) => self.apply_delete(state, &id, &entries),
                 Some(Line::Clear(id)) => Self::apply_clear(state, &id),
                 Some(Line::Pause(id, paused)) => Self::apply_pause(state, &id, paused),

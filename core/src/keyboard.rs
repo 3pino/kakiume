@@ -342,6 +342,7 @@ impl KakiumeContext {
     fn passthrough_stroke(&self, s: &Stroke) -> bool {
         let key = s.main().event.codepoint;
         self.context() == Context::Input
+            && self.confirm.is_none()
             && self.settings.passthrough.contains(&key)
             && !self.modifier_candidate(key)
             && self.binding(s).is_none()
@@ -368,6 +369,10 @@ impl KakiumeContext {
             return false;
         }
         if self.ime_enabled && self.settings.ignore.contains(&event.codepoint) {
+            return true;
+        }
+        // The answer to a question is never the application's.
+        if self.confirm.is_some() && modifier(event.codepoint) == 0 {
             return true;
         }
         let prefix = self.modifier_candidate(event.codepoint);
@@ -757,6 +762,13 @@ impl KakiumeContext {
         Ok(())
     }
     fn dispatch(&mut self, s: &Stroke, binding: Option<Command>, commit: &mut String) -> bool {
+        // A question waits: this key answers it and does nothing else.
+        let key = s.main().event.codepoint;
+        if self.confirm.is_some() && modifier(key) == 0 {
+            self.answer_confirmation(key);
+            self.keyboard.mark_claimed(s);
+            return true;
+        }
         // Off-state input uses its binding table and host delivery only. This
         // also covers the entire activation stroke: no Lua hooks run on it.
         if !self.ime_enabled {

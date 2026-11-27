@@ -488,7 +488,8 @@ fn prefix_repair_can_find_candidates_outside_n_best_and_partial_utf8() {
     assert!(!ctx.candidates().contains(&"橋".to_owned()));
     drain(&mut ctx);
     assert_eq!(ctx.candidates()[0], "橋");
-    assert_eq!(ctx.candidates().len(), 9);
+    // Everything the dictionary has, not the first nine.
+    assert_eq!(ctx.candidates().len(), 15);
     assert!(ctx.candidates().contains(&"はし".to_owned()));
 }
 

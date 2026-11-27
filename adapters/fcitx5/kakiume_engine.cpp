@@ -37,7 +37,7 @@ FCITX_DEFINE_LOG_CATEGORY(kakiume_log, "kakiume");
 #define KAKIUME_DEBUG() FCITX_LOGC(kakiume_log, Debug)
 
 constexpr uint64_t kPollIntervalUs = 16000; // Same cadence as the Windows adapter.
-constexpr int kPageSize = 9;
+constexpr int kPageSize = 10;
 #ifndef KAKIUME_TOOL_PATH
 #define KAKIUME_TOOL_PATH "kakiume-tool"
 #endif
@@ -65,7 +65,7 @@ public:
     }
     KakiumeContext* core = nullptr;
     bool has_preedit = false;
-    bool enabled = true; // Japanese input on; survives a fresh core after reset.
+    bool enabled = false; // Japanese input starts off; survives a fresh core after reset.
     // Physical token -> key as pressed, to rebuild keys the core asks to forward.
     std::unordered_map<uint32_t, fcitx::Key> captured;
 };
@@ -221,6 +221,10 @@ private:
         if (result.commit && *result.commit) ic->commitString(result.commit);
         auto& panel = ic->inputPanel();
         panel.reset();
+        // A question from the core (the forget_last confirmation) goes above the
+        // candidates; the core takes the next key as the answer.
+        if (const char* notice = state->core ? kakiume_notice(state->core) : nullptr; notice && *notice)
+            panel.setAuxUp(fcitx::Text(notice));
         const bool composing = result.preedit && *result.preedit;
         state->has_preedit = composing;
         if (composing) {

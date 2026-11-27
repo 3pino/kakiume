@@ -111,10 +111,11 @@ fn pinned_choice_keeps_the_reading_fallback_at_capacity() {
     text(&mut ctx, "hashi");
     command(&mut ctx, b' ' as u32, 0);
     drain(&mut ctx);
-    ctx.segments[0].candidates = (0..9).map(|i| format!("候補{i}")).collect();
-    ctx.segments[0].candidates[7] = "はし".into();
+    let limit = ctx.settings.conversion.candidates;
+    ctx.segments[0].candidates = (0..limit).map(|i| format!("候補{i}")).collect();
+    ctx.segments[0].candidates[limit - 2] = "はし".into();
     ctx.prefer(0, "橋".into());
-    assert_eq!(ctx.candidates().len(), 9);
+    assert_eq!(ctx.candidates().len(), limit);
     assert_eq!(ctx.candidates()[0], "橋");
     assert!(ctx.candidates().contains(&"はし".into()));
 }

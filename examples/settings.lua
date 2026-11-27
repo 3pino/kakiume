@@ -16,6 +16,7 @@ return {
     -- threads = 2,
     -- gpu_layers = 0, -- CPU by default; GPU also requires a cuda/vulkan build
     -- inference_limit = 2, -- prefix-repair rounds during explicit conversion
+    -- candidates = 50, -- candidates listed per clause (1..200)
   },
   -- learning = {
   --   enabled = true,          -- 確定した変換を learning.tsv に記録して優先する（既定で有効）

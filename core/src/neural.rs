@@ -19,6 +19,8 @@ pub(crate) struct Options {
     pub model: PathBuf,
     pub right_context: bool,
     pub inference_limit: usize,
+    /// How many candidates a clause lists at most.
+    pub candidates: usize,
     pub threads: i32,
     pub gpu_layers: u32,
     /// Logit margin the model needs before it replaces the dictionary's draft.
@@ -37,6 +39,7 @@ impl Default for Options {
             model: PathBuf::new(),
             right_context: false,
             inference_limit: 2,
+            candidates: 50,
             threads: 2,
             gpu_layers: 0,
             margin: 1.0,
@@ -544,12 +547,12 @@ fn run_queue(
                 }
                 let mut unique = Vec::new();
                 for text in result {
-                    if !unique.contains(&text) && unique.len() < 9 {
+                    if !unique.contains(&text) && unique.len() < settings.conversion.candidates {
                         unique.push(text);
                     }
                 }
                 if candidates.contains(&reading) && !unique.contains(&reading) {
-                    if unique.len() == 9 {
+                    if unique.len() == settings.conversion.candidates {
                         unique.pop();
                     }
                     unique.push(reading);

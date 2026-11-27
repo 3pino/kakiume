@@ -4,6 +4,8 @@ bindings = {
     input = {
         Space = "convert", Muhenkan = "ime_off",
         Enter = "commit", Backspace = "delete_char", Escape = "delete_all",
+        -- 直前に学習した確定を、確認のうえ削除する。
+        ["Ctrl>Delete"] = "forget_last",
         -- 入力中も、読みの表記を切り替える（入力全体を固定表記にする）。
         F6 = "hiragana", F7 = "katakana", F8 = "half_katakana", F9 = "alphabet", F10 = "half_alphabet",
     },

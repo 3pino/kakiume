@@ -225,8 +225,9 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
     unsigned long long next_session_ = 0;
     // The input mode belongs to this thread, not to a document context: contexts
     // are recreated (focus changes, popped contexts, aborted edits) and a new one
-    // must not silently switch Japanese input back on.
-    bool ime_on_ = true;
+    // must not silently switch Japanese input back on. A thread starts with it off;
+    // the user turns it on (Henkan, the indicator).
+    bool ime_on_ = false;
     struct Session {
         ComPtr<ITfContext> context;
         KakiumeContext* core;
@@ -272,7 +273,7 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
         current->shown.clear();
     }
 
-    // A fresh core starts on; give it the thread's mode.
+    // A fresh core starts on (the core's default); give it the thread's mode.
     void adopt_mode(KakiumeContext* core) {
         if (!core || ime_on_) return;
         if (KakiumeResult* result = kakiume_set_ime_enabled(core, 0)) kakiume_result_destroy(result);
@@ -462,6 +463,7 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
                 current->composition.Reset();
             }
             if (!unchanged && (FAILED(hr) || output->candidate_count == 0 || preedit.empty())) service_->hide_candidates();
+            if (SUCCEEDED(hr)) service_->update_notice(context_.Get(), cookie, current->core, current->composition.Get());
             kakiume_result_destroy(output);
             if (FAILED(hr)) {
                 trace("edit_failed session=%p hr=%08lx host_changed=%d ms=%llu", current,
@@ -686,7 +688,50 @@ public:
             return S_OK;
         return apply_style(context, cookie, focused_range.Get(), core, true);
     }
-    void hide_candidates() { if (candidates_window_) ShowWindow(candidates_window_, SW_HIDE); }
+    void hide_candidates() { notice_visible_ = false; if (candidates_window_) ShowWindow(candidates_window_, SW_HIDE); }
+    bool notice_visible_ = false;
+    // A question from the core (the forget_last confirmation) is shown like the
+    // candidates, beside the composition or the caret, and hidden once answered.
+    void update_notice(ITfContext* context, TfEditCookie cookie, KakiumeContext* core, ITfComposition* composition) {
+        const char* notice = kakiume_notice(core);
+        if (!notice || !*notice) {
+            if (notice_visible_) hide_candidates();
+            return;
+        }
+        ComPtr<ITfContextView> view;
+        ComPtr<ITfRange> range;
+        if (FAILED(context->GetActiveView(&view))) return;
+        if (composition) composition->GetRange(&range);
+        if (!range) {
+            TF_SELECTION selection{};
+            ULONG count = 0;
+            if (FAILED(context->GetSelection(cookie, TF_DEFAULT_SELECTION, 1, &selection, &count)) || count != 1) return;
+            range.Attach(selection.range);
+        }
+        RECT rect{};
+        BOOL clipped = FALSE;
+        if (FAILED(view->GetTextExt(cookie, range.Get(), &rect, &clipped))) return;
+        if (present_text(rect, wide(notice))) notice_visible_ = true;
+    }
+    // Shows `text` in the candidate window below (or above) `rect`.
+    bool present_text(RECT rect, const std::wstring& text) {
+        if (!candidates_window_) candidates_window_ = kakiume_candidate_window(g_module);
+        if (!candidates_window_) return false;
+        UINT dpi = GetDpiForWindow(GetForegroundWindow());
+        if (!dpi) dpi = 96;
+        if (!candidates_font_ || candidates_dpi_ != dpi) {
+            HFONT font = kakiume_candidate_font(dpi);
+            if (!font) { hide_candidates(); return false; }
+            if (candidates_font_) DeleteObject(candidates_font_);
+            candidates_font_ = font;
+            candidates_dpi_ = dpi;
+        }
+        if (!kakiume_present_candidates_near(candidates_window_, candidates_font_, dpi, rect, text, candidates_frame_)) {
+            hide_candidates();
+            return false;
+        }
+        return true;
+    }
     // `range` still holds the previous text: its layout is the only one this
     // edit session can query. The text before the focused clause is the same
     // in both, so the clause starts at the same offset in the old text.
@@ -715,25 +760,20 @@ public:
             rect = focused_rect;
         }
         if (positioned) { rect.left = focused_rect.left; rect.top = focused_rect.top; rect.bottom = focused_rect.bottom; }
+        // A long list shows one page of kRows around the selection, with its position.
+        constexpr uintptr_t kRows = 10;
+        const uintptr_t total = output->candidate_count;
+        uintptr_t first = 0;
+        if (total > kRows) first = std::min<uintptr_t>(output->selected / kRows * kRows, total - kRows);
+        const uintptr_t last = std::min<uintptr_t>(total, first + kRows);
         std::wstring text;
-        for (uintptr_t i = 0; i < output->candidate_count; ++i) {
-            if (i) text += L"\r\n";
+        for (uintptr_t i = first; i < last; ++i) {
+            if (i > first) text += L"\r\n";
             text += i == output->selected ? L"> " : L"  ";
             text += wide(output->candidates[i]);
         }
-        if (!candidates_window_) candidates_window_ = kakiume_candidate_window(g_module);
-        if (!candidates_window_) return;
-        UINT dpi = GetDpiForWindow(GetForegroundWindow());
-        if (!dpi) dpi = 96;
-        if (!candidates_font_ || candidates_dpi_ != dpi) {
-            HFONT font = kakiume_candidate_font(dpi);
-            if (!font) { hide_candidates(); return; }
-            if (candidates_font_) DeleteObject(candidates_font_);
-            candidates_font_ = font;
-            candidates_dpi_ = dpi;
-        }
-        if (!kakiume_present_candidates_near(candidates_window_, candidates_font_, dpi, rect, text, candidates_frame_))
-            hide_candidates();
+        if (total > kRows) text += L"\r\n  " + std::to_wstring(output->selected + 1) + L"/" + std::to_wstring(total);
+        present_text(rect, text);
     }
     STDMETHODIMP Activate(ITfThreadMgr* manager, TfClientId client) override {
         if (!manager) return E_INVALIDARG;

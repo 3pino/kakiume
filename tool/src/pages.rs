@@ -16,6 +16,23 @@ fn matches(filter: &str, texts: &[&str]) -> bool {
     filter.is_empty() || texts.iter().any(|text| text.contains(filter))
 }
 
+// The committed text; the clauses the user picked again are in the accent colour.
+fn surface_text(ui: &egui::Ui, commit: &HistoryCommit) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let normal = ui.visuals().text_color();
+    let accent = ui.visuals().hyperlink_color;
+    for part in &commit.parts {
+        let color = if part.manual { accent } else { normal };
+        job.append(
+            &part.surface,
+            0.0,
+            egui::TextFormat::simple(font.clone(), color),
+        );
+    }
+    job
+}
+
 // What a commit taught: clauses and words as 読み→表記, a pair after its previous clause.
 fn details(commit: &HistoryCommit) -> String {
     commit
@@ -131,8 +148,8 @@ impl History {
         match &self.status {
             Ok(status) => {
                 ui.label(format!(
-                    "{status}　確定ごとに1行（新しいものが上）。手動＝候補を選び直した文節の数、\
-                     確定＝そのまま確定した文節の数。表記にカーソルを合わせると、学習した中身が見える。"
+                    "{status}　確定ごとに1行（新しいものが上）。色のついた文節は、候補を選び直した\
+                     （または F6〜F8 で表記を変えた）もの。表記にカーソルを合わせると、学習した中身が見える。"
                 ));
             }
             Err(error) => error_label(ui, error),
@@ -150,12 +167,10 @@ impl History {
             .resizable(true)
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
             .column(Column::exact(48.0))
-            .column(Column::initial(300.0))
-            .column(Column::initial(300.0))
-            .column(Column::initial(48.0))
+            .column(Column::initial(420.0))
             .column(Column::remainder())
             .header(ROW, |mut header| {
-                for title in ["", "表記", "読み", "手動", "確定"] {
+                for title in ["", "表記（色つき: 選び直した文節）", "読み"] {
                     header.col(|ui| {
                         ui.strong(title);
                     });
@@ -174,17 +189,11 @@ impl History {
                         }
                     });
                     row.col(|ui| {
-                        ui.add(egui::Label::new(&commit.surface).truncate())
+                        ui.add(egui::Label::new(surface_text(ui, commit)).truncate())
                             .on_hover_text(details(commit));
                     });
                     row.col(|ui| {
                         ui.add(egui::Label::new(&commit.reading).truncate());
-                    });
-                    row.col(|ui| {
-                        ui.label(commit.manual.to_string());
-                    });
-                    row.col(|ui| {
-                        ui.label(commit.accepted.to_string());
                     });
                 });
             });
