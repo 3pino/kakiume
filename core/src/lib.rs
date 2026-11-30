@@ -587,6 +587,8 @@ fn settle_conversion(ctx: &mut KakiumeContext) {
     }
 }
 #[cfg(test)]
+mod accuracy_probe;
+#[cfg(test)]
 mod chord_tests;
 #[cfg(test)]
 mod documentation_tests;
