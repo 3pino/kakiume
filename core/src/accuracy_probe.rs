@@ -114,7 +114,10 @@ fn accuracy_probe() {
         }
         if live != *surface && shown < show {
             shown += 1;
-            println!("MISS {reading} want={surface} live={live} convert={converted}");
+            println!(
+                "MISS {reading} want={surface} live={live} convert={converted} candidates={:?}",
+                ctx.candidates()
+            );
         }
     }
     let n = cases.len().max(1);

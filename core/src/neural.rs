@@ -31,6 +31,10 @@ pub(crate) struct Options {
     /// How many characters of converted text before the window the model sees
     /// (whole clauses, so at least this many when there are that many).
     pub live_context: usize,
+    /// Dictionary words written with Latin letters ("PC", "3D") may be offered.
+    pub english: bool,
+    /// Dictionary words written with digits ("5回", "1") may be offered.
+    pub numbers: bool,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -45,6 +49,8 @@ impl Default for Options {
             margin: 1.0,
             live_window: 15,
             live_context: 15,
+            english: true,
+            numbers: true,
         }
     }
 }

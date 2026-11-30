@@ -1047,4 +1047,50 @@ mod tests {
             .candidates_with_boundary("かな", 6, 1)
             .contains(&"甲な".into())); // unknown at boundary remains possible.
     }
+
+    #[test]
+    fn latin_and_digit_words_can_be_left_out_of_the_dictionary() {
+        let word = |surface: &str, cost| Word {
+            surface: surface.into(),
+            left: 1,
+            right: 1,
+            cost,
+        };
+        let build = || {
+            let mut dic = Dictionary::default();
+            dic.left_count = 2;
+            dic.matrix = vec![0; 4];
+            dic.max_reading = 6;
+            dic.words.insert(
+                "ぱそこん".into(),
+                vec![word("PC", 1), word("パソコン", 2), word("3D", 3)],
+            );
+            dic.words
+                .insert("いち".into(), vec![word("1", 1), word("一", 2)]);
+            dic.words.insert("てぃー".into(), vec![word("T", 1)]);
+            dic.words.insert("a1".into(), vec![word("a1", 1)]);
+            dic
+        };
+        let surfaces = |dic: &Dictionary, reading: &str| -> Vec<String> {
+            dic.words_of(reading)
+                .into_iter()
+                .map(|word| word.0)
+                .collect()
+        };
+        let all = build();
+        assert_eq!(surfaces(&all, "ぱそこん"), ["PC", "パソコン", "3D"]);
+        let mut dic = build();
+        dic.restrict_scripts(false, true);
+        assert_eq!(surfaces(&dic, "ぱそこん"), ["パソコン"]);
+        assert_eq!(surfaces(&dic, "いち"), ["1", "一"]); // digits stay allowed.
+        assert!(!dic.words.contains_key("てぃー")); // a reading left with no word is gone.
+        assert_eq!(surfaces(&dic, "a1"), ["a1"]); // the reading itself has the characters.
+        let mut dic = build();
+        dic.restrict_scripts(true, false);
+        assert_eq!(surfaces(&dic, "ぱそこん"), ["PC", "パソコン"]);
+        assert_eq!(surfaces(&dic, "いち"), ["一"]);
+        // The search no longer produces a removed word.
+        dic.restrict_scripts(false, false);
+        assert!(!dic.candidates("ぱそこん", 20).contains(&"PC".into()));
+    }
 }

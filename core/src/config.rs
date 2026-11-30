@@ -973,7 +973,7 @@ fn parse_conversion(
     };
     for field in table.clone().pairs::<Value, Value>() {
         let (key, _) = field.map_err(|e| e.to_string())?;
-        if !matches!(key, Value::String(ref key) if key.to_str().is_ok_and(|key| matches!(key.as_ref(), "backend" | "model" | "model_version" | "inference_limit" | "candidates" | "threads" | "gpu_layers" | "margin" | "live_window" | "live_context")))
+        if !matches!(key, Value::String(ref key) if key.to_str().is_ok_and(|key| matches!(key.as_ref(), "backend" | "model" | "model_version" | "inference_limit" | "candidates" | "threads" | "gpu_layers" | "margin" | "live_window" | "live_context" | "english" | "numbers")))
         {
             return Err("unknown conversion field".into());
         }
@@ -1014,6 +1014,16 @@ fn parse_conversion(
     options.live_context = integer("live_context", options.live_context as i64, 0, 128)? as usize;
     options.threads = integer("threads", options.threads as i64, 1, 64)? as i32;
     options.gpu_layers = integer("gpu_layers", options.gpu_layers as i64, 0, 999)? as u32;
+    for (field, slot) in [
+        ("english", &mut options.english),
+        ("numbers", &mut options.numbers),
+    ] {
+        match table.get::<Value>(field).map_err(|e| e.to_string())? {
+            Value::Nil => (),
+            Value::Boolean(value) => *slot = value,
+            _ => return Err(format!("conversion.{field} must be a boolean")),
+        }
+    }
     match table.get::<Value>("margin").map_err(|e| e.to_string())? {
         Value::Nil => (),
         Value::Integer(value) if (0..=100).contains(&value) => options.margin = value as f32,
@@ -1291,6 +1301,9 @@ pub fn load(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
         _ => return Err("dictionaries must be a list".into()),
     }
     parse_conversion(&mut result.conversion, &settings, base)?;
+    if let Some(dictionary) = result.dictionary.as_mut() {
+        dictionary.restrict_scripts(result.conversion.english, result.conversion.numbers);
+    }
     result.learning = parse_learning(&settings, base)?;
     result.user_dictionary = user_dictionary_options(&settings, base)?.map(|(path, margin)| {
         // Problems are reported when a session refreshes it; input still works.
@@ -1354,6 +1367,12 @@ mod tests {
         assert_eq!(options.margin, 0.5);
         assert_eq!((options.live_window, options.live_context), (20, 0));
         assert_eq!(options.candidates, 12);
+        assert!(defaults.conversion.english && defaults.conversion.numbers);
+        let lua =
+            execute_source(b"return {conversion={english=false,numbers=false}}", "test").unwrap();
+        let mut strict = crate::neural::Options::default();
+        parse_conversion(&mut strict, &returned_table(&lua).unwrap(), Path::new(".")).unwrap();
+        assert!(!strict.english && !strict.numbers);
         assert_eq!(defaults.conversion.candidates, 50);
         assert_eq!(defaults.conversion.live_window, 15);
         assert_eq!(defaults.conversion.live_context, 15);
@@ -1373,6 +1392,8 @@ mod tests {
             "return {conversion={inference_limit=9}}",
             "return {conversion={gpu_layers=-1}}",
             "return {conversion={thread=2}}",
+            "return {conversion={english='no'}}",
+            "return {conversion={numbers=1}}",
         ] {
             let lua = execute_source(source.as_bytes(), "test").unwrap();
             assert!(

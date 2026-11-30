@@ -408,6 +408,28 @@ impl Dictionary {
         words
     }
 
+    /// Drop the words whose surface is Latin letters (`english` false) or
+    /// digits (`numbers` false). A word whose own reading already contains
+    /// them is kept: the user typed those characters, nothing is converted.
+    pub fn restrict_scripts(&mut self, english: bool, numbers: bool) {
+        if english && numbers {
+            return;
+        }
+        let latin = |ch: char| {
+            ch.is_ascii_alphabetic() || ('Ａ'..='Ｚ').contains(&ch) || ('ａ'..='ｚ').contains(&ch)
+        };
+        let digit = |ch: char| ch.is_ascii_digit() || ('０'..='９').contains(&ch);
+        self.words.retain(|reading, words| {
+            let reading_latin = reading.chars().any(latin);
+            let reading_digit = reading.chars().any(digit);
+            words.retain(|word| {
+                (english || reading_latin || !word.surface.chars().any(latin))
+                    && (numbers || reading_digit || !word.surface.chars().any(digit))
+            });
+            !words.is_empty()
+        });
+    }
+
     pub fn candidates(&self, reading: &str, limit: usize) -> Vec<String> {
         crate::search::candidates(self, reading, limit)
     }
