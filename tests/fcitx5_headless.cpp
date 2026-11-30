@@ -124,6 +124,9 @@ int main() {
             CHECK(ic);
             ic->setCapabilityFlags(CapabilityFlags{CapabilityFlag::Preedit, CapabilityFlag::FormattedPreedit});
             ic->focusIn();
+            // A new input context starts with the IME off; Henkan turns Japanese input on.
+            CHECK(reaches_host("a"));
+            tap("Henkan_Mode");
             return true;
         },
         // "kanji" -> kana preedit (live conversion may replace it with kanji); keys are consumed.
