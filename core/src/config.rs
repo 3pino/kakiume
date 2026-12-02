@@ -321,9 +321,7 @@ pub enum RomajiRule {
     Text(TextOutput),
     Output(String),
     Carry { output: String, pending: String },
-    Final(String),                // Only at the end of the input, when committing.
-    Candidates(Vec<String>), // First item is the preedit; remaining items are conversion choices.
-    Pairs(Vec<(String, String)>), // Corresponding opening/closing symbols.
+    Final(String), // Only at the end of the input, when committing (the `final` table).
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -440,6 +438,10 @@ pub struct Style {
 #[derive(Default, Debug)]
 pub struct Settings {
     pub romaji: HashMap<String, RomajiRule>,
+    /// Groups of symbols that replace each other when converting (`symbols`).
+    pub symbols: Vec<Vec<String>>,
+    /// Groups of opening/closing pairs that replace each other (`brackets`).
+    pub brackets: Vec<Vec<(String, String)>>,
     pub sequences: HashMap<Vec<u32>, KeyOutput>,
     pub chords: HashMap<Chord, KeyOutput>,
     pub key_script: Option<KeyScript>,
@@ -477,6 +479,47 @@ impl Settings {
             }
         }
         false
+    }
+
+    /// The symbols that replace the one `reading` ends with: its byte length,
+    /// then the symbol itself followed by the rest of its group. The longest
+    /// symbol wins; among equals the first group does. Opening and closing
+    /// brackets of `brackets` form groups of their own, after `symbols`.
+    pub fn symbol_alternatives(&self, reading: &str) -> Option<(usize, Vec<String>)> {
+        let bracket_groups = self.brackets.iter().flat_map(|group| {
+            let mut opens: Vec<&String> = Vec::new();
+            let mut closes: Vec<&String> = Vec::new();
+            for (open, close) in group {
+                if !opens.contains(&open) {
+                    opens.push(open);
+                }
+                if !closes.contains(&close) {
+                    closes.push(close);
+                }
+            }
+            [opens, closes]
+        });
+        let mut best: Option<(&String, Vec<&String>)> = None;
+        let groups = self
+            .symbols
+            .iter()
+            .map(|group| group.iter().collect())
+            .chain(bracket_groups);
+        for group in groups {
+            let group: Vec<&String> = group;
+            for member in &group {
+                let longer = best
+                    .as_ref()
+                    .is_none_or(|(old, _)| member.len() > old.len());
+                if longer && group.len() > 1 && reading.ends_with(member.as_str()) {
+                    best = Some((member, group.clone()));
+                }
+            }
+        }
+        let (member, group) = best?;
+        let others = group.into_iter().filter(|other| *other != member);
+        let choices = std::iter::once(member).chain(others).cloned().collect();
+        Some((member.len(), choices))
     }
 }
 
@@ -628,7 +671,7 @@ fn indexed_values(table: Table, name: &str, key: &str) -> Result<Vec<Value>, Str
             .any(|(i, (index, _))| *index != (i + 1) as i64)
     {
         return Err(format!(
-            "{name}: candidates/pairs for {key:?} must be a dense list of 1..9 entries"
+            "{name}: the list for {key:?} must be a dense list of 1..9 entries"
         ));
     }
     Ok(values.into_iter().map(|(_, value)| value).collect())
@@ -728,83 +771,23 @@ pub(crate) fn parse_rule(value: Value, name: &str, key: &str) -> Result<RomajiRu
                     alternatives: Vec::new(),
                 }));
             }
-            let pair_value = table.raw_get::<Value>("pairs").map_err(|e| e.to_string())?;
-            if let Value::Table(values) = pair_value {
-                if key.len() != 2 || !key.bytes().all(|ch| ch.is_ascii_punctuation()) {
+            for (field, moved) in [
+                (
+                    "candidates",
+                    "the top-level `symbols` list (the first output stays a plain string rule)",
+                ),
+                (
+                    "pairs",
+                    "the top-level `brackets` list (type each bracket with its own rule)",
+                ),
+                ("final", "the top-level `final` table"),
+            ] {
+                let found = table.raw_get::<Value>(field).map_err(|e| e.to_string())?;
+                if !matches!(found, Value::Nil) {
                     return Err(format!(
-                        "{name}: pairs require a two-symbol key for {key:?}"
+                        "{name}: `{field}` in the rule for {key:?} was removed; use {moved}"
                     ));
                 }
-                for field in table.clone().pairs::<Value, Value>() {
-                    let (field, _) = field.map_err(|e| e.to_string())?;
-                    if !matches!(field, Value::String(ref s) if s.to_str().is_ok_and(|s| s == "pairs"))
-                    {
-                        return Err(format!("{name}: invalid pairs rule for {key:?}"));
-                    }
-                }
-                let mut pairs = Vec::new();
-                for pair in indexed_values(values, name, key)? {
-                    let Value::Table(pair) = pair else {
-                        return Err(format!(
-                            "{name}: pairs for {key:?} must contain two strings"
-                        ));
-                    };
-                    if pair.clone().pairs::<Value, Value>().count() != 2 {
-                        return Err(format!(
-                            "{name}: pairs for {key:?} must contain two strings"
-                        ));
-                    }
-                    let open = rule_string(
-                        pair.raw_get::<Value>(1).map_err(|e| e.to_string())?,
-                        name,
-                        key,
-                    )?;
-                    let close = rule_string(
-                        pair.raw_get::<Value>(2).map_err(|e| e.to_string())?,
-                        name,
-                        key,
-                    )?;
-                    pairs.push((open, close));
-                }
-                if pairs.iter().collect::<HashSet<_>>().len() != pairs.len() {
-                    return Err(format!("{name}: duplicate pairs for {key:?}"));
-                }
-                return Ok(RomajiRule::Pairs(pairs));
-            } else if !matches!(pair_value, Value::Nil) {
-                return Err(format!("{name}: pairs for {key:?} must be a list"));
-            }
-            let candidates = table
-                .raw_get::<Value>("candidates")
-                .map_err(|e| e.to_string())?;
-            if let Value::Table(values) = candidates {
-                for field in table.clone().pairs::<Value, Value>() {
-                    let (field, _) = field.map_err(|e| e.to_string())?;
-                    if !matches!(field, Value::String(ref s) if s.to_str().is_ok_and(|s| s == "candidates"))
-                    {
-                        return Err(format!("{name}: invalid candidates rule for {key:?}"));
-                    }
-                }
-                let choices: Vec<_> = indexed_values(values, name, key)?
-                    .into_iter()
-                    .map(|value| rule_string(value, name, key))
-                    .collect::<Result<_, _>>()?;
-                if choices.iter().collect::<HashSet<_>>().len() != choices.len() {
-                    return Err(format!("{name}: duplicate candidates for {key:?}"));
-                }
-                return Ok(RomajiRule::Candidates(choices));
-            } else if !matches!(candidates, Value::Nil) {
-                return Err(format!("{name}: candidates for {key:?} must be a list"));
-            }
-            let final_value = table.raw_get::<Value>("final").map_err(|e| e.to_string())?;
-            if !matches!(final_value, Value::Nil) {
-                for field in table.clone().pairs::<Value, Value>() {
-                    let (field, _) = field.map_err(|e| e.to_string())?;
-                    if !matches!(field, Value::String(ref s) if s.to_str().is_ok_and(|s| s == "final"))
-                    {
-                        return Err(format!("{name}: invalid final rule for {key:?}"));
-                    }
-                }
-                return Ok(RomajiRule::Final(rule_string(final_value, name, key)?));
             }
             for field in table.clone().pairs::<Value, Value>() {
                 let (field, _) = field.map_err(|e| e.to_string())?;
@@ -846,7 +829,6 @@ fn apply_romaji(result: &mut Settings, root: &Table, name: &str) -> Result<(), S
     result.max_key_len = 0;
     let mut seen = HashSet::new();
     let mut explicit = HashSet::new();
-    let mut configured_pairs = Vec::new();
     for entry in map.pairs::<Value, Value>() {
         let (key, value) = entry.map_err(|e| e.to_string())?;
         let Value::String(key) = key else {
@@ -867,9 +849,6 @@ fn apply_romaji(result: &mut Settings, root: &Table, name: &str) -> Result<(), S
                 result.chords.remove(&chord);
             }
             explicit.insert(key.clone());
-            if let RomajiRule::Pairs(ref pairs) = rule {
-                configured_pairs.push((key.clone(), pairs.clone()));
-            }
             result.max_key_len = result.max_key_len.max(key.len());
             result.romaji.insert(key, rule);
         } else {
@@ -898,26 +877,123 @@ fn apply_romaji(result: &mut Settings, root: &Table, name: &str) -> Result<(), S
             result.chords.insert(chord, output);
         }
     }
-    // A custom pair also controls the standalone opening/closing symbols unless
-    // the same user file explicitly gives either symbol its own rule.
-    for (key, pairs) in configured_pairs {
-        for (symbol, opening) in key.chars().zip([true, false]) {
-            let symbol = symbol.to_string();
-            if !explicit.contains(&symbol) {
-                let mut choices = Vec::new();
-                for (open, close) in &pairs {
-                    let candidate = if opening { open } else { close };
-                    if !choices.contains(candidate) {
-                        choices.push(candidate.clone());
-                    }
-                }
-                result
-                    .romaji
-                    .insert(symbol, RomajiRule::Candidates(choices));
-            }
+    apply_final(result, root, name)?;
+    result.symbols = parse_symbols(root, name)?;
+    result.brackets = parse_brackets(root, name)?;
+    Ok(())
+}
+
+// `final = {N = "ん"}`: keys that are written only when the input ends (commit or
+// convert), like a trailing n.
+fn apply_final(result: &mut Settings, root: &Table, name: &str) -> Result<(), String> {
+    let table = match root.get::<Value>("final").map_err(|e| e.to_string())? {
+        Value::Nil => return Ok(()),
+        Value::Table(table) => table,
+        _ => return Err(format!("{name}: final must be a table")),
+    };
+    for entry in table.pairs::<Value, Value>() {
+        let (key, value) = entry.map_err(|e| e.to_string())?;
+        let Value::String(key) = key else {
+            return Err(format!("{name}: final keys must be strings"));
+        };
+        let key = key.to_str().map_err(|e| e.to_string())?.to_owned();
+        let Some(key) = sequential_key(&key).map_err(|error| format!("{name}: {error}"))? else {
+            return Err(format!("{name}: final needs a key sequence, not {key:?}"));
+        };
+        let text = rule_string(value, name, &key)?;
+        if result.romaji.contains_key(&key) {
+            return Err(format!("{name}: duplicate key: {key:?}"));
         }
+        result.max_key_len = result.max_key_len.max(key.len());
+        result.romaji.insert(key, RomajiRule::Final(text));
     }
     Ok(())
+}
+
+// A list of 1.. entries without a size limit; the entries are read in order.
+fn dense_list(table: Table, what: &str) -> Result<Vec<Value>, String> {
+    let mut values = Vec::new();
+    for entry in table.pairs::<Value, Value>() {
+        let (index, value) = entry.map_err(|e| e.to_string())?;
+        let Value::Integer(index) = index else {
+            return Err(format!("{what} must be a list"));
+        };
+        values.push((index, value));
+    }
+    values.sort_by_key(|(index, _)| *index);
+    if values.is_empty()
+        || values
+            .iter()
+            .enumerate()
+            .any(|(i, (index, _))| *index != (i + 1) as i64)
+    {
+        return Err(format!("{what} must be a dense, non-empty list"));
+    }
+    Ok(values.into_iter().map(|(_, value)| value).collect())
+}
+
+fn string_list(value: Value, what: &str, name: &str) -> Result<Vec<String>, String> {
+    let Value::Table(table) = value else {
+        return Err(format!("{name}: {what} must be a list of strings"));
+    };
+    let items = dense_list(table, what).map_err(|e| format!("{name}: {e}"))?;
+    let mut texts: Vec<String> = Vec::new();
+    for item in items {
+        let text = rule_string(item, name, what)?;
+        if texts.contains(&text) {
+            return Err(format!("{name}: duplicate entry {text:?} in {what}"));
+        }
+        texts.push(text);
+    }
+    Ok(texts)
+}
+
+// `symbols = {{"！", "‼", "❗"}, ...}`: groups of symbols that replace each other when converting.
+fn parse_symbols(root: &Table, name: &str) -> Result<Vec<Vec<String>>, String> {
+    let list = match root.get::<Value>("symbols").map_err(|e| e.to_string())? {
+        Value::Nil => return Ok(Vec::new()),
+        Value::Table(list) => list,
+        _ => return Err(format!("{name}: symbols must be a list of groups")),
+    };
+    let mut groups = Vec::new();
+    for group in dense_list(list, "symbols").map_err(|e| format!("{name}: {e}"))? {
+        let group = string_list(group, "a symbols group", name)?;
+        if group.len() < 2 {
+            return Err(format!(
+                "{name}: a symbols group needs at least 2 symbols: {group:?}"
+            ));
+        }
+        groups.push(group);
+    }
+    Ok(groups)
+}
+
+// `brackets = {{{"（", "）"}, {"｟", "｠"}}, ...}`: groups of opening/closing pairs that
+// replace each other when converting.
+fn parse_brackets(root: &Table, name: &str) -> Result<Vec<Vec<(String, String)>>, String> {
+    let list = match root.get::<Value>("brackets").map_err(|e| e.to_string())? {
+        Value::Nil => return Ok(Vec::new()),
+        Value::Table(list) => list,
+        _ => return Err(format!("{name}: brackets must be a list of groups")),
+    };
+    let mut groups = Vec::new();
+    for group in dense_list(list, "brackets").map_err(|e| format!("{name}: {e}"))? {
+        let Value::Table(group) = group else {
+            return Err(format!("{name}: a brackets group must be a list of pairs"));
+        };
+        let mut pairs: Vec<(String, String)> = Vec::new();
+        for pair in dense_list(group, "a brackets group").map_err(|e| format!("{name}: {e}"))? {
+            let pair = string_list(pair, "a bracket pair", name)?;
+            let [open, close] = <[String; 2]>::try_from(pair)
+                .map_err(|_| format!("{name}: a bracket pair must be {{open, close}}"))?;
+            if pairs.contains(&(open.clone(), close.clone())) {
+                return Err(format!("{name}: duplicate bracket pair {open}{close}"));
+            }
+            pairs.push((open, close));
+        }
+        groups.push(pairs);
+    }
+    Ok(groups)
 }
 
 fn color(table: &Table, field: &str) -> Result<Option<u32>, String> {
@@ -1500,15 +1576,45 @@ mod tests {
     }
 
     #[test]
+    fn symbols_and_brackets_offer_their_group_whichever_member_was_typed() {
+        let settings = test_settings().unwrap();
+        let alternatives = |reading: &str| {
+            settings
+                .symbol_alternatives(reading)
+                .map(|(length, choices)| (length, choices.join("")))
+        };
+        assert_eq!(alternatives("あ"), None);
+        assert_eq!(alternatives("あ！"), Some((3, "！‼❗".into())));
+        // A member other than the first one is the one that leads.
+        assert_eq!(alternatives("あ‼"), Some((3, "‼！❗".into())));
+        // Brackets alone replace each other by their side, in the order of their group.
+        assert_eq!(alternatives("（"), Some((3, "（｟〘〖".into())));
+        assert_eq!(alternatives("」"), Some((3, "」｣』］】〕〙〗".into())));
+        // A symbol of two groups belongs to the one written first.
+        assert_eq!(alternatives("〘"), Some((3, "〘（｟〖".into())));
+        let lua = execute_source(
+            "return {romaji={}, symbols={{'ab', 'a', 'x'}, {'b', 'y'}}}".as_bytes(),
+            "longest",
+        )
+        .unwrap();
+        let mut custom = defaults().unwrap();
+        apply_romaji(&mut custom, &returned_table(&lua).unwrap(), "longest").unwrap();
+        // The longest member wins: ab, not b.
+        assert_eq!(
+            custom.symbol_alternatives("あab"),
+            Some((2, vec!["ab".to_owned(), "a".to_owned(), "x".to_owned()]))
+        );
+    }
+
+    #[test]
     fn settings_and_errors() {
         assert!(defaults().unwrap().romaji.is_empty());
         let bundled = test_settings().unwrap();
         assert!(bundled.romaji.len() > 180); // Basic syllables and continuation rules live in Lua.
         assert_eq!(bundled.romaji["do"], RomajiRule::Output("ど".into()));
-        assert_eq!(
-            bundled.romaji["-"],
-            RomajiRule::Candidates(vec!["ー".into(), "－".into()])
-        );
+        assert_eq!(bundled.romaji["-"], RomajiRule::Output("ー".into()));
+        assert!(bundled.symbols.contains(&vec!["ー".into(), "－".into()]));
+        assert_eq!(bundled.brackets.len(), 2);
         assert_eq!(bundled.romaji["xtsu"], RomajiRule::Output("っ".into()));
         assert_eq!(bundled.romaji["n"], RomajiRule::Final("ん".into()));
         assert_eq!(
@@ -1652,46 +1758,40 @@ mod tests {
                 "carry rule",
             ),
             (
-                "return {romaji = {N = {final = 'ん', extra = 'x'}}}",
-                "final rule",
-            ),
-            (
                 "return {romaji = {[\"Ctrl>J\"] = {'じ', 'j'}}}",
                 "chords require",
             ),
+            // The removed rule forms say where they went.
             (
-                "return {romaji = {[\"Exclam\"] = {candidates = {}}}}",
-                "candidates",
+                "return {romaji = {[\"Exclam\"] = {candidates = {'！', '‼'}}}}",
+                "`symbols`",
             ),
             (
-                "return {romaji = {[\"Exclam\"] = {candidates = {'！', '！'}}}}",
-                "duplicate candidates",
+                "return {romaji = {[\"LbracketRbracket\"] = {pairs = {{'「', '」'}}}}}",
+                "`brackets`",
             ),
             (
-                "return {romaji = {[\"Exclam\"] = {candidates = {[2] = '！'}}}}",
-                "dense list",
+                "return {romaji = {N = {final = 'ん'}}}",
+                "top-level `final`",
             ),
+            ("return {romaji = {}, final = {N = 1}}", "invalid romaji value"),
+            ("return {romaji = {N = 'ん'}, final = {N = 'ん'}}", "duplicate key"),
+            ("return {romaji = {}, final = {n = 'ん'}}", "n"),
+            ("return {romaji = {}, final = 'x'}", "final must be a table"),
+            ("return {romaji = {}, symbols = {}}", "non-empty"),
+            ("return {romaji = {}, symbols = {{'！'}}}", "at least 2"),
+            ("return {romaji = {}, symbols = {{'！', '！'}}}", "duplicate entry"),
+            ("return {romaji = {}, symbols = {{'！', [3] = '‼'}}}", "dense"),
+            ("return {romaji = {}, symbols = {{'！', 5}}}", "invalid romaji value"),
+            ("return {romaji = {}, symbols = '！'}", "list of groups"),
+            ("return {romaji = {}, brackets = {{}}}", "non-empty"),
+            ("return {romaji = {}, brackets = {{{'「'}}}}", "{open, close}"),
+            ("return {romaji = {}, brackets = {{{'「', '」', '余'}}}}", "{open, close}"),
             (
-                "return {romaji = {[\"Exclam\"] = {candidates = {'！'}, final = '!' }}}",
-                "invalid candidates rule",
+                "return {romaji = {}, brackets = {{{'「', '」'}, {'「', '」'}}}}",
+                "duplicate bracket pair",
             ),
-            ("return {romaji = {[\"LbracketRbracket\"] = {pairs = {}}}}", "dense list"),
-            (
-                "return {romaji = {[\"LbracketRbracket\"] = {pairs = {{'「'}}}}}",
-                "two strings",
-            ),
-            (
-                "return {romaji = {[\"LbracketRbracket\"] = {pairs = {{'「', '」', '余'}}}}}",
-                "two strings",
-            ),
-            (
-                "return {romaji = {[\"A\"] = {pairs = {{'「', '」'}}}}}",
-                "two-symbol key",
-            ),
-            (
-                "return {romaji = {[\"LbracketRbracket\"] = {pairs = {{'「', '」'}}, final = '？'}}}",
-                "invalid pairs rule",
-            ),
+            ("return {romaji = {}, brackets = {'「」'}}", "list of pairs"),
         ] {
             fs::write(dir.join("romaji.lua"), source).unwrap();
             assert!(load(&path, false).unwrap_err().contains(error), "{source}");

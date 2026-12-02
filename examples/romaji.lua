@@ -1,6 +1,6 @@
 -- 文字変換表の全規則例。romaji.lua にコピーし、必要な表全体を定義する。
 -- ~/.kakiume/romaji.lua にコピーして編集できる（settings.lua で指定）。
--- {final = "ん"} は確定・変換開始時に末尾へ適用する。
+-- final は確定・変換開始時に末尾へ適用する規則、symbols / brackets は変換候補の記号グループ。
 -- {text = "ない", convert = false} は変換しない表記。examples/extended-romaji.lua 参照。
 return {
   romaji = {
@@ -40,34 +40,15 @@ return {
     XTU = "っ", LTU = "っ", XTSU = "っ", LTSU = "っ",
     XYA = "ゃ", LYA = "ゃ", XYU = "ゅ", LYU = "ゅ", XYO = "ょ", LYO = "ょ",
     XWA = "ゎ", LWA = "ゎ",
-    -- 記号の最初の候補を未確定表示に使い、残りは変換候補として選べる。
-    -- !? / ?! / +- / ... は入力時には単独記号の連続、変換時に合字を候補にする。
-    ["Exclam"] = {candidates = {"！", "‼", "❗"}},
-    ["Question"] = {candidates = {"？", "⁇", "❓"}},
-    ["ExclamQuestion"] = {candidates = {"⁉"}}, ["QuestionExclam"] = {candidates = {"⁈"}},
-    ["Dquote"] = {candidates = {"”", "“", "〟", "〝"}},
-    ["Hash"] = {candidates = {"＃"}}, ["Dollar"] = {candidates = {"＄"}},
-    ["Percent"] = {candidates = {"％"}}, ["Ampersand"] = {candidates = {"＆"}},
-    ["Quote"] = {candidates = {"’", "‘"}},
-    ["Lparen"] = {candidates = {"（", "｟", "〘", "〖"}},
-    ["Rparen"] = {candidates = {"）", "｠", "〙", "〗"}},
-    ["LparenRparen"] = {pairs = {{"（", "）"}, {"｟", "｠"}, {"〘", "〙"}, {"〖", "〗"}}},
-    ["Minus"] = {candidates = {"ー", "－"}},
-    ["Equal"] = {candidates = {"＝", "≠", "≒", "≡", "〓"}},
-    ["Caret"] = {candidates = {"＾"}}, ["Tilde"] = {candidates = {"～"}},
-    ["Backslash"] = {candidates = {"￥", "＼"}}, ["Pipe"] = {candidates = {"｜"}},
-    ["At"] = {candidates = {"＠"}}, ["Backquote"] = {candidates = {"｀"}},
-    ["Lbracket"] = {candidates = {"「", "｢", "『", "［", "【", "〔", "〘", "〖"}},
-    ["Rbracket"] = {candidates = {"」", "｣", "』", "］", "】", "〕", "〙", "〗"}},
-    ["LbracketRbracket"] = {pairs = {{"「", "」"}, {"｢", "｣"}, {"『", "』"}, {"［", "］"},
-                       {"【", "】"}, {"〔", "〕"}, {"〘", "〙"}, {"〖", "〗"}}},
-    ["Lbrace"] = {candidates = {"｛"}}, ["Rbrace"] = {candidates = {"｝"}},
-    ["Colon"] = {candidates = {"："}}, ["Asterisk"] = {candidates = {"＊", "×", "※"}},
-    ["Underscore"] = {candidates = {"＿"}}, ["Semicolon"] = {candidates = {"；"}},
-    ["Plus"] = {candidates = {"＋", "±"}}, ["PlusMinus"] = {candidates = {"±"}},
-    ["Slash"] = {candidates = {"／", "・", "÷"}},
-    ["Period"] = {candidates = {"。", "｡", "…", "．"}}, ["PeriodPeriodPeriod"] = {candidates = {"…"}},
-    ["Comma"] = {candidates = {"、", "､", "，"}},
+    -- 記号。変換候補は下の symbols と brackets で決める。
+    ["Exclam"] = "！", ["Question"] = "？", ["Dquote"] = "”", ["Quote"] = "’",
+    ["Hash"] = "＃", ["Dollar"] = "＄", ["Percent"] = "％", ["Ampersand"] = "＆",
+    ["Lparen"] = "（", ["Rparen"] = "）",
+    ["Minus"] = "ー", ["Equal"] = "＝", ["Caret"] = "＾", ["Tilde"] = "～",
+    ["Backslash"] = "￥", ["Pipe"] = "｜", ["At"] = "＠", ["Backquote"] = "｀",
+    ["Lbracket"] = "「", ["Rbracket"] = "」", ["Lbrace"] = "｛", ["Rbrace"] = "｝",
+    ["Colon"] = "：", ["Semicolon"] = "；", ["Underscore"] = "＿", ["Asterisk"] = "＊",
+    ["Plus"] = "＋", ["Slash"] = "／", ["Period"] = "。", ["Comma"] = "、",
     -- 未指定の数字・記号は文字のまま残す。
     ["N1"] = "1", ["N2"] = "2", ["N3"] = "3", ["N4"] = "4", ["N5"] = "5",
     ["N6"] = "6", ["N7"] = "7", ["N8"] = "8", ["N9"] = "9", ["N0"] = "0",
@@ -92,7 +73,7 @@ return {
     YY = {"っ", "y"}, ZZ = {"っ", "z"},
 
     -- 撥音。母音・y が続く場合は na, nya など通常の規則を優先。
-    N = {final = "ん"}, NN = "ん", 
+    NN = "ん",
     NB = {"ん", "b"}, NC = {"ん", "c"}, ND = {"ん", "d"},
     NF = {"ん", "f"}, NG = {"ん", "g"}, NH = {"ん", "h"},
     NJ = {"ん", "j"}, NK = {"ん", "k"}, NL = {"ん", "l"},
@@ -102,5 +83,25 @@ return {
     NZ = {"ん", "z"}, ["NMinus"] = {"ん", "-"},
     -- n' で「ん」（んの直後に母音・y が来る語: gohen'isei → ごへんいせい）
     ["NQuote"] = "ん",
+  },
+
+  -- 入力の末尾にあるときだけ、確定・変換開始時に適用する規則（キー列 = 出力）。
+  final = {N = "ん"},
+
+  -- 変換候補で入れ替えられる記号のグループ。romaji で出力する記号は、グループのどれでもよい。
+  -- 先頭の記号に決まりはなく、選んだ記号を先頭に、残りをこの順に並べる。
+  symbols = {
+    {"！", "‼", "❗"}, {"？", "⁇", "❓"}, {"”", "“", "〟", "〝"}, {"’", "‘"},
+    {"ー", "－"}, {"＝", "≠", "≒", "≡", "〓"}, {"￥", "＼"},
+    {"＊", "×", "※"}, {"＋", "±"}, {"／", "・", "÷"},
+    {"。", "｡", "…", "．"}, {"、", "､", "，"},
+  },
+
+  -- 括弧の組のグループ。対になった括弧は組ごと入れ替え、片方だけのときは開き（閉じ）括弧どうしで
+  -- 入れ替える（symbols に書かなくてよい）。
+  brackets = {
+    {{"（", "）"}, {"｟", "｠"}, {"〘", "〙"}, {"〖", "〗"}},
+    {{"「", "」"}, {"｢", "｣"}, {"『", "』"}, {"［", "］"},
+     {"【", "】"}, {"〔", "〕"}, {"〘", "〙"}, {"〖", "〗"}},
   },
 }

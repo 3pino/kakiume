@@ -457,3 +457,48 @@ fn marked_parts_are_candidates_of_their_own_after_the_dictionary_word() {
     assert_eq!(ranked(&store, &dict, "せい")[0], "性");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_registered_symbol_word_replaces_a_run_of_symbols() {
+    let dir = temp_dir("symbols");
+    std::fs::write(
+        dir.join("romaji.lua"),
+        config::test_romaji("return {romaji={}}"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("settings.lua"),
+        "return {romaji='romaji.lua', user_dictionary={path='words.tsv'}, learning={enabled=false}, conversion={backend='dictionary'}}",
+    )
+    .unwrap();
+    userdict::write(
+        &dir.join("words.tsv"),
+        &[entry("！？", "⁉", Pos::Noun), entry("！！", "‼", Pos::Noun)],
+    )
+    .unwrap();
+    let mut settings = config::load(&dir.join("settings.lua"), false).unwrap();
+    settings.dictionary = Some(dictionary());
+    let settings = Arc::new(settings);
+    let convert = |keys: &str| {
+        let mut ctx = KakiumeContext::with_settings(settings.clone());
+        for ch in keys.chars() {
+            ctx.handle(&KakiumeKeyEvent {
+                kind: TEXT,
+                codepoint: ch as u32,
+                modifiers: 0,
+            });
+        }
+        let mut commit = String::new();
+        ctx.execute_command(Command::Convert, &mut commit);
+        settle_conversion(&mut ctx);
+        (ctx.preedit(), ctx.candidates().to_vec())
+    };
+    let (shown, candidates) = convert("!?");
+    assert_eq!(shown, "⁉", "{candidates:?}");
+    let (shown, _) = convert("!!");
+    assert_eq!(shown, "‼");
+    // Words around the symbols are converted as before.
+    let (shown, _) = convert("kakiume!?");
+    assert!(shown.ends_with('⁉'), "{shown}");
+    std::fs::remove_dir_all(dir).unwrap();
+}

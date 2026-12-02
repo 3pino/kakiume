@@ -158,37 +158,20 @@ pub(crate) fn render_with_pending(
     while !pending.is_empty() {
         // Use the longest applicable rule. A carry rule emits text, then
         // puts its remainder back in front of the unread input (kk + a -> っ + ka).
-        // A paired bracket can render as a unit. Other sequences, including
-        // !? and ..., render their individual symbols until conversion.
-        let compound_symbol = settings
-            .romaji
-            .iter()
-            .filter(|(key, rule)| {
-                key.len() > 1
-                    && pending.starts_with(*key)
-                    && key.bytes().all(|b| b.is_ascii_punctuation())
-                    && matches!(rule, RomajiRule::Pairs(_))
-            })
-            .max_by_key(|(key, _)| key.len())
-            .map(|(key, rule)| (key.len(), rule));
         let find_rule = || {
             (1..=pending.len().min(settings.max_key_len))
                 .rev()
                 .find_map(|len| {
                     let key = &pending[..len];
                     let rule = settings.romaji.get(key)?;
-                    if (matches!(rule, RomajiRule::Final(_)) && (!finalize || len != pending.len()))
-                        || (len > 1
-                            && key.bytes().all(|b| b.is_ascii_punctuation())
-                            && matches!(rule, RomajiRule::Candidates(_)))
-                    {
+                    if matches!(rule, RomajiRule::Final(_)) && (!finalize || len != pending.len()) {
                         None
                     } else {
                         Some((len, rule))
                     }
                 })
         };
-        let found = compound_symbol.or_else(find_rule);
+        let found = find_rule();
         if let Some((len, rule)) = found {
             tail.clear();
             let key = pending[..len].to_owned();
@@ -199,14 +182,6 @@ pub(crate) fn render_with_pending(
                 }
                 RomajiRule::Output(text) | RomajiRule::Final(text) => {
                     out.push_typed(text, Some(&key));
-                    pending.drain(..len);
-                }
-                RomajiRule::Candidates(choices) => {
-                    out.push_typed(&choices[0], Some(&key));
-                    pending.drain(..len);
-                }
-                RomajiRule::Pairs(pairs) => {
-                    out.push_typed(&format!("{}{}", pairs[0].0, pairs[0].1), Some(&key));
                     pending.drain(..len);
                 }
                 RomajiRule::Carry {

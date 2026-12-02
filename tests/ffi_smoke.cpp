@@ -9,7 +9,7 @@
 #include <thread>
 #include <vector>
 
-static constexpr const char* romaji = "romaji={A='あ',KA='か',KO='こ',NN='ん',NI='に',CHI='ち',HA='は',N={final='ん'},NJ={'ん','j'},JI='じ'}";
+static constexpr const char* romaji = "romaji={A='あ',KA='か',KO='こ',NN='ん',NI='に',CHI='ち',HA='は',NJ={'ん','j'},JI='じ'},final={N='ん'}";
 // Release-order recognition: the bundled script's bindings with trigger = "release".
 static constexpr const char* release_script = R"lua(
 trigger = "release"

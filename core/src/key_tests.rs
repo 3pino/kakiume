@@ -237,10 +237,13 @@ fn default_and_text_keep_romaji_and_symbols() {
     let mut c = KakiumeContext::default();
     tap(&mut c, b'!' as u32);
     tap(&mut c, b'?' as u32);
+    assert_eq!(c.preedit(), "！？");
     tap(&mut c, 32);
-    assert!(c.candidates().contains(&"⁉".into()));
+    // Each symbol offers its group; there is no candidate for the pair (⁉ is the user dictionary's job).
+    assert_eq!(c.candidates()[..3], ["！？", "！⁇", "！❓"]);
+    assert!(!c.candidates().contains(&"⁉".into()));
     tap(&mut c, 32);
-    assert_eq!(tap(&mut c, config::ENTER_KEY).commit, "⁉");
+    assert_eq!(tap(&mut c, config::ENTER_KEY).commit, "！⁇");
     let mut c = KakiumeContext::default();
     tap(&mut c, b'[' as u32);
     tap(&mut c, b']' as u32);

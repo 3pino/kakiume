@@ -1,6 +1,6 @@
 //! One editing/commit path for zenz previews, manual clauses and dictionary fallback.
 use crate::{
-    config::{Command, RomajiRule},
+    config::Command,
     input::{render, render_input, render_with_pending, InputRun, InputText},
     last_error, learning, neural, restructure, search, KakiumeContext, Output,
 };
@@ -877,92 +877,49 @@ impl KakiumeContext {
     pub(super) fn choices(&self, reading: &str, protect_pair: bool, index: usize) -> Vec<String> {
         let mut candidates = Vec::new();
         let limit = self.settings.conversion.candidates;
-        let pairs: Vec<_> = self
-            .settings
-            .romaji
-            .values()
-            .filter_map(|rule| {
-                if let RomajiRule::Pairs(pairs) = rule {
-                    Some(pairs)
-                } else {
-                    None
-                }
-            })
-            .collect();
-        let matched_pair = pairs
+        let brackets = &self.settings.brackets;
+        // The bracket pair the reading ends with, as the innermost match: the
+        // pair itself first, then the other pairs of its group.
+        let matched_pair = brackets
             .iter()
-            .filter_map(|pairs| {
-                let (open, close) = &pairs[0];
-                let before_close = reading.strip_suffix(close)?;
-                let start = before_close.rfind(open)?;
+            .flat_map(|group| group.iter().map(move |pair| (group, pair)))
+            .filter_map(|(group, (open, close))| {
+                let before_close = reading.strip_suffix(close.as_str())?;
+                let start = before_close.rfind(open.as_str())?;
                 let inside = &before_close[start + open.len()..];
                 // Do not wrap an unmatched or nested bracket in mismatched alternatives.
-                if inside.contains(open) || inside.contains(close) {
+                if inside.contains(open.as_str()) || inside.contains(close.as_str()) {
                     return None;
                 }
-                Some((start, inside, *pairs))
+                Some((start, inside, group, (open, close)))
             })
-            .max_by_key(|(start, _, _)| *start);
-        if let Some((start, inside, pairs)) = matched_pair {
+            .max_by_key(|(start, ..)| *start);
+        if let Some((start, inside, group, matched)) = matched_pair {
             let prefix = &reading[..start];
             candidates.extend(
-                pairs
-                    .iter()
+                std::iter::once(matched)
+                    .chain(
+                        group
+                            .iter()
+                            .map(|(open, close)| (open, close))
+                            .filter(|pair| *pair != matched),
+                    )
                     .map(|(open, close)| format!("{prefix}{open}{inside}{close}")),
             );
         } else {
             // If a closing symbol follows an opener, replacing only the closing
             // half could produce invalid combinations such as 【」.
-            let unmatched_pair = pairs.iter().any(|group| {
-                let close = &group[0].1;
-                reading.strip_suffix(close).is_some_and(|before| {
-                    pairs
+            let unmatched_pair = brackets.iter().flatten().any(|(_, close)| {
+                reading.strip_suffix(close.as_str()).is_some_and(|before| {
+                    brackets
                         .iter()
-                        .any(|other| other.iter().any(|(open, _)| before.contains(open)))
+                        .flatten()
+                        .any(|(open, _)| before.contains(open.as_str()))
                 })
             });
             if !unmatched_pair && !protect_pair {
-                // A multi-symbol rule describes conversion alternatives, not a
-                // replacement during input: !? reads ！？ and offers ⁉.
-                let compound = self
-                    .settings
-                    .romaji
-                    .iter()
-                    .filter_map(|(key, rule)| {
-                        let RomajiRule::Candidates(choices) = rule else {
-                            return None;
-                        };
-                        if key.len() <= 1 || !key.bytes().all(|b| b.is_ascii_punctuation()) {
-                            return None;
-                        }
-                        let visible = render(key, false, &self.settings);
-                        reading.ends_with(&visible).then_some((visible, choices))
-                    })
-                    .max_by_key(|(visible, _)| visible.len());
-                if let Some((visible, choices)) = compound {
-                    let prefix = &reading[..reading.len() - visible.len()];
-                    candidates.push(reading.to_owned());
-                    for choice in choices {
-                        let alternative = format!("{prefix}{choice}");
-                        if candidates.len() < limit && !candidates.contains(&alternative) {
-                            candidates.push(alternative);
-                        }
-                    }
-                } else if let Some(choices) = self
-                    .settings
-                    .romaji
-                    .values()
-                    .filter_map(|rule| {
-                        if let RomajiRule::Candidates(choices) = rule {
-                            Some(choices)
-                        } else {
-                            None
-                        }
-                    })
-                    .filter(|choices| reading.ends_with(&choices[0]))
-                    .max_by_key(|choices| choices[0].len())
-                {
-                    let prefix = &reading[..reading.len() - choices[0].len()];
+                if let Some((length, choices)) = self.settings.symbol_alternatives(reading) {
+                    let prefix = &reading[..reading.len() - length];
                     candidates.extend(choices.iter().map(|choice| format!("{prefix}{choice}")));
                 }
             }
@@ -1052,15 +1009,15 @@ impl KakiumeContext {
             .iter()
             .map(|s| s.reading.as_str())
             .collect();
-        let protect_pair = self.settings.romaji.values().any(|rule| {
-            let RomajiRule::Pairs(pairs) = rule else {
-                return false;
-            };
-            pairs.iter().any(|(open, close)| {
-                (reading.ends_with(close) && before.contains(open))
-                    || (reading.ends_with(open) && after.contains(close))
-            })
-        });
+        let protect_pair = self
+            .settings
+            .brackets
+            .iter()
+            .flatten()
+            .any(|(open, close)| {
+                (reading.ends_with(close.as_str()) && before.contains(open.as_str()))
+                    || (reading.ends_with(open.as_str()) && after.contains(close.as_str()))
+            });
         let alternatives = &self.segments[index].alternatives;
         let mut candidates = if alternatives.is_empty() {
             self.choices(&reading, protect_pair, index)
