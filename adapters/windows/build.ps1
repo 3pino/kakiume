@@ -63,7 +63,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Composition text test build failed' }
 & (Join-Path $out 'windows_composition_text.exe')
 if ($LASTEXITCODE -ne 0) { throw 'Composition text test failed' }
 & cl.exe /nologo /std:c++17 /EHsc /utf-8 /Fo:"$(Join-Path $out 'windows_language_bar.obj')" `
-    /Fe:"$(Join-Path $out 'windows_language_bar.exe')" "$(Join-Path $root 'tests/windows_language_bar.cpp')" /link user32.lib gdi32.lib advapi32.lib oleaut32.lib
+    /Fe:"$(Join-Path $out 'windows_language_bar.exe')" "$(Join-Path $root 'tests/windows_language_bar.cpp')" /link user32.lib gdi32.lib advapi32.lib oleaut32.lib shell32.lib
 if ($LASTEXITCODE -ne 0) { throw 'Language bar test build failed' }
 & (Join-Path $out 'windows_language_bar.exe')
 if ($LASTEXITCODE -ne 0) { throw 'Language bar test failed' }

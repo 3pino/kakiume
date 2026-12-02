@@ -1206,3 +1206,84 @@ fn ctrl_delete_asks_before_deleting_the_latest_learning() {
     unsafe { kakiume_suspend(&mut ctx) };
     assert_eq!(notice(&ctx), "");
 }
+
+fn take_registration(ctx: &mut KakiumeContext) -> Option<(String, String)> {
+    let (mut reading, mut surface) = (std::ptr::null(), std::ptr::null());
+    let text = |pointer: *const std::ffi::c_char| unsafe {
+        std::ffi::CStr::from_ptr(pointer)
+            .to_str()
+            .unwrap()
+            .to_owned()
+    };
+    (unsafe { kakiume_take_registration(ctx, &mut reading, &mut surface) } == 1)
+        .then(|| (text(reading), text(surface)))
+}
+const F7: u32 = config::F1_KEY + 6;
+
+#[test]
+fn ctrl_f7_offers_the_word_being_typed_converted_or_just_committed() {
+    let store = Arc::new(Store::memory(2.0));
+    let mut ctx = context(&store, 1.0);
+    // Nothing typed and nothing committed: an empty form, and the key is taken.
+    assert!(press(&mut ctx, F7, config::CTRL).consumed);
+    assert_eq!(
+        take_registration(&mut ctx),
+        Some((String::new(), String::new()))
+    );
+    assert_eq!(take_registration(&mut ctx), None);
+    // Typing: the reading only; the input stays as it was.
+    text(&mut ctx, "hashiwo");
+    drain(&mut ctx);
+    assert!(press(&mut ctx, F7, config::CTRL).consumed);
+    assert_eq!(
+        take_registration(&mut ctx),
+        Some(("はしを".into(), String::new()))
+    );
+    assert_eq!(ctx.preedit(), "箸を");
+    // Converting: the focused clause with the surface now selected.
+    text(&mut ctx, "wataru");
+    drain(&mut ctx);
+    key(&mut ctx, b' ' as u32);
+    drain(&mut ctx);
+    key(&mut ctx, b' ' as u32);
+    assert!(ctx.in_conversion());
+    let segment = &ctx.segments[ctx.focused_segment];
+    let focused = (
+        segment.reading.clone(),
+        segment.candidates[segment.selected].clone(),
+    );
+    assert!(!focused.1.is_empty() && focused.1 != focused.0);
+    press(&mut ctx, F7, config::CTRL);
+    assert_eq!(take_registration(&mut ctx), Some(focused.clone()));
+    assert!(ctx.in_conversion());
+    // Just committed: that clause, until the next input starts.
+    assert_eq!(key(&mut ctx, config::ENTER_KEY), "橋を渡る");
+    press(&mut ctx, F7, config::CTRL);
+    assert_eq!(take_registration(&mut ctx), Some(focused));
+    text(&mut ctx, "ha");
+    press(&mut ctx, F7, config::CTRL);
+    assert_eq!(
+        take_registration(&mut ctx),
+        Some(("は".into(), String::new()))
+    );
+    press(&mut ctx, config::ESCAPE_KEY, 0);
+    press(&mut ctx, F7, config::CTRL);
+    assert_eq!(
+        take_registration(&mut ctx),
+        Some((String::new(), String::new()))
+    );
+    // A commit without conversion offers its whole text; one equal to the reading has no surface.
+    text(&mut ctx, "hashi");
+    drain(&mut ctx);
+    let committed = key(&mut ctx, config::ENTER_KEY);
+    assert!(!committed.is_empty() && committed != "はし");
+    press(&mut ctx, F7, config::CTRL);
+    assert_eq!(
+        take_registration(&mut ctx),
+        Some(("はし".into(), committed))
+    );
+    // With Japanese input off, the key is not ours.
+    ctx.set_ime_enabled(false);
+    assert!(!press(&mut ctx, F7, config::CTRL).consumed);
+    assert_eq!(take_registration(&mut ctx), None);
+}

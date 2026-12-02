@@ -107,11 +107,13 @@ fn conversion_keeps_live_selection_and_publishes_only_the_final_pinned_list() {
 
 #[test]
 fn pinned_choice_keeps_the_reading_fallback_at_capacity() {
-    let (mut ctx, _) = context(None, false);
+    let limit = 50;
+    let mut settings = config::test_settings().unwrap();
+    settings.conversion.candidates = limit;
+    let (mut ctx, _) = context_with_settings(settings, None, false);
     text(&mut ctx, "hashi");
     command(&mut ctx, b' ' as u32, 0);
     drain(&mut ctx);
-    let limit = ctx.settings.conversion.candidates;
     ctx.segments[0].candidates = (0..limit).map(|i| format!("候補{i}")).collect();
     ctx.segments[0].candidates[limit - 2] = "はし".into();
     ctx.prefer(0, "橋".into());

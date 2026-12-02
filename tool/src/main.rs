@@ -5,6 +5,7 @@
 
 mod fonts;
 mod pages;
+mod register;
 
 use eframe::egui;
 use kakiume_core::{learning, userdict, PersonalFiles};
@@ -30,13 +31,18 @@ impl Page {
 struct Options {
     page: Page,
     settings: Option<PathBuf>,
+    /// `--register`: only the window that adds one word, with this reading and surface.
+    register: Option<(String, String)>,
 }
 
 fn options() -> Result<Options, String> {
     let mut options = Options {
         page: Page::History,
         settings: None,
+        register: None,
     };
+    let (mut reading, mut surface) = (String::new(), String::new());
+    let mut register = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -46,13 +52,21 @@ fn options() -> Result<Options, String> {
                     .ok_or("--page must be history, dictionary or settings")?;
             }
             "--settings" => options.settings = Some(args.next().ok_or("--settings needs a path")?.into()),
+            "--register" => register = true,
+            "--reading" => reading = args.next().ok_or("--reading needs a text")?,
+            "--surface" => surface = args.next().ok_or("--surface needs a text")?,
             _ => {
                 return Err(
-                    "usage: kakiume-tool [--page history|dictionary|settings] [--settings settings.lua]"
+                    "usage: kakiume-tool [--page history|dictionary|settings] [--settings settings.lua]\n       kakiume-tool --register [--reading <hiragana>] [--surface <text>] [--settings settings.lua]"
                         .into(),
                 )
             }
         }
+    }
+    if register {
+        options.register = Some((reading, surface));
+    } else if !reading.is_empty() || !surface.is_empty() {
+        return Err("--reading and --surface need --register".into());
     }
     Ok(options)
 }
@@ -242,6 +256,31 @@ fn main() -> eframe::Result {
             std::process::exit(2);
         }
     };
+    if let Some((reading, surface)) = options.register.clone() {
+        // The IME's Ctrl+F7: a small window on top, closed once the word is added.
+        let path = options
+            .settings
+            .clone()
+            .or_else(|| kakiume_core::default_path().ok())
+            .and_then(|path| kakiume_core::personal_files(&path).ok())
+            .and_then(|files| files.user_dictionary);
+        let native = eframe::NativeOptions {
+            viewport: egui::ViewportBuilder::default()
+                .with_title("kakiume 単語登録")
+                .with_inner_size([420.0, 230.0])
+                .with_resizable(false)
+                .with_always_on_top(),
+            ..Default::default()
+        };
+        return eframe::run_native(
+            "kakiume-register",
+            native,
+            Box::new(move |cc| {
+                fonts::install(&cc.egui_ctx);
+                Ok(Box::new(register::Register::new(path, reading, surface)))
+            }),
+        );
+    }
     let native = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("kakiume ツール")

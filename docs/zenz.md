@@ -22,7 +22,7 @@ return {
     threads = 2,
     gpu_layers = 0,
     inference_limit = 2,
-    candidates = 50,
+    candidates = 0,
     english = true,
     numbers = true,
     margin = 1.0,
@@ -41,7 +41,7 @@ return {
 | `model_version` | `"v3"` | `"v3.2"` で右文脈マーカーを利用。対応するモデルに限る |
 | `threads` | `2` | CPU 推論スレッド数、1〜64 |
 | `gpu_layers` | `0` | GPU へ移す層数、0〜999。GPU 対応ビルドが別途必要 |
-| `candidates` | `50` | 1文節に並べる候補の最大数、1〜200。辞書の候補はこの数まで出す（Windows の候補窓は10件ずつ表示し、選択に合わせて送る） |
+| `candidates` | `0` | 1文節に並べる候補の最大数、1〜10000。`0` は上限なしで、探索が見つけた候補をすべて並べる（探索の状態数に上限があるので、無限にはならない）。Windows の候補窓・fcitx5 は10件ずつ表示し、選択に合わせて送る |
 | `english` | `true` | `false` で、辞書の語のうち表記に英字（全角を含む）がある語（「PC」「3D」「T」など）を候補に出さない。下記 |
 | `numbers` | `true` | `false` で、辞書の語のうち表記に数字（全角を含む）がある語（「1」「5回」など）を候補に出さない。漢数字は対象外。下記 |
 | `inference_limit` | `2` | 拡縮でできた文節の先頭を決めるときの接頭辞修正の最大反復数、1〜8 |

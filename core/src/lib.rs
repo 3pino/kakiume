@@ -57,6 +57,13 @@ pub struct KakiumeContext {
     sensitive: bool,
     /// A question the adapters show (`kakiume_notice`); it owns the next key.
     confirm: Option<composition::Confirm>,
+    /// The clause (reading, surface) of the latest commit, until the next input
+    /// starts or the field loses focus: `register_word` offers it.
+    recent_commit: Option<(String, String)>,
+    /// A word to register (`register_word`), for the adapters to take with
+    /// `kakiume_take_registration`.
+    registration: Option<(String, String)>,
+    registration_text: Option<(CString, CString)>,
 }
 impl KakiumeContext {
     fn try_with_settings(settings: Arc<Settings>) -> Result<Self, String> {
@@ -111,6 +118,9 @@ impl KakiumeContext {
             key_runtime: Some(runtime),
             sensitive: false,
             confirm: None,
+            recent_commit: None,
+            registration: None,
+            registration_text: None,
         })
     }
     #[cfg(test)]
@@ -443,6 +453,7 @@ pub unsafe extern "C" fn kakiume_suspend(context: *mut KakiumeContext) {
         let _ = catch_unwind(AssertUnwindSafe(|| {
             (*context).keyboard.suspend();
             (*context).confirm = None;
+            (*context).recent_commit = None;
             (*context).pending_conversion = None;
             (*context).neural.submit(&(*context).settings, None);
         }));
@@ -486,6 +497,33 @@ pub unsafe extern "C" fn kakiume_notice(context: *const KakiumeContext) -> *cons
         .confirm
         .as_ref()
         .map_or(c"".as_ptr(), |confirm| confirm.message.as_ptr())
+}
+/// A word the user asked to register (`register_word`): the reading and the
+/// surface to fill in, either of them possibly empty. Returns 1 once per
+/// request, 0 when there is none; the texts stay valid until the next call on
+/// this context. The adapters then open `kakiume-tool --register`.
+/// # Safety
+/// Context is a live context without concurrent mutation; the out pointers
+/// are null or writable.
+#[no_mangle]
+pub unsafe extern "C" fn kakiume_take_registration(
+    context: *mut KakiumeContext,
+    reading: *mut *const c_char,
+    surface: *mut *const c_char,
+) -> u8 {
+    if context.is_null() || reading.is_null() || surface.is_null() {
+        return 0;
+    }
+    let context = &mut *context;
+    let Some((word_reading, word_surface)) = context.registration.take() else {
+        return 0;
+    };
+    let text = |text: String| CString::new(text.replace('\0', "")).unwrap_or_default();
+    let (word_reading, word_surface) = (text(word_reading), text(word_surface));
+    *reading = word_reading.as_ptr();
+    *surface = word_surface.as_ptr();
+    context.registration_text = Some((word_reading, word_surface));
+    1
 }
 /// Whether Japanese input is on (the adapters' あ/A indicator).
 /// # Safety

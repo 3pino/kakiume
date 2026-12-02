@@ -39,12 +39,15 @@ pub enum Pos {
     ProperNoun,
     PersonName,
     PlaceName,
+    /// A noun that takes する (勉強, 設定, 実行).
+    SahenNoun,
     /// A short reading for a longer text (よろ → よろしくお願いします).
     Abbreviation,
 }
 impl Pos {
-    pub const ALL: [Pos; 5] = [
+    pub const ALL: [Pos; 6] = [
         Pos::Noun,
+        Pos::SahenNoun,
         Pos::ProperNoun,
         Pos::PersonName,
         Pos::PlaceName,
@@ -57,6 +60,7 @@ impl Pos {
             Pos::ProperNoun => "固有名詞",
             Pos::PersonName => "人名",
             Pos::PlaceName => "地名",
+            Pos::SahenNoun => "名詞サ変",
             Pos::Abbreviation => "短縮よみ",
         }
     }
@@ -70,6 +74,7 @@ impl Pos {
             Pos::ProperNoun => 1,
             Pos::PersonName => 2,
             Pos::PlaceName => 3,
+            Pos::SahenNoun => 4,
         }
     }
 }
@@ -327,7 +332,14 @@ impl Words {
         let mut words = Self::default();
         let mut missing = false;
         for (index, entry) in entries.iter().enumerate() {
-            let Some((left, right)) = dict.pos_ids(entry.pos.class()) else {
+            // Tables built before 名詞サ変 existed lack it: the word is a plain
+            // noun until the table is rebuilt (`kakiume-dict add-pos`).
+            let ids = dict.pos_ids(entry.pos.class()).or_else(|| {
+                (entry.pos == Pos::SahenNoun)
+                    .then(|| dict.pos_ids(Pos::Noun.class()))
+                    .flatten()
+            });
+            let Some((left, right)) = ids else {
                 missing = true;
                 continue;
             };

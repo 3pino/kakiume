@@ -16,7 +16,7 @@ return {
     -- threads = 2,
     -- gpu_layers = 0, -- CPU by default; GPU also requires a cuda/vulkan build
     -- inference_limit = 2, -- prefix-repair rounds during explicit conversion
-    -- candidates = 50, -- candidates listed per clause (1..200)
+    -- candidates = 0, -- candidates listed per clause (1..10000); 0 lists all that the search finds
     -- english = true,  -- false: the dictionary offers no words written with Latin letters ("PC", "3D")
     -- numbers = true,  -- false: the dictionary offers no words written with digits ("5回", "1")
   },

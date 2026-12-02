@@ -148,8 +148,25 @@ inline UINT kakiume_mode_menu(bool enabled, int paused, POINT point, HMODULE mod
     return chosen;
 }
 
-// Starts kakiume-tool.exe from the directory of this DLL.
-inline bool kakiume_launch_tool(HMODULE module, const wchar_t* page) {
+// Appends one command-line argument, quoted for CommandLineToArgvW and the
+// C runtime: backslashes only count in front of a quote.
+inline void kakiume_append_argument(std::wstring& command, const std::wstring& argument) {
+    command += L" \"";
+    size_t backslashes = 0;
+    for (wchar_t ch : argument) {
+        if (ch == L'\\') { ++backslashes; continue; }
+        if (ch == L'"') command.append(backslashes * 2 + 1, L'\\');
+        else command.append(backslashes, L'\\');
+        command += ch;
+        backslashes = 0;
+    }
+    command.append(backslashes * 2, L'\\');
+    command += L'"';
+}
+
+// Starts kakiume-tool.exe, from the directory of this DLL, with `arguments`
+// (already quoted, each after a space).
+inline bool kakiume_start_tool(HMODULE module, const std::wstring& arguments) {
     wchar_t path[MAX_PATH];
     DWORD n = GetModuleFileNameW(module, path, MAX_PATH);
     if (!n || n == MAX_PATH) return false;
@@ -158,7 +175,7 @@ inline bool kakiume_launch_tool(HMODULE module, const wchar_t* page) {
     if (slash == std::wstring::npos) return false;
     tool.resize(slash + 1);
     tool += L"kakiume-tool.exe";
-    std::wstring command = L"\"" + tool + L"\" --page " + page;
+    std::wstring command = L"\"" + tool + L"\"" + arguments;
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
@@ -167,6 +184,22 @@ inline bool kakiume_launch_tool(HMODULE module, const wchar_t* page) {
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
     return true;
+}
+
+// Opens a page of the tool: "history", "dictionary" or "settings".
+inline bool kakiume_launch_tool(HMODULE module, const wchar_t* page) {
+    std::wstring arguments = L" --page ";
+    arguments += page;
+    return kakiume_start_tool(module, arguments);
+}
+
+// Opens the word registration window, with the reading and surface filled in.
+inline bool kakiume_launch_registration(HMODULE module, const std::wstring& reading, const std::wstring& surface) {
+    std::wstring arguments = L" --register --reading";
+    kakiume_append_argument(arguments, reading);
+    arguments += L" --surface";
+    kakiume_append_argument(arguments, surface);
+    return kakiume_start_tool(module, arguments);
 }
 
 class KakiumeModeButton final : public ITfLangBarItemButton, public ITfSource {

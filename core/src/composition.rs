@@ -552,8 +552,48 @@ impl KakiumeContext {
         clauses(&preview.segments, &preview.input, true)
     }
 
+    /// The word `register_word` offers. In conversion, the focused clause;
+    /// while typing, the reading only. A commit (`committing`) that was not
+    /// converted offers its whole text. A surface equal to the reading is left out.
+    pub(super) fn registration_draft(&self, committing: bool) -> (String, String) {
+        let (reading, surface) = if let Some(segment) = self
+            .segments
+            .get(self.focused_segment)
+            .filter(|_| self.in_conversion())
+        {
+            let (reading, surface) = clause_key(segment).unwrap_or_else(|| {
+                (
+                    segment.reading.clone(),
+                    segment.candidates[segment.selected].clone(),
+                )
+            });
+            (reading, surface)
+        } else {
+            let mut typed = self.kana.text();
+            typed.push_str(&render(&self.raw, true, &self.settings));
+            let surface = if committing {
+                self.preview_text(true).unwrap_or_else(|| typed.clone())
+            } else {
+                String::new()
+            };
+            (typed, surface)
+        };
+        let reading = kana_text(&reading, true);
+        let surface = if surface == reading {
+            String::new()
+        } else {
+            surface
+        };
+        (reading, surface)
+    }
+
     pub(super) fn finish(&mut self) -> String {
         let clauses = self.committed_clauses();
+        if self.ime_enabled
+            && (self.in_conversion() || !self.raw.is_empty() || !self.kana.is_empty())
+        {
+            self.recent_commit = Some(self.registration_draft(true));
+        }
         let text = if self.in_conversion() {
             self.conversion_text()
         } else {
@@ -677,6 +717,10 @@ impl KakiumeContext {
     }
 
     pub(super) fn sync_neural(&mut self) {
+        // A new input ends the "just committed" word.
+        if self.in_conversion() || !self.raw.is_empty() || !self.kana.is_empty() {
+            self.recent_commit = None;
+        }
         if self
             .conversion_layout
             .as_ref()
@@ -1028,7 +1072,8 @@ impl KakiumeContext {
             let mut choices = Vec::new();
             // Interleave ranks, so later readings are not crowded out by the
             // candidates of the first reading. Configuration order breaks ties.
-            for rank in 0..self.settings.conversion.candidates {
+            let longest = branches.iter().map(Vec::len).max().unwrap_or(0);
+            for rank in 0..longest {
                 for branch in &branches {
                     if let Some(choice) = branch.get(rank) {
                         if choices.len() < self.settings.conversion.candidates
@@ -1366,6 +1411,14 @@ impl KakiumeContext {
                 }
                 // The candidate list and selection stay as published.
                 self.segments[self.focused_segment].unlearned = Some(surface);
+            }
+            Command::RegisterWord if self.ime_enabled => {
+                let idle = !self.in_conversion() && self.raw.is_empty() && self.kana.is_empty();
+                self.registration = Some(if idle {
+                    self.recent_commit.clone().unwrap_or_default()
+                } else {
+                    self.registration_draft(false)
+                });
             }
             Command::ForgetLast if self.ime_enabled => {
                 let Some(store) = self.settings.learning.clone() else {

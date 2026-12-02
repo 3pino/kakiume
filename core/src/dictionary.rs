@@ -23,11 +23,12 @@ enum Model {
 
 /// Parts of speech a user dictionary word can take, by their dictionary
 /// features (IPADIC style; Mozc's id.def uses the same names).
-pub(crate) const POS_FEATURES: [&[&str]; 4] = [
+pub(crate) const POS_FEATURES: [&[&str]; 5] = [
     &["名詞", "一般"],
     &["名詞", "固有名詞", "一般"],
     &["名詞", "固有名詞", "人名", "一般"],
     &["名詞", "固有名詞", "地域", "一般"],
+    &["名詞", "サ変接続"],
 ];
 
 #[derive(Debug, Default)]
@@ -761,6 +762,15 @@ impl Dictionary {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sahen_nouns_are_found_in_id_def_by_their_plain_feature_string() {
+        let ids = "0 BOS/EOS,*,*,*,*,*,*\n1 名詞,一般,*,*,*,*,*\n2 名詞,サ変接続,*,*,*,*,する\n3 名詞,サ変接続,*,*,*,*,*\n";
+        let (size, pos) = mozc_ids(ids).unwrap();
+        assert_eq!(size, 4);
+        assert_eq!(pos[0], Some((1, 1)));
+        assert_eq!(pos[4], Some((3, 3)));
+        assert_eq!(pos[1], None);
+    }
     #[test]
     fn mozc_source_and_eos() {
         let dir = std::env::temp_dir().join(format!("kakiume-mozc-fixture-{}", std::process::id()));

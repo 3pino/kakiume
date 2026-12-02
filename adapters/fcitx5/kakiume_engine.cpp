@@ -225,6 +225,10 @@ private:
         // candidates; the core takes the next key as the answer.
         if (const char* notice = state->core ? kakiume_notice(state->core) : nullptr; notice && *notice)
             panel.setAuxUp(fcitx::Text(notice));
+        // register_word (Ctrl>F7): the tool's small window, with the word filled in.
+        if (const char* reading = nullptr, *surface = nullptr;
+            state->core && kakiume_take_registration(state->core, &reading, &surface))
+            fcitx::startProcess({KAKIUME_TOOL_PATH, "--register", "--reading", reading, "--surface", surface});
         const bool composing = result.preedit && *result.preedit;
         state->has_preedit = composing;
         if (composing) {

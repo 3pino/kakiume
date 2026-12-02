@@ -24,6 +24,7 @@ return {
 | `input` | `Backspace` | `delete_char` |
 | `input` | `Escape` | `delete_all` |
 | `input` | `Ctrl>Delete` | `forget_last` |
+| `input` | `Ctrl>F7` | `register_word` |
 | `input` | `F6` | `hiragana` |
 | `input` | `F7` | `katakana` |
 | `input` | `F8` | `half_katakana` |
@@ -42,6 +43,7 @@ return {
 | `conversion` | `Escape` | `cancel` |
 | `conversion` | `Backspace` | `cancel` |
 | `conversion` | `Ctrl>Delete` | `forget_candidate` |
+| `conversion` | `Ctrl>F7` | `register_word` |
 | `conversion` | `F6` | `hiragana` |
 | `conversion` | `F7` | `katakana` |
 | `conversion` | `F8` | `half_katakana` |
@@ -65,7 +67,7 @@ function keyevent() default() end
 ```
 
 - 同時押しは `+` で順不同、`>` で段階順を指定する。キー数に上限はない（同じキーは重複できない）。解放時に主キーと修飾キーを正確に照合する。A↓B↓A↑B↑は単押し2回、A↓B↓B↑A↑はA修飾のB。修飾付き入力に単独バインドを無条件適用しない。記号は現在の配列に従い、キー名は [key-names.md](key-names.md) を参照。
-- `context` は `input`（入力中）、`conversion`（文節編集中）、`imeoff`（IMEオフ）。`command` は `convert`、`candidate_next`、`candidate_prev`、`segment_shorter`、`segment_longer`、`focus_prev`、`focus_next`、`delete_char`、`delete_all`、`ime_off`、`ime_on`、`katakana`、`hiragana`、`half_katakana`、`alphabet`、`half_alphabet`、`commit`、`cancel`、`forget_candidate`、`forget_last`。キー名は `docs/key-names.md` の名前に加え、`Enter`、`Backspace`、`Escape`、`Up`、`Down`、`Left`、`Right`、`Henkan`、`Muhenkan` を指定できる。異なるキー表記が同一コンテキストの同じ組み合わせへ正規化されるとエラー。bindings はローマ字表・`keyevent()` より常に優先する。入力が空等でコマンドを適用できない場合は `default()` へ戻す。配送切り替えの `modifiers_pass` / `modifiers_hold` も利用できる。
+- `context` は `input`（入力中）、`conversion`（文節編集中）、`imeoff`（IMEオフ）。`command` は `convert`、`candidate_next`、`candidate_prev`、`segment_shorter`、`segment_longer`、`focus_prev`、`focus_next`、`delete_char`、`delete_all`、`ime_off`、`ime_on`、`katakana`、`hiragana`、`half_katakana`、`alphabet`、`half_alphabet`、`commit`、`cancel`、`forget_candidate`、`forget_last`、`register_word`。キー名は `docs/key-names.md` の名前に加え、`Enter`、`Backspace`、`Escape`、`Up`、`Down`、`Left`、`Right`、`Henkan`、`Muhenkan` を指定できる。異なるキー表記が同一コンテキストの同じ組み合わせへ正規化されるとエラー。bindings はローマ字表・`keyevent()` より常に優先する。入力が空等でコマンドを適用できない場合は `default()` へ戻す。配送切り替えの `modifiers_pass` / `modifiers_hold` も利用できる。
 - 入力中の `passthrough` 指定キー（既定は矢印とBackspace）は、bindings に一致しなければフックを呼ばずアプリへそのまま渡す。長押しもできる。詳細は [keyevent.md](keyevent.md#入力中にアプリへそのまま渡すキー)。
 - 既定では入力中の Backspace (`delete_char`) は元の入力の末尾1文字を消し（OR範囲は丸ごと）、Escape (`delete_all`) は未確定文字列を破棄する。いずれも確定しない。`ime_off` は未確定入力を全消去して英語モードへ切り替え、`Henkan` (`ime_on`) で再開できる（入力がない状態でも受け付ける）。変換中の `katakana` は読みを全角カタカナの候補にして選択する。Enter 等で確定するまで入力欄に確定しない。IMEオフ状態は入力コンテキストごとに保持する。
 - Space も他の保持キーと同じ。複合規則の先頭になる場合、単独コマンドは解放時まで保留され、`Space+E` 等が成立した場合は実行しない。単独バインドを使わず押したSpaceは通常の半角スペースとして扱う。Enter・Backspace の動作も `bindings` の設定のみで決まり、コアには専用の削除・確定イベントはない。
@@ -264,6 +266,17 @@ press("Enter") -- そのキーが押されたものとして default() と同じ
 `alphabet` / `half_alphabet` の対象は **romaji として打鍵した部分**だけ。`insert` で入れた文字列・固定表記・OR入力を含む文節には適用できない（`default()` へ戻る）。文節の境界が打鍵の途中（`kya` の き｜ゃ など）にある場合も適用できない。ローマ字は小文字で保持するので、Shift を押して打った文字も小文字から始まる。`half_katakana` は固定表記の部分をそのまま残す。`alphabet` / `half_alphabet` で選んだ表記は確定しても学習しない（`hiragana` / `katakana` / `half_katakana` は手動で選んだ候補と同じく学習する）。
 
 <a id="forget_last"></a>`forget_last`: 直前に学習した確定1件を履歴から削除する（`input` の標準 `Ctrl>Delete`。未確定文字列があるかどうかは問わない）。すぐには消さず、キャレット付近に「直前の学習「…」を削除しますか？」と出して答えを待つ。**Enter または Y** で削除し、**それ以外のキー**（Escape など）はやめる。答えのキーはアプリへ渡さない。フォーカスの移動・IMEオフでもやめる。学習していなければ（学習が無効、履歴が空）適用不可で、`Ctrl>Delete` はアプリへ渡る。履歴があるあいだは、`input` の `Ctrl>Delete` をIMEが受け取るので、アプリ側の「単語単位の前方削除」は使えない（別のキーに割り当て直せる）。履歴ツールの「削除」と同じく、その確定が教えた文節・組・単語をすべて消す。
+
+<a id="register_word"></a>`register_word`: ユーザー辞書に語を登録する小さなウィンドウ（`kakiume-tool --register`）を開く（`input` と `conversion` の標準 `Ctrl>F7`）。読みと表記を、そのときの状態から入れておく。IMEがオフのときは何もしない。
+
+| そのときの状態 | 読み | 表記 |
+|---|---|---|
+| 入力中（変換前） | 打った読み全体（ひらがな） | 空 |
+| 文節編集中 | フォーカス中の文節の読み | その文節で選択中の表記 |
+| 確定した直後（次の入力を始めるか、入力欄を離れるまで） | 確定した文節の読み。文節編集で確定したときはフォーカスしていた文節、変換せずに確定したときは確定した全体 | 同じ文節の表記（読みと同じなら空） |
+| 上のどれでもない | 空 | 空 |
+
+ウィンドウは、読みが空なら読みに、そうでなければ表記にカーソルを置く。品詞を選び、Enter か「登録」でユーザー辞書へ追加して閉じる（Esc で閉じるだけ）。登録した語は、新しく入力を始めると変換に使われる。ユーザー辞書が無効の設定では登録できない。キーはアプリへ渡らない。
 
 `forget_candidate` は、フォーカス中の文節の読みと選択中の表記を含む**最後に学習した確定1件**だけを履歴から削除する。例えば「これは良いと思う」「あれは良いとはいえない」の順に学習した後で「良い」を忘れると、後の「あれは良いとはいえない」の記録だけが消え、前の記録は残る。その確定で記録した文節の組（直前の文節との組）も一緒に消える。候補窓の並びと選択はその場では変えない。忘れた表記のまま確定しても、その文節は再学習しない。学習が無効（`learning = {enabled = false}`）なら適用不可。履歴の仕組みは [configuration.md](configuration.md#変換履歴の学習) を参照。
 

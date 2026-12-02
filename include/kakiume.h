@@ -159,6 +159,12 @@ void kakiume_learn_external_commit(KakiumeContext *context);
  * accept, anything else declines) and does not return it to the host. The pointer
  * is valid until the next call on this context; do not free it. */
 const char *kakiume_notice(const KakiumeContext *context);
+/* A word the user asked to register (the register_word command, Ctrl>F7). Returns
+ * 1 once per request and sets *reading and *surface (UTF-8, either may be ""); 0
+ * when there is none. The strings are valid until the next call on this context;
+ * do not free them. Adapters then run `kakiume-tool --register --reading ...
+ * --surface ...`. */
+uint8_t kakiume_take_registration(KakiumeContext *context, const char **reading, const char **surface);
 /* Japanese input on (1) or off (0): the adapters' あ/A indicator. */
 uint8_t kakiume_ime_enabled(const KakiumeContext *context);
 /* Switch from outside the key bindings (tray indicator). Turning input off

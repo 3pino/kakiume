@@ -365,6 +365,7 @@ pub enum Command {
     ModifiersHold,
     ForgetCandidate,
     ForgetLast,
+    RegisterWord,
 }
 
 impl Command {
@@ -391,6 +392,7 @@ impl Command {
         (Self::ModifiersHold, "modifiers_hold"),
         (Self::ForgetCandidate, "forget_candidate"),
         (Self::ForgetLast, "forget_last"),
+        (Self::RegisterWord, "register_word"),
     ];
     pub(crate) fn parse(name: &str) -> Result<Self, String> {
         Self::ALL
@@ -1009,7 +1011,17 @@ fn parse_conversion(
     };
     options.inference_limit =
         integer("inference_limit", options.inference_limit as i64, 1, 8)? as usize;
-    options.candidates = integer("candidates", options.candidates as i64, 1, 200)? as usize;
+    // 0 lists every candidate the search finds.
+    if let Some(limit) = match table
+        .get::<Value>("candidates")
+        .map_err(|e| e.to_string())?
+    {
+        Value::Nil => None,
+        Value::Integer(value) if (0..=10_000).contains(&value) => Some(value as usize),
+        _ => return Err("conversion.candidates must be an integer in 0..10000".into()),
+    } {
+        options.candidates = if limit == 0 { usize::MAX } else { limit };
+    }
     options.live_window = integer("live_window", options.live_window as i64, 0, 400)? as usize;
     options.live_context = integer("live_context", options.live_context as i64, 0, 128)? as usize;
     options.threads = integer("threads", options.threads as i64, 1, 64)? as i32;
@@ -1373,14 +1385,27 @@ mod tests {
         let mut strict = crate::neural::Options::default();
         parse_conversion(&mut strict, &returned_table(&lua).unwrap(), Path::new(".")).unwrap();
         assert!(!strict.english && !strict.numbers);
-        assert_eq!(defaults.conversion.candidates, 50);
+        assert_eq!(defaults.conversion.candidates, usize::MAX);
+        let lua = execute_source(b"return {conversion={candidates=0}}", "test").unwrap();
+        let mut unlimited = crate::neural::Options {
+            candidates: 5,
+            ..Default::default()
+        };
+        parse_conversion(
+            &mut unlimited,
+            &returned_table(&lua).unwrap(),
+            Path::new("."),
+        )
+        .unwrap();
+        assert_eq!(unlimited.candidates, usize::MAX);
         assert_eq!(defaults.conversion.live_window, 15);
         assert_eq!(defaults.conversion.live_context, 15);
         for source in [
             "return {conversion={live_window=-1}}",
             "return {conversion={live_context=129}}",
-            "return {conversion={candidates=0}}",
-            "return {conversion={candidates=201}}",
+            "return {conversion={candidates=-1}}",
+            "return {conversion={candidates=10001}}",
+            "return {conversion={candidates='5'}}",
             "return {conversion={margin=-1}}",
             "return {conversion={margin='1'}}",
             "return {conversion=false}",

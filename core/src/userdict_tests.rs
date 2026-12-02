@@ -130,6 +130,26 @@ fn registered_words_rank_first_with_their_part_of_speech() {
 }
 
 #[test]
+fn a_sahen_noun_uses_its_own_ids_or_the_plain_noun_when_the_table_lacks_them() {
+    let dir = temp_dir("sahen");
+    let path = dir.join("user_dictionary.tsv");
+    let mut dict = dictionary();
+    let store = Store::new(path.clone(), userdict::DEFAULT_GUARD_MARGIN);
+    let words = [entry("かきうめ", "書埋", Pos::SahenNoun)];
+    userdict::write(&path, &words).unwrap();
+    assert_eq!(userdict::read(&path).unwrap().0, words);
+    assert!(std::fs::read_to_string(&path).unwrap().contains("名詞サ変"));
+    // An older table has no 名詞サ変: the word works as a plain noun, silently.
+    store.refresh(Some(&dict)).unwrap();
+    assert_eq!(ranked(&store, &dict, "かきうめ")[0], "書埋");
+    // With ids of its own in the table, those are used instead.
+    dict.pos[4] = Some((1, 1));
+    store.refresh(Some(&dict)).unwrap();
+    assert_eq!(ranked(&store, &dict, "かきうめ")[0], "書埋");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn sessions_convert_with_registered_words_and_the_tool_finds_the_files() {
     let dir = temp_dir("session");
     std::fs::write(

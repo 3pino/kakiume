@@ -464,6 +464,7 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
             }
             if (!unchanged && (FAILED(hr) || output->candidate_count == 0 || preedit.empty())) service_->hide_candidates();
             if (SUCCEEDED(hr)) service_->update_notice(context_.Get(), cookie, current->core, current->composition.Get());
+            service_->open_registration(current->core);
             kakiume_result_destroy(output);
             if (FAILED(hr)) {
                 trace("edit_failed session=%p hr=%08lx host_changed=%d ms=%llu", current,
@@ -690,6 +691,15 @@ public:
     }
     void hide_candidates() { notice_visible_ = false; if (candidates_window_) ShowWindow(candidates_window_, SW_HIDE); }
     bool notice_visible_ = false;
+    // The register_word command (Ctrl>F7): the core hands over the reading and
+    // surface, and the tool's small window takes it from there.
+    void open_registration(KakiumeContext* core) {
+        const char* reading = nullptr;
+        const char* surface = nullptr;
+        if (!kakiume_take_registration(core, &reading, &surface)) return;
+        if (!kakiume_launch_registration(g_module, wide(reading), wide(surface)))
+            trace("register_word_launch_failed error=%lu", GetLastError());
+    }
     // A question from the core (the forget_last confirmation) is shown like the
     // candidates, beside the composition or the caret, and hidden once answered.
     void update_notice(ITfContext* context, TfEditCookie cookie, KakiumeContext* core, ITfComposition* composition) {

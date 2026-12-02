@@ -19,7 +19,8 @@ pub(crate) struct Options {
     pub model: PathBuf,
     pub right_context: bool,
     pub inference_limit: usize,
-    /// How many candidates a clause lists at most.
+    /// How many candidates a clause lists at most (`usize::MAX`: as many as
+    /// the search finds).
     pub candidates: usize,
     pub threads: i32,
     pub gpu_layers: u32,
@@ -43,7 +44,7 @@ impl Default for Options {
             model: PathBuf::new(),
             right_context: false,
             inference_limit: 2,
-            candidates: 50,
+            candidates: usize::MAX,
             threads: 2,
             gpu_layers: 0,
             margin: 1.0,

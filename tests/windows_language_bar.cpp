@@ -1,5 +1,6 @@
 // The taskbar input mode button without TSF: icons, sink updates, clicks.
 #include "../adapters/windows/language_bar.h"
+#include <shellapi.h>
 #include <cassert>
 #include <cstdio>
 #include <vector>
@@ -110,5 +111,22 @@ int main() {
     source->Release();
     assert(button->Release() == 0);
     std::puts("PASS: kana/A icons for both taskbar themes, menu without a host window, single-sink updates, click toggling and detach");
+    // Arguments of the registration window survive the command line, quotes and backslashes included.
+    auto parse = [](const std::wstring& command) {
+        int count = 0;
+        LPWSTR* items = CommandLineToArgvW((L"tool.exe" + command).c_str(), &count);
+        assert(items);
+        std::vector<std::wstring> result(items + 1, items + count);
+        LocalFree(items);
+        return result;
+    };
+    for (const wchar_t* text : {L"", L"\u3057\u3093\u305e\u3046", L"a b", L"say \"hi\"", L"dir\\", L"dir\\\"x", L"\\\\server\\share\\", L"--surface"}) {
+        std::wstring command = L" --reading";
+        kakiume_append_argument(command, text);
+        command += L" --surface";
+        kakiume_append_argument(command, text);
+        assert((parse(command) == std::vector<std::wstring>{L"--reading", text, L"--surface", text}));
+    }
+    std::puts("PASS: registration window arguments keep spaces, quotes and trailing backslashes");
     return 0;
 }
