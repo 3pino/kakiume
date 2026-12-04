@@ -28,7 +28,8 @@ target_include_directories(kakiume PRIVATE "${KAKIUME_ROOT}/include")
 target_link_libraries(kakiume PRIVATE Fcitx5::Core Fcitx5::Utils "${KAKIUME_CORE}")
 include(GNUInstallDirs)
 set(KAKIUME_TOOL "${KAKIUME_ROOT}/tool/src-tauri/target/release/kakiume-tool" CACHE FILEPATH "kakiume-tool executable to install")
-# The status area menu starts the installed tool by absolute path (fcitx5 may not see ~/.local/bin).
+# The status area menu starts the installed tool by absolute path (fcitx5 may not see ~/.local/bin):
+# found from the addon's own location, else this prefix.
 target_compile_definitions(kakiume PRIVATE KAKIUME_TOOL_PATH="${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/kakiume-tool")
 
 # Headless tests (in-process fcitx5 instance); they do not touch the running fcitx5.
@@ -85,6 +86,10 @@ install(CODE "
   file(WRITE \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/share/applications/kakiume-tool.desktop\" \"\${desktop}\")
 ")
 install(FILES "${KAKIUME_CORE}" DESTINATION lib/fcitx5)
+# The dictionary builder (`cargo build --release` of the core makes it next to the library).
+if(EXISTS "${KAKIUME_CORE_DIR}/kakiume-dict")
+  install(PROGRAMS "${KAKIUME_CORE_DIR}/kakiume-dict" DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
 install(FILES kakiume-im.conf DESTINATION share/fcitx5/inputmethod RENAME kakiume.conf)
 install(CODE "
   file(MAKE_DIRECTORY \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/share/fcitx5/addon\")

@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# リリースの tar.gz を展開したフォルダーから、kakiume を導入する（root 不要）。
+#   ./install.sh                  … ~/.local へ導入
+#   ./install.sh --prefix /usr    … 別の場所へ（/usr などは sudo で実行する）
+#   ./install.sh --uninstall      … 導入したファイルを消す（~/.kakiume の設定・学習履歴は消さない）
+# addon の設定とメニューの .desktop は、導入先の絶対パスを書く必要があるので、ここで作る。
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+prefix="$HOME/.local"
+uninstall=0
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --prefix) prefix=${2:?--prefix にはフォルダーを指定してください}; shift 2 ;;
+    --uninstall) uninstall=1; shift ;;
+    *) echo "使い方: $0 [--prefix <フォルダー>] [--uninstall]" >&2; exit 2 ;;
+  esac
+done
+
+if [[ $uninstall -eq 1 ]]; then
+  rm -f "$prefix"/lib/fcitx5/kakiume.so "$prefix"/lib/fcitx5/libkakiume_core.so \
+        "$prefix"/bin/kakiume-tool "$prefix"/bin/kakiume-dict \
+        "$prefix"/share/fcitx5/addon/kakiume.conf "$prefix"/share/fcitx5/inputmethod/kakiume.conf \
+        "$prefix"/share/applications/kakiume-tool.desktop \
+        "$prefix"/share/icons/hicolor/scalable/apps/{kakiume-tool,fcitx_kakiume,fcitx_kakiume_hiragana,fcitx_kakiume_direct}.svg \
+        "$prefix"/share/icons/hicolor/*/apps/kakiume-tool.png
+  echo "消しました（$prefix）。fcitx5 を再起動してください。"
+  exit 0
+fi
+
+mkdir -p "$prefix"
+cp -r "$here/lib" "$here/bin" "$here/share" "$prefix/"
+mkdir -p "$prefix/share/fcitx5/addon" "$prefix/share/applications"
+cat > "$prefix/share/fcitx5/addon/kakiume.conf" <<CONF
+[Addon]
+Name=Kakiume
+Category=InputMethod
+Library=$prefix/lib/fcitx5/kakiume
+Type=SharedLibrary
+OnDemand=True
+Configurable=False
+CONF
+sed "s#@TOOL@#$prefix/bin/kakiume-tool#" "$here/kakiume-tool.desktop.in" > "$prefix/share/applications/kakiume-tool.desktop"
+command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -f -t "$prefix/share/icons/hicolor" >/dev/null 2>&1 || true
+
+echo "導入しました（$prefix）。"
+echo "  1. fcitx5 を再起動する（KDE Plasma の Wayland では、仮想キーボードの設定から。docs/configuration.md）"
+echo "  2. fcitx5-configtool で「Kakiume」を入力メソッドに追加する"
+echo "  3. ~/.kakiume/ に設定・辞書・モデルを置く（docs/zenz.md・docs/configuration.md）"

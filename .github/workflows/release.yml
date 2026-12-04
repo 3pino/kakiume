@@ -1,26 +1,211 @@
-# タグ（v0.2.0 など）を push すると、GitHub Releases にリリースを作る。
+# タグ（v0.2.0 など）を push すると、配布物をビルドして GitHub Releases に公開する。
 # タグの版は、ファイルの版（core/Cargo.toml・tool/…）と一致させる。`scripts/bump-version.sh 0.2.0` で揃えて、コミットしてからタグを打つ:
 #   scripts/bump-version.sh 0.2.0 && git commit -am "v0.2.0" && git tag v0.2.0 && git push && git push origin v0.2.0
 # 変更の一覧（リリースノート）は、前のリリースからのコミット・PR から自動で作る。
-# 配布物（fcitx5 のアドオン・Windows の DLL・ツール）は、いまは添えない。ソースの一式は GitHub が自動で添える
-# （ビルドは docs/fcitx5.md・docs/windows.md）。ツールは、この最新のリリースの版を見て新しい版を知らせる。
+#
+# 配布物（どれかのビルドが失敗したら、リリースは作らない）:
+#   kakiume_<版>_linux-x64.tar.gz … Ubuntu 24.04 以降の fcitx5 用（アドオン・ツール・辞書の作成・install.sh）
+#   kakiume_<版>_windows.zip      … Windows 10/11（x64 と、32 ビットのアプリ用の x86。register.ps1 で登録する）
+#   それぞれの .sha256
+# 手動で実行（Run workflow）すると、公開せずにビルドだけして、配布物を Actions の成果物に置く（動作の確認と、ビルドのキャッシュを温めるため。
+# キャッシュはブランチごとで、タグのビルドは、既定のブランチ（master）のキャッシュを読める）。
+# 署名はしていない（Windows の SmartScreen が警告を出す）。
 name: Release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
 
 jobs:
-  release:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        name: タグ（手動のときはなし）と、ファイルの版を照合
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then scripts/bump-version.sh --check "$GITHUB_REF_NAME"; else scripts/bump-version.sh --check; fi
+          echo "version=$(jq -r .version tool/package.json)" >> "$GITHUB_OUTPUT"
+
+  # Ubuntu 24.04 の fcitx5。ビルドした環境の fcitx5・glibc より古い環境では動かない
+  linux:
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: tool/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            core
+            tool/src-tauri
+          shared-key: release-linux
+      - name: 依存パッケージ
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake clang libclang-dev extra-cmake-modules \
+            fcitx5 libfcitx5core-dev libfcitx5utils-dev libfcitx5config-dev fcitx5-modules-dev \
+            libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - name: コア（zenz つき）
+        run: cargo build --release --locked --manifest-path core/Cargo.toml
+      - name: ツール
+        run: |
+          npm ci
+          npm run build
+          cargo build --release --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
+        working-directory: tool
+      - name: アドオンのビルドと試験
+        run: |
+          cmake -S adapters/fcitx5 -B build/fcitx5
+          cmake --build build/fcitx5
+          ctest --test-dir build/fcitx5 --output-on-failure
+      - name: 配布物を作る
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          name="kakiume_${VERSION}_linux-x64"
+          cmake --install build/fcitx5 --prefix "$PWD/$name"
+          # 導入先の絶対パスを書くファイルは、install.sh が導入のときに作る
+          rm -f "$name/share/fcitx5/addon/kakiume.conf" "$name/share/applications/kakiume-tool.desktop"
+          cp adapters/fcitx5/install.sh adapters/fcitx5/kakiume-tool.desktop.in "$name/"
+          cp LICENSE* "$name/" 2>/dev/null || true
+          find "$name" -type f | sort
+          tar czf "$name.tar.gz" "$name"
+          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: kakiume_*_linux-x64.tar.gz*
+          if-no-files-found: error
+
+  # x64（zenz つき）。build.ps1 が、DLL・ツールのビルドと、C++ の試験まで行う
+  windows-x64:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: tool/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            core
+            tool/src-tauri
+          shared-key: release-windows-x64
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: ビルド
+        shell: pwsh
+        run: ./adapters/windows/build.ps1
+      - name: 配布するファイルだけ集める
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory x64 | Out-Null
+          foreach ($f in 'kakiume_tsf.dll', 'kakiume_core.dll', 'kakiume-dict.exe', 'kakiume-tool.exe') { Copy-Item "build/windows-x64/$f" x64 }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-x64
+          path: x64
+          if-no-files-found: error
+
+  # x86（32 ビットのアプリ用。推論は載せない = -NoZenz）。ツールは x64 のものを使う
+  windows-x86:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          shared-key: release-windows-x86
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64_x86
+      - name: ビルド
+        shell: pwsh
+        run: ./adapters/windows/build.ps1 -Arch x86 -NoZenz
+      - name: 配布するファイルだけ集める
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory x86 | Out-Null
+          foreach ($f in 'kakiume_tsf.dll', 'kakiume_core.dll') { Copy-Item "build/windows-x86/$f" x86 }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-x86
+          path: x86
+          if-no-files-found: error
+
+  windows-package:
+    needs: [version, windows-x64, windows-x86]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: タグと、ファイルの版を照合
-        run: scripts/bump-version.sh --check "$GITHUB_REF_NAME"
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: windows-*
+          path: parts
+      - name: zip にまとめる
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          name="kakiume_${VERSION}_windows"
+          mkdir -p "$name"
+          mv parts/windows-x64 "$name/x64"
+          mv parts/windows-x86 "$name/x86"
+          cp adapters/windows/register.ps1 "$name/"
+          cat > "$name/README.txt" <<'TEXT'
+          kakiume (Windows)
+          1. 昇格した Windows PowerShell（管理者として実行）で、このフォルダーの register.ps1 を実行する。
+             32 ビットのアプリ（32 ビット版 Office など）でも使うときは、続けて register.ps1 -Arch x86 を実行する（先に x64 を登録しておく）。
+          2. 更新は register.ps1 -Update（x86 は -Arch x86 -Update）、解除は -Unregister。
+          3. ~/.kakiume（%USERPROFILE%\.kakiume）に設定・辞書・モデルを置く。
+          詳しくは https://github.com/3pino/kakiume/blob/master/docs/windows.md
+          TEXT
+          find "$name" -type f | sort
+          zip -r "$name.zip" "$name"
+          sha256sum "$name.zip" > "$name.zip.sha256"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: kakiume_*_windows.zip*
+          if-no-files-found: error
+
+  publish:
+    # タグのときだけ公開する
+    if: github.ref_type == 'tag'
+    needs: [linux, windows-package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: "{linux,windows}"
+          path: dist
+          merge-multiple: true
       - name: リリースを作る
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "kakiume $GITHUB_REF_NAME" --generate-notes --verify-tag --latest
+        run: |
+          ls -l dist
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "kakiume $GITHUB_REF_NAME" --generate-notes --verify-tag --latest

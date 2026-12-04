@@ -1,9 +1,12 @@
 // fcitx5 input method engine for kakiume. All conversion logic lives in the Rust
 // core (C ABI, include/kakiume.h); this file only translates between fcitx5 and it.
+#include <dlfcn.h>
 #include <string.h>
+#include <unistd.h>
 #include <time.h>
 
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <utility>
 
@@ -41,6 +44,25 @@ constexpr int kPageSize = 10;
 #ifndef KAKIUME_TOOL_PATH
 #define KAKIUME_TOOL_PATH "kakiume-tool"
 #endif
+
+// The tool sits at <prefix>/bin/kakiume-tool next to <prefix>/lib/fcitx5/kakiume.so. Look there first
+// (the release tarball is unpacked anywhere), then at the prefix given to cmake.
+std::string tool_path() {
+    Dl_info info{};
+    if (dladdr(reinterpret_cast<void*>(&tool_path), &info) && info.dli_fname) {
+        std::string path = info.dli_fname; // <prefix>/lib/fcitx5/kakiume.so
+        for (int up = 0; up < 3; ++up) {
+            const auto slash = path.rfind('/');
+            if (slash == std::string::npos) { path.clear(); break; }
+            path.resize(slash);
+        }
+        if (!path.empty()) {
+            path += "/bin/kakiume-tool";
+            if (access(path.c_str(), X_OK) == 0) return path;
+        }
+    }
+    return KAKIUME_TOOL_PATH;
+}
 
 struct ResultDeleter {
     void operator()(KakiumeResult* result) const { kakiume_result_destroy(result); }
@@ -96,7 +118,7 @@ public:
         for (const auto& [action, page] : tools) {
             std::string name = page;
             action->connect<fcitx::SimpleAction::Activated>([name](fcitx::InputContext*) {
-                fcitx::startProcess({KAKIUME_TOOL_PATH, "--page", name});
+                fcitx::startProcess({tool_path(), "--page", name});
             });
             instance_->userInterfaceManager().registerAction("kakiume-tool-" + name, action);
             tool_menu_.addAction(action);
@@ -246,7 +268,7 @@ private:
         // register_word (Ctrl>F7): the tool's small window, with the word filled in.
         if (const char* reading = nullptr, *surface = nullptr;
             state->core && kakiume_take_registration(state->core, &reading, &surface))
-            fcitx::startProcess({KAKIUME_TOOL_PATH, "--register", "--reading", reading, "--surface", surface});
+            fcitx::startProcess({tool_path(), "--register", "--reading", reading, "--surface", surface});
         const bool was_composing = state->has_preedit;
         const bool was_noticing = state->has_notice;
         const bool composing = result.preedit && *result.preedit;

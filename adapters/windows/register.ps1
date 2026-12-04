@@ -11,11 +11,17 @@ if ($Arch -eq 'x86' -and [Environment]::Is64BitProcess) {
     & $wow @forward
     exit $LASTEXITCODE
 }
-$source = (Resolve-Path (Join-Path $PSScriptRoot "../../build/windows-$Arch")).ProviderPath
+# The release zip keeps x64/ and x86/ next to this script; a source tree has build/windows-<arch>.
+function Build-Directory($arch) {
+    $packaged = Join-Path $PSScriptRoot $arch
+    if (Test-Path $packaged) { return $packaged }
+    return Join-Path $PSScriptRoot "../../build/windows-$arch"
+}
+$source = (Resolve-Path (Build-Directory $Arch)).ProviderPath
 $destination = Join-Path $env:LOCALAPPDATA 'kakiume'
 if ($Arch -eq 'x86') { $destination = Join-Path $destination 'x86' }
 # The 32-bit DLL starts the 64-bit editor that sits next to it.
-$tool = Join-Path $PSScriptRoot '../../build/windows-x64/kakiume-tool.exe'
+$tool = Join-Path (Build-Directory 'x64') 'kakiume-tool.exe'
 function Copy-Tool($directory) {
     if ($Arch -eq 'x86') { if (Test-Path $tool) { Copy-Item $tool $directory -Force } }
     else { Copy-Item (Join-Path $source 'kakiume-tool.exe') $directory }
