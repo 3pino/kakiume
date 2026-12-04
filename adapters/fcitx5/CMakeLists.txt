@@ -62,6 +62,24 @@ if(EXISTS "${KAKIUME_TOOL}")
 else()
   message(WARNING "kakiume-tool not built (${KAKIUME_TOOL}); the status area menu will not open it")
 endif()
+# Icons (made by `npm run icons` in tool/): the tool's app icon by the app id kakiume-tool (what KDE/GNOME
+# look up on Wayland through the .desktop file) and the line-art logo fcitx5 shows for the input method.
+set(KAKIUME_ICONS "${KAKIUME_ROOT}/tool/src-tauri/icons")
+foreach(pair "32x32.png:32x32" "64x64.png:64x64" "128x128.png:128x128" "128x128@2x.png:256x256" "icon.png:512x512")
+  string(REPLACE ":" ";" pair "${pair}")
+  list(GET pair 0 icon_file)
+  list(GET pair 1 icon_size)
+  install(FILES "${KAKIUME_ICONS}/${icon_file}" DESTINATION share/icons/hicolor/${icon_size}/apps RENAME kakiume-tool.png)
+endforeach()
+install(FILES "${KAKIUME_ICONS}/app-icon.svg" DESTINATION share/icons/hicolor/scalable/apps RENAME kakiume-tool.svg)
+install(FILES "${KAKIUME_ROOT}/tool/public/icon.svg" DESTINATION share/icons/hicolor/scalable/apps RENAME fcitx-kakiume.svg)
+# The .desktop file needs the absolute path of the tool (fcitx5 and the desktop may not see ~/.local/bin).
+install(CODE "
+  file(READ \"${CMAKE_CURRENT_SOURCE_DIR}/kakiume-tool.desktop.in\" desktop)
+  string(REPLACE \"@TOOL@\" \"\${CMAKE_INSTALL_PREFIX}/bin/kakiume-tool\" desktop \"\${desktop}\")
+  file(MAKE_DIRECTORY \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/share/applications\")
+  file(WRITE \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/share/applications/kakiume-tool.desktop\" \"\${desktop}\")
+")
 install(FILES "${KAKIUME_CORE}" DESTINATION lib/fcitx5)
 install(FILES kakiume-im.conf DESTINATION share/fcitx5/inputmethod RENAME kakiume.conf)
 install(CODE "

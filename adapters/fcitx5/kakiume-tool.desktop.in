@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=kakiume ツール
+Name[ja]=kakiume ツール
+Comment=Edit the kakiume learning history and user dictionary
+Comment[ja]=kakiume の学習履歴・ユーザー辞書の編集
+Exec=@TOOL@
+Icon=kakiume-tool
+Terminal=false
+Categories=Utility;Settings;
+StartupWMClass=kakiume-tool

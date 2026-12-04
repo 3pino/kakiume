@@ -14,7 +14,8 @@
 ## テーマとアイコン
 
 - テーマは「設定」ページで 自動（システムに合わせる）・ライト・ダーク から選ぶ（disnans と同じ）。選びはツールの WebView に保存され、単語登録のウィンドウにも効く。
-- アイコンは、リポジトリ直下の `icon.svg`（Lucide の 24x24 の線画）から作る。ダークの面の色と accent（色相 8）の線を、角丸の正方形に載せる。`cd tool && npm run icons`（inkscape が必要）で `tool/src-tauri/icons/` と `tool/public/icon.svg` を作り直す。色相を変えるときは `tool/src/app.css` の `--hue` と `tool/scripts/make-icons.mjs` の `HUE` を同じ値にする。
+- アイコンは、リポジトリ直下の `icon.svg`（Lucide の 24x24 の線画）から作る。ダークの面の色と accent（色相 8）の線を、角丸の正方形に載せる。fcitx5 では `cmake --install` が、アプリアイコン（`kakiume-tool`）と fcitx5 の入力メソッドのアイコン（`fcitx-kakiume`）を `<prefix>/share/icons/hicolor/` へ、`kakiume-tool.desktop` を `<prefix>/share/applications/` へ置く（Wayland のタスクバーは、ウィンドウのアイコンではなく、アプリ ID `kakiume-tool` の .desktop とアイコンテーマから引く）。導入後にアイコンが変わらないときは、ツールを開き直す。
+`cd tool && npm run icons`（inkscape が必要）で `tool/src-tauri/icons/` と `tool/public/icon.svg` を作り直す。色相を変えるときは `tool/src/app.css` の `--hue` と `tool/scripts/make-icons.mjs` の `HUE` を同じ値にする。
 
 ## 学習履歴
 
