@@ -193,9 +193,9 @@ int main() {
         // Muhenkan switches to English: letters pass through, Henkan returns to Japanese.
         [&] {
             tap("Muhenkan"); CHECK(reaches_host("a")); CHECK(preedit().empty());
-            CHECK(instance.inputMethodIcon(ic) == "fcitx-kakiume-direct"); // The tray shows the mode as a logo.
+            CHECK(instance.inputMethodIcon(ic) == "fcitx_kakiume_direct"); // The tray shows the mode as a logo.
             tap("Henkan_Mode"); CHECK(tap("a")); CHECK(!preedit().empty());
-            CHECK(instance.inputMethodIcon(ic) == "fcitx-kakiume-hiragana");
+            CHECK(instance.inputMethodIcon(ic) == "fcitx_kakiume_hiragana");
             return true;
         },
         [&] { ic->focusOut(); CHECK(preedit().empty()); return true; },

@@ -216,7 +216,7 @@ private:
     }
 
     static std::string mode_icon(bool enabled) {
-        return enabled ? "fcitx-kakiume-hiragana" : "fcitx-kakiume-direct";
+        return enabled ? "fcitx_kakiume_hiragana" : "fcitx_kakiume_direct";
     }
 
     void update_mode(fcitx::InputContext* ic, KakiumeState* state) {

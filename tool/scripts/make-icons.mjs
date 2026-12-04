@@ -60,7 +60,7 @@ const line = (body, color) =>
 mkdirSync(join(tool, 'public'), { recursive: true });
 writeFileSync(join(tool, 'public', 'icon.svg'), line(inner, FAVICON));
 
-// fcitx5 のトレイ・状態表示エリアのアイコン。入力メソッドのロゴと、モードごとのロゴ（ひらがな・直接入力）。
+// fcitx5 のトレイ・状態表示エリアのアイコン。名前はアンダースコア（KDE は fcitx-xxx を Breeze の fcitx（ペンギン）に引いてしまう）。入力メソッドのロゴと、モードごとのロゴ（ひらがな・直接入力）。
 // モードのロゴの線は ui-kit-web（@3pino/ui-kit-web の brandIcons.ts）を正とする。
 // 直接入力は、オフだとわかるように彩度を落とした色にする。
 const brand = readFileSync(join(tool, 'node_modules', '@3pino', 'ui-kit-web', 'src', 'brandIcons.ts'), 'utf8');
@@ -72,7 +72,7 @@ const logoBody = (name) => {
 const DIRECT = oklchToHex(0.6, 0.02, HUE);
 const fcitx = join(tool, '..', 'adapters', 'fcitx5', 'icons');
 mkdirSync(fcitx, { recursive: true });
-writeFileSync(join(fcitx, 'fcitx-kakiume.svg'), line(inner, FAVICON));
-writeFileSync(join(fcitx, 'fcitx-kakiume-hiragana.svg'), line(logoBody('kakiume-logo-hiragana'), FAVICON));
-writeFileSync(join(fcitx, 'fcitx-kakiume-direct.svg'), line(logoBody('kakiume-logo-direct'), DIRECT));
+writeFileSync(join(fcitx, 'fcitx_kakiume.svg'), line(inner, FAVICON));
+writeFileSync(join(fcitx, 'fcitx_kakiume_hiragana.svg'), line(logoBody('kakiume-logo-hiragana'), FAVICON));
+writeFileSync(join(fcitx, 'fcitx_kakiume_direct.svg'), line(logoBody('kakiume-logo-direct'), DIRECT));
 console.log(`hue ${HUE}: 背景 ${BG}、線 ${FG}、ファビコン ${FAVICON}、直接入力 ${DIRECT}`);

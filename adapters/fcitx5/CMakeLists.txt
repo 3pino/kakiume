@@ -73,7 +73,9 @@ foreach(pair "32x32.png:32x32" "64x64.png:64x64" "128x128.png:128x128" "128x128@
 endforeach()
 install(FILES "${KAKIUME_ICONS}/app-icon.svg" DESTINATION share/icons/hicolor/scalable/apps RENAME kakiume-tool.svg)
 # Input method icon and one per mode (hiragana / direct), shown in the tray and the status area.
-install(FILES icons/fcitx-kakiume.svg icons/fcitx-kakiume-hiragana.svg icons/fcitx-kakiume-direct.svg
+# Underscores, not dashes: KDE's icon lookup shortens "fcitx-kakiume" to Breeze's "fcitx" (the penguin)
+# before it looks in hicolor, which is why the Mozc icons are named fcitx_mozc_*.
+install(FILES icons/fcitx_kakiume.svg icons/fcitx_kakiume_hiragana.svg icons/fcitx_kakiume_direct.svg
         DESTINATION share/icons/hicolor/scalable/apps)
 # The .desktop file needs the absolute path of the tool (fcitx5 and the desktop may not see ~/.local/bin).
 install(CODE "
