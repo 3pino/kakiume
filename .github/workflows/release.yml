@@ -4,7 +4,7 @@
 # 変更の一覧（リリースノート）は、前のリリースからのコミット・PR から自動で作る。
 #
 # 配布物（どれかのビルドが失敗したら、リリースは作らない）:
-#   kakiume_<版>_linux-x64.tar.gz … Ubuntu 24.04 以降の fcitx5 用（アドオン・ツール・辞書の作成・install.sh）
+#   kakiume_<版>_linux-x64.tar.gz … Ubuntu 26.04 以降（fcitx5 5.1.19 以降）用（アドオン・ツール・辞書の作成・install.sh）
 #   kakiume_<版>_windows.zip      … Windows 10/11（x64 と、32 ビットのアプリ用の x86。register.ps1 で登録する）
 #   それぞれの .sha256
 # 手動で実行（Run workflow）すると、公開せずにビルドだけして、配布物を Actions の成果物に置く（動作の確認と、ビルドのキャッシュを温めるため。
@@ -36,10 +36,10 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then scripts/bump-version.sh --check "$GITHUB_REF_NAME"; else scripts/bump-version.sh --check; fi
           echo "version=$(jq -r .version tool/package.json)" >> "$GITHUB_OUTPUT"
 
-  # Ubuntu 24.04 の fcitx5。ビルドした環境の fcitx5・glibc より古い環境では動かない
+  # Ubuntu 26.04 の fcitx5。ビルドした環境の fcitx5・glibc より古い環境では動かない（fcitx5 の API が違う）
   linux:
     needs: version
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
