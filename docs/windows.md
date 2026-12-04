@@ -9,6 +9,10 @@
 - zenz 版（既定）は CMake と LLVM の libclang。必要なら `LIBCLANG_PATH` を LLVM の `bin` に設定する
 - 日本語言語パック／日本語キーボードの設定
 
+## ビルド済みの配布物
+
+GitHub の [Releases](https://github.com/3pino/kakiume/releases) の `kakiume_<版>_windows.zip` に、x64（zenz つき）・x86（32 ビットのアプリ用。推論なし）・`register.ps1` が入っている。展開して、昇格した Windows PowerShell で `register.ps1`（x86 は続けて `-Arch x86`。更新は `-Update`、解除は `-Unregister`）。署名はしていないので、SmartScreen が警告を出す。以下はソースからのビルド。
+
 ## ビルド
 
 「x64 Native Tools Command Prompt for VS 2022」から PowerShell を起動し、リポジトリで次を実行する。

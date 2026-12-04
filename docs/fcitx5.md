@@ -4,6 +4,8 @@
 
 ## ビルドと導入
 
+ビルド済みのものは GitHub の [Releases](https://github.com/3pino/kakiume/releases) の `kakiume_<版>_linux-x64.tar.gz`（Ubuntu 26.04 以降）。展開したフォルダーで `./install.sh`（`~/.local` へ。`--prefix <フォルダー>`・`--uninstall` あり）。以下はソースからのビルド。
+
 ```sh
 sudo apt install build-essential cmake libclang-dev clang \
   libfcitx5core-dev libfcitx5utils-dev libfcitx5config-dev fcitx5-modules-dev extra-cmake-modules
