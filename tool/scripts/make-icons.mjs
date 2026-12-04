@@ -54,7 +54,9 @@ execFileSync('npx', ['tauri', 'icon', join(out, 'app-icon.png')], { cwd: tool, s
 for (const dir of ['android', 'ios']) rmSync(join(out, dir), { recursive: true, force: true });
 
 // ブラウザのタブ・ウィンドウで使う小さなアイコン（背景なしの線画。明るい・暗いどちらの地でも見える中間の明るさ）
-const FAVICON = oklchToHex(0.6, 0.13, HUE);
+// 中間の明度（L 0.6）だと暗いパネルで濁って茶色っぽく見えるので、彩度を上げて明るめにする
+// （トレイの SVG は currentColor でテーマの色を受けられないので、色を固定する）
+const FAVICON = oklchToHex(0.7, 0.16, HUE);
 const line = (body, color) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">\n  ${body.replace(/\n\s*/g, '\n  ')}\n</svg>\n`;
 mkdirSync(join(tool, 'public'), { recursive: true });
@@ -69,7 +71,7 @@ const logoBody = (name) => {
   if (!found) throw new Error(`${name} が ui-kit-web の brandIcons.ts にありません（版を確かめてください）`);
   return found[1].replace(/></g, '>\n<');
 };
-const DIRECT = oklchToHex(0.6, 0.02, HUE);
+const DIRECT = oklchToHex(0.62, 0.005, HUE); // 色味を捨てた灰色（赤みを残すと茶色に見える）
 const fcitx = join(tool, '..', 'adapters', 'fcitx5', 'icons');
 mkdirSync(fcitx, { recursive: true });
 writeFileSync(join(fcitx, 'fcitx_kakiume.svg'), line(inner, FAVICON));
