@@ -8,7 +8,7 @@ mod commands;
 mod options;
 
 use commands::Files;
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{image::Image, WebviewUrl, WebviewWindowBuilder};
 
 fn main() {
     let options = match options::parse(std::env::args().skip(1)) {
@@ -37,7 +37,11 @@ fn main() {
         ])
         .setup(move |app| {
             // The IME's Ctrl+F7 opens a small window on top; the tool itself a normal one.
-            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
+            // The icon is set on the window itself (taskbar and title bar on X11 and Windows);
+            // Wayland looks it up through kakiume-tool.desktop instead (adapters/fcitx5).
+            let icon = Image::from_bytes(include_bytes!("../icons/icon.png"))?;
+            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                .icon(icon)?;
             let window = if register {
                 window
                     .title("kakiume 単語登録")
@@ -51,7 +55,6 @@ fn main() {
                     .min_inner_size(560.0, 360.0)
             };
             window.build()?;
-            let _ = app.get_webview_window("main");
             Ok(())
         })
         .run(tauri::generate_context!())

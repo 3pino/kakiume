@@ -55,9 +55,24 @@ for (const dir of ['android', 'ios']) rmSync(join(out, dir), { recursive: true, 
 
 // ブラウザのタブ・ウィンドウで使う小さなアイコン（背景なしの線画。明るい・暗いどちらの地でも見える中間の明るさ）
 const FAVICON = oklchToHex(0.6, 0.13, HUE);
+const line = (body, color) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">\n  ${body.replace(/\n\s*/g, '\n  ')}\n</svg>\n`;
 mkdirSync(join(tool, 'public'), { recursive: true });
-writeFileSync(
-  join(tool, 'public', 'icon.svg'),
-  `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="${FAVICON}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">\n  ${inner.replace(/\n\s*/g, '\n  ')}\n</svg>\n`,
-);
-console.log(`hue ${HUE}: 背景 ${BG}、線 ${FG}、ファビコン ${FAVICON}`);
+writeFileSync(join(tool, 'public', 'icon.svg'), line(inner, FAVICON));
+
+// fcitx5 のトレイ・状態表示エリアのアイコン。入力メソッドのロゴと、モードごとのロゴ（ひらがな・直接入力）。
+// モードのロゴの線は ui-kit-web（@3pino/ui-kit-web の brandIcons.ts）を正とする。
+// 直接入力は、オフだとわかるように彩度を落とした色にする。
+const brand = readFileSync(join(tool, 'node_modules', '@3pino', 'ui-kit-web', 'src', 'brandIcons.ts'), 'utf8');
+const logoBody = (name) => {
+  const found = brand.match(new RegExp(`'${name}': \\{\\s*body: '([^']*)'`));
+  if (!found) throw new Error(`${name} が ui-kit-web の brandIcons.ts にありません（版を確かめてください）`);
+  return found[1].replace(/></g, '>\n<');
+};
+const DIRECT = oklchToHex(0.6, 0.02, HUE);
+const fcitx = join(tool, '..', 'adapters', 'fcitx5', 'icons');
+mkdirSync(fcitx, { recursive: true });
+writeFileSync(join(fcitx, 'fcitx-kakiume.svg'), line(inner, FAVICON));
+writeFileSync(join(fcitx, 'fcitx-kakiume-hiragana.svg'), line(logoBody('kakiume-logo-hiragana'), FAVICON));
+writeFileSync(join(fcitx, 'fcitx-kakiume-direct.svg'), line(logoBody('kakiume-logo-direct'), DIRECT));
+console.log(`hue ${HUE}: 背景 ${BG}、線 ${FG}、ファビコン ${FAVICON}、直接入力 ${DIRECT}`);

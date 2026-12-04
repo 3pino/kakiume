@@ -117,7 +117,7 @@ public:
         instance_->userInterfaceManager().registerAction("kakiume-pause-learning", &pause_action_);
         tool_menu_.addAction(&pause_action_);
         tool_action_.setShortText("kakiume ツール");
-        tool_action_.setIcon("configure");
+        tool_action_.setIcon("kakiume-tool");
         tool_action_.setMenu(&tool_menu_);
         instance_->userInterfaceManager().registerAction("kakiume-tool", &tool_action_);
         // Keeps the shared worker and model alive while no input context exists.
@@ -135,6 +135,11 @@ public:
         ic->statusArea().addAction(fcitx::StatusGroup::InputMethod, &tool_action_);
         update_mode(ic, ic->propertyFor(&factory_));
         update_pause(ic, ic->propertyFor(&factory_));
+    }
+
+    // The tray shows the mode as the logo (hiragana / direct input); the text stays for the label-only UIs.
+    std::string subModeIconImpl(const fcitx::InputMethodEntry&, fcitx::InputContext& ic) override {
+        return mode_icon(ic.propertyFor(&factory_)->enabled);
     }
 
     std::string subModeLabelImpl(const fcitx::InputMethodEntry&, fcitx::InputContext& ic) override {
@@ -210,8 +215,13 @@ private:
         pause_action_.update(ic);
     }
 
+    static std::string mode_icon(bool enabled) {
+        return enabled ? "fcitx-kakiume-hiragana" : "fcitx-kakiume-direct";
+    }
+
     void update_mode(fcitx::InputContext* ic, KakiumeState* state) {
         if (state->core) state->enabled = kakiume_ime_enabled(state->core) != 0;
+        mode_action_.setIcon(mode_icon(state->enabled));
         mode_action_.setShortText(state->enabled ? "あ" : "A");
         mode_action_.setLongText(state->enabled ? "ひらがな" : "英数");
         mode_action_.update(ic);

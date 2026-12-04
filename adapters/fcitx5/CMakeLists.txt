@@ -63,7 +63,7 @@ else()
   message(WARNING "kakiume-tool not built (${KAKIUME_TOOL}); the status area menu will not open it")
 endif()
 # Icons (made by `npm run icons` in tool/): the tool's app icon by the app id kakiume-tool (what KDE/GNOME
-# look up on Wayland through the .desktop file) and the line-art logo fcitx5 shows for the input method.
+# look up on Wayland through the .desktop file) and the line-art logos fcitx5 shows for the input method (adapters/fcitx5/icons, made by the same script).
 set(KAKIUME_ICONS "${KAKIUME_ROOT}/tool/src-tauri/icons")
 foreach(pair "32x32.png:32x32" "64x64.png:64x64" "128x128.png:128x128" "128x128@2x.png:256x256" "icon.png:512x512")
   string(REPLACE ":" ";" pair "${pair}")
@@ -72,7 +72,9 @@ foreach(pair "32x32.png:32x32" "64x64.png:64x64" "128x128.png:128x128" "128x128@
   install(FILES "${KAKIUME_ICONS}/${icon_file}" DESTINATION share/icons/hicolor/${icon_size}/apps RENAME kakiume-tool.png)
 endforeach()
 install(FILES "${KAKIUME_ICONS}/app-icon.svg" DESTINATION share/icons/hicolor/scalable/apps RENAME kakiume-tool.svg)
-install(FILES "${KAKIUME_ROOT}/tool/public/icon.svg" DESTINATION share/icons/hicolor/scalable/apps RENAME fcitx-kakiume.svg)
+# Input method icon and one per mode (hiragana / direct), shown in the tray and the status area.
+install(FILES icons/fcitx-kakiume.svg icons/fcitx-kakiume-hiragana.svg icons/fcitx-kakiume-direct.svg
+        DESTINATION share/icons/hicolor/scalable/apps)
 # The .desktop file needs the absolute path of the tool (fcitx5 and the desktop may not see ~/.local/bin).
 install(CODE "
   file(READ \"${CMAKE_CURRENT_SOURCE_DIR}/kakiume-tool.desktop.in\" desktop)

@@ -191,7 +191,13 @@ int main() {
         // Ctrl shortcuts always reach the application.
         [&] { CHECK(reaches_host("Control+c")); return true; },
         // Muhenkan switches to English: letters pass through, Henkan returns to Japanese.
-        [&] { tap("Muhenkan"); CHECK(reaches_host("a")); CHECK(preedit().empty()); tap("Henkan_Mode"); CHECK(tap("a")); CHECK(!preedit().empty()); return true; },
+        [&] {
+            tap("Muhenkan"); CHECK(reaches_host("a")); CHECK(preedit().empty());
+            CHECK(instance.inputMethodIcon(ic) == "fcitx-kakiume-direct"); // The tray shows the mode as a logo.
+            tap("Henkan_Mode"); CHECK(tap("a")); CHECK(!preedit().empty());
+            CHECK(instance.inputMethodIcon(ic) == "fcitx-kakiume-hiragana");
+            return true;
+        },
         [&] { ic->focusOut(); CHECK(preedit().empty()); return true; },
     };
     if (real) {
