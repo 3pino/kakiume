@@ -842,7 +842,7 @@ public:
                 AddRef();
                 mode_command(command, point);
                 Release();
-            });
+            }, g_module);
             HRESULT added = mode_button_ ? bar->AddItem(mode_button_) : E_OUTOFMEMORY;
             trace("langbar_add hr=%08lx", static_cast<unsigned long>(added));
             if (mode_button_ && FAILED(added)) {

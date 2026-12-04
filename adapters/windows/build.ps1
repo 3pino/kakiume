@@ -27,10 +27,14 @@ $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Pa
 $rustOut = Join-Path $targetDir "$target/release"
 $out = Join-Path $root "build/windows-$Arch"
 New-Item -ItemType Directory -Force $out | Out-Null
+# The icons (input profile, taskbar mode button) are resources of the DLL.
+$resource = Join-Path $out 'kakiume.res'
+& rc.exe /nologo /fo $resource (Join-Path $PSScriptRoot 'kakiume.rc')
+if ($LASTEXITCODE -ne 0) { throw 'rc.exe failed' }
 & cl.exe /nologo /std:c++17 /EHsc /utf-8 /LD /Fo:"$(Join-Path $out 'tsf.obj')" /I"$(Join-Path $root 'include')" `
     "$(Join-Path $PSScriptRoot 'tsf.cpp')" /link /DEF:"$(Join-Path $PSScriptRoot 'tsf.def')" `
     /IMPLIB:"$(Join-Path $out 'kakiume_tsf.lib')" /OUT:"$(Join-Path $out 'kakiume_tsf.dll')" `
-    "$(Join-Path $rustOut 'kakiume_core.dll.lib')" uuid.lib ole32.lib oleaut32.lib advapi32.lib user32.lib gdi32.lib
+    "$(Join-Path $rustOut 'kakiume_core.dll.lib')" $resource uuid.lib ole32.lib oleaut32.lib advapi32.lib user32.lib gdi32.lib
 if ($LASTEXITCODE -ne 0) { throw 'cl.exe failed' }
 Copy-Item (Join-Path $rustOut 'kakiume_core.dll') $out -Force
 Copy-Item (Join-Path $rustOut 'kakiume-dict.exe') $out -Force
@@ -63,7 +67,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Composition text test build failed' }
 & (Join-Path $out 'windows_composition_text.exe')
 if ($LASTEXITCODE -ne 0) { throw 'Composition text test failed' }
 & cl.exe /nologo /std:c++17 /EHsc /utf-8 /Fo:"$(Join-Path $out 'windows_language_bar.obj')" `
-    /Fe:"$(Join-Path $out 'windows_language_bar.exe')" "$(Join-Path $root 'tests/windows_language_bar.cpp')" /link user32.lib gdi32.lib advapi32.lib oleaut32.lib shell32.lib
+    /Fe:"$(Join-Path $out 'windows_language_bar.exe')" "$(Join-Path $root 'tests/windows_language_bar.cpp')" /link $resource user32.lib gdi32.lib advapi32.lib oleaut32.lib shell32.lib
 if ($LASTEXITCODE -ne 0) { throw 'Language bar test build failed' }
 & (Join-Path $out 'windows_language_bar.exe')
 if ($LASTEXITCODE -ne 0) { throw 'Language bar test failed' }

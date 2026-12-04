@@ -19,4 +19,5 @@ tauri-build = { version = "2", features = [] }
 kakiume_core = { path = "../../core", default-features = false }
 tauri = { version = "2", features = ["image-png"] }
 tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }

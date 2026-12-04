@@ -8,7 +8,7 @@ mod commands;
 mod options;
 
 use commands::Files;
-use tauri::{image::Image, WebviewUrl, WebviewWindowBuilder};
+use tauri::{image::Image, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 fn main() {
     let options = match options::parse(std::env::args().skip(1)) {
@@ -19,8 +19,25 @@ fn main() {
         }
     };
     let register = options.register.is_some();
-    tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
+    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+    // The tool is one window: starting it again (from the menu, or the desktop file) brings the running
+    // one to the front, on the requested page. The word registration window is not part of this,
+    // so it neither waits for nor blocks the tool.
+    let builder = if register {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+            if let Ok(options) = options::parse(args.into_iter().skip(1)) {
+                let _ = app.emit_to("main", "kakiume://page", options.page.name());
+            }
+        }))
+    };
+    builder
         .manage(Files::new(options))
         .invoke_handler(tauri::generate_handler![
             commands::start,

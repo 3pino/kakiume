@@ -31,9 +31,27 @@ inline bool kakiume_light_taskbar() {
         value != 0;
 }
 
+// Icon resource ids of kakiume_tsf.dll (adapters/windows/kakiume.rc).
+enum KakiumeIconId : WORD {
+    kKakiumeIconHiraganaDark = 101,
+    kKakiumeIconHiraganaLight = 102,
+    kKakiumeIconDirectDark = 103,
+    kKakiumeIconDirectLight = 104,
+};
+
+// The kakiume logo for the mode (hiragana / direct input), in the size closest to `size`.
+// The caller destroys the icon. Null when the module has no such resource.
+inline HICON kakiume_mode_logo(HMODULE module, bool enabled, int size, bool light) {
+    if (!module || size <= 0 || size > 256) return nullptr;
+    const WORD id = enabled ? (light ? kKakiumeIconHiraganaLight : kKakiumeIconHiraganaDark)
+                            : (light ? kKakiumeIconDirectLight : kKakiumeIconDirectDark);
+    return static_cast<HICON>(LoadImageW(module, MAKEINTRESOURCEW(id), IMAGE_ICON, size, size, LR_DEFAULTCOLOR));
+}
+
 // Draws "あ" or "A" as a small icon. GDI text has no alpha, so the glyph is
 // drawn white on black and its coverage becomes the alpha of a solid color.
-inline HICON kakiume_mode_icon(bool enabled, int size, bool light) {
+// Used when the DLL has no logo resource.
+inline HICON kakiume_mode_text_icon(bool enabled, int size, bool light) {
     if (size <= 0 || size > 256) return nullptr;
     BITMAPINFO info{};
     info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -86,6 +104,12 @@ inline HICON kakiume_mode_icon(bool enabled, int size, bool light) {
     if (color) DeleteObject(color);
     if (dc) DeleteDC(dc);
     return icon;
+}
+
+// The logo from the module's resources; the text glyph when they are missing.
+inline HICON kakiume_mode_icon(bool enabled, int size, bool light, HMODULE module = nullptr) {
+    if (HICON logo = kakiume_mode_logo(module, enabled, size, light)) return logo;
+    return kakiume_mode_text_icon(enabled, size, light);
 }
 
 inline constexpr wchar_t kKakiumeMenuOwnerClass[] = L"kakiumeMenuOwner";
@@ -209,11 +233,13 @@ class KakiumeModeButton final : public ITfLangBarItemButton, public ITfSource {
     ITfLangBarItemSink* sink_ = nullptr;
     bool enabled_ = true;
     std::function<void(UINT, POINT)> command_; // Cleared when the service deactivates.
+    HMODULE module_ = nullptr; // Holds the logo icons (null: the text glyphs).
 
     void notify() { if (sink_) sink_->OnUpdate(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP); }
     const wchar_t* text() const { return enabled_ ? L"\u3072\u3089\u304c\u306a (\u3042)" : L"\u82f1\u6570 (A)"; }
 public:
-    KakiumeModeButton(const CLSID& service, std::function<void(UINT, POINT)> command) : command_(std::move(command)) {
+    KakiumeModeButton(const CLSID& service, std::function<void(UINT, POINT)> command, HMODULE module = nullptr)
+        : command_(std::move(command)), module_(module) {
         info_.clsidService = service;
         info_.guidItem = kKakiumeLangBarInputMode;
         // SHOWNINTRAY makes the item visible in the taskbar indicator.
@@ -263,7 +289,7 @@ public:
     STDMETHODIMP GetIcon(HICON* icon) override {
         if (!icon) return E_INVALIDARG;
         // The caller destroys the icon.
-        *icon = kakiume_mode_icon(enabled_, GetSystemMetrics(SM_CXSMICON), kakiume_light_taskbar());
+        *icon = kakiume_mode_icon(enabled_, GetSystemMetrics(SM_CXSMICON), kakiume_light_taskbar(), module_);
         return *icon ? S_OK : E_FAIL;
     }
     STDMETHODIMP GetText(BSTR* text) override {

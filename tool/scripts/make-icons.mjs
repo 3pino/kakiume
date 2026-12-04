@@ -78,3 +78,47 @@ writeFileSync(join(fcitx, 'fcitx_kakiume.svg'), line(inner, FAVICON));
 writeFileSync(join(fcitx, 'fcitx_kakiume_hiragana.svg'), line(logoBody('kakiume-logo-hiragana'), FAVICON));
 writeFileSync(join(fcitx, 'fcitx_kakiume_direct.svg'), line(logoBody('kakiume-logo-direct'), DIRECT));
 console.log(`hue ${HUE}: 背景 ${BG}、線 ${FG}、ファビコン ${FAVICON}、直接入力 ${DIRECT}`);
+
+// Windows の言語バー（タスクバーの入力モード）のアイコン。kakiume_tsf.dll にリソースとして入れる（adapters/windows/kakiume.rc）。
+// タスクバーが明るい・暗いテーマで色を変える。大きさは、画面の拡大率ごとに LoadImage が近いものを選ぶ。
+const winIcons = join(tool, '..', 'adapters', 'windows', 'icons');
+mkdirSync(winIcons, { recursive: true });
+const ICO_SIZES = [16, 20, 24, 32, 40, 48, 64];
+const GRAY_ON_DARK = oklchToHex(0.8, 0.005, HUE);
+const GRAY_ON_LIGHT = oklchToHex(0.45, 0.005, HUE);
+const ON_DARK = oklchToHex(0.8, 0.12, HUE);
+const ON_LIGHT = oklchToHex(0.5, 0.16, HUE);
+/** PNG を並べた .ico（Vista 以降で読める） */
+function ico(pngs) {
+  const head = Buffer.alloc(6 + 16 * pngs.length);
+  head.writeUInt16LE(1, 2);
+  head.writeUInt16LE(pngs.length, 4);
+  let offset = head.length;
+  pngs.forEach(({ size, data }, i) => {
+    const at = 6 + 16 * i;
+    head.writeUInt8(size, at);
+    head.writeUInt8(size, at + 1);
+    head.writeUInt16LE(1, at + 4);
+    head.writeUInt16LE(32, at + 6);
+    head.writeUInt32LE(data.length, at + 8);
+    head.writeUInt32LE(offset, at + 12);
+    offset += data.length;
+  });
+  return Buffer.concat([head, ...pngs.map((p) => p.data)]);
+}
+const tmp = join(tool, 'node_modules', '.cache', 'kakiume-ico');
+mkdirSync(tmp, { recursive: true });
+for (const [name, body, color] of [
+  ['mode_hiragana_dark', logoBody('kakiume-logo-hiragana'), ON_DARK],
+  ['mode_hiragana_light', logoBody('kakiume-logo-hiragana'), ON_LIGHT],
+  ['mode_direct_dark', logoBody('kakiume-logo-direct'), GRAY_ON_DARK],
+  ['mode_direct_light', logoBody('kakiume-logo-direct'), GRAY_ON_LIGHT],
+]) {
+  writeFileSync(join(tmp, `${name}.svg`), line(body, color));
+  const pngs = ICO_SIZES.map((size) => {
+    const png = join(tmp, `${name}_${size}.png`);
+    execFileSync('inkscape', [join(tmp, `${name}.svg`), '-o', png, '-w', String(size), '-h', String(size)], { stdio: 'ignore' });
+    return { size, data: readFileSync(png) };
+  });
+  writeFileSync(join(winIcons, `${name}.ico`), ico(pngs));
+}

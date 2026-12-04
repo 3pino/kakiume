@@ -74,6 +74,34 @@ int main() {
     }
     assert(!kakiume_mode_icon(true, 0, false));
 
+    // The logos come from the resources (this test links kakiume.res like the DLL does): all four
+    // are different, in every size, and the module-less call still falls back to the text glyph.
+    HMODULE self = GetModuleHandleW(nullptr);
+    for (int size : {16, 20, 24, 32, 48}) {
+        std::vector<std::vector<DWORD>> logos;
+        for (bool enabled : {false, true}) {
+            for (bool light : {false, true}) {
+                HICON logo = kakiume_mode_logo(self, enabled, size, light);
+                assert(logo);
+                logos.push_back(icon_pixels(logo, size));
+                DestroyIcon(logo);
+                size_t opaque = 0;
+                for (DWORD p : logos.back()) opaque += (p >> 24) != 0;
+                assert(opaque > 0 && opaque < logos.back().size() / 2); // A logo on a transparent ground.
+            }
+        }
+        for (size_t i = 0; i < logos.size(); ++i)
+            for (size_t j = i + 1; j < logos.size(); ++j) assert(logos[i] != logos[j]);
+        HICON through = kakiume_mode_icon(true, size, false, self);
+        assert(through && icon_pixels(through, size) == logos[2]);
+        DestroyIcon(through);
+    }
+    assert(!kakiume_mode_logo(nullptr, true, 16, false));
+    // The profile icon is the DLL's first icon.
+    HICON profile = static_cast<HICON>(LoadImageW(self, MAKEINTRESOURCEW(1), IMAGE_ICON, 32, 32, LR_DEFAULTCOLOR));
+    assert(profile);
+    DestroyIcon(profile);
+
     std::vector<UINT> commands;
     auto* button = new KakiumeModeButton(CLSID{}, [&](UINT command, POINT) { commands.push_back(command); });
     ITfSource* source = nullptr;

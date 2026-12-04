@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { listen } from '@tauri-apps/api/event';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import BookA from '@lucide/svelte/icons/book-a';
   import History from '@lucide/svelte/icons/history';
@@ -71,6 +72,14 @@
         dictionary.askBeforeClose = true;
       })
       .then((unlisten) => (off = unlisten));
+    return () => off?.();
+  });
+
+  // もう一度起動されたら（メニューなど）、既存のウィンドウが前に出て、求められたページに切り替わる
+  onMount(() => {
+    if (!isTauri()) return;
+    let off: (() => void) | undefined;
+    void listen<Page>('kakiume://page', (event) => (page = event.payload)).then((unlisten) => (off = unlisten));
     return () => off?.();
   });
 

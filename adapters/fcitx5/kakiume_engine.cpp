@@ -100,15 +100,21 @@ public:
         : instance_(instance),
           factory_([](fcitx::InputContext&) { return new KakiumeState(); }) {
         instance_->inputContextManager().registerProperty("kakiumeState", &factory_);
-        // あ/A in the status area (tray menu, kimpanel): click to switch.
-        mode_action_.connect<fcitx::SimpleAction::Activated>([this](fcitx::InputContext* ic) {
+        // One status area item: the mode logo (あ/A), whose menu holds the mode switch, the editor pages and
+        // the learning pause. (Two items, one to switch and one for the menu, crowded the tray.)
+        mode_switch_.setCheckable(true);
+        mode_switch_.connect<fcitx::SimpleAction::Activated>([this](fcitx::InputContext* ic) {
             auto* state = ic->propertyFor(&factory_);
             if (!ensure_core(state)) return;
             ResultPtr result(kakiume_set_ime_enabled(state->core, state->enabled ? 0 : 1));
             if (result && result->status == 0) apply(ic, state, *result);
             update_mode(ic, state);
         });
-        instance_->userInterfaceManager().registerAction("kakiume-mode", &mode_action_);
+        instance_->userInterfaceManager().registerAction("kakiume-mode-switch", &mode_switch_);
+        tool_menu_.addAction(&mode_switch_);
+        separator_.setSeparator(true);
+        instance_->userInterfaceManager().registerAction("kakiume-separator", &separator_);
+        tool_menu_.addAction(&separator_);
         // The history / user dictionary editor.
         const std::pair<fcitx::SimpleAction*, const char*> tools[] = {
             {&history_action_, "history"}, {&dictionary_action_, "dictionary"}, {&settings_action_, "settings"}};
@@ -138,10 +144,8 @@ public:
         });
         instance_->userInterfaceManager().registerAction("kakiume-pause-learning", &pause_action_);
         tool_menu_.addAction(&pause_action_);
-        tool_action_.setShortText("kakiume ツール");
-        tool_action_.setIcon("kakiume-tool");
-        tool_action_.setMenu(&tool_menu_);
-        instance_->userInterfaceManager().registerAction("kakiume-tool", &tool_action_);
+        mode_action_.setMenu(&tool_menu_);
+        instance_->userInterfaceManager().registerAction("kakiume-mode", &mode_action_);
         // Keeps the shared worker and model alive while no input context exists.
         keepalive_ = kakiume_context_create();
         if (!keepalive_) KAKIUME_ERROR() << "settings error: " << kakiume_last_error();
@@ -154,7 +158,6 @@ public:
     void activate(const fcitx::InputMethodEntry&, fcitx::InputContextEvent& event) override {
         auto* ic = event.inputContext();
         ic->statusArea().addAction(fcitx::StatusGroup::InputMethod, &mode_action_);
-        ic->statusArea().addAction(fcitx::StatusGroup::InputMethod, &tool_action_);
         update_mode(ic, ic->propertyFor(&factory_));
         update_pause(ic, ic->propertyFor(&factory_));
     }
@@ -247,6 +250,9 @@ private:
         mode_action_.setShortText(state->enabled ? "あ" : "A");
         mode_action_.setLongText(state->enabled ? "ひらがな" : "英数");
         mode_action_.update(ic);
+        mode_switch_.setChecked(state->enabled);
+        mode_switch_.setShortText("日本語で入力する");
+        mode_switch_.update(ic);
         ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea);
     }
 
@@ -352,8 +358,8 @@ private:
 
     fcitx::Instance* instance_;
     fcitx::LambdaInputContextPropertyFactory<KakiumeState> factory_;
-    fcitx::SimpleAction mode_action_;
-    fcitx::SimpleAction tool_action_, history_action_, dictionary_action_, settings_action_, pause_action_;
+    fcitx::SimpleAction mode_action_, mode_switch_;
+    fcitx::SimpleAction separator_, history_action_, dictionary_action_, settings_action_, pause_action_;
     fcitx::Menu tool_menu_;
     KakiumeContext* keepalive_ = nullptr;
     std::unique_ptr<fcitx::EventSourceTime> timer_;
