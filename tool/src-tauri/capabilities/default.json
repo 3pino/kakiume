@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "ツールのウィンドウの権限",
   "windows": ["main"],
-  "permissions": ["core:default", "core:window:allow-destroy"]
+  "permissions": ["core:default", "core:window:allow-destroy", "opener:allow-open-url"]
 }

@@ -20,6 +20,7 @@ fn main() {
     };
     let register = options.register.is_some();
     tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
         .manage(Files::new(options))
         .invoke_handler(tauri::generate_handler![
             commands::start,

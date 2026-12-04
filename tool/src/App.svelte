@@ -10,12 +10,15 @@
   import { startContextMenuGuard } from '@3pino/app-kit-web/core/contextMenu';
   import { isTauri } from '@3pino/app-kit-web/core/platform';
   import { startZoomGuard } from '@3pino/app-kit-web/core/viewport';
+  import { showUpdateBadge, UPDATE_BADGE_LABEL } from '@3pino/app-kit-web/updater';
   import ConfirmDialog from '@3pino/app-kit-web/shell/ConfirmDialog.svelte';
   import Toasts from '@3pino/app-kit-web/shell/Toasts.svelte';
   import { api, errorText, type Page, type Start } from './lib/api';
   import { dictionary } from './lib/dictionary.svelte';
   import { loadStart } from './lib/start.svelte';
   import { ui } from './lib/ui.svelte';
+  import { updater } from './lib/updater.svelte';
+  import { startUpdateWatch } from './lib/updateWatch';
   import Dictionary from './components/Dictionary.svelte';
   import HistoryPage from './components/History.svelte';
   import Register from './components/Register.svelte';
@@ -24,12 +27,13 @@
   let start = $state<Start | null>(null);
   let failure = $state<string | null>(null);
   let page = $state<Page>('history');
+  let stopWatch: (() => void) | undefined;
 
-  const items: NavBarItem[] = [
+  const items: NavBarItem[] = $derived([
     { id: 'history', label: '学習履歴', icon: History },
     { id: 'dictionary', label: 'ユーザー辞書', icon: BookA },
-    { id: 'settings', label: '設定', icon: Settings },
-  ];
+    { id: 'settings', label: '設定', icon: Settings, alert: showUpdateBadge(updater.state) ? UPDATE_BADGE_LABEL : null },
+  ]);
 
   onMount(() => {
     // 右クリックの WebView の既定のメニューは出さない。拡大（Ctrl+ホイールなど）は止める
@@ -40,6 +44,8 @@
         (s) => {
           start = s;
           page = s.page;
+          // 単語登録の小さなウィンドウでは確認しない
+          if (!s.register) stopWatch = startUpdateWatch(() => (page = 'settings'));
         },
         (e) => (failure = errorText(e)),
       );
@@ -49,6 +55,7 @@
     return () => {
       stopMenu();
       stopZoom();
+      stopWatch?.();
     };
   });
 

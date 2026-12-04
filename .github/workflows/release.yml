@@ -1,0 +1,26 @@
+# タグ（v0.2.0 など）を push すると、GitHub Releases にリリースを作る。
+# タグの版は、ファイルの版（core/Cargo.toml・tool/…）と一致させる。`scripts/bump-version.sh 0.2.0` で揃えて、コミットしてからタグを打つ:
+#   scripts/bump-version.sh 0.2.0 && git commit -am "v0.2.0" && git tag v0.2.0 && git push && git push origin v0.2.0
+# 変更の一覧（リリースノート）は、前のリリースからのコミット・PR から自動で作る。
+# 配布物（fcitx5 のアドオン・Windows の DLL・ツール）は、いまは添えない。ソースの一式は GitHub が自動で添える
+# （ビルドは docs/fcitx5.md・docs/windows.md）。ツールは、この最新のリリースの版を見て新しい版を知らせる。
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: タグと、ファイルの版を照合
+        run: scripts/bump-version.sh --check "$GITHUB_REF_NAME"
+      - name: リリースを作る
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "kakiume $GITHUB_REF_NAME" --generate-notes --verify-tag --latest

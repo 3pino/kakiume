@@ -17,6 +17,17 @@
 - アイコンは、リポジトリ直下の `icon.svg`（Lucide の 24x24 の線画）から作る。ダークの面の色と accent（色相 8）の線を、角丸の正方形に載せる。fcitx5 では `cmake --install` が、アプリアイコン（`kakiume-tool`）と fcitx5 の入力メソッドのアイコン（`fcitx_kakiume`）を `<prefix>/share/icons/hicolor/` へ、`kakiume-tool.desktop` を `<prefix>/share/applications/` へ置く（Wayland のタスクバーは、ウィンドウのアイコンではなく、アプリ ID `kakiume-tool` の .desktop とアイコンテーマから引く）。導入後にアイコンが変わらないときは、ツールを開き直す。
 `cd tool && npm run icons`（inkscape が必要）で `tool/src-tauri/icons/` と `tool/public/icon.svg` を作り直す。色相を変えるときは `tool/src/app.css` の `--hue` と `tool/scripts/make-icons.mjs` の `HUE` を同じ値にする。
 
+## 設定ページと版
+
+設定ページは、ほかの 3pino のアプリと同じ部品（@3pino/app-kit-web の `SettingsField`・`UpdateSettings`）で作る。テーマ、ファイルの場所（設定ファイル・学習履歴・ユーザー辞書・辞書）、設定フォルダーと settings.lua を開くボタン、「アプリについて」のバージョンの行。
+
+版は GitHub の Releases で管理する。kakiume は IME 本体（コア・アドオン）とツールで 1 つの版（`0.1.0` の形）。
+
+- 版の置き場所は `core/Cargo.toml`・`tool/src-tauri/Cargo.toml`・`tool/src-tauri/tauri.conf.json`・`tool/package.json`（とそれぞれのロックファイル）。`scripts/bump-version.sh 0.2.0` で全部を揃え、`scripts/bump-version.sh --check` でそろっているかを確かめる（CI も同じ確認をする）。
+- リリースは、揃えてコミットしてからタグ `v0.2.0` を打って push する。`.github/workflows/release.yml` が、タグとファイルの版が合っているかを確かめ、GitHub Releases にリリース（変更の一覧は自動生成）を作る。
+- ツールは起動時・6 時間おき・フォーカスが戻ったとき（前回の確認から 1 時間以上）に、最新のリリースの版を GitHub に問い合わせる（未認証の API なので、間をあけている）。新しい版があれば、トーストと、ナビゲーションの「設定」の点で知らせ、設定ページの「バージョン」の行から手で確認もできる。単語登録のウィンドウでは確認しない。
+- 「アップデート」を押すと、リリースのページを開く。ツールだけを自動で入れ替えると IME 本体と版がずれるので、入れ替えは手で行う。配布物（アドオン・DLL・ツール）はまだリリースに添えていないので、ソースからビルドする（[fcitx5.md](fcitx5.md)・[windows.md](windows.md)）。
+
 ## 学習履歴
 
 確定1回を1行にして、新しいものから順に一覧する。「今日大学に行ったら誰もいなかった」と一度に確定したなら、その全体が1行になる。内部では文節・文節の組・文節内の単語に分けて学習している（[configuration.md](configuration.md#変換履歴の学習)）が、一覧は確定した入力のまとまりで見せる。列は次のとおり。

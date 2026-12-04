@@ -1,29 +1,39 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { getVersion } from '@tauri-apps/api/app';
   import FileText from '@lucide/svelte/icons/file-text';
   import FolderOpen from '@lucide/svelte/icons/folder-open';
-  import Monitor from '@lucide/svelte/icons/monitor';
-  import Moon from '@lucide/svelte/icons/moon';
-  import Sun from '@lucide/svelte/icons/sun';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Icon from '@3pino/ui-kit-web/Icon.svelte';
   import PanelBar from '@3pino/ui-kit-web/PanelBar.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
-  import SegmentedButton from '@3pino/ui-kit-web/SegmentedButton.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
+  import SettingsField from '@3pino/app-kit-web/settings/SettingsField.svelte';
+  import UpdateSettings from '@3pino/app-kit-web/updater/UpdateSettings.svelte';
+  import type { SettingBinding, SettingControl } from '@3pino/app-kit-web/settings';
   import { api, errorText } from '../lib/api';
   import { paths } from '../lib/start.svelte';
-  import { theme, type ThemePref } from '../lib/theme.svelte';
+  import { theme, parseTheme } from '../lib/theme.svelte';
   import { ui } from '../lib/ui.svelte';
+  import { updater } from '../lib/updater.svelte';
 
   const found = paths();
   const none = '（無効）';
-  let version = $state('');
-  let themePref = $state<ThemePref>(theme.pref);
 
-  onMount(() => void getVersion().then((v) => (version = v)));
+  const themeBinding: SettingBinding = {
+    get: () => theme.pref,
+    set: (value) => theme.set(parseTheme(String(value))),
+  };
+  const themeSpec: SettingControl = {
+    type: 'segmented',
+    options: [
+      { value: 'system', label: '自動', icon: 'monitor' },
+      { value: 'light', label: 'ライト', icon: 'sun' },
+      { value: 'dark', label: 'ダーク', icon: 'moon' },
+    ],
+  };
+
+  onMount(() => void updater.loadVersion());
 
   async function open(target: 'folder' | 'file') {
     try {
@@ -39,20 +49,7 @@
   <div class="page-settings scroll">
     <div class="page-inner">
       <Section title="外観">
-        <SettingRow name="テーマ" description="「自動」はシステムの設定に合わせます。">
-          {#snippet control()}
-            <SegmentedButton
-              label="テーマ"
-              bind:value={themePref}
-              options={[
-                { value: 'system', label: '自動', icon: Monitor },
-                { value: 'light', label: 'ライト', icon: Sun },
-                { value: 'dark', label: 'ダーク', icon: Moon },
-              ]}
-              onchange={(pref) => theme.set(pref)}
-            />
-          {/snippet}
-        </SettingRow>
+        <SettingsField label="テーマ" binding={themeBinding} spec={themeSpec} />
       </Section>
 
       <Section title="ファイル">
@@ -75,14 +72,12 @@
         </SettingRow>
       </Section>
 
-      <Section title="このツールについて">
+      <Section title="アプリについて">
         <div class="about">
           <Icon icon="kakiume-logo" size={40} class="about-logo" />
-          <div>
-            <div class="setting-row-name">kakiume ツール</div>
-            <div class="muted">{version ? `バージョン ${version}` : ''}</div>
-          </div>
+          <div class="setting-row-name">kakiume ツール</div>
         </div>
+        <UpdateSettings {updater} appName="kakiume" notify={(text) => ui.toast(text)} />
       </Section>
     </div>
   </div>
