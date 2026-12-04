@@ -388,7 +388,12 @@ impl KakiumeContext {
         {
             return true;
         }
-        prefix && self.keyboard.hold_modifiers
+        // A possible prefix typed while an OS modifier is held and no binding takes the
+        // stroke (Alt+Enter where Enter is half of Enter>Space) goes to the host as it is.
+        // Holding it back and replaying it behind the modifier loses the modifier in
+        // some hosts (fcitx5 on Wayland), so only Enter would arrive.
+        let shortcut = modifier(event.codepoint) == 0 && stroke.mask != 0;
+        prefix && self.keyboard.hold_modifiers && !shortcut
     }
     pub(super) fn handle(&mut self, event: &KakiumeKeyEvent) -> Output {
         self.handle_physical(ForwardEvent {

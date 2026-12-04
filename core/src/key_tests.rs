@@ -1035,3 +1035,30 @@ fn drain_live(c: &mut KakiumeContext) {
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
 }
+#[test]
+fn prefix_key_with_os_modifier_is_not_held_back_or_replayed() {
+    // Enter is half of Enter>Space, so it is a possible prefix, but Alt+Enter is no combination.
+    for (key, mods) in [
+        (config::LALT_KEY, config::ALT),
+        (config::LSHIFT_KEY, config::SHIFT),
+        (config::LCTRL_KEY, config::CTRL),
+    ] {
+        for off in [false, true] {
+            let mut c = script(
+                r#"bindings={input={Muhenkan='ime_off',['Enter>Space']='ime_off'},imeoff={['Enter>Space']='ime_on'}}
+      function keyevent() default() end"#,
+            );
+            if off {
+                tap(&mut c, config::MUHENKAN_KEY);
+            }
+            assert!(down(&mut c, key).consumed);
+            assert!(!event(&mut c, KEY_DOWN, config::ENTER_KEY, mods).consumed);
+            assert!(!event(&mut c, KEY_UP, config::ENTER_KEY, mods).consumed);
+            // Like any other shortcut key typed with a modifier, Enter itself is never replayed.
+            assert!(c.keyboard.forward.iter().all(|e| e.codepoint != config::ENTER_KEY));
+            up(&mut c, key);
+            // Plain Enter is still held for Enter>Space.
+            assert!(down(&mut c, config::ENTER_KEY).consumed);
+        }
+    }
+}
