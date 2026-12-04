@@ -4,3 +4,8 @@
 *.exp
 *.lib
 /tool/target/
+/tool/node_modules/
+/tool/dist/
+/tool/src-tauri/target/
+/tool/src-tauri/gen/
+/FEEDBACKS.md

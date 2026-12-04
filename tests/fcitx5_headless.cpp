@@ -38,6 +38,7 @@ static void write(const stdfs::path& path, const std::string& text) {
 
 static std::vector<std::string> g_commits;
 static std::vector<std::pair<std::string, bool>> g_forwarded; // key name, release
+static int g_preedit_updates = 0;
 static std::string g_log;
 
 #define CHECK(cond) do { if (!(cond)) { std::cerr << "CHECK failed: " #cond " line " << __LINE__ << "\n"; std::exit(1);} } while (0)
@@ -79,6 +80,9 @@ int main() {
     auto forward_watch = instance.watchEvent(EventType::InputContextForwardKey, EventWatcherPhase::PreInputMethod, [](Event& e) {
         auto& forward = static_cast<ForwardKeyEvent&>(e);
         g_forwarded.emplace_back(forward.rawKey().toString(), forward.isRelease());
+    });
+    auto preedit_watch = instance.watchEvent(EventType::InputContextUpdatePreedit, EventWatcherPhase::PreInputMethod, [](Event&) {
+        ++g_preedit_updates;
     });
 
     InputContext* ic = nullptr;
@@ -149,6 +153,38 @@ int main() {
               CHECK(g_commits[0] == "漢字" || g_commits[0] == "感じ"); CHECK(preedit().empty()); CHECK(!ic->inputPanel().candidateList()); return true; },
         // With nothing composing, Enter/arrows are not consumed (they reach the application).
         [&] { CHECK(reaches_host("Return")); CHECK(reaches_host("Left")); CHECK(reaches_host("Escape")); return true; },
+        // Idle Ctrl+Delete (forget_last) shows auxUp without spurious preedit updates; reset clears it; y confirms.
+        [&] {
+            auto send_ctrl_delete = [&] {
+                Key ctrl_down(FcitxKey_Control_L, KeyStates(), 37);
+                Key del(FcitxKey_Delete, KeyStates(KeyState::Ctrl), 119);
+                Key ctrl_up(FcitxKey_Control_L, KeyStates(KeyState::Ctrl), 37);
+                KeyEvent e1(ic, ctrl_down, false); ic->keyEvent(e1);
+                KeyEvent e2(ic, del, false); ic->keyEvent(e2);
+                bool consumed = e2.filtered();
+                KeyEvent e3(ic, del, true); ic->keyEvent(e3);
+                KeyEvent e4(ic, ctrl_up, true); ic->keyEvent(e4);
+                return consumed;
+            };
+            g_preedit_updates = 0;
+            CHECK(send_ctrl_delete());
+            CHECK(g_preedit_updates == 0);
+            CHECK(ic->inputPanel().auxUp().toString().find(g_commits[0]) != std::string::npos);
+            ic->reset();
+            CHECK(ic->inputPanel().auxUp().empty());
+            CHECK(send_ctrl_delete());
+            CHECK(!ic->inputPanel().auxUp().empty());
+            CHECK(tap("y"));
+            CHECK(ic->inputPanel().auxUp().empty());
+            g_forwarded.clear();
+            send_ctrl_delete();
+            CHECK(ic->inputPanel().auxUp().empty());
+            std::string want_del = Key(FcitxKey_Delete, KeyStates(KeyState::Ctrl), 119).toString();
+            bool del_down = false, del_up = false;
+            for (auto& f : g_forwarded) if (f.first == want_del) (f.second ? del_up : del_down) = true;
+            CHECK(del_down && del_up);
+            return true;
+        },
         // Escape cancels a conversion and Backspace edits input; reset must clear the panel.
         [&] { type("ka"); CHECK(!preedit().empty()); CHECK(tap("BackSpace") || true); return true; },
         [&] { ic->reset(); CHECK(preedit().empty()); return true; },

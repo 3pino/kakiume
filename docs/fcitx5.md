@@ -7,8 +7,10 @@
 ```sh
 sudo apt install build-essential cmake libclang-dev clang \
   libfcitx5core-dev libfcitx5utils-dev libfcitx5config-dev fcitx5-modules-dev extra-cmake-modules
+sudo apt install nodejs npm libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev   # 編集ツール（Tauri）
 cargo build --release --manifest-path core/Cargo.toml
-cargo build --release --manifest-path tool/Cargo.toml   # 学習履歴・ユーザー辞書の編集ツール
+(cd tool && npm ci && npm run build)                     # 編集ツールの画面
+cargo build --release --manifest-path tool/src-tauri/Cargo.toml --features custom-protocol   # 学習履歴・ユーザー辞書の編集ツール
 cmake -S adapters/fcitx5 -B build/fcitx5
 cmake --build build/fcitx5
 ctest --test-dir build/fcitx5 --output-on-failure   # 常駐中の fcitx5 には触れない

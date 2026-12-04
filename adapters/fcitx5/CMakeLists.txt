@@ -1,7 +1,8 @@
 # fcitx5 adapter for kakiume. Build the Rust core first:
 #   cargo build --release --manifest-path core/Cargo.toml
 # and the editor started from the status area menu:
-#   cargo build --release --manifest-path tool/Cargo.toml
+#   (cd tool && npm ci && npm run build)
+#   cargo build --release --manifest-path tool/src-tauri/Cargo.toml --features custom-protocol
 # then: cmake -S adapters/fcitx5 -B build/fcitx5 && cmake --build build/fcitx5
 cmake_minimum_required(VERSION 3.16)
 project(kakiume_fcitx5 CXX)
@@ -26,7 +27,7 @@ set_target_properties(kakiume PROPERTIES PREFIX "" BUILD_RPATH "${KAKIUME_CORE_D
 target_include_directories(kakiume PRIVATE "${KAKIUME_ROOT}/include")
 target_link_libraries(kakiume PRIVATE Fcitx5::Core Fcitx5::Utils "${KAKIUME_CORE}")
 include(GNUInstallDirs)
-set(KAKIUME_TOOL "${KAKIUME_ROOT}/tool/target/release/kakiume-tool" CACHE FILEPATH "kakiume-tool executable to install")
+set(KAKIUME_TOOL "${KAKIUME_ROOT}/tool/src-tauri/target/release/kakiume-tool" CACHE FILEPATH "kakiume-tool executable to install")
 # The status area menu starts the installed tool by absolute path (fcitx5 may not see ~/.local/bin).
 target_compile_definitions(kakiume PRIVATE KAKIUME_TOOL_PATH="${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/kakiume-tool")
 

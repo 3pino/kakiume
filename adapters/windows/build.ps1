@@ -74,9 +74,17 @@ if ($Arch -eq 'x86') {
     return
 }
 # History and user dictionary editor, started from the taskbar menu.
-& cargo build --release --manifest-path (Join-Path $root 'tool/Cargo.toml') --target $target
+# The pages are built first (Node.js and npm are needed); cargo embeds tool/dist in the executable.
+Push-Location (Join-Path $root 'tool')
+try {
+    & npm ci
+    if ($LASTEXITCODE -ne 0) { throw 'kakiume-tool npm ci failed' }
+    & npm run build
+    if ($LASTEXITCODE -ne 0) { throw 'kakiume-tool page build failed' }
+} finally { Pop-Location }
+& cargo build --release --features custom-protocol --manifest-path (Join-Path $root 'tool/src-tauri/Cargo.toml') --target $target
 if ($LASTEXITCODE -ne 0) { throw 'kakiume-tool build failed' }
-$toolTarget = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'tool/target' }
+$toolTarget = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'tool/src-tauri/target' }
 Copy-Item (Join-Path $toolTarget "$target/release/kakiume-tool.exe") $out -Force
 Write-Host "Built: $out\kakiume_tsf.dll"
 Write-Host 'Register from an elevated Windows PowerShell: adapters/windows/register.ps1'

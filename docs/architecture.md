@@ -75,7 +75,7 @@ zenz とは「学習が下書きを作り、zenz が検証する」分担にす�
 
 ユーザー辞書の語は辞書語と同じラティスの弧として入る（`search::Lexicon.user`）。品詞は辞書の品詞表（`.kdict` v4。Mozc は `id.def`、IPADIC は CSV の品詞列から作る）で接続IDへ解決し、コストは同じ読みの辞書語の最小コストより少し低くする。語を前半と後半に分けられる場合（`|` の指定、なければ辞書の語による自動分割）は、後半を「前半が直前の文節であるときだけ」入る弧として持ち（`userdict::Words::following`）、`Lexicon.before` と一致する先頭の文節で、同じ表記の辞書語には加点、なければ低コストの弧を足す。ファイルは編集ツールが一時ファイル経由で置き換え、各プロセスは新しいセッションの開始時にサイズと更新時刻が変わっていれば読み直す。
 
-`tool/` の編集ツールはコアを Rust ライブラリとして使う独立した実行ファイル（egui）で、IMEとは通信しない。`config::personal_files` で settings.lua からファイルの場所だけを読む（辞書・モデルは読み込まない）。Windows は TSF の入力モード言語バー項目（`adapters/windows/language_bar.h`）、fcitx5 は状態表示エリアの項目から起動し、どちらも `kakiume_ime_enabled` / `kakiume_set_ime_enabled` で あ/A の表示と切り替えを行う。
+`tool/` の編集ツールはコアを Rust ライブラリとして使う独立した実行ファイル（Tauri。画面は Svelte と 3pino の ui-kit-web・design-system）で、IMEとは通信しない。`config::personal_files` で settings.lua からファイルの場所だけを読む（辞書・モデルは読み込まない）。Windows は TSF の入力モード言語バー項目（`adapters/windows/language_bar.h`）、fcitx5 は状態表示エリアの項目から起動し、どちらも `kakiume_ime_enabled` / `kakiume_set_ime_enabled` で あ/A の表示と切り替えを行う。
 
 ## コアとアダプターの境界
 

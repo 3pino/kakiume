@@ -61,10 +61,12 @@ public:
         if (core) kakiume_context_destroy(core);
         core = nullptr;
         has_preedit = false;
+        has_notice = false;
         captured.clear();
     }
     KakiumeContext* core = nullptr;
     bool has_preedit = false;
+    bool has_notice = false;
     bool enabled = false; // Japanese input starts off; survives a fresh core after reset.
     // Physical token -> key as pressed, to rebuild keys the core asks to forward.
     std::unordered_map<uint32_t, fcitx::Key> captured;
@@ -181,6 +183,11 @@ public:
             for (auto& entry : state->captured) kakiume_cancel_physical_key(state->core, entry.first);
             state->captured.clear();
             kakiume_suspend(state->core);
+            if (state->has_notice) {
+                state->has_notice = false;
+                ic->inputPanel().reset();
+                ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
+            }
         }
     }
 
@@ -223,14 +230,18 @@ private:
         panel.reset();
         // A question from the core (the forget_last confirmation) goes above the
         // candidates; the core takes the next key as the answer.
-        if (const char* notice = state->core ? kakiume_notice(state->core) : nullptr; notice && *notice)
-            panel.setAuxUp(fcitx::Text(notice));
+        const char* notice = state->core ? kakiume_notice(state->core) : nullptr;
+        const bool noticing = notice && *notice;
+        if (noticing) panel.setAuxUp(fcitx::Text(notice));
         // register_word (Ctrl>F7): the tool's small window, with the word filled in.
         if (const char* reading = nullptr, *surface = nullptr;
             state->core && kakiume_take_registration(state->core, &reading, &surface))
             fcitx::startProcess({KAKIUME_TOOL_PATH, "--register", "--reading", reading, "--surface", surface});
+        const bool was_composing = state->has_preedit;
+        const bool was_noticing = state->has_notice;
         const bool composing = result.preedit && *result.preedit;
         state->has_preedit = composing;
+        state->has_notice = noticing;
         if (composing) {
             fcitx::Text text = kakiume_preedit_text(result);
             if (ic->capabilityFlags().test(fcitx::CapabilityFlag::Preedit)) panel.setClientPreedit(text);
@@ -246,8 +257,11 @@ private:
                 panel.setCandidateList(std::move(list));
             }
         }
-        ic->updatePreedit();
-        ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
+        // Leave the client's text input alone when there was and is no composition;
+        // empty preedit updates on idle keys can make Wayland/IM clients reset.
+        if (was_composing || composing) ic->updatePreedit();
+        if (was_composing || composing || was_noticing || noticing)
+            ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
     }
 
     // Core-requested replays (held modifiers, passthrough shortcuts) go back to the

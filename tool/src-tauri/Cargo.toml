@@ -1,0 +1,21 @@
+[package]
+name = "kakiume-tool"
+version = "0.1.0"
+edition = "2021"
+description = "History and user dictionary editor for kakiume"
+publish = false
+
+# Built on its own (it needs webkit2gtk and the like), like core.
+[workspace]
+
+[features]
+# Embeds the built pages (tool/dist) into the executable: needed for a release build with plain cargo.
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+kakiume_core = { path = "../../core", default-features = false }
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }

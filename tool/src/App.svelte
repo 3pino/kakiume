@@ -1,0 +1,114 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { getCurrentWindow } from '@tauri-apps/api/window';
+  import BookA from '@lucide/svelte/icons/book-a';
+  import History from '@lucide/svelte/icons/history';
+  import Settings from '@lucide/svelte/icons/settings';
+  import Button from '@3pino/ui-kit-web/Button.svelte';
+  import Modal from '@3pino/ui-kit-web/Modal.svelte';
+  import NavBar, { type NavBarItem } from '@3pino/ui-kit-web/NavBar.svelte';
+  import { startContextMenuGuard } from '@3pino/app-kit-web/core/contextMenu';
+  import { isTauri } from '@3pino/app-kit-web/core/platform';
+  import { startZoomGuard } from '@3pino/app-kit-web/core/viewport';
+  import ConfirmDialog from '@3pino/app-kit-web/shell/ConfirmDialog.svelte';
+  import Toasts from '@3pino/app-kit-web/shell/Toasts.svelte';
+  import { api, errorText, type Page, type Start } from './lib/api';
+  import { dictionary } from './lib/dictionary.svelte';
+  import { loadStart } from './lib/start.svelte';
+  import { ui } from './lib/ui.svelte';
+  import Dictionary from './components/Dictionary.svelte';
+  import HistoryPage from './components/History.svelte';
+  import Register from './components/Register.svelte';
+  import SettingsPage from './components/Settings.svelte';
+
+  let start = $state<Start | null>(null);
+  let failure = $state<string | null>(null);
+  let page = $state<Page>('history');
+
+  const items: NavBarItem[] = [
+    { id: 'history', label: '学習履歴', icon: History },
+    { id: 'dictionary', label: 'ユーザー辞書', icon: BookA },
+    { id: 'settings', label: '設定', icon: Settings },
+  ];
+
+  onMount(() => {
+    // 右クリックの WebView の既定のメニューは出さない。拡大（Ctrl+ホイールなど）は止める
+    const stopMenu = startContextMenuGuard();
+    const stopZoom = startZoomGuard();
+    if (isTauri()) {
+      loadStart().then(
+        (s) => {
+          start = s;
+          page = s.page;
+        },
+        (e) => (failure = errorText(e)),
+      );
+    } else {
+      failure = 'kakiume ツールは Tauri 版（Windows・Linux）でだけ動きます。';
+    }
+    return () => {
+      stopMenu();
+      stopZoom();
+    };
+  });
+
+  // 未保存のユーザー辞書の編集があるまま閉じようとしたら、確かめる（単語登録のウィンドウには編集がない）
+  onMount(() => {
+    if (!isTauri()) return;
+    let off: (() => void) | undefined;
+    void getCurrentWindow()
+      .onCloseRequested((event) => {
+        if (!dictionary.dirty) return;
+        event.preventDefault();
+        page = 'dictionary';
+        dictionary.askBeforeClose = true;
+      })
+      .then((unlisten) => (off = unlisten));
+    return () => off?.();
+  });
+
+  async function saveAndClose() {
+    if (await dictionary.save()) await api.quit();
+    else dictionary.askBeforeClose = false;
+  }
+</script>
+
+{#if failure}
+  <p class="empty">{failure}</p>
+{:else if start?.register}
+  <Register reading={start.register.reading} surface={start.register.surface} />
+{:else if start}
+  <div class="shell">
+    <main class="shell-main">
+      {#if page === 'history'}
+        <HistoryPage />
+      {:else if page === 'dictionary'}
+        <Dictionary />
+      {:else}
+        <SettingsPage />
+      {/if}
+    </main>
+    <NavBar class="app-nav-bar nav-bar-side" label="ページ" {items} selected={page} onselect={(id) => (page = id as Page)} />
+  </div>
+{/if}
+
+{#if dictionary.askBeforeClose}
+  <Modal title="未保存の変更" onclose={() => (dictionary.askBeforeClose = false)} width={400}>
+    <p class="confirm-message">ユーザー辞書の変更が保存されていません。</p>
+    <div class="modal-actions">
+      <Button onclick={() => (dictionary.askBeforeClose = false)}>キャンセル</Button>
+      <Button variant="danger" onclick={() => api.quit()}>保存せずに閉じる</Button>
+      <Button variant="primary" onclick={saveAndClose}>保存して閉じる</Button>
+    </div>
+  </Modal>
+{/if}
+<Toasts toasts={ui.shell.toasts} dismiss={(id) => ui.shell.dismiss(id)} />
+<ConfirmDialog request={ui.shell.confirmReq} />
+
+<style>
+  .confirm-message {
+    margin: 0 0 18px;
+    color: var(--text-muted);
+    font-size: var(--fs-base);
+  }
+</style>

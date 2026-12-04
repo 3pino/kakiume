@@ -1,6 +1,6 @@
 # kakiume ツール（学習履歴・ユーザー辞書の編集）
 
-`tool/` は学習履歴とユーザー辞書を編集する簡易GUI（Rust・[egui](https://github.com/emilk/egui)）。WindowsとLinuxで同じ実装を使う。IMEとは直接通信せず、IMEと同じファイル（`learning.tsv`・`user_dictionary.tsv`）を読み書きする。変更は、各アプリで新しく入力を始めたとき（新しい入力セッションの開始時）に反映される。
+`tool/` は学習履歴とユーザー辞書を編集するGUI（[Tauri](https://tauri.app/) 2）。WindowsとLinuxで同じ実装を使う。画面は Svelte 5 で、部品は [@3pino/ui-kit-web](https://github.com/3pino/ui-kit-web)・見た目は [@3pino/design-system](https://github.com/3pino/design-system)（色相 `--hue: 8`）・土台は [@3pino/app-kit-web](https://github.com/3pino/app-kit-web)。ファイルを読み書きするのは Rust 側（`tool/src-tauri/`。コアを使う）だけで、画面は Tauri のコマンドで頼む。IMEとは直接通信せず、IMEと同じファイル（`learning.tsv`・`user_dictionary.tsv`）を読み書きする。変更は、各アプリで新しく入力を始めたとき（新しい入力セッションの開始時）に反映される。
 
 ## 起動
 
@@ -9,7 +9,12 @@
 - キー: 入力中・文節編集中・確定の直後に `Ctrl>F7`（`register_word`）で、語を登録する小さなウィンドウが開く（下記「ユーザー辞書」）。
 - コマンドライン: `kakiume-tool [--page history|dictionary|settings] [--settings <settings.lua>]`。設定ファイルの既定は `~/.kakiume/settings.lua`。ツールは設定からファイルの場所だけを読み、辞書やモデルは読み込まない。単語登録のウィンドウは `kakiume-tool --register [--reading <ひらがな>] [--surface <表記>] [--settings <settings.lua>]`。
 
-日本語の表示にはOSのフォントを使う（Windows: Yu Gothic／Meiryo／MS Gothic、Linux: Noto Sans CJK など fontconfig で日本語に対応するもの）。
+日本語の表示にはOSのフォントを使う（design-system の `--font`。Windows: Yu Gothic UI／Meiryo、Linux: Noto Sans JP など）。
+
+## テーマとアイコン
+
+- テーマは「設定」ページで 自動（システムに合わせる）・ライト・ダーク から選ぶ（disnans と同じ）。選びはツールの WebView に保存され、単語登録のウィンドウにも効く。
+- アイコンは、リポジトリ直下の `icon.svg`（Lucide の 24x24 の線画）から作る。ダークの面の色と accent（色相 8）の線を、角丸の正方形に載せる。`cd tool && npm run icons`（inkscape が必要）で `tool/src-tauri/icons/` と `tool/public/icon.svg` を作り直す。色相を変えるときは `tool/src/app.css` の `--hue` と `tool/scripts/make-icons.mjs` の `HUE` を同じ値にする。
 
 ## 学習履歴
 
@@ -66,7 +71,10 @@ kakiume-dict add-pos ~/.kakiume/ipadic.kdict /path/to/ipadic-utf8 ~/.kakiume/ipa
 ## ビルド
 
 ```sh
-cargo build --release --manifest-path tool/Cargo.toml   # tool/target/release/kakiume-tool
+cd tool && npm ci && npm run build                        # 画面を tool/dist へ（Node.js が必要）
+cargo build --release --manifest-path src-tauri/Cargo.toml --features custom-protocol   # tool/src-tauri/target/release/kakiume-tool
 ```
 
-Windows の `adapters/windows/build.ps1` は `kakiume-tool.exe` も作り、`register.ps1` が `kakiume_tsf.dll` と同じフォルダーへ配置する（メニューはそこから起動する）。fcitx5 は `cmake --install` で `<prefix>/bin/kakiume-tool` へ配置する。Linux では OpenGL と X11 または Wayland が必要。
+`--features custom-protocol` は、`tool/dist` を実行ファイルに埋め込む（付けないと、開発サーバー `npm run dev` を見に行く）。開発中は `cd tool && npm run tauri:dev`。確かめるのは `npm run check`・`npm test`（画面）と `cargo test --manifest-path tool/src-tauri/Cargo.toml`（Rust 側）。
+
+Windows の `adapters/windows/build.ps1` は `kakiume-tool.exe` も作り、`register.ps1` が `kakiume_tsf.dll` と同じフォルダーへ配置する（メニューはそこから起動する）。fcitx5 は `cmake --install` で `<prefix>/bin/kakiume-tool` へ配置する。Linux では webkit2gtk 4.1（`libwebkit2gtk-4.1-dev`）が必要。Windows は WebView2（Windows 11 には入っている）が必要。

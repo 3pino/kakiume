@@ -1,0 +1,236 @@
+/* 本体のスタイルの入り口。デザインは共有パッケージ @3pino/design-system（DESIGN.md）。
+   このファイルには、kakiume ツールだけのグローバルなスタイルを置く */
+@import '@3pino/design-system';
+
+/* アプリの色味（アイコン scripts/make-icons.mjs の HUE と同じ値にする） */
+:root {
+  --hue: 8;
+}
+
+/* UI の文字は選択させない（入力欄の中身と、`.selectable` を付けたものだけ選べる） */
+body {
+  -webkit-user-select: none;
+  user-select: none;
+}
+input,
+textarea,
+[contenteditable='true'],
+.selectable,
+.setting-row-description {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* ---- 画面の枠（左にナビ、右に本文） ---- */
+.shell {
+  height: 100%;
+  display: grid;
+  grid-template-columns: var(--nav-side-w) minmax(0, 1fr);
+}
+.shell > .app-nav-bar {
+  order: -1;
+}
+.shell-main {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.page-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+}
+.page-title > .count {
+  font-size: var(--fs-sm);
+  font-weight: normal;
+  color: var(--text-muted);
+}
+.page-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-7);
+}
+.page-tools > .filter {
+  width: 220px;
+}
+.page-notes {
+  padding: 0 var(--space-7) var(--space-4);
+}
+.page-notes > :first-child {
+  margin-top: 0;
+}
+.page-body {
+  flex: 1;
+  min-height: 0;
+  padding: 0 var(--space-7) var(--space-7);
+  display: flex;
+  flex-direction: column;
+}
+.page-settings {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-4) var(--space-7) var(--space-7);
+}
+.page-settings > .page-inner {
+  max-width: 720px;
+  margin: 0 auto;
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+.empty {
+  margin: var(--space-8) 0;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+/* ---- 表（行の高さが一定の、仮想のリスト） ---- */
+.table {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+.table-head,
+.table-row {
+  display: grid;
+  align-items: center;
+  column-gap: var(--space-4);
+  padding: 0 var(--space-5);
+}
+.table-head {
+  height: 32px;
+  flex: none;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.06em;
+}
+.table-row {
+  height: 100%;
+}
+.table-row:hover {
+  background: var(--hover);
+}
+.table-row > * {
+  min-width: 0;
+}
+.table-row .input,
+.table-row .select {
+  height: 32px;
+}
+.cell-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cell-manual {
+  color: var(--accent);
+  font-weight: var(--fw-semibold);
+}
+.cell-muted {
+  color: var(--text-muted);
+}
+
+/* ---- 設定の行（ui-kit-web の SettingRow の配置。disnans と同じ） ----
+   アイコン・名前（と説明）・操作は、行の中で縦に中央にそろえる。
+   横に並ぶ幅があるときは、名前と操作を同じ段に置く。足りないときだけ操作を次の段へ回す。 */
+.setting-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-6);
+  row-gap: var(--space-3);
+}
+.setting-row > .setting-row-icon {
+  flex: none;
+}
+.setting-row-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.setting-row-description {
+  margin-top: var(--space-1);
+  width: 0;
+  min-width: 100%;
+  word-break: break-all;
+}
+.setting-row-control {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  margin-left: auto;
+}
+.about {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+}
+.about-logo {
+  color: var(--accent);
+}
+
+/* ---- 単語登録のウィンドウ ---- */
+.register {
+  height: 100%;
+  padding: var(--space-7);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+.register-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+}
+.register-title > .icon {
+  color: var(--accent);
+}
+.register-fields {
+  display: grid;
+  grid-template-columns: 3.5em minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-4) var(--space-6);
+}
+.register-fields > label {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+.register-actions {
+  margin-top: auto;
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-4);
+}
+.toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  font-size: var(--fs-base);
+}
+.segmented-option {
+  white-space: nowrap;
+}

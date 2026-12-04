@@ -42,7 +42,10 @@ int main() {
     assert(map(Key(FcitxKey_Muhenkan, KeyStates(), 102)).codepoint == KAKIUME_KEY_MUHENKAN);
     assert(map(Key(FcitxKey_Henkan, KeyStates(), 100)).codepoint == KAKIUME_KEY_HENKAN);
     assert(map(Key(FcitxKey_ISO_Left_Tab, KeyStates(KeyState::Shift), 23)).codepoint == KAKIUME_KEY_TAB);
+    assert(map(Key(FcitxKey_Delete, KeyStates(KeyState::Ctrl), 119)).codepoint == KAKIUME_KEY_DELETE);
+    assert(map(Key(FcitxKey_KP_Delete, KeyStates(KeyState::Ctrl), 91)).codepoint == KAKIUME_KEY_DELETE);
     assert(map(Key(FcitxKey_Page_Down, KeyStates(), 117)).codepoint == KAKIUME_KEY_PAGEDOWN);
+    assert(map(Key(FcitxKey_KP_Page_Down, KeyStates(), 89)).codepoint == KAKIUME_KEY_PAGEDOWN);
     assert(map(Key(FcitxKey_F1, KeyStates(), 67)).codepoint == KAKIUME_KEY_F1);
     assert(map(Key(FcitxKey_F12, KeyStates(), 96)).codepoint == KAKIUME_KEY_F1 + 11);
 
