@@ -30,11 +30,11 @@
   - `kakiume_<版>_amd64.deb`: **Linux のパッケージ**。Ubuntu 26.04 以降（fcitx5 5.1.19 以降）用。`tool/src-tauri/tauri.conf.json` の `bundle.linux.deb` と `scripts/stage-deb.sh`（アドオンを集める）で作る。
   - 手で展開して入れる版も付く: `kakiume_<版>_linux-x64.tar.gz`（`./install.sh`。root なしで `~/.local` へ）と `kakiume_<版>_windows.zip`（`register.cmd`。[windows.md](windows.md)）。
   - どれも辞書・zenz のモデルは含まない（[zenz.md](zenz.md)・[configuration.md](configuration.md)）。コード署名はしていない（Windows の SmartScreen が警告を出す）。
-  - インストーラーの更新ファイルには、Tauri の署名鍵で署名する（公開鍵は `tauri.conf.json` の `plugins.updater.pubkey`。秘密鍵とそのパスワードは、リポジトリの Secrets の `TAURI_SIGNING_PRIVATE_KEY`・`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。失くすと、既存の版から更新できなくなる）。リリースには、更新の情報 `latest.json` も付く。
+  - インストーラーの更新ファイルには、Tauri の署名鍵で署名する（公開鍵は `tauri.conf.json` の `plugins.updater.pubkey`。秘密鍵とそのパスワードは、リポジトリの Secrets の `TAURI_SIGNING_PRIVATE_KEY`・`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。失くすと、既存の版から更新できなくなる）。リリースには、更新の情報 `latest.json`（Windows のインストーラーと Linux の .deb。署名は `.sig`）も付く。
   - Actions の「Release」を手で実行すると、公開せずにビルドだけして、配布物を成果物に置く（試用と、ビルドのキャッシュを温めるため）。
 - ツールは起動時・6 時間おき・フォーカスが戻ったとき（前回の確認から 1 時間以上）に、最新のリリースの版を GitHub に問い合わせる（未認証の API なので、間をあけている）。新しい版があれば、トーストと、ナビゲーションの「設定」の点で知らせ、設定ページの「バージョン」の行から手で確認もできる。単語登録のウィンドウでは確認しない。
 - 新しい版の確認は、認証なしの GitHub API を使うので、**リポジトリが公開（public）でないと見つからない**（非公開だと「リリースなし」と同じ扱いになり、通知は出ない。リリースの配布物のダウンロードにも GitHub へのログインが要る）。
-- 「アップデート」を押すと、**Windows** では、署名つきの更新（`latest.json`）からインストーラーをダウンロードして実行する（管理者権限の確認が出る。インストーラーが IME 本体もツールも入れるので、版はずれない。使用中の DLL は上書きせず、新しいフォルダーに入れて切り替えるので、アプリを開いたままでもよい。切り替わるのはアプリを開き直してから）。**Linux** では、リリースのページを開く（.deb は root が要るので、手で入れ直す）。
+- 「アップデート」を押すと、**Windows** では、署名つきの更新（`latest.json`）からインストーラーをダウンロードして実行する（管理者権限の確認が出る。インストーラーが IME 本体もツールも入れるので、版はずれない。使用中の DLL は上書きせず、新しいフォルダーに入れて切り替えるので、アプリを開いたままでもよい。切り替わるのはアプリを開き直してから）。**Linux** でも、同じ更新から .deb をダウンロードして入れ替える（管理者の認証が出る。アドオンも .deb に入っているので版はずれない。fcitx5 の再読み込みで反映）。.deb でなく `install.sh`（tar.gz）で入れた場合は、アップデーターが使えないので、新しい版の通知も出ない（リリースのページで手で入れ直す）。
 
 ## 学習履歴
 

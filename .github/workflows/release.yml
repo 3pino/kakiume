@@ -92,11 +92,15 @@ jobs:
       - name: .deb を作る（Tauri のバンドラー。アドオンは scripts/stage-deb.sh が集める）
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           scripts/stage-deb.sh
           cd tool
-          npx tauri build --bundles deb
+          npx tauri build --bundles deb --config src-tauri/tauri.linux-release.conf.json
           cd ..
+          # 更新の署名（.sig）も、配布する名前で置く
+          cp "tool/src-tauri/target/release/bundle/deb/kakiume-tool_${VERSION}_amd64.deb.sig" "kakiume_${VERSION}_amd64.deb.sig"
           cp "tool/src-tauri/target/release/bundle/deb/kakiume-tool_${VERSION}_amd64.deb" "kakiume_${VERSION}_amd64.deb"
           sha256sum "kakiume_${VERSION}_amd64.deb" > "kakiume_${VERSION}_amd64.deb.sha256"
           dpkg-deb -c "kakiume_${VERSION}_amd64.deb" | awk '{print $6}'

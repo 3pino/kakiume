@@ -1,8 +1,8 @@
 // kakiume の新しい版の確認（土台 @3pino/app-kit-web/updater の Updater をつないだもの）。
 // - Windows: インストーラー（NSIS）を Tauri のアップデーターで入れ替える。署名つきの latest.json（リリースに添付）を見る。
 //   インストーラーが IME 本体（TSF の DLL）もツールも一緒に入れるので、版はずれない。
-// - Linux: 本体は .deb で、アプリは入れ替えられない（root が要る）。GitHub の最新リリースを見て知らせ、
-//   「アップデート」はリリースのページを開く（新しい .deb を入れる）。
+// - Linux: .deb を同じアップデーターで入れ替える（管理者の認証が出る）。IME 本体（アドオン）も .deb に入っているので、版はずれない。
+//   tar.gz（install.sh）で入れた場合は、アップデーターが使えないので、GitHub の最新リリースを見て知らせるだけ（手で入れる）。
 import { isNewer } from '@3pino/app-kit-web/core/semver';
 import { isTauri, osName } from '@3pino/app-kit-web/core/platform';
 import { Updater, type UpdateBackend, type DesktopUpdate } from '@3pino/app-kit-web/updater';
@@ -80,8 +80,8 @@ export function tauriUpdateBackend(): UpdateBackend {
   };
 }
 
-/** インストーラーで入れ替えられるのは Windows だけ（上の冒頭） */
-const selfUpdate = osName() === 'windows';
+/** アプリから入れ替える（Windows はインストーラー、Linux は .deb。disnans と同じ）。.deb でなく install.sh で入れた Linux は、アップデーターが対応する版を見つけられないので、手で入れ替える */
+const selfUpdate = osName() === 'windows' || osName() === 'linux';
 
 const core = new Updater(selfUpdate ? tauriUpdateBackend() : githubUpdateBackend(), isTauri());
 
