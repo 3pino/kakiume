@@ -243,7 +243,14 @@ private:
                 list->setLabels({""}); // Numbers are typed into the core, never used to pick candidates.
                 for (uintptr_t i = 0; i < result.candidate_count; ++i)
                     list->append<Candidate>(result.candidates[i]);
-                if (result.selected < result.candidate_count) list->setCursorIndex(static_cast<int>(result.selected));
+                // `setCursorIndex` is an index within the current page and throws (fcitx5 then aborts) for
+                // kPageSize or more, which F6-F10 reach by choosing a script far down the list: show the
+                // page that holds the selection first.
+                if (result.selected < result.candidate_count) {
+                    const int selected = static_cast<int>(result.selected);
+                    list->setPage(selected / kPageSize);
+                    list->setCursorIndex(selected % kPageSize);
+                }
                 panel.setCandidateList(std::move(list));
             }
         }
