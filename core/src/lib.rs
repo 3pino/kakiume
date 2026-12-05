@@ -6,6 +6,7 @@ mod keyboard;
 mod keyscript;
 pub mod learning;
 mod neural;
+mod romaji_tsv;
 mod restructure;
 mod search;
 mod segmenter;

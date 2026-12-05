@@ -523,10 +523,10 @@ fn loaded_through_settings_the_script_acts_on_release() {
     let dir = std::env::temp_dir().join(format!("kakiume-mejiro-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::copy("../examples/mejiro.lua", dir.join("mejiro.lua")).unwrap();
-    std::fs::copy("../examples/romaji.lua", dir.join("romaji.lua")).unwrap();
+    std::fs::copy("../examples/romaji.tsv", dir.join("romaji.tsv")).unwrap();
     std::fs::write(
         dir.join("settings.lua"),
-        "return {romaji = 'romaji.lua', keyevent = 'mejiro.lua'}",
+        "return {romaji = 'romaji.tsv', keyevent = 'mejiro.lua'}",
     )
     .unwrap();
     let settings = config::load(&dir.join("settings.lua"), false).unwrap();

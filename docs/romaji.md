@@ -1,8 +1,88 @@
 # ローマ字表（romaji）
 
-`settings.lua` の `romaji` に指定する文字変換表の書き方。表はテーブル全体または1ファイルのパスで指定し、書いた規則だけを使う（`bindings` と同様に表全体を置き換える）。通常の日本語配列には全規則を含む [`examples/romaji.lua`](../examples/romaji.lua) をコピーして編集する。設定ファイル全体の構成は [configuration.md](configuration.md)、キー名は [key-names.md](key-names.md)、キー制御（`insert` など）は [keyevent.md](keyevent.md)。
+`settings.lua` の `romaji` に指定する文字変換表の書き方。表は**ファイル `romaji.tsv`**（テキスト。推奨）、Lua の表を返す `.lua` ファイル、またはテーブル全体で指定し、書いた規則だけを使う（`bindings` と同様に表全体を置き換える）。通常の日本語配列には全規則を含む [`examples/romaji.tsv`](../examples/romaji.tsv) をコピーして編集する。`.tsv` と Lua は、同じ規則・同じ検査で、どちらでも同じことが書ける。設定ファイル全体の構成は [configuration.md](configuration.md)、キー名は [key-names.md](key-names.md)、キー制御（`insert` など）は [keyevent.md](keyevent.md)。
 
-## 基本の規則
+## romaji.tsv
+
+```lua
+-- ~/.kakiume/settings.lua
+return {romaji = "romaji.tsv"} -- settings.lua からは、このファイルを指定するだけ
+```
+
+1行が1規則。**キー列**と**出力**を TAB（または空白）で区切る。空行と、`#` で始まる行（コメント）は無視する。`[final]`・`[symbols]`・`[brackets]` の見出しがあると、そこから先はその表の規則になる（先頭は `[romaji]`）。下の Lua のときの `romaji = {...}`・`final`・`symbols`・`brackets` と同じもの。
+
+```tsv
+# キー列  出力  [オプション...]
+ka	か
+wi	うぃ
+kk	っ	carry=k
+nn	ん
+Exclam	！
+
+[final]
+n	ん
+```
+
+- **キー列**は Lua のときと同じキー名（[key-names.md](key-names.md)）。英小文字は1キーずつ（`ka` = `KA`）、英字で始まる名前はそのまま（`Exclam`、`Lbracket`、`F12`、`EnterA`）、名前の外の数字は数字キー（`1` = `N1`）。`nMinus` のように両方を続けてもよい。同時押し・順序つきは `l>d`、`a+b`（英小文字は大文字のキー）。同じキーを二度書くと、エラー（行番号つき）。
+- **出力**はそのままの文字列。空白を含めるには `\s`。バックスラッシュで、`\\`・`\(`・`\)`・`\,`・`\|`・`\#`・`\s`（空白）・`\t`（TAB）を文字として書ける。
+- **オプション**（出力のあと、空白または TAB で区切って並べる）:
+
+| オプション | 意味（Lua の書き方） |
+|---|---|
+| `carry=k` | 入力を消費して出力を出し、`k` を次の入力に残す（`KK = {"っ", "k"}`） |
+| `fixed` | 変換しない表記（`{text = "ない", convert = false}`） |
+| `convert` / `convert=false` | `convert = ...`。上の `fixed` とはどちらか一方。`convert` だけなら通常の変換対象 |
+| `reading=かんじ` | `reading = "かんじ"`（固定表記の読み） |
+| `restruct` / `split` / `merge` | 名前のとおりのフィールド。`=true`・`=false` をつけてもよい（省略は true） |
+
+- 出力を `a|b` と書くと、複数の読みから変換する OR 入力（`{alternatives = {"a", "b"}}`。オプションとは併用しない）。詳しい意味は下の「変換しない拡張入力」「複数の読みから変換するOR入力」。
+
+```tsv
+l>d	ない	fixed
+l>k	感じ	reading=かんじ
+l>t	ないといけない	reading=ないといけない restruct
+zz	ない	fixed
+l>r	かえりたい|かえたい
+```
+
+### まとめて書く（グループ）
+
+`( )` の中に `,` で区切って並べると、同じ行の `( )` の n 番目どうしが組になって、複数の規則に展開する（キー列と出力とオプションのどこに置いてもよい）。一行の `( )` はすべて同じ個数にする。`\1`～`\9` は、同じ行の1・2・…つめの `( )` の、いま展開している n 番目。組み合わせすべて（直積）にはならない。
+
+```tsv
+s(a,i,u,e,o)	(さ,し,す,せ,そ)
+ky(a,u,o)	(きゃ,きゅ,きょ)
+(x,l)tu	っ
+(b,c,d,f,g)\1	っ	carry=\1
+(1,2,3)	\1
+```
+
+上は、`sa`・`si`・…、`kya`・`kyu`・`kyo`、`xtu`・`ltu`、`bb`・`cc`・…（それぞれ「っ」を出力して b・c・… を残す）、`1`・`2`・`3`（そのまま出力）の規則になる。
+
+### `[final]`・`[symbols]`・`[brackets]`
+
+```tsv
+[final]
+n	ん
+
+[symbols]
+！	‼	❗
+？	⁇	❓
+
+[brackets]
+（,）	｟,｠
+「,」	『,』	【,】
+```
+
+- `[final]`: `キー列` と `出力`（オプションなし）。この規則は、入力の末尾にあるときだけ、確定・変換開始時に適用する（下の `final`）。
+- `[symbols]`: 1行が1グループ。記号を空白または TAB で並べる（2個以上）。
+- `[brackets]`: 1行が1グループ。括弧の組を「開き,閉じ」で空白または TAB で並べる。
+
+## Lua での書き方
+
+以下は Lua の表（`romaji.lua`）での書き方。ここの表現は、すべて `romaji.tsv` でも同じ意味で書ける（上の対応表）。
+
+### 基本の規則
 
 ```lua
 -- ~/.kakiume/romaji.lua

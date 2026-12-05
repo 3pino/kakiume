@@ -63,8 +63,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<repo>\adapters\windows
 標準のキー制御は同梱版で動作するため、スクリプトを別途コピー・有効化する必要はない。独自制御が必要な場合だけ、例えば `mykeys.lua` を `%USERPROFILE%\.kakiume\` に作り、既存のsettings.luaへ `keyevent = "mykeys.lua"` を追加する。ファイル名は任意。
 
 ```lua
--- 標準のキー制御を使う例。romaji.lua はコピー済みとする。
-return {romaji = "romaji.lua"}
+-- 標準のキー制御を使う例。romaji.tsv はコピー済みとする。
+return {romaji = "romaji.tsv"}
 -- 独自制御を使うなら return 内に keyevent = "mykeys.lua" を追加する。
 ```
 

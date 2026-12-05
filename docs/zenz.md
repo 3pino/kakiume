@@ -13,7 +13,7 @@
 
 ```lua
 return {
-  romaji = "romaji.lua",
+  romaji = "romaji.tsv",
   dictionaries = {{format = "kakiume-binary", path = "mozc.kdict"}},
   conversion = {
     backend = "zenz",

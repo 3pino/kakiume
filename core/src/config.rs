@@ -553,9 +553,14 @@ fn resolve(path: &str, base: &Path) -> Result<PathBuf, String> {
     })
 }
 
-// The shipped Lua file is the single source of truth for the standard layout.
+// The shipped table is the single source of truth for the standard layout.
 #[cfg(test)]
-const DEFAULT_ROMAJI: &str = include_str!("../../examples/romaji.lua");
+const DEFAULT_ROMAJI: &str = include_str!("../../examples/romaji.tsv");
+
+#[cfg(test)]
+fn default_romaji_lua() -> String {
+    crate::romaji_tsv::to_lua(DEFAULT_ROMAJI, "examples/romaji.tsv").unwrap()
+}
 
 pub(crate) fn reset_instruction_limit(lua: &Lua) -> Result<(), String> {
     let ticks = Arc::new(AtomicUsize::new(0));
@@ -617,6 +622,20 @@ pub(crate) fn execute_source(source: &[u8], name: &str) -> Result<Lua, String> {
 fn execute(path: &Path) -> Result<Lua, String> {
     let source = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     execute_source(&source, &path.display().to_string())
+}
+
+// The character table: `romaji.tsv` (text, see romaji_tsv.rs) or a Lua file that returns the table.
+fn execute_romaji(path: &Path) -> Result<Lua, String> {
+    let is_tsv = path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("tsv"));
+    if !is_tsv {
+        return execute(path);
+    }
+    let name = path.display().to_string();
+    let source = fs::read(path).map_err(|e| format!("{name}: {e}"))?;
+    let source = std::str::from_utf8(&source).map_err(|_| format!("{name}: not UTF-8"))?;
+    execute_source(crate::romaji_tsv::to_lua(source, &name)?.as_bytes(), &name)
 }
 
 pub(crate) fn returned_table(lua: &Lua) -> Result<Table, String> {
@@ -818,7 +837,7 @@ pub(crate) fn parse_rule(value: Value, name: &str, key: &str) -> Result<RomajiRu
     }
 }
 
-fn apply_romaji(result: &mut Settings, root: &Table, name: &str) -> Result<(), String> {
+pub(crate) fn apply_romaji(result: &mut Settings, root: &Table, name: &str) -> Result<(), String> {
     let map = match root.get::<Value>("romaji").map_err(|e| e.to_string())? {
         Value::Table(t) => t,
         _ => return Err(format!("{name}: expected `return {{ romaji = {{...}} }}`")),
@@ -1309,14 +1328,14 @@ pub fn defaults() -> Result<Settings, String> {
 
 #[cfg(test)]
 pub(crate) fn test_romaji(extra: &str) -> String {
-    format!("local base=(function() {DEFAULT_ROMAJI} end)(); local extra=(function() {extra} end)(); for k,v in pairs(extra.romaji) do base.romaji[k]=v end; return base")
+    format!("local base=(function() {} end)(); local extra=(function() {extra} end)(); for k,v in pairs(extra.romaji) do base.romaji[k]=v end; return base", default_romaji_lua())
 }
 
 #[cfg(test)]
 pub(crate) fn test_settings() -> Result<Settings, String> {
     let mut settings = defaults()?;
-    let lua = execute_source(DEFAULT_ROMAJI.as_bytes(), "test romaji.lua")?;
-    apply_romaji(&mut settings, &returned_table(&lua)?, "test romaji.lua")?;
+    let lua = execute_source(default_romaji_lua().as_bytes(), "test romaji.tsv")?;
+    apply_romaji(&mut settings, &returned_table(&lua)?, "test romaji.tsv")?;
     Ok(settings)
 }
 
@@ -1337,7 +1356,7 @@ pub fn load(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
     match settings.get::<Value>("romaji").map_err(|e| e.to_string())? {
         Value::String(file) => {
             let path = resolve(&file.to_str().map_err(|e| e.to_string())?, base)?;
-            let romaji_lua = execute(&path)?;
+            let romaji_lua = execute_romaji(&path)?;
             let root = returned_table(&romaji_lua)?;
             apply_romaji(&mut result, &root, &path.display().to_string())?;
             reject_macros(&root)?;

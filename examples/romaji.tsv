@@ -1,0 +1,151 @@
+# 文字変換表（ローマ字）の全規則例。romaji.tsv にコピーして、必要な表全体を定義する。
+# ~/.kakiume/romaji.tsv にコピーして編集できる（settings.lua に romaji = "romaji.tsv" と書く）。
+# 1行が1規則: 「キー列」と「出力」を TAB（または空白）で区切る。# で始まる行はコメント。
+#   s(a,i,u,e,o)  (さ,し,す,せ,そ)   … ( ) の中の n 番目どうしが対応して、5つの規則になる
+#   (k,t)\1  っ  carry=\1            … \1 は同じ行の1つ目の ( ) の同じ番目。kk → 「っ」を出力し k を次の入力に残す
+# 英小文字は1キーずつ、数字は数字キー（1 = N1）。Exclam・Lbracket などは名前で書く。
+# 出力のあとのオプション: fixed（変換しない表記）・reading=（読み）・carry=（残す入力）など。
+# 書き方の全体は docs/romaji.md、変換しない表記の例は examples/extended-romaji.tsv。
+
+[romaji]
+(a,i,u,e,o)	(あ,い,う,え,お)
+k(a,i,u,e,o)	(か,き,く,け,こ)
+s(a,i,u,e,o)	(さ,し,す,せ,そ)
+shi	し
+t(a,i,u,e,o)	(た,ち,つ,て,と)
+chi	ち
+tsu	つ
+n(a,i,u,e,o)	(な,に,ぬ,ね,の)
+h(a,i,u,e,o)	(は,ひ,ふ,へ,ほ)
+m(a,i,u,e,o)	(ま,み,む,め,も)
+y(a,u,o)	(や,ゆ,よ)
+r(a,i,u,e,o)	(ら,り,る,れ,ろ)
+wa	わ
+wo	を
+g(a,i,u,e,o)	(が,ぎ,ぐ,げ,ご)
+z(a,i,u,e,o)	(ざ,じ,ず,ぜ,ぞ)
+ji	じ
+d(a,i,u,e,o)	(だ,ぢ,づ,で,ど)
+b(a,i,u,e,o)	(ば,び,ぶ,べ,ぼ)
+p(a,i,u,e,o)	(ぱ,ぴ,ぷ,ぺ,ぽ)
+
+# 拗音
+ky(a,u,e,o)	(きゃ,きゅ,きぇ,きょ)
+sh(a,u,e,o)	(しゃ,しゅ,しぇ,しょ)
+sy(a,u,e,o)	(しゃ,しゅ,しぇ,しょ)
+ch(a,u,e,o)	(ちゃ,ちゅ,ちぇ,ちょ)
+ty(a,u,e,o)	(ちゃ,ちゅ,ちぇ,ちょ)
+ny(a,u,e,o)	(にゃ,にゅ,にぇ,にょ)
+hy(a,u,e,o)	(ひゃ,ひゅ,ひぇ,ひょ)
+my(a,u,e,o)	(みゃ,みゅ,みぇ,みょ)
+ry(a,u,e,o)	(りゃ,りゅ,りぇ,りょ)
+gy(a,u,e,o)	(ぎゃ,ぎゅ,ぎぇ,ぎょ)
+zy(a,u,e,o)	(じゃ,じゅ,じぇ,じょ)
+j(a,u,e,o)	(じゃ,じゅ,じぇ,じょ)
+by(a,u,e,o)	(びゃ,びゅ,びぇ,びょ)
+py(a,u,e,o)	(ぴゃ,ぴゅ,ぴぇ,ぴょ)
+
+# 小書き（x でも l でも）
+(x,l)a	ぁ
+(x,l)i	ぃ
+(x,l)u	ぅ
+(x,l)e	ぇ
+(x,l)o	ぉ
+(x,l)tu	っ
+(x,l)tsu	っ
+(x,l)ya	ゃ
+(x,l)yu	ゅ
+(x,l)yo	ょ
+(x,l)wa	ゎ
+
+# 記号。変換候補は [symbols] と [brackets] で決める。
+Exclam	！
+Question	？
+Dquote	”
+Quote	’
+Hash	＃
+Dollar	＄
+Percent	％
+Ampersand	＆
+Lparen	（
+Rparen	）
+Minus	ー
+Equal	＝
+Caret	＾
+Tilde	～
+Backslash	￥
+Pipe	｜
+At	＠
+Backquote	｀
+Lbracket	「
+Rbracket	」
+Lbrace	｛
+Rbrace	｝
+Colon	：
+Semicolon	；
+Underscore	＿
+Asterisk	＊
+Plus	＋
+Slash	／
+Period	。
+Comma	、
+# 未指定の数字・記号は文字のまま残す。
+(1,2,3,4,5,6,7,8,9,0)	\1
+Gt	>
+Lt	<
+
+# 外来音など
+thi	てぃ
+thu	てゅ
+twu	とぅ
+dhi	でぃ
+dhu	でゅ
+dwu	どぅ
+f(a,i,u,e,o)	(ふぁ,ふぃ,ふ,ふぇ,ふぉ)
+fyu	ふゅ
+v(a,i,u,e,o)	(ヴぁ,ヴぃ,ヴ,ヴぇ,ヴぉ)
+vyu	ヴゅ
+wi	うぃ
+we	うぇ
+who	うぉ
+q(a,i,u,e,o)	(くぁ,くぃ,く,くぇ,くぉ)
+qwa	くゎ
+gw(a,i,e,o)	(ぐぁ,ぐぃ,ぐぇ,ぐぉ)
+ye	いぇ
+tsa	つぁ
+
+# 子音の連打: kk は「っ」を出力し、k を次の入力として残す。
+(b,c,d,f,g,h,j,k,l,m,p,q,r,s,t,v,w,x,y,z)\1	っ	carry=\1
+
+# 撥音。母音・y が続く場合は na, nya など通常の規則を優先する。
+nn	ん
+n(b,c,d,f,g,h,j,k,l,m,p,q,r,s,t,v,w,x,z)	ん	carry=\1
+nMinus	ん	carry=-
+# n' で「ん」（んの直後に母音・y が来る語: gohen'isei → ごへんいせい）
+nQuote	ん
+
+# 入力の末尾にあるときだけ、確定・変換開始時に適用する規則。
+[final]
+n	ん
+
+# 変換候補で入れ替えられる記号のグループ（1行が1グループ）。romaji で出力する記号は、グループのどれでもよい。
+# 先頭の記号に決まりはなく、選んだ記号を先頭に、残りをこの順に並べる。
+[symbols]
+！	‼	❗
+？	⁇	❓
+”	“	〟	〝
+’	‘
+ー	－
+＝	≠	≒	≡	〓
+￥	＼
+＊	×	※
+＋	±
+／	・	÷
+。	｡	…	．
+、	､	，
+
+# 括弧の組のグループ（1行が1グループ。組は 開き,閉じ）。対になった括弧は組ごと入れ替え、片方だけのときは
+# 開き（閉じ）括弧どうしで入れ替える（symbols に書かなくてよい）。
+[brackets]
+（,）	｟,｠	〘,〙	〖,〗
+「,」	｢,｣	『,』	［,］	【,】	〔,〕	〘,〙	〖,〗

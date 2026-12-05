@@ -5,7 +5,7 @@
 ```lua
 -- ~/.kakiume/settings.lua
 return {
-  romaji = "romaji.lua",
+  romaji = "romaji.tsv",
   keyevent = "mejiro.lua", -- examples/mejiro.lua をコピーしたもの
 }
 ```

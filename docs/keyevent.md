@@ -1,11 +1,11 @@
 # Lua によるキー制御
 
-通常の文字変換表は `romaji.lua`、キー制御は `keyevent` スクリプトに分離する。
+通常の文字変換表は `romaji.tsv`、キー制御は `keyevent` スクリプトに分離する。
 
 ```lua
 -- ~/.kakiume/settings.lua
 return {
-    romaji = "romaji.lua",
+    romaji = "romaji.tsv",
     keyevent = "keyevent.lua", -- settings.lua からの相対パス
 }
 ```

@@ -45,6 +45,7 @@ impl Fixture {
         for file in ["romaji.lua", "romaji2.lua"] {
             fs::write(self.0.join(file), "return {romaji={}}").unwrap();
         }
+        fs::write(self.0.join("romaji.tsv"), "[romaji]\n").unwrap();
         let lua = config::execute_source(source.as_bytes(), name)?;
         let table = config::returned_table(&lua)?;
         let settings = if matches!(
@@ -157,6 +158,25 @@ fn lua_fences_in_docs_use_the_current_loaders() {
     }
     assert!(count >= 10);
 }
+
+// The ```tsv fences are romaji.tsv files: each must load as a whole table.
+#[test]
+fn tsv_fences_in_docs_load_as_character_tables() {
+    let fixture = Fixture::new();
+    let mut count = 0;
+    for (name, document) in DOCS {
+        for rest in document.split("```tsv\n").skip(1) {
+            let source = rest.split("```").next().unwrap();
+            fs::write(fixture.0.join("doc.tsv"), source).unwrap();
+            fs::write(fixture.0.join("settings.lua"), "return {romaji='doc.tsv'}").unwrap();
+            config::load(&fixture.0.join("settings.lua"), false)
+                .unwrap_or_else(|error| panic!("{name}: {error}\n{source}"));
+            count += 1;
+        }
+    }
+    assert!(count >= 4);
+}
+
 fn chord_name(chord: &Chord) -> String {
     let mut tokens = Vec::new();
     tokens.push(

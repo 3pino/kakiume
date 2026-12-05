@@ -34,6 +34,7 @@ fcitx5 adapter (C++)        ┘
 |---|---|
 | `core/src/lib.rs` | 入力コンテキスト、共通の文字出力、C ABI |
 | `core/src/config.rs` | 設定・romajiデータの読み込み、キー名とコマンド定義 |
+| `core/src/romaji_tsv.rs` | `romaji.tsv`（テキスト形式の文字変換表）を Lua の表に変換 |
 | `core/src/keyboard.rs` | 打鍵認識（既定は解放時、`trigger = "press"` では組み合わさらないキーを押下時）、bindings、リピート、配送所有権・再送キュー |
 | `core/src/keyscript.rs` | コンテキスト専用Lua VM、前後フック・keyevent、操作列の検証 |
 | `core/src/input.rs` | 属性付き入力、ローマ字レンダリング、未完のローマ字の保持 |
@@ -108,7 +109,7 @@ void kakiume_result_destroy(KakiumeResult *);
 
 ### Lua のキー制御
 
-`Settings` はキー制御スクリプトのソースと名前だけを共有し、Lua VMは入力コンテキストごとに保持する。`romaji.lua` は文字表、`keyevent` は関数・bindings・独自状態の定義に分離する。仕様は [keyevent.md](keyevent.md)。
+`Settings` はキー制御スクリプトのソースと名前だけを共有し、Lua VMは入力コンテキストごとに保持する。`romaji.tsv` は文字表（テキスト。`core/src/romaji_tsv.rs` が Lua の表と同じ内容に変換して、同じローダー・検査で読む）、`keyevent` は関数・bindings・独自状態の定義に分離する。仕様は [keyevent.md](keyevent.md)。
 
 物理キーは押下順と配送所有権を保持し、解放時に主キーと修飾キーを確定する。bindings を先に照合し、before → 適用 → after → 必要なら default / keyevent の順に操作する。Lua関数は操作列を生成し、一つの論理入力全体でエラーがあれば編集・確定・再送を破棄する。Lua変数と先に透過したOSイベントは巻き戻さない。リピートはコマンド固有で、bindings 経由だけに許可する。
 
@@ -144,7 +145,7 @@ TSFやfcitx5と共通コアを接続する実装資料。Lua設定を編集す�
 
 ## 現在の実装範囲
 
-文字表はユーザーが `romaji` に全体を定義する。コピー用の全規則例を `examples/romaji.lua` に置く。キー制御の標準は同梱の `examples/keyevent.lua`。物理入力は解放順で論理入力にまとめ、IMEオン中はbindings → before → コマンド → after → 必要ならdefault / keyeventで処理する。IMEオフ中はそのcontextのbindingsとホスト配送だけを処理する。
+文字表はユーザーが `romaji` に全体を定義する。コピー用の全規則例を `examples/romaji.tsv` に置く。キー制御の標準は同梱の `examples/keyevent.lua`。物理入力は解放順で論理入力にまとめ、IMEオン中はbindings → before → コマンド → after → 必要ならdefault / keyeventで処理する。IMEオフ中はそのcontextのbindingsとホスト配送だけを処理する。
 
 `TEXT` は復号済み文字の入力口であり、bindings照合はせず、IMEオン・修飾なしの場合にだけフックとkeyeventへ渡す。Space等の編集操作は物理APIで渡す。未完・未認識のローマ字は表示に残し、`n` の確定・`kk` の促音はromaji表で処理する。標準Backspaceは元の入力を削除し、OR範囲は不可分として丸ごと消す。
 

@@ -49,9 +49,9 @@ int main() {
     stdfs::create_directories(tmp);
     // Isolated user environment: dictionary-only conversion so results are deterministic.
     write(tmp / "home/.kakiume/settings.lua",
-          "return {romaji='romaji.lua', dictionaries={{format='mecab-ipadic', path='" + (root / "examples/ipadic-mini").string() +
+          "return {romaji='romaji.tsv', dictionaries={{format='mecab-ipadic', path='" + (root / "examples/ipadic-mini").string() +
           "'}}, conversion={backend='dictionary'}}");
-    stdfs::copy_file(root / "examples/romaji.lua", tmp / "home/.kakiume/romaji.lua");
+    stdfs::copy_file(root / "examples/romaji.tsv", tmp / "home/.kakiume/romaji.tsv");
     for (const char* name : {"testfrontend"})
         write(tmp / "data/addon" / (std::string(name) + ".conf"),
               "[Addon]\nName=" + std::string(name) + "\nType=SharedLibrary\nLibrary=lib" + name + "\nCategory=Frontend\n");

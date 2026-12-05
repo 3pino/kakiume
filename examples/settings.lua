@@ -1,7 +1,7 @@
--- Copy to ~/.kakiume/settings.lua (also copy examples/romaji.lua to this directory).
--- Define the entire romaji table in romaji.lua. Both files are required.
+-- Copy to ~/.kakiume/settings.lua (also copy examples/romaji.tsv to this directory).
+-- Define the entire romaji table in romaji.tsv. Both files are required.
 return {
-  romaji = "romaji.lua", -- relative to this settings.lua
+  romaji = "romaji.tsv", -- relative to this settings.lua
   -- keyevent = "keyevent.lua", -- copy examples/keyevent.lua or examples/macros2.lua
   -- Without keyevent, the bundled standard script is used.
   -- dictionaries = {{format = "kakiume-binary", path = "ipadic.kdict"}}, -- 推奨: CLIでCSVから事前生成

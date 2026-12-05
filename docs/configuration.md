@@ -4,7 +4,7 @@ Windows・Linux ともに、起動時にユーザーのホームディレクト�
 
 ## Windows と Linux の違い
 
-設定ファイル（`settings.lua`・`romaji.lua`・辞書・モデル）は両 OS で共通。違うのは設定の置き場所の `~`、IME の動作するプロセス、変更の反映方法。
+設定ファイル（`settings.lua`・`romaji.tsv`・辞書・モデル）は両 OS で共通。違うのは設定の置き場所の `~`、IME の動作するプロセス、変更の反映方法。
 
 | | Windows | Linux (fcitx5) |
 |---|---|---|
@@ -22,24 +22,24 @@ Linux で fcitx5 を再起動する方法は環境による。
 
 どちらの OS でも、構文エラー・ファイルの不在は起動時に通知する。
 
-`settings.lua` と `romaji` の定義が必要。`romaji` に文字変換表全体を指定する。編集の出発点には [`examples/romaji.lua`](../examples/romaji.lua) をコピーして使える。構文エラー・指定ファイルの不在は起動時に通知する。GGUFモデルの不在・推論エラー時には辞書変換を使う。
+`settings.lua` と `romaji` の定義が必要。`romaji` に文字変換表全体を指定する。編集の出発点には [`examples/romaji.tsv`](../examples/romaji.tsv) をコピーして使える。構文エラー・指定ファイルの不在は起動時に通知する。GGUFモデルの不在・推論エラー時には辞書変換を使う。
 
 ```lua
 -- ~/.kakiume/settings.lua
 return {
-  romaji = "romaji.lua", -- このファイルからの相対パス
+  romaji = "romaji.tsv", -- このファイルからの相対パス
   -- keyevent = "mykeys.lua", -- 独自制御が必要な場合だけ指定。省略時は同梱版
   -- dictionaries = {{format="mecab-ipadic", path="ipadic-utf8"}}, -- 任意
 }
 ```
 
-`romaji` はテーブル全体または1ファイルのパスを指定する。`bindings` と同様に表全体を置き換え、書いた規則だけを使う。`romaji = {}` は空の文字変換表。規則の書き方（連続入力・組み合わせ、記号候補、開閉ペア、固定表記の `insert`、OR入力）は **[romaji.md](romaji.md)** を参照。キー制御は任意の `keyevent` スクリプトへ定義する。相対パスは `settings.lua` のあるフォルダーが基準。
+`romaji` は文字変換表のファイル（`romaji.tsv`。Lua の表を返す `.lua` も使える）のパス、またはテーブル全体を指定する。`bindings` と同様に表全体を置き換え、書いた規則だけを使う。`romaji = {}` は空の文字変換表。規則の書き方（連続入力・組み合わせ、記号候補、開閉ペア、固定表記の `insert`、OR入力）は **[romaji.md](romaji.md)** を参照。キー制御は任意の `keyevent` スクリプトへ定義する。相対パスは `settings.lua` のあるフォルダーが基準。
 
-パスは絶対パス、`~/...`、または `settings.lua` のあるフォルダーからの相対パスを指定できる。`settings.lua` と各 `romaji` ファイルは独立した実行環境で評価し、`return` したテーブルを読む。キー制御スクリプトは別で、グローバル関数を定義し、入力コンテキストごとのVMを保持する。いずれもファイル操作・モジュール読み込み機能を公開せず、命令数・メモリ・ファイルサイズを制限する。
+パスは絶対パス、`~/...`、または `settings.lua` のあるフォルダーからの相対パスを指定できる。`settings.lua`（と Lua 形式の `romaji` ファイル）は独立した実行環境で評価し、`return` したテーブルを読む。`romaji.tsv` は Lua を使わない文字の表で、同じ検査を通る。キー制御スクリプトは別で、グローバル関数を定義し、入力コンテキストごとのVMを保持する。いずれもファイル操作・モジュール読み込み機能を公開せず、命令数・メモリ・ファイルサイズを制限する。
 
 ## Lua のキー制御
 
-`keyevent = "keyevent.lua"` で制御スクリプトを指定する。通常文字の表は `romaji.lua` のまま継続する。新スクリプトには引数なしの `keyevent()` を定義し、必要なら `bindings`、`before_bindings()` / `after_bindings()` を追加する。`bindings` の省略時は標準の割り当てを使う。
+`keyevent = "keyevent.lua"` で制御スクリプトを指定する。通常文字の表は `romaji.tsv` のまま継続する。新スクリプトには引数なしの `keyevent()` を定義し、必要なら `bindings`、`before_bindings()` / `after_bindings()` を追加する。`bindings` の省略時は標準の割り当てを使う。
 
 仕様・操作関数・配送・リピート・制限は **[keyevent.md](keyevent.md)** を参照。標準は [`examples/keyevent.lua`](../examples/keyevent.lua)、モードの例は [`examples/macros2.lua`](../examples/macros2.lua)。
 
@@ -63,7 +63,7 @@ appearance = {
 ```
 
 - `kakiume-binary` は後述のCLIで生成する移植可能なバージョン付きバイナリ。Mozc OSS辞書とIPADICはそれぞれの接続行列・IDを持つ別モデルとして扱う（**まだ1つのラティスへの統合は未実装**）。まずMozc OSSモデル単独を推奨。`mecab-ipadic` を指定すると起動時にCSVを直接読み込む。IPADICの入力はディレクトリ内の `*.csv`（13列）と `matrix.def`。**CSVはUTF-8が必要**。`examples/ipadic-mini/` は接続確認用の極小CSV。複数辞書は未実装（変換履歴の学習は下記）。ライブ結果を引き継ぐ場合は辞書経路から文節を区切る（`docs/zenz.md`）。辞書なしでもかな候補を表示する。コスト順のため、頻度・文脈を反映した自然な順位はまだ保証されない。読みと同じひらがなの表記も他の経路と同じコスト順で並ぶ（「そもそも」「やはり」のように、ひらがなが最も低コストならそれが第1候補）。辞書の経路として現れない場合だけ末尾に付ける。
-- `dictionaries`、`conversion`、`learning`、`user_dictionary`、`appearance` は **`settings.lua` の直下**に指定する。`romaji.lua` に書いても反映されない。色は `#RRGGBB`。色を省略するとOS標準色を使う。下線は色と独立して指定でき、色を無視するアプリでも対応していれば下線を表示する。OS／入力先アプリが表示属性を無視・簡略化する場合があり、すべてのアプリで同じ見た目になる保証はない。fcitx5アダプターは色・下線種別を適用しない（[fcitx5.md](fcitx5.md)）。
+- `dictionaries`、`conversion`、`learning`、`user_dictionary`、`appearance` は **`settings.lua` の直下**に指定する。`romaji.tsv` に書いても反映されない。色は `#RRGGBB`。色を省略するとOS標準色を使う。下線は色と独立して指定でき、色を無視するアプリでも対応していれば下線を表示する。OS／入力先アプリが表示属性を無視・簡略化する場合があり、すべてのアプリで同じ見た目になる保証はない。fcitx5アダプターは色・下線種別を適用しない（[fcitx5.md](fcitx5.md)）。
 
 ### 下線
 

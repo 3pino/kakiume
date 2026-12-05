@@ -62,7 +62,7 @@ return {romaji = {
 
 記号名は配列に応じた入力文字を表す。USのShift+2は `At`、JISでは `Dquote`。Windowsは押下時の物理トークンと文字を保持し、Shiftや配列が変わっても同じ押下の解放を追跡する。円記号として返るバックスラッシュは `Backslash` に正規化する。
 
-標準の文字表は [`examples/romaji.lua`](../examples/romaji.lua)、キー制御は [`examples/keyevent.lua`](../examples/keyevent.lua)。`LbracketRbracket` のようにキー名を連ねると、そのキーの連続を表す。記号の変換候補（`symbols`）と括弧の組（`brackets`）は、キーではなく表記で書く（[romaji.md](romaji.md)）。
+標準の文字表は [`examples/romaji.tsv`](../examples/romaji.tsv)（`romaji.tsv` では英小文字と1桁の数字をそのまま書ける。`ka` = `KA`、`1` = `N1`。[romaji.md](romaji.md#romajitsv)）、キー制御は [`examples/keyevent.lua`](../examples/keyevent.lua)。`LbracketRbracket` のようにキー名を連ねると、そのキーの連続を表す。記号の変換候補（`symbols`）と括弧の組（`brackets`）は、キーではなく表記で書く（[romaji.md](romaji.md)）。
 
 配送は `modifiers_pass` / `modifiers_hold` で一括制御する。リピートはコマンド固有の例外。[keyevent.md](keyevent.md) を参照。OS予約キー・デッドキー・入力先が通知しないイベントは利用できない場合がある。fcitx5アダプターのキー変換は [fcitx5.md](fcitx5.md)。
 

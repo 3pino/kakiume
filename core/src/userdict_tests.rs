@@ -314,10 +314,10 @@ fn split_marks_must_match_in_reading_and_surface() {
 #[test]
 fn resizing_a_clause_searches_the_next_one_after_it() {
     let dir = temp_dir("resize");
-    std::fs::copy("../examples/romaji.lua", dir.join("romaji.lua")).unwrap();
+    std::fs::copy("../examples/romaji.tsv", dir.join("romaji.tsv")).unwrap();
     std::fs::write(
         dir.join("settings.lua"),
-        "return {romaji='romaji.lua', user_dictionary={path='words.tsv'}, learning={enabled=false}, conversion={backend='dictionary'}}",
+        "return {romaji='romaji.tsv', user_dictionary={path='words.tsv'}, learning={enabled=false}, conversion={backend='dictionary'}}",
     )
     .unwrap();
     userdict::write(
