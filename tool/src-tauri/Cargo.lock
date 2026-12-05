@@ -2018,7 +2018,7 @@ dependencies = [
 
 [[package]]
 name = "kakiume-tool"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "kakiume_core",
  "serde",
@@ -2033,7 +2033,7 @@ dependencies = [
 
 [[package]]
 name = "kakiume_core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "mlua",
 ]
