@@ -58,9 +58,11 @@ describe('キー列の書き方', () => {
       const written = serializeKeys(keys);
       expect(parseKeys(written), `${text} → ${written}`).toEqual(keys);
     }
-    expect(serializeKeys(parseKeys('KA')!)).toBe('ka');
+    // 正規の名前（大文字。小文字で読んでも大文字で書く）
+    expect(serializeKeys(parseKeys('ka')!)).toBe('KA');
+    expect(serializeKeys(parseKeys('l>d')!)).toBe('L>D');
     expect(serializeKeys(parseKeys('CommaA')!)).toBe('CommaA');
-    expect(serializeKeys(parseKeys('N1N2')!)).toBe('12');
+    expect(serializeKeys(parseKeys('12')!)).toBe('N1N2');
     expect(serializeKeys(parseKeys('ExclamN1')!)).toBe('ExclamN1');
   });
 
@@ -114,7 +116,7 @@ describe('押したキー', () => {
   it('足すときは、すでにあるキーと連続でつなぎ、修飾キーとは > でつなぐ', () => {
     let keys = appendKeys({ tokens: [], seps: [] }, ['K']);
     keys = appendKeys(keys, ['A']);
-    expect(serializeKeys(keys)).toBe('ka');
+    expect(serializeKeys(keys)).toBe('KA');
     keys = appendKeys(keys, ['Shift', 'Left']);
     expect(keys.seps).toEqual(['', '', '>']);
     expect(dropLast(keys).tokens).toEqual(['K', 'A', 'Shift']);

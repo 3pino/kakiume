@@ -76,23 +76,9 @@ export function parseKeys(text: string): Keys | null {
   return { tokens, seps: tokens.slice(1).map(() => '') };
 }
 
-const isName = (token: string): boolean => token.length > 1 && !/^N\d$/.test(token);
-
-/** キーの並びを、ファイルに書く形にする（英字と数字は `ka`・`1` のように短く。名前のあとでは正規の形） */
+/** キーの並びを、ファイルに書く形にする（正規の名前: `KA`・`N1`・`CommaA`・`Shift>Left`） */
 export function serializeKeys(keys: Keys): string {
-  let out = '';
-  keys.tokens.forEach((token, i) => {
-    const sep = i === 0 ? '' : keys.seps[i - 1];
-    // 名前（`Exclam`）の直後に小文字や数字を続けると、その名前の一部になってしまう
-    const afterName = sep === '' && i > 0 && isName(keys.tokens[i - 1]);
-    let text = token;
-    if (!afterName) {
-      if (/^[A-Z]$/.test(token)) text = token.toLowerCase();
-      else if (/^N\d$/.test(token)) text = token[1];
-    }
-    out += sep + text;
-  });
-  return out;
+  return keys.tokens.map((token, i) => (i === 0 ? '' : keys.seps[i - 1]) + token).join('');
 }
 
 /** 連続のキーと、同時・順番のキーは混ぜて書けない */

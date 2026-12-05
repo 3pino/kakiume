@@ -1,53 +1,14 @@
-//! The character table page: `romaji.tsv` as lines. A line of the file may stand for several rules
-//! (`s(a, i, u, e, o)`); the page shows those expanded. A line the page did not touch is written back as it
-//! was (comments and groups stay); a line it edited is written as one line per rule. A comment line is
-//! the title of the rules after it; the page groups the lines that way.
+//! The character table page: `romaji.tsv` as lines. A rule line is shown by its cells (the items of its
+//! fields: `KA,KI,KU  か,き,く` is three keys and three outputs in one line) and edited as that line: it
+//! stays one line. A line the page did not touch is written back as it was; a line it edited is written
+//! from its cells. A comment line is the title of the rules after it; the page groups the lines that way.
 use crate::commands::Files;
-use kakiume_core::romaji_tsv::{self, Document, Line};
+use kakiume_core::romaji_tsv::{self, Cells, Document, Line};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use tauri::State;
 
-/// One rule as the text of its fields (as written in the file: escapes included).
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
-pub struct RuleText {
-    key: String,
-    output: String,
-    /// The input to keep (`bb っ b`); empty for none.
-    pending: String,
-    /// `@fixed @reading=かんじ`; empty for none.
-    options: String,
-}
-
-impl RuleText {
-    fn of(rule: &romaji_tsv::Rule) -> Self {
-        // `Rule::to_text` is `key TAB output [TAB pending] [TAB @option]...`.
-        let text = rule.to_text();
-        let mut fields = text.split('\t');
-        let key = fields.next().unwrap_or_default().to_owned();
-        let output = fields.next().unwrap_or_default().to_owned();
-        let rest: Vec<&str> = fields.collect();
-        let (pending, options) = match rest.split_first() {
-            Some((first, options)) if !first.starts_with('@') => ((*first).to_owned(), options.join(" ")),
-            _ => (String::new(), rest.join(" ")),
-        };
-        Self { key, output, pending, options }
-    }
-
-    fn line(&self) -> String {
-        let mut line = format!("{}\t{}", self.key.trim(), self.output.trim());
-        if !self.pending.trim().is_empty() {
-            line.push('\t');
-            line.push_str(self.pending.trim());
-        }
-        if !self.options.trim().is_empty() {
-            line.push('\t');
-            line.push_str(self.options.trim());
-        }
-        line
-    }
-}
-
+/// One line of the file. The cells are as written in the file (escapes included: `\,` is a comma).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LineText {
@@ -55,9 +16,44 @@ pub struct LineText {
     kind: String,
     /// The line as written.
     text: String,
-    rules: Vec<RuleText>,
-    /// Set by the page when it changed a `rules` line: it is then written one rule per line.
+    /// The keys, one per rule. A `rules` line has at least one.
+    keys: Vec<String>,
+    /// The outputs: one for each key, or one for all of them.
+    outputs: Vec<String>,
+    /// The input to keep: none, one for all of the keys, or one for each.
+    pendings: Vec<String>,
+    /// `@fixed`, `@reading=かんじ`; each with its `@`.
+    options: Vec<String>,
+    /// A trailing comment (`# note`), or empty.
+    comment: String,
+    /// Set by the page when it changed a `rules` line: it is then written from its cells.
     edited: bool,
+}
+
+impl LineText {
+    fn plain(kind: &str, text: &str) -> Self {
+        Self {
+            kind: kind.into(),
+            text: text.into(),
+            keys: vec![],
+            outputs: vec![],
+            pendings: vec![],
+            options: vec![],
+            comment: String::new(),
+            edited: false,
+        }
+    }
+
+    fn cells(&self) -> Cells {
+        let trimmed = |items: &[String]| items.iter().map(|item| item.trim().to_owned()).collect();
+        Cells {
+            keys: trimmed(&self.keys),
+            outputs: trimmed(&self.outputs),
+            pendings: trimmed(&self.pendings),
+            options: self.options.iter().map(|option| option.trim().to_owned()).filter(|o| !o.is_empty()).collect(),
+            comment: self.comment.trim().to_owned(),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -71,14 +67,16 @@ fn lines_of(document: &Document) -> Vec<LineText> {
         .lines
         .iter()
         .map(|line| match line {
-            Line::Blank => LineText { kind: "blank".into(), text: String::new(), rules: vec![], edited: false },
-            Line::Heading => LineText { kind: "heading".into(), text: "[romaji]".into(), rules: vec![], edited: false },
-            Line::Comment(text) => LineText { kind: "comment".into(), text: text.clone(), rules: vec![], edited: false },
-            Line::Rules { text, rules } => LineText {
-                kind: "rules".into(),
-                text: text.clone(),
-                rules: rules.iter().map(RuleText::of).collect(),
-                edited: false,
+            Line::Blank => LineText::plain("blank", ""),
+            Line::Comment(text) => LineText::plain("comment", text),
+            Line::Heading => LineText::plain("heading", "[romaji]"),
+            Line::Rules { text, cells, .. } => LineText {
+                keys: cells.keys.clone(),
+                outputs: cells.outputs.clone(),
+                pendings: cells.pendings.clone(),
+                options: cells.options.clone(),
+                comment: cells.comment.clone(),
+                ..LineText::plain("rules", text)
             },
         })
         .collect()
@@ -90,11 +88,10 @@ fn text_of(lines: &[LineText]) -> String {
     for line in lines {
         match line.kind.as_str() {
             "rules" if line.edited => {
-                let rows: Vec<String> = line.rules.iter().map(RuleText::line).collect();
-                out.push_str(&rows.join("\n"));
-                if rows.is_empty() {
-                    continue; // The last rule of a line was deleted: no line.
+                if line.keys.is_empty() {
+                    continue; // Every key of the line was deleted: no line.
                 }
+                out.push_str(&line.cells().to_text());
             }
             _ => out.push_str(&line.text),
         }
@@ -158,7 +155,7 @@ fn save(path: &Path, lines: &[LineText]) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    const SOURCE: &str = "# head\n[romaji]\ns(a, i) (さ, し)  # group\nbb\tっ\tb\nl>d\tない\t@fixed\n\n# tail\nzz んん\n";
+    const SOURCE: &str = "# head\n[romaji]\nSA,SI  さ,し  # group\nBB\tっ\tB\nl>d\tない\t@fixed\n\n# tail\nzz んん\n";
 
     fn lines() -> Vec<LineText> {
         lines_of(&romaji_tsv::parse(SOURCE, "t.tsv").unwrap())
@@ -170,27 +167,29 @@ mod tests {
     }
 
     #[test]
-    fn a_group_is_shown_expanded_and_an_edit_writes_one_line_per_rule() {
+    fn a_line_with_several_keys_stays_one_line_when_edited() {
         let mut lines = lines();
-        assert_eq!(lines[2].rules.len(), 2);
-        assert_eq!(lines[2].rules[1], RuleText { key: "si".into(), output: "し".into(), pending: String::new(), options: String::new() });
-        lines[2].rules[1].output = "シ".into();
-        lines[2].edited = true;
+        let line = &mut lines[2];
+        assert_eq!((line.keys.as_slice(), line.outputs.as_slice()), (&["SA".to_owned(), "SI".to_owned()][..], &["さ".to_owned(), "し".to_owned()][..]));
+        assert_eq!(line.comment, "# group");
+        line.outputs[1] = "シ".into();
+        line.keys.push("SU".into());
+        line.outputs.push("す".into());
+        line.edited = true;
         let text = text_of(&lines);
-        assert!(text.contains("# head\n[romaji]\nsa\tさ\nsi\tシ\nbb\tっ\tb\n"), "{text}");
-        // The other lines keep their text.
+        // The comment of the line is kept; the other lines keep their text.
+        assert!(text.contains("# head\n[romaji]\nSA,SI,SU\tさ,シ,す\t# group\nBB\tっ\tB\n"), "{text}");
         assert!(text.ends_with("l>d\tない\t@fixed\n\n# tail\nzz んん\n"));
-        let rule = &lines[3].rules[0];
-        assert_eq!((rule.key.as_str(), rule.pending.as_str()), ("bb", "b"));
-        assert_eq!(lines[4].rules[0].options, "@fixed");
+        assert_eq!(lines[3].pendings, ["B"]);
+        assert_eq!(lines[4].options, ["@fixed"]);
     }
 
     #[test]
-    fn deleting_every_rule_of_a_line_drops_the_line() {
+    fn deleting_every_key_of_a_line_drops_the_line() {
         let mut lines = lines();
-        lines[3].rules.clear();
+        lines[3].keys.clear();
         lines[3].edited = true;
-        assert!(!text_of(&lines).contains("bb"));
+        assert!(!text_of(&lines).contains("BB"));
     }
 
     #[test]
@@ -200,17 +199,17 @@ mod tests {
         let path = dir.join("romaji.tsv");
         std::fs::write(&path, SOURCE).unwrap();
         let mut lines = read_lines(&path);
-        lines[3].rules[0].pending = "bb".into();
+        lines[3].pendings = vec!["BB".into()];
         lines[3].edited = true;
-        // `bb` cannot be kept after `bb`: refused, and the file stays.
+        // `BB` cannot be kept after `BB`: refused, and the file stays.
         assert!(save(&path, &lines).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), SOURCE);
-        lines[3].rules[0].pending = "p".into();
+        lines[3].pendings = vec!["P".into()];
         save(&path, &lines).unwrap();
-        assert!(std::fs::read_to_string(&path).unwrap().contains("bb\tっ\tp\n"));
+        assert!(std::fs::read_to_string(&path).unwrap().contains("BB\tっ\tP\n"));
         assert!(!dir.join("romaji.tsv.tmp").exists());
         // A rule without a key is a mistake that names its line.
-        lines[3].rules[0].key.clear();
+        lines[3].keys = vec![String::new()];
         assert!(romaji_check(lines).is_some());
         std::fs::remove_dir_all(dir).unwrap();
     }

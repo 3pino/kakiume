@@ -1,15 +1,16 @@
 //! `romaji.tsv` (the character table), `final.tsv` (the rules for the end of the input) and
 //! `symbols.tsv` (the symbol and bracket groups) as text; see docs/romaji.md.
 //!
-//! A `romaji.tsv` is read into a [`Document`]: its lines as written (blank, comment, section, rule
-//! line) with the rules each line stands for. A line may stand for several rules (`s(a, i, u, e, o)`),
-//! which is what the tool shows expanded. The loader turns a document into the Lua source of the table
-//! `config::apply_romaji` reads, so the rules go through one set of checks.
+//! A `romaji.tsv` is read into a [`Document`]: its lines as written (blank, comment, heading, rule
+//! line) with the rules each line stands for. A line may stand for several rules (`KA,KI,KU  か,き,く`:
+//! the items of its fields, separated by commas, go together); the tool edits such a line as it is.
+//! The loader turns a document into the Lua source of the table `config::apply_romaji` reads, so the
+//! rules go through one set of checks.
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
 const MAX_BYTES: usize = 1024 * 1024;
-// Rules one line can expand to (`s(a,i,u,e,o)` is 5).
+// Rules one line can stand for.
 const MAX_EXPANSION: usize = 1000;
 
 /// One rule: the keys, what they produce, and the input to keep after producing it.
@@ -40,6 +41,36 @@ impl Rule {
     }
 }
 
+/// The cells of a rule line as written: the items of each field (cut at commas; escapes kept).
+/// The tool shows and edits them; `to_text` writes the line back.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Cells {
+    pub keys: Vec<String>,
+    pub outputs: Vec<String>,
+    /// The input to keep: none, one for all the keys, or one for each.
+    pub pendings: Vec<String>,
+    /// `@fixed`, `@reading=かんじ`, ... as written (with the `@`).
+    pub options: Vec<String>,
+    /// A trailing comment as written (`# note`); empty for none.
+    pub comment: String,
+}
+
+impl Cells {
+    pub fn to_text(&self) -> String {
+        let mut line = format!("{}\t{}", self.keys.join(","), self.outputs.join(","));
+        if !self.pendings.is_empty() {
+            let _ = write!(line, "\t{}", self.pendings.join(","));
+        }
+        for option in &self.options {
+            let _ = write!(line, "\t{option}");
+        }
+        if !self.comment.is_empty() {
+            let _ = write!(line, "\t{}", self.comment);
+        }
+        line
+    }
+}
+
 /// Which file a document is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Kind {
@@ -58,8 +89,8 @@ pub enum Line {
     Comment(String),
     /// The `[romaji]` heading (a romaji.tsv may have one; the rules do not depend on it).
     Heading,
-    /// A rule line as written (with any trailing comment) and the rules it stands for.
-    Rules { text: String, rules: Vec<Rule> },
+    /// A rule line as written (with any trailing comment), its cells and the rules it stands for.
+    Rules { text: String, cells: Cells, rules: Vec<Rule> },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -155,7 +186,7 @@ fn parse_as(source: &str, name: &str, kind: Kind) -> Result<Document, String> {
                 _ => "a romaji.tsv has only the [romaji] heading: title a group of rules with a # line".into(),
             }));
         } else {
-            let rules = rules_of_line(text, kind).map_err(&at)?;
+            let (cells, rules) = rules_of_line(text, kind).map_err(&at)?;
             for rule in &rules {
                 if kind == Kind::Romaji {
                     rule_value(rule).map_err(&at)?;
@@ -165,7 +196,7 @@ fn parse_as(source: &str, name: &str, kind: Kind) -> Result<Document, String> {
                     return Err(at(format!("duplicate key: {}", rule.key)));
                 }
             }
-            document.lines.push(Line::Rules { text: text.to_owned(), rules });
+            document.lines.push(Line::Rules { text: text.to_owned(), cells, rules });
         }
     }
     Ok(document)
@@ -181,20 +212,16 @@ pub(crate) fn final_to_lua(source: &str, name: &str) -> Result<String, String> {
     parse_final(source, name)?.to_lua().map_err(|error| format!("{name}: {error}"))
 }
 
-fn rules_of_line(line: &str, kind: Kind) -> Result<Vec<Rule>, String> {
-    let fields = split_fields(line);
+/// The cells of a rule line, and the rules they stand for: item *n* of the keys, of the outputs and of
+/// the kept inputs make rule *n*.
+fn rules_of_line(line: &str, kind: Kind) -> Result<(Cells, Vec<Rule>), String> {
+    let (fields, comment) = split_fields(line);
     let is_final = kind == Kind::Final;
     if fields.len() < 2 {
         return Err("write a key and its output on a line, separated by a TAB or spaces".into());
     }
     if is_final && fields.len() > 2 {
         return Err("a final.tsv rule takes only a key and its output".into());
-    }
-    let mut groups: Vec<Vec<String>> = Vec::new();
-    let mut parsed = Vec::new();
-    for (index, field) in fields.iter().enumerate() {
-        // Only the output of a [romaji] rule may list alternatives (a|b).
-        parsed.push(parse_field(field, &mut groups, index == 1 && !is_final)?);
     }
     // After the output: the input to keep, then the options (@...).
     for (index, field) in fields.iter().enumerate().skip(2) {
@@ -204,46 +231,59 @@ fn rules_of_line(line: &str, kind: Kind) -> Result<Vec<Rule>, String> {
             ));
         }
     }
-    let count = groups.first().map_or(1, Vec::len);
-    if let Some(group) = groups.iter().find(|group| group.len() != count) {
+    let cells = cells_of_fields(&fields, comment);
+    let count = cells.keys.len();
+    if ![1, count].contains(&cells.outputs.len()) {
         return Err(format!(
-            "the groups on a line need the same number of items: {count} and {}",
-            group.len()
+            "the output is one for all the keys, or one for each (separated by commas): {count} keys and {} outputs",
+            cells.outputs.len()
+        ));
+    }
+    if ![0, 1, count].contains(&cells.pendings.len()) {
+        return Err(format!(
+            "the input to keep is one for all the keys, or one for each: {count} keys and {} inputs",
+            cells.pendings.len()
         ));
     }
     if count > MAX_EXPANSION {
-        return Err(format!("a line expands to {count} rules (at most {MAX_EXPANSION})"));
+        return Err(format!("a line stands for {count} rules (at most {MAX_EXPANSION})"));
+    }
+    let mut options = Vec::new();
+    for option in &cells.options {
+        match unescape(option, false)?.remove(0).strip_prefix('@') {
+            Some(name) if !name.is_empty() => options.push(name.to_owned()),
+            _ => return Err("empty option after @".into()),
+        }
     }
     let mut rules = Vec::new();
     for item in 0..count {
-        let mut rendered = Vec::new();
-        for pieces in &parsed {
-            rendered.push(render(pieces, item, &groups)?);
-        }
-        let single = |segments: &Vec<String>| -> Result<String, String> {
-            match segments.as_slice() {
-                [one] => Ok(one.clone()),
-                _ => Err("only the output can contain |".into()),
-            }
-        };
-        let key = single(&rendered[0])?;
+        let key = unescape(&cells.keys[item], false)?.remove(0);
         if key.is_empty() {
             return Err("empty key".into());
         }
-        let mut pending = None;
-        let mut options = Vec::new();
-        for (index, segments) in rendered.iter().enumerate().skip(2) {
-            let text = single(segments)?;
-            match text.strip_prefix('@') {
-                Some(option) if !option.is_empty() => options.push(option.to_owned()),
-                Some(_) => return Err("empty option after @".into()),
-                None if index == 2 => pending = Some(text),
-                None => unreachable!("checked above"),
-            }
+        // Only the output of a [romaji] rule may list alternatives (a|b).
+        let output = match cells.outputs.as_slice() {
+            [one] => unescape(one, !is_final)?,
+            many => unescape(&many[item], !is_final)?,
+        };
+        if output.iter().any(String::is_empty) {
+            return Err("empty output".into());
         }
-        rules.push(Rule { key, output: rendered[1].clone(), pending, options });
+        let pending = match cells.pendings.as_slice() {
+            [] => None,
+            [one] => Some(one),
+            many => Some(&many[item]),
+        };
+        let pending = match pending {
+            Some(text) => match unescape(text, false)?.remove(0) {
+                text if text.is_empty() => return Err("empty input to keep".into()),
+                text => Some(text),
+            },
+            None => None,
+        };
+        rules.push(Rule { key, output, pending, options: options.clone() });
     }
-    Ok(rules)
+    Ok((cells, rules))
 }
 
 // The Lua value of one [romaji] rule: a plain output, `{output, kept}`, `{text = ...}` or `{alternatives = ...}`.
@@ -305,7 +345,8 @@ fn rule_value(rule: &Rule) -> Result<String, String> {
         if has_options {
             return Err("a rule that keeps input cannot have options".into());
         }
-        return Ok(format!("{{{text}, {}}}", lua_string(pending)));
+        // The input to keep is typed text: `B` is `b`, like the keys of the file.
+        return Ok(format!("{{{text}, {}}}", lua_string(&pending.to_ascii_lowercase())));
     }
     if !has_options {
         return Ok(text);
@@ -324,48 +365,82 @@ fn list(items: impl Iterator<Item = String>) -> String {
 
 // ---- notation of one field ----
 
-// Splits a line into fields at whitespace, except inside ( ) (`s(a, i, u)` is one field). A field that
-// starts with `#` begins a comment that runs to the end of the line.
-fn split_fields(line: &str) -> Vec<String> {
+// Splits a line into fields at whitespace, except next to a comma (`KA, KI` is one field). A field that
+// starts with `#` begins a comment that runs to the end of the line (returned as written).
+// Escapes are kept as written.
+fn split_fields(line: &str) -> (Vec<String>, String) {
+    let chars: Vec<char> = line.chars().collect();
     let mut fields = Vec::new();
     let mut field = String::new();
-    let mut depth = 0usize;
-    let mut chars = line.chars();
-    while let Some(c) = chars.next() {
+    let mut comment = String::new();
+    let mut ends_with_comma = false;
+    let mut at = 0;
+    while at < chars.len() {
+        let c = chars[at];
+        at += 1;
         match c {
             '\\' => {
                 field.push(c);
-                field.extend(chars.next());
+                field.extend(chars.get(at));
+                at += 1;
+                ends_with_comma = false;
             }
-            '(' => {
-                depth += 1;
-                field.push(c);
-            }
-            ')' => {
-                depth = depth.saturating_sub(1);
-                field.push(c);
-            }
-            c if c.is_whitespace() && depth == 0 => {
-                if !field.is_empty() {
+            c if c.is_whitespace() => {
+                let next = chars[at..].iter().find(|c| !c.is_whitespace());
+                if !field.is_empty() && !ends_with_comma && next != Some(&',') {
                     fields.push(std::mem::take(&mut field));
                 }
             }
-            '#' if depth == 0 && field.is_empty() => break,
-            c => field.push(c),
+            '#' if field.is_empty() => {
+                comment = chars[at - 1..].iter().collect();
+                break;
+            }
+            c => {
+                field.push(c);
+                ends_with_comma = c == ',';
+            }
         }
     }
     if !field.is_empty() {
         fields.push(field);
     }
-    fields
+    (fields, comment)
 }
 
-enum Piece {
-    Text(String),
-    // The group's index in the line's list of groups.
-    Group(usize),
-    // `|` in an output: the next alternative.
-    Bar,
+/// The cells of a rule line as written: `fields` are those of `split_fields`.
+fn cells_of_fields(fields: &[String], comment: String) -> Cells {
+    let items = |field: Option<&String>| field.map_or_else(Vec::new, |field| split_items(field));
+    let pending_at = fields.get(2).filter(|field| !field.starts_with('@'));
+    Cells {
+        keys: items(fields.first()),
+        outputs: items(fields.get(1)),
+        pendings: items(pending_at),
+        options: fields.iter().skip(if pending_at.is_some() { 3 } else { 2 }).cloned().collect(),
+        comment,
+    }
+}
+
+/// The cells of a rule line (one that `parse` accepted), as written.
+pub fn cells_of(line: &str) -> Cells {
+    let (fields, comment) = split_fields(line);
+    cells_of_fields(&fields, comment)
+}
+
+// A field cut at its commas (`\,` is a comma of the text); escapes are kept.
+fn split_items(field: &str) -> Vec<String> {
+    let mut items = vec![String::new()];
+    let mut chars = field.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                items.last_mut().unwrap().push(c);
+                items.last_mut().unwrap().extend(chars.next());
+            }
+            ',' => items.push(String::new()),
+            c => items.last_mut().unwrap().push(c),
+        }
+    }
+    items
 }
 
 fn escaped(next: Option<char>) -> Result<char, String> {
@@ -378,74 +453,27 @@ fn escaped(next: Option<char>) -> Result<char, String> {
     })
 }
 
-fn parse_field(
-    field: &str,
-    groups: &mut Vec<Vec<String>>,
-    allow_bar: bool,
-) -> Result<Vec<Piece>, String> {
-    let mut pieces = Vec::new();
-    let mut text = String::new();
-    let mut chars = field.chars().peekable();
-    macro_rules! flush {
-        () => {
-            if !text.is_empty() {
-                pieces.push(Piece::Text(std::mem::take(&mut text)));
-            }
-        };
-    }
+// The text of one item with its escapes resolved, split at `|` into the alternatives (when allowed).
+fn unescape(item: &str, allow_bar: bool) -> Result<Vec<String>, String> {
+    let mut segments = vec![String::new()];
+    let mut chars = item.chars();
     while let Some(c) = chars.next() {
         match c {
-            '\\' => text.push(escaped(chars.next())?),
-            '(' => {
-                flush!();
-                let mut items = vec![String::new()];
-                loop {
-                    match chars.next() {
-                        Some(')') => break,
-                        Some(',') => items.push(String::new()),
-                        Some('(') => return Err("groups cannot be nested".into()),
-                        Some('\\') => items.last_mut().unwrap().push(escaped(chars.next())?),
-                        // Spaces between the items (`(a, i, u)`) are only for reading.
-                        Some(c) if c.is_whitespace() => {}
-                        Some(c) => items.last_mut().unwrap().push(c),
-                        None => return Err("missing ) in a group".into()),
-                    }
-                }
-                groups.push(items);
-                pieces.push(Piece::Group(groups.len() - 1));
-            }
-            ')' => return Err("unmatched ) (write \\) for the character)".into()),
-            '|' if allow_bar => {
-                flush!();
-                pieces.push(Piece::Bar);
-            }
+            '\\' => segments.last_mut().unwrap().push(escaped(chars.next())?),
+            '|' if allow_bar => segments.push(String::new()),
             '|' => return Err("| is only for alternatives in the output (write \\| for the character)".into()),
-            c => text.push(c),
-        }
-    }
-    flush!();
-    Ok(pieces)
-}
-
-// One expanded item of a field: its text, split at `|` into the alternatives.
-fn render(pieces: &[Piece], item: usize, groups: &[Vec<String>]) -> Result<Vec<String>, String> {
-    let mut segments = vec![String::new()];
-    for piece in pieces {
-        match piece {
-            Piece::Text(text) => segments.last_mut().unwrap().push_str(text),
-            Piece::Group(index) => segments.last_mut().unwrap().push_str(&groups[*index][item]),
-            Piece::Bar => segments.push(String::new()),
+            c => segments.last_mut().unwrap().push(c),
         }
     }
     Ok(segments)
 }
 
-// The text of a field that writes `text` literally.
+// The text of an item that writes `text` literally.
 fn escape(text: &str) -> String {
     let mut out = String::new();
     for (index, c) in text.chars().enumerate() {
         match c {
-            '\\' | '(' | ')' | '|' => {
+            '\\' | ',' | '|' => {
                 out.push('\\');
                 out.push(c);
             }
@@ -631,13 +659,17 @@ mod tests {
     }
 
     #[test]
-    fn groups_expand_in_step() {
+    fn the_items_of_a_line_go_together() {
         let settings = load(
-            "s(a, i, u, e, o)\t(さ, し, す, せ, そ)\n(k,t)(k,t)\tっ\t(k,t)\n1\t1\nnMinus\tん\t-\n",
+            "sa,si,su,se,so\tさ, し, す, せ, そ\nKK,TT\tっ\tK,T\n1\t1\nnMinus\tん\t-\nBB,CC\tっ\tB\nQ,W\tx,y\n",
         )
         .unwrap();
-        // Each group steps on its own: the 2nd item of every group goes together.
+        // The 1st item of each field goes with the 1st of the others (no combinations).
         assert_eq!(settings.romaji.get("kt"), None);
+        assert_eq!(settings.romaji["q"], RomajiRule::Output("x".into()));
+        assert_eq!(settings.romaji["w"], RomajiRule::Output("y".into()));
+        // One output or one kept input stands for all the keys (`B` is typed text: `b`).
+        assert_eq!(settings.romaji["cc"], RomajiRule::Carry { output: "っ".into(), pending: "b".into() });
         assert_eq!(settings.romaji["sa"], RomajiRule::Output("さ".into()));
         assert_eq!(settings.romaji["so"], RomajiRule::Output("そ".into()));
         assert_eq!(
@@ -672,18 +704,21 @@ mod tests {
     fn mistakes_name_the_line() {
         for (source, expected) in [
             ("ka\tか\nka\tこ\n", "t.tsv:2: duplicate key: ka"),
-            ("(a,i)\t(あ,い,う)\n", "t.tsv:1: the groups on a line need the same number"),
+            ("a,i\tあ,い,う\n", "t.tsv:1: the output is one for all the keys, or one for each"),
+            ("a,i,u\tあ\tx,y\n", "t.tsv:1: the input to keep is one for all the keys, or one for each"),
+            ("a,,i\tあ\n", "t.tsv:1: empty key"),
+            ("a,i\tあ,\n", "t.tsv:1: empty output"),
+            ("a,i\tあ\tk,\n", "t.tsv:1: empty input to keep"),
             ("ka\n", "t.tsv:1: write a key"),
             ("[kana]\n", "t.tsv:1: a romaji.tsv has only the [romaji] heading"),
             ("[romaji]\nka\tか\n[romaji]\n", "t.tsv:3: [romaji] is written once"),
             ("[final]\n", "t.tsv:1: [final] is in final.tsv"),
-            ("(k,t)\\1\tっ\tk\n", "t.tsv:1: unknown escape \\1"),
+            ("k\\1\tっ\tk\n", "t.tsv:1: unknown escape \\1"),
             ("[symbols]\n", "t.tsv:1: [symbols] and [brackets] are in symbols.tsv"),
             ("ka\tか\t@color=red\n", "t.tsv:1: unknown option @color"),
             ("ka\tか|き\t@fixed\n", "t.tsv:1: an output with alternatives"),
             ("ka\tか\tk\tx\n", "t.tsv:1: unexpected x"),
             ("ka\tか\t@fixed k\n", "t.tsv:1: unexpected k"),
-            ("a\t(あ\n", "t.tsv:1: missing )"),
             ("a|b\tあ\n", "t.tsv:1: | is only for alternatives"),
             ("[final]\nn\tん\n", "t.tsv:1: [final] is in final.tsv"),
         ] {
@@ -737,10 +772,15 @@ mod tests {
 
     #[test]
     fn a_document_keeps_its_lines_and_writes_a_rule_on_one_line() {
-        let source = "# head\ns(a, i) (さ, し)  # group\nbb\tっ\tb\nl>d\tない\t@fixed\n";
+        let source = "# head\nsa, si  さ, し  # group\nbb\tっ\tb\nl>d\tない\t@fixed\n";
         let document = parse(source, "t.tsv").unwrap();
         assert_eq!(document.to_text(), source);
-        let Line::Rules { rules, .. } = &document.lines[1] else { panic!() };
+        let Line::Rules { cells, rules, .. } = &document.lines[1] else { panic!() };
+        assert_eq!(cells.keys, ["sa", "si"]);
+        assert_eq!(cells.outputs, ["さ", "し"]);
+        assert_eq!(cells.comment, "# group");
+        assert_eq!(cells.to_text(), "sa,si\tさ,し\t# group");
+        assert_eq!(cells_of("bb っ b @fixed").to_text(), "bb\tっ\tb\t@fixed");
         assert_eq!(rules.len(), 2);
         assert_eq!(rules[1].to_text(), "si\tし");
         let Line::Rules { rules, .. } = &document.lines[2] else { panic!() };
@@ -749,7 +789,7 @@ mod tests {
         assert_eq!(rules[0].to_text(), "l>d\tない\t@fixed");
         // What the tool writes reads back as the same rule.
         for rule in [
-            Rule { key: "ka".into(), output: vec!["# ( ) | \\ x".into()], pending: None, options: vec![] },
+            Rule { key: "ka".into(), output: vec!["# ( ) | , \\ x".into()], pending: None, options: vec![] },
             Rule { key: "ka".into(), output: vec!["a".into(), "b".into()], pending: None, options: vec![] },
         ] {
             let again = parse(&rule.to_text(), "t.tsv").unwrap();

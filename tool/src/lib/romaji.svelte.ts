@@ -1,8 +1,21 @@
-import { api, errorText, type KeyName, type LineText, type RuleText } from './api';
+import { api, errorText, type KeyName, type LineText } from './api';
 import { matches } from './filter';
+import { addItem, removeItem, toggleShared } from './romajiGrid';
 
-/** 画面の 1 行。`key` は描画用の印、`open` はグループ（複数の規則を表す行）を開いているか */
-export type Line = LineText & { key: number; open: boolean };
+/** 画面の 1 行。`key` は描画用の印 */
+export type Line = LineText & { key: number };
+
+/** 規則のない行（空行・コメント） */
+const textLine = (kind: 'blank' | 'comment', text = ''): LineText => ({
+  kind,
+  text,
+  keys: [],
+  outputs: [],
+  pendings: [],
+  options: [],
+  comment: '',
+  edited: false,
+});
 
 /**
  * `#` のコメントで始まる、規則のまとまり。コメントの最初の行が見出し、続くコメントの行はその説明。
@@ -11,9 +24,18 @@ export type Line = LineText & { key: number; open: boolean };
 export type Group = { key: number; title: Line | null; notes: Line[]; items: Line[] };
 
 let nextKey = 0;
-const line = (text: LineText): Line => ({ ...text, key: nextKey++, open: false });
+const line = (text: LineText): Line => ({ ...text, key: nextKey++ });
 const plain = (lines: Line[]): LineText[] =>
-  lines.map(({ kind, text, rules, edited }) => ({ kind, text, rules: rules.map((r) => ({ ...r })), edited }));
+  lines.map(({ kind, text, keys, outputs, pendings, options, comment, edited }) => ({
+    kind,
+    text,
+    keys: [...keys],
+    outputs: [...outputs],
+    pendings: [...pendings],
+    options: [...options],
+    comment,
+    edited,
+  }));
 const snapshot = (lines: Line[]) => JSON.stringify(plain(lines));
 
 /** 行を、見出しのコメントごとのまとまりに分ける（空行は、まとまりの切れ目になるだけ） */
@@ -49,7 +71,6 @@ const memoLine = (l: Line): string => (l.kind === 'comment' ? l.text.replace(/^#
 /** コメントの行の見出しの文字（先頭の `#` と空白を除く） */
 export const titleOf = (l: Line): string => l.text.replace(/^#+\s*/, '');
 
-const emptyRule = (): RuleText => ({ key: '', output: '', pending: '', options: '' });
 
 /** 文字変換表（romaji.tsv）の編集中の行。保存するまでファイルには書かない */
 class RomajiStore {
@@ -93,21 +114,21 @@ class RomajiStore {
     const rows = text.split('\n');
     while (rows.length > 0 && rows[rows.length - 1].trim() === '') rows.pop();
     const lines = rows.map((row) =>
-      line(row.trim() === '' ? { kind: 'blank', text: '', rules: [], edited: false } : { kind: 'comment', text: `# ${row}`, rules: [], edited: false }),
+      line(row.trim() === '' ? textLine('blank') : textLine('comment', `# ${row}`)),
     );
-    if (lines.length > 0) lines.push(line({ kind: 'blank', text: '', rules: [], edited: false }));
+    if (lines.length > 0) lines.push(line(textLine('blank')));
     this.lines = [...lines, ...this.lines.slice(this.headingAt)];
     this.schedule();
   }
   /** 見出しのあと（メモがないときは全部）のグループ */
   groups = $derived(groupsOf(this.hasMemo ? this.lines.slice(this.headingAt + 1) : this.lines));
 
-  ruleCount = $derived(this.lines.reduce((n, l) => n + (l.kind === 'rules' ? l.rules.length : 0), 0));
+  ruleCount = $derived(this.lines.reduce((n, l) => n + (l.kind === 'rules' ? l.keys.length : 0), 0));
 
   /** 絞り込みに合う規則の行 */
   visible(group: Group): Line[] {
     if (this.filter.trim() === '') return group.items;
-    return group.items.filter((l) => l.rules.some((r) => matches(this.filter, [r.key, r.output, r.pending])));
+    return group.items.filter((l) => matches(this.filter, [...l.keys, ...l.outputs, ...l.pendings]));
   }
 
   async load(): Promise<void> {
@@ -134,7 +155,7 @@ class RomajiStore {
     this.closed = next;
   }
 
-  /** 規則の欄を変えた。その行は、保存するとき 1 規則 1 行に書き直す */
+  /** セルを変えた。その行は、保存するときセルから書き直す（よその行はそのまま） */
   touch(l: Line): void {
     l.edited = true;
     this.schedule();
@@ -151,7 +172,7 @@ class RomajiStore {
     this.filter = '';
     const last = group.items.at(-1) ?? group.notes.at(-1) ?? group.title;
     const at = last ? this.lines.indexOf(last) + 1 : this.lines.length;
-    const added = line({ kind: 'rules', text: '', rules: [emptyRule()], edited: true });
+    const added = line({ ...textLine('blank'), kind: 'rules', keys: [''], outputs: [''], edited: true });
     this.lines.splice(at, 0, added);
     this.schedule();
     return added;
@@ -161,9 +182,9 @@ class RomajiStore {
   addGroup(): Line {
     this.filter = '';
     if (this.lines.length > 0 && this.lines[this.lines.length - 1].kind !== 'blank') {
-      this.lines.push(line({ kind: 'blank', text: '', rules: [], edited: false }));
+      this.lines.push(line(textLine('blank')));
     }
-    const title = line({ kind: 'comment', text: '# 新しいグループ', rules: [], edited: false });
+    const title = line(textLine('comment', '# 新しいグループ'));
     this.lines.push(title);
     this.schedule();
     return title;
@@ -178,11 +199,30 @@ class RomajiStore {
     this.schedule();
   }
 
-  removeRule(l: Line, index: number): void {
-    l.rules.splice(index, 1);
-    l.edited = true;
-    if (l.rules.length === 0) this.lines = this.lines.filter((other) => other !== l);
+  /** 行を消す */
+  removeLine(l: Line): void {
+    this.lines = this.lines.filter((other) => other !== l);
     this.schedule();
+  }
+
+  /** 項目（キーと、対の出力・残す入力）を行の最後に足す。足した項目の番号を返す */
+  addItem(l: Line): number {
+    addItem(l);
+    this.touch(l);
+    return l.keys.length - 1;
+  }
+
+  /** i 番目の項目を消す。最後の項目なら行ごと消える */
+  removeItem(l: Line, index: number): void {
+    removeItem(l, index);
+    if (l.keys.length === 0) this.removeLine(l);
+    else this.touch(l);
+  }
+
+  /** 出力・残す入力を、「全部に同じ 1 つ」と「キーごと」で切り替える */
+  toggleShared(l: Line, field: 'outputs' | 'pendings'): void {
+    toggleShared(l, field);
+    this.touch(l);
   }
 
   private schedule(): void {

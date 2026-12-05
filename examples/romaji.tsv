@@ -1,87 +1,87 @@
 # 文字変換表（ローマ字）の全規則例。romaji.tsv にコピーして、必要な表全体を定義する。
 # ~/.kakiume/romaji.tsv にコピーして編集できる（settings.lua に romaji = "romaji.tsv" と書く）。
 # 1行が1規則: 「キー列」「出力」「残す入力（省略可）」を TAB（または空白）で区切る。# で始まる行はコメントで、そのあとの規則のグループ名にもなる。
-#   s(a, i, u, e, o)  (さ, し, す, せ, そ)   … ( ) の中の n 番目どうしが対応して、5つの規則になる
-#   bb  っ  b                                … bb → 「っ」を出力し、b を次の入力に残す
-# 英小文字は1キーずつ、数字は数字キー（1 = N1）。Exclam・Lbracket などは名前で書く。
-# 入力の末尾でだけ使う規則（n → ん）は final.tsv、記号・括弧の変換候補は symbols.tsv。書き方の全体は docs/romaji.md、変換しない表記の例は examples/extended-romaji.tsv。
+#   SA,SI,SU,SE,SO  さ,し,す,せ,そ   … カンマで区切った n 番目どうしが対応して、5つの規則になる
+#   BB  っ  B                         … BB → 「っ」を出力し、B を次の入力に残す
+# キー名は大文字（A～Z、数字は N1。小文字で書いてもよい）。Exclam・Lbracket などは名前で書く。
+# 入力の末尾でだけ使う規則（N → ん）は final.tsv、記号・括弧の変換候補は symbols.tsv。書き方の全体は docs/romaji.md、変換しない表記の例は examples/extended-romaji.tsv。
 
 [romaji]
 # 基本
-(a,i,u,e,o)	(あ,い,う,え,お)
-k(a,i,u,e,o)	(か,き,く,け,こ)
-s(a,i,u,e,o)	(さ,し,す,せ,そ)
-t(a,i,u,e,o)	(た,ち,つ,て,と)
-tsu	つ
-n(a,i,u,e,o)	(な,に,ぬ,ね,の)
-h(a,i,u,e,o)	(は,ひ,ふ,へ,ほ)
-m(a,i,u,e,o)	(ま,み,む,め,も)
-y(a,u,o)	(や,ゆ,よ)
-r(a,i,u,e,o)	(ら,り,る,れ,ろ)
-w(a,o)	(わ,を)
-g(a,i,u,e,o)	(が,ぎ,ぐ,げ,ご)
-z(a,i,u,e,o)	(ざ,じ,ず,ぜ,ぞ)
-d(a,i,u,e,o)	(だ,ぢ,づ,で,ど)
-b(a,i,u,e,o)	(ば,び,ぶ,べ,ぼ)
-p(a,i,u,e,o)	(ぱ,ぴ,ぷ,ぺ,ぽ)
+A,I,U,E,O	あ,い,う,え,お
+KA,KI,KU,KE,KO	か,き,く,け,こ
+SA,SI,SU,SE,SO	さ,し,す,せ,そ
+TA,TI,TU,TE,TO	た,ち,つ,て,と
+TSU	つ
+NA,NI,NU,NE,NO	な,に,ぬ,ね,の
+HA,HI,HU,HE,HO	は,ひ,ふ,へ,ほ
+MA,MI,MU,ME,MO	ま,み,む,め,も
+YA,YU,YO	や,ゆ,よ
+RA,RI,RU,RE,RO	ら,り,る,れ,ろ
+WA,WO	わ,を
+GA,GI,GU,GE,GO	が,ぎ,ぐ,げ,ご
+ZA,ZI,ZU,ZE,ZO	ざ,じ,ず,ぜ,ぞ
+DA,DI,DU,DE,DO	だ,ぢ,づ,で,ど
+BA,BI,BU,BE,BO	ば,び,ぶ,べ,ぼ
+PA,PI,PU,PE,PO	ぱ,ぴ,ぷ,ぺ,ぽ
 
 # 拗音
-ky(a,u,e,o)	き(ゃ,ゅ,ぇ,ょ)
-sh(a,i,u,e,o)	し(ゃ,,ゅ,ぇ,ょ)
-sy(a,i,u,e,o)	し(ゃ,,ゅ,ぇ,ょ)
-ch(a,i,u,e,o)	ち(ゃ,,ゅ,ぇ,ょ)
-ty(a,u,e,o)	ち(ゃ,ゅ,ぇ,ょ)
-ny(a,u,e,o)	に(ゃ,ゅ,ぇ,ょ)
-hy(a,u,e,o)	ひ(ゃ,ゅ,ぇ,ょ)
-my(a,u,e,o)	み(ゃ,ゅ,ぇ,ょ)
-ry(a,u,e,o)	り(ゃ,ゅ,ぇ,ょ)
-gy(a,u,e,o)	ぎ(ゃ,ゅ,ぇ,ょ)
-zy(a,u,e,o)	じ(ゃ,ゅ,ぇ,ょ)
-j(a,i,u,e,o)	じ(ゃ,,ゅ,ぇ,ょ)
-by(a,u,e,o)	び(ゃ,ゅ,ぇ,ょ)
-py(a,u,e,o)	ぴ(ゃ,ゅ,ぇ,ょ)
+KYA,KYU,KYE,KYO	きゃ,きゅ,きぇ,きょ
+SHA,SHI,SHU,SHE,SHO	しゃ,し,しゅ,しぇ,しょ
+SYA,SYI,SYU,SYE,SYO	しゃ,し,しゅ,しぇ,しょ
+CHA,CHI,CHU,CHE,CHO	ちゃ,ち,ちゅ,ちぇ,ちょ
+TYA,TYU,TYE,TYO	ちゃ,ちゅ,ちぇ,ちょ
+NYA,NYU,NYE,NYO	にゃ,にゅ,にぇ,にょ
+HYA,HYU,HYE,HYO	ひゃ,ひゅ,ひぇ,ひょ
+MYA,MYU,MYE,MYO	みゃ,みゅ,みぇ,みょ
+RYA,RYU,RYE,RYO	りゃ,りゅ,りぇ,りょ
+GYA,GYU,GYE,GYO	ぎゃ,ぎゅ,ぎぇ,ぎょ
+ZYA,ZYU,ZYE,ZYO	じゃ,じゅ,じぇ,じょ
+JA,JI,JU,JE,JO	じゃ,じ,じゅ,じぇ,じょ
+BYA,BYU,BYE,BYO	びゃ,びゅ,びぇ,びょ
+PYA,PYU,PYE,PYO	ぴゃ,ぴゅ,ぴぇ,ぴょ
 
 # 小書き
-x(a,i,u,e,o)  (ぁ,ぃ,ぅ,ぇ,ぉ)
-x(tu,tsu) (っ,っ)
-xy(a,u,o) (ゃ,ゅ,ょ)
-xwa ゎ
-l(a,i,u,e,o)  (ぁ,ぃ,ぅ,ぇ,ぉ)
-l(tu,tsu) (っ,っ)
-ly(a,u,o) (ゃ,ゅ,ょ)
-lwa ゎ
+XA,XI,XU,XE,XO	ぁ,ぃ,ぅ,ぇ,ぉ
+XTU,XTSU	っ,っ
+XYA,XYU,XYO	ゃ,ゅ,ょ
+XWA	ゎ
+LA,LI,LU,LE,LO	ぁ,ぃ,ぅ,ぇ,ぉ
+LTU,LTSU	っ,っ
+LYA,LYU,LYO	ゃ,ゅ,ょ
+LWA	ゎ
 
 # 子音の連打
-(bb,cc,dd,ff,gg,hh,jj,kk,ll,mm,pp,qq,rr,ss,tt,vv,ww,xx,yy,zz)	っ	(b,c,d,f,g,h,j,k,l,m,p,q,r,s,t,v,w,x,y,z)
+BB,CC,DD,FF,GG,HH,JJ,KK,LL,MM,PP,QQ,RR,SS,TT,VV,WW,XX,YY,ZZ	っ	B,C,D,F,G,H,J,K,L,M,P,Q,R,S,T,V,W,X,Y,Z
 
 # ん
-nn	ん
-n(b,c,d,f,g,h,j,k,l,m,p,q,r,s,t,v,w,x,z)	ん	(b,c,d,f,g,h,j,k,l,m,p,q,r,s,t,v,w,x,z)	
-nQuote ん
-nMinus  んー
+NN	ん
+NB,NC,ND,NF,NG,NH,NJ,NK,NL,NM,NP,NQ,NR,NS,NT,NV,NW,NX,NZ	ん	B,C,D,F,G,H,J,K,L,M,P,Q,R,S,T,V,W,X,Z
+NQuote	ん
+NMinus	んー
 
 # 外来音など
-thi	てぃ
-thu	てゅ
-twu	とぅ
-dhi	でぃ
-dhu	でゅ
-dwu	どぅ
-f(a,i,u,e,o)	(ふぁ,ふぃ,ふ,ふぇ,ふぉ)
-fyu	ふゅ
-v(a,i,u,e,o)	(ヴぁ,ヴぃ,ヴ,ヴぇ,ヴぉ)
-vyu	ヴゅ
-wi	うぃ
-we	うぇ
-who	うぉ
-q(a,i,u,e,o)	(くぁ,くぃ,く,くぇ,くぉ)
-qwa	くゎ
-gw(a,i,e,o)	(ぐぁ,ぐぃ,ぐぇ,ぐぉ)
-ye	いぇ
-tsa	つぁ
+THI	てぃ
+THU	てゅ
+TWU	とぅ
+DHI	でぃ
+DHU	でゅ
+DWU	どぅ
+FA,FI,FU,FE,FO	ふぁ,ふぃ,ふ,ふぇ,ふぉ
+FYU	ふゅ
+VA,VI,VU,VE,VO	ヴぁ,ヴぃ,ヴ,ヴぇ,ヴぉ
+VYU	ヴゅ
+WI	うぃ
+WE	うぇ
+WHO	うぉ
+QA,QI,QU,QE,QO	くぁ,くぃ,く,くぇ,くぉ
+QWA	くゎ
+GWA,GWI,GWE,GWO	ぐぁ,ぐぃ,ぐぇ,ぐぉ
+YE	いぇ
+TSA	つぁ
 
 # 記号
-(1,2,3,4,5,6,7,8,9,0)	(1,2,3,4,5,6,7,8,9,0)
+N1,N2,N3,N4,N5,N6,N7,N8,N9,N0	1,2,3,4,5,6,7,8,9,0
 Exclam	！
 Question	？
 Dquote	”

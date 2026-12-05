@@ -28,13 +28,22 @@ export type History = { commits: Commit[]; paused: boolean };
 export type Word = { reading: string; surface: string; pos: string; comment: string };
 export type UserDictionary = { words: Word[]; skipped: number };
 
-/** 文字変換表の 1 規則。各欄はファイルに書かれたとおりの文字列（エスケープを含む） */
-export type RuleText = { key: string; output: string; pending: string; options: string };
-/** romaji.tsv の 1 行。`rules` の行は複数の規則を表すことがある（`s(a, i, u, e, o)`）。`edited` の行は、1 規則 1 行で書き直す */
+/**
+ * romaji.tsv の 1 行。`rules` の行は、カンマで区切った項目の n 番目どうしが 1 つの規則（`KA,KI  か,き`）。
+ * 各項目はファイルに書かれたとおり（エスケープを含む）。`edited` の行は、この項目から書き直す
+ */
 export type LineText = {
   kind: 'blank' | 'comment' | 'heading' | 'rules';
   text: string;
-  rules: RuleText[];
+  keys: string[];
+  /** キーごとに 1 つ、または全部のキーに同じ 1 つ */
+  outputs: string[];
+  /** なし、全部に同じ 1 つ、またはキーごと */
+  pendings: string[];
+  /** `@fixed`・`@reading=かんじ`（`@` を含む） */
+  options: string[];
+  /** 行末のコメント（`# メモ`）。なければ空 */
+  comment: string;
   edited: boolean;
 };
 export type RomajiFile = { path: string; lines: LineText[] };

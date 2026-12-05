@@ -179,7 +179,7 @@ dependencies = [
 
 [[package]]
 name = "kakiume_core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "llama-cpp-2",
  "mlua",

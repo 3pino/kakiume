@@ -1,11 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LineText } from './api';
 
-const rule = (key: string, output: string, pending = '', options = '') => ({ key, output, pending, options });
-const comment = (text: string): LineText => ({ kind: 'comment', text, rules: [], edited: false });
-const blank: LineText = { kind: 'blank', text: '', rules: [], edited: false };
-const heading: LineText = { kind: 'heading', text: '[romaji]', rules: [], edited: false };
-const rules = (text: string, ...rs: ReturnType<typeof rule>[]): LineText => ({ kind: 'rules', text, rules: rs, edited: false });
+const none = { keys: [], outputs: [], pendings: [], options: [], comment: '', edited: false };
+const comment = (text: string): LineText => ({ kind: 'comment', text, ...none });
+const blank: LineText = { kind: 'blank', text: '', ...none };
+const heading: LineText = { kind: 'heading', text: '[romaji]', ...none };
+/** 規則行: キー・出力の項目（残す入力・オプションは任意） */
+const rules = (text: string, keys: string[], outputs: string[], pendings: string[] = [], options: string[] = []): LineText => ({
+  kind: 'rules',
+  text,
+  keys,
+  outputs,
+  pendings,
+  options,
+  comment: '',
+  edited: false,
+});
 
 const file = (): LineText[] => [
   comment('# 文字変換表の例'),
@@ -13,12 +23,12 @@ const file = (): LineText[] => [
   blank,
   heading,
   comment('# 基本'),
-  rules('s(a, i) (さ, し)', rule('sa', 'さ'), rule('si', 'し')),
-  rules('bb っ b', rule('bb', 'っ', 'b')),
+  rules('SA,SI さ,し', ['SA', 'SI'], ['さ', 'し']),
+  rules('BB っ B', ['BB'], ['っ'], ['B']),
   blank,
   comment('# 拗音'),
   comment('# 補足'),
-  rules('kya きゃ', rule('kya', 'きゃ')),
+  rules('KYA きゃ', ['KYA'], ['きゃ']),
 ];
 
 const api = vi.hoisted(() => ({
@@ -64,14 +74,14 @@ describe('ローマ字表の編集', () => {
   });
 
   it('見出しの前にある規則は、見出しのないまとまりになる', async () => {
-    api.romajiLoad.mockResolvedValue({ path: '/x', lines: [rules('ka か', rule('ka', 'か')), comment('# 次'), rules('ki き', rule('ki', 'き'))] });
+    api.romajiLoad.mockResolvedValue({ path: '/x', lines: [rules('KA か', ['KA'], ['か']), comment('# 次'), rules('KI き', ['KI'], ['き'])] });
     await romaji.load();
     expect(romaji.groups.map((g) => g.title && titleOf(g.title))).toEqual([null, '次']);
   });
 
-  it('規則の欄を変えると、その行が「書き直す」になり、保存できる状態になる', () => {
+  it('セルを変えると、その行が「書き直す」になり、保存できる状態になる', () => {
     const group = romaji.groups[0].items[0];
-    group.rules[1].output = 'シ';
+    group.outputs[1] = 'シ';
     romaji.touch(group);
     expect(group.edited).toBe(true);
     expect(romaji.groups[0].items[1].edited).toBe(false);
@@ -86,20 +96,35 @@ describe('ローマ字表の編集', () => {
     expect(title.text).toBe('#');
   });
 
-  it('最後の規則を消すと、その行ごとなくなる', () => {
-    romaji.removeRule(romaji.groups[0].items[1], 0);
-    expect(romaji.lines.some((l) => l.text === 'bb っ b')).toBe(false);
+  it('最後の項目を消すと、その行ごとなくなる。ほかの項目は、行を保ったまま書き直す', () => {
+    romaji.removeItem(romaji.groups[0].items[1], 0);
+    expect(romaji.lines.some((l) => l.text === 'BB っ B')).toBe(false);
     expect(romaji.ruleCount).toBe(3);
-    // グループの1つを消しても、行は残り、書き直しになる
     const group = romaji.groups[0].items[0];
-    romaji.removeRule(group, 0);
-    expect(group.rules.map((r) => r.key)).toEqual(['si']);
+    romaji.removeItem(group, 0);
+    expect(group.keys).toEqual(['SI']);
+    expect(group.outputs).toEqual(['し']);
     expect(group.edited).toBe(true);
+  });
+
+  it('項目を足すと、キーごとの出力・残す入力も対に足り、共通のものはそのまま', () => {
+    const group = romaji.groups[0].items[0];
+    expect(romaji.addItem(group)).toBe(2);
+    expect(group.keys).toEqual(['SA', 'SI', '']);
+    expect(group.outputs).toEqual(['さ', 'し', '']);
+    expect(group.pendings).toEqual([]);
+    // 出力を共通にすると、項目を足しても出力は 1 つ
+    romaji.toggleShared(group, 'outputs');
+    expect(group.outputs).toEqual(['さ']);
+    romaji.addItem(group);
+    expect(group.outputs).toEqual(['さ']);
+    romaji.toggleShared(group, 'outputs');
+    expect(group.outputs).toEqual(['さ', 'さ', 'さ', 'さ']);
   });
 
   it('規則の追加は、そのまとまりの最後の規則の次に入る', () => {
     const added = romaji.addRule(romaji.groups[0]);
-    expect(romaji.lines.indexOf(added)).toBe(romaji.lines.findIndex((l) => l.text === 'bb っ b') + 1);
+    expect(romaji.lines.indexOf(added)).toBe(romaji.lines.findIndex((l) => l.text === 'BB っ B') + 1);
     expect(added.edited).toBe(true);
     expect(romaji.groups[0].items).toHaveLength(3);
     // 規則のないまとまりには、見出しの次に入る
@@ -117,21 +142,21 @@ describe('ローマ字表の編集', () => {
     expect(romaji.groups.map((g) => g.title && titleOf(g.title))).toEqual(['基本', '拗音', '新しいグループ']);
     romaji.removeGroup(romaji.groups[1]);
     expect(romaji.groups.map((g) => g.title && titleOf(g.title))).toEqual(['基本', '新しいグループ']);
-    expect(romaji.lines.some((l) => l.text === 'kya きゃ' || l.text === '# 補足')).toBe(false);
+    expect(romaji.lines.some((l) => l.text === 'KYA きゃ' || l.text === '# 補足')).toBe(false);
   });
 
   it('絞り込みでは、合う規則を持つ行だけを出す', () => {
-    romaji.filter = 'bb';
-    expect(romaji.visible(romaji.groups[0]).map((l) => l.text)).toEqual(['bb っ b']);
+    romaji.filter = 'BB';
+    expect(romaji.visible(romaji.groups[0]).map((l) => l.text)).toEqual(['BB っ B']);
     expect(romaji.visible(romaji.groups[1])).toEqual([]);
   });
 
   it('保存は、描画用の印を付けずに行を渡し、保存したら読み直す', async () => {
-    romaji.groups[0].items[0].rules[0].output = 'サ';
+    romaji.groups[0].items[0].outputs[0] = 'サ';
     romaji.touch(romaji.groups[0].items[0]);
     expect(await romaji.save()).toBe(true);
     const sent = api.romajiSave.mock.calls[0][0] as Record<string, unknown>[];
-    expect(Object.keys(sent[5]).sort()).toEqual(['edited', 'kind', 'rules', 'text']);
+    expect(Object.keys(sent[5]).sort()).toEqual(['comment', 'edited', 'keys', 'kind', 'options', 'outputs', 'pendings', 'text']);
     expect(api.romajiLoad).toHaveBeenCalledTimes(2);
   });
 
