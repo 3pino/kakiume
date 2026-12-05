@@ -192,13 +192,17 @@ textarea,
 
 /* ---- 単語登録のウィンドウ ---- */
 .register {
-  height: 100%;
+  /* 標準のタイトルバーは付けない（枠なしのウィンドウ）。高さは中身で決まり、ウィンドウがそれに合わせる（Register.svelte） */
+  box-sizing: border-box;
+  border: 1px solid var(--border);
   padding: var(--space-7);
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
 }
 .register-title {
+  cursor: default;
+  user-select: none;
   display: flex;
   align-items: center;
   gap: var(--space-4);
@@ -207,6 +211,7 @@ textarea,
   font-weight: var(--fw-bold);
 }
 .register-title > .icon {
+  pointer-events: none;
   color: var(--accent);
 }
 .register-fields {
@@ -220,7 +225,7 @@ textarea,
   font-size: var(--fs-sm);
 }
 .register-actions {
-  margin-top: auto;
+  margin-top: var(--space-4);
   display: flex;
   justify-content: flex-end;
   gap: var(--space-4);

@@ -50,7 +50,7 @@ GitHub の [Releases](https://github.com/3pino/kakiume/releases) から。
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "\\wsl.localhost\Ubuntu\home\<ユーザー名>\repos\kakiume\adapters\windows\register.ps1"
 ```
 
-上のパスは各自のリポジトリの場所に読み替える。**`regsvr32` で WSL の UNC 上の DLL を直接登録しないこと**（依存 DLL のロードに失敗する）。登録が成功したら、Windows の設定で日本語キーボードに `kakiume (prototype)` を追加／選択し、メモ帳など TSF 対応アプリで `konnnichiha` → Enter を試す。期待結果は未確定文字列「こんにちは」の表示と Enter での確定。入力中の Backspace は元の入力の末尾1文字を消し（OR範囲は丸ごと）、Escape は未確定文字列を破棄する。
+上のパスは各自のリポジトリの場所に読み替える。**`regsvr32` で WSL の UNC 上の DLL を直接登録しないこと**（依存 DLL のロードに失敗する）。登録が成功したら、Windows の設定で日本語キーボードに `kakiume` を追加／選択し、メモ帳など TSF 対応アプリで `konnnichiha` → Enter を試す。期待結果は未確定文字列「こんにちは」の表示と Enter での確定。入力中の Backspace は元の入力の末尾1文字を消し（OR範囲は丸ごと）、Escape は未確定文字列を破棄する。
 
 解除するには、選択中の入力方式を別のものへ切り替え、アプリを閉じてから以下を実行する。
 

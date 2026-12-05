@@ -20,6 +20,19 @@
   // 最初の空の欄にカーソルを置く。両方入っているときは表記
   onMount(() => (word.reading === '' ? readingInput : surfaceInput)?.focus());
 
+  // 枠なしのウィンドウなので、高さは中身に合わせる（フォントや画面の拡大率で、固定の高さだと見切れる）
+  let form: HTMLFormElement | undefined = $state();
+  onMount(() => {
+    if (!form) return;
+    const fit = async () => {
+      const { getCurrentWindow, LogicalSize } = await import('@tauri-apps/api/window');
+      await getCurrentWindow().setSize(new LogicalSize(440, Math.ceil(form!.getBoundingClientRect().height)));
+    };
+    const observer = new ResizeObserver(() => void fit().catch(() => {}));
+    observer.observe(form);
+    return () => observer.disconnect();
+  });
+
   async function submit() {
     if (busy) return;
     busy = true;
@@ -37,12 +50,13 @@
 
 <form
   class="register"
+  bind:this={form}
   onsubmit={(e) => {
     e.preventDefault();
     void submit();
   }}
 >
-  <h1 class="register-title"><Icon icon="kakiume-logo" size={22} />ユーザー辞書に登録</h1>
+  <h1 class="register-title" data-tauri-drag-region><Icon icon="kakiume-logo" size={22} />ユーザー辞書に登録</h1>
   <div class="register-fields">
     <label for="register-reading">読み</label>
     <input id="register-reading" class="input" bind:this={readingInput} bind:value={word.reading} />

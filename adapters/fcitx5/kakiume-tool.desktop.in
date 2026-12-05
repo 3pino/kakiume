@@ -9,3 +9,16 @@ Icon=kakiume-tool
 Terminal=false
 Categories=Utility;Settings;
 StartupWMClass=kakiume-tool
+Actions=history;dictionary;settings;
+
+[Desktop Action history]
+Name=学習履歴...
+Exec=@TOOL@ --page history
+
+[Desktop Action dictionary]
+Name=ユーザー辞書...
+Exec=@TOOL@ --page dictionary
+
+[Desktop Action settings]
+Name=設定...
+Exec=@TOOL@ --page settings

@@ -1169,7 +1169,7 @@ STDAPI DllRegisterServer() {
     ComPtr<ITfInputProcessorProfileMgr> profiles;
     HRESULT hr = CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&profiles));
     if (FAILED(hr)) { std::fprintf(stderr, "ProfileMgr activation: %08lx\n", (unsigned long)hr); return hr; }
-    const wchar_t name[] = L"kakiume (prototype)";
+    const wchar_t name[] = L"kakiume";
     hr = profiles->RegisterProfile(kService, MAKELANGID(LANG_JAPANESE, SUBLANG_JAPANESE_JAPAN), kProfile,
                                    name, static_cast<ULONG>(wcslen(name)), path, n, 0, nullptr, 0, TRUE, 0);
     if (FAILED(hr)) { std::fprintf(stderr, "RegisterProfile: %08lx\n", (unsigned long)hr); return hr; }
