@@ -172,12 +172,13 @@ jobs:
           mkdir -p "$name"
           mv parts/windows-x64 "$name/x64"
           mv parts/windows-x86 "$name/x86"
-          cp adapters/windows/register.ps1 LICENSE "$name/"
+          cp adapters/windows/register.ps1 adapters/windows/register.cmd LICENSE "$name/"
           cat > "$name/README.txt" <<'TEXT'
           kakiume (Windows)
-          1. 昇格した Windows PowerShell（管理者として実行）で、このフォルダーの register.ps1 を実行する。
-             32 ビットのアプリ（32 ビット版 Office など）でも使うときは、続けて register.ps1 -Arch x86 を実行する（先に x64 を登録しておく）。
-          2. 更新は register.ps1 -Update（x86 は -Arch x86 -Update）、解除は -Unregister。
+          1. zip は先に「すべて展開」する（zip の中からは実行できない）。展開したフォルダーの register.cmd をダブルクリックする。
+             管理者権限を求められるので「はい」を選ぶ。「Windows によって PC が保護されました」が出たら、「詳細情報」→「実行」。
+             32 ビットのアプリ（32 ビット版 Office など）でも使うときは、続けて PowerShell で .\register.cmd -Arch x86 を実行する（先に x64 を登録しておく）。
+          2. 更新は register.cmd -Update（x86 は -Arch x86 -Update）、解除は -Unregister。設定で日本語キーボードに kakiume を追加する。
           3. ~/.kakiume（%USERPROFILE%\.kakiume）に設定・辞書・モデルを置く。
           詳しくは https://github.com/3pino/kakiume/blob/master/docs/windows.md
           TEXT

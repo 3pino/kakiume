@@ -27,7 +27,7 @@
 - 版の置き場所は `core/Cargo.toml`・`tool/src-tauri/Cargo.toml`・`tool/src-tauri/tauri.conf.json`・`tool/package.json`（とそれぞれのロックファイル）。`scripts/bump-version.sh 0.2.0` で全部を揃え、`scripts/bump-version.sh --check` でそろっているかを確かめる（CI も同じ確認をする）。
 - リリースは、揃えてコミットしてからタグ `v0.2.0` を打って push する。`.github/workflows/release.yml` が、タグとファイルの版が合っているかを確かめ、配布物をビルドして GitHub Releases に公開する（変更の一覧は自動生成）。
   - `kakiume_<版>_linux-x64.tar.gz`: Ubuntu 26.04 以降（fcitx5 5.1.19 以降）用。展開して `./install.sh`（既定は `~/.local`。`--prefix`・`--uninstall` あり）。
-  - `kakiume_<版>_windows.zip`: x64 と、32 ビットのアプリ用の x86（推論なし）。展開して昇格した PowerShell で `register.ps1`（`-Arch x86`・`-Update`・`-Unregister` は [windows.md](windows.md)）。
+  - `kakiume_<版>_windows.zip`: x64 と、32 ビットのアプリ用の x86（推論なし）。展開して `register.cmd` をダブルクリック（管理者権限を求められる。`-Arch x86`・`-Update`・`-Unregister` は [windows.md](windows.md)）。
   - どちらも辞書・zenz のモデルは含まない（[zenz.md](zenz.md)・[configuration.md](configuration.md)）。署名はしていない（Windows の SmartScreen が警告を出す）。
   - Actions の「Release」を手で実行すると、公開せずにビルドだけして、配布物を成果物に置く（試用と、ビルドのキャッシュを温めるため）。
 - ツールは起動時・6 時間おき・フォーカスが戻ったとき（前回の確認から 1 時間以上）に、最新のリリースの版を GitHub に問い合わせる（未認証の API なので、間をあけている）。新しい版があれば、トーストと、ナビゲーションの「設定」の点で知らせ、設定ページの「バージョン」の行から手で確認もできる。単語登録のウィンドウでは確認しない。

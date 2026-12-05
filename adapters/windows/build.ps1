@@ -19,7 +19,14 @@ if ($NoZenz) {
     }
     if ($Backend -ne 'cpu') { $cargoOptions += @('--features', $Backend) }
 }
+# Link the C/C++ runtime statically: the DLLs then run on a PC without the Visual C++ Redistributable
+# (the release zip is unpacked on machines that never had Visual Studio).
+$savedRustflags = $env:RUSTFLAGS
+$env:RUSTFLAGS = (@($env:RUSTFLAGS, '-C target-feature=+crt-static') | Where-Object { $_ }) -join ' '
+$env:LLAMA_STATIC_CRT = '1'
 & cargo build --release --manifest-path (Join-Path $root 'core/Cargo.toml') --target $target @cargoOptions
+$env:RUSTFLAGS = $savedRustflags
+Remove-Item Env:LLAMA_STATIC_CRT -ErrorAction SilentlyContinue
 if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
 # zenz (llama.cpp/MSBuild) fails under a WSL UNC target directory; set
 # CARGO_TARGET_DIR to a local Windows path in that case.
@@ -31,7 +38,7 @@ New-Item -ItemType Directory -Force $out | Out-Null
 $resource = Join-Path $out 'kakiume.res'
 & rc.exe /nologo /fo $resource (Join-Path $PSScriptRoot 'kakiume.rc')
 if ($LASTEXITCODE -ne 0) { throw 'rc.exe failed' }
-& cl.exe /nologo /std:c++17 /EHsc /utf-8 /LD /Fo:"$(Join-Path $out 'tsf.obj')" /I"$(Join-Path $root 'include')" `
+& cl.exe /nologo /std:c++17 /EHsc /utf-8 /MT /LD /Fo:"$(Join-Path $out 'tsf.obj')" /I"$(Join-Path $root 'include')" `
     "$(Join-Path $PSScriptRoot 'tsf.cpp')" /link /DEF:"$(Join-Path $PSScriptRoot 'tsf.def')" `
     /IMPLIB:"$(Join-Path $out 'kakiume_tsf.lib')" /OUT:"$(Join-Path $out 'kakiume_tsf.dll')" `
     "$(Join-Path $rustOut 'kakiume_core.dll.lib')" $resource uuid.lib ole32.lib oleaut32.lib advapi32.lib user32.lib gdi32.lib

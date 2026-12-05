@@ -11,7 +11,7 @@
 
 ## ビルド済みの配布物
 
-GitHub の [Releases](https://github.com/3pino/kakiume/releases) の `kakiume_<版>_windows.zip` に、x64（zenz つき）・x86（32 ビットのアプリ用。推論なし）・`register.ps1` が入っている。展開して、昇格した Windows PowerShell で `register.ps1`（x86 は続けて `-Arch x86`。更新は `-Update`、解除は `-Unregister`）。署名はしていないので、SmartScreen が警告を出す。以下はソースからのビルド。
+GitHub の [Releases](https://github.com/3pino/kakiume/releases) の `kakiume_<版>_windows.zip` に、x64（zenz つき）・x86（32 ビットのアプリ用。推論なし）・`register.cmd`・`register.ps1` が入っている。**zip は先にすべて展開**し（zip の中からは実行できない）、`register.cmd` をダブルクリックする（管理者権限を求められる。実行ポリシーは `register.cmd` が回避する。ダウンロードした `.ps1` を直接実行しても、既定の Windows では「スクリプトの実行が無効」で止まる）。x86 は続けて PowerShell で `.\register.cmd -Arch x86`。更新は `-Update`、解除は `-Unregister`。署名はしていないので、SmartScreen が警告を出す（「詳細情報」→「実行」）。DLL は C/C++ ランタイムを静的に取り込んでいるので、Visual C++ の再頒布可能パッケージは要らない。以下はソースからのビルド。
 
 ## ビルド
 
