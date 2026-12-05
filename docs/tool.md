@@ -1,14 +1,14 @@
-# kakiume ツール（学習履歴・ユーザー辞書の編集）
+# kakiume ツール（学習履歴・ユーザー辞書・ローマ字表の編集）
 
-`tool/` は学習履歴とユーザー辞書を編集するGUI（[Tauri](https://tauri.app/) 2）。WindowsとLinuxで同じ実装を使う。画面は Svelte 5 で、部品は [@3pino/ui-kit-web](https://github.com/3pino/ui-kit-web)・見た目は [@3pino/design-system](https://github.com/3pino/design-system)（色相 `--hue: 8`）・土台は [@3pino/app-kit-web](https://github.com/3pino/app-kit-web)。ファイルを読み書きするのは Rust 側（`tool/src-tauri/`。コアを使う）だけで、画面は Tauri のコマンドで頼む。IMEとは直接通信せず、IMEと同じファイル（`learning.tsv`・`user_dictionary.tsv`）を読み書きする。変更は、各アプリで新しく入力を始めたとき（新しい入力セッションの開始時）に反映される。
+`tool/` は学習履歴・ユーザー辞書・文字変換表を編集するGUI（[Tauri](https://tauri.app/) 2）。WindowsとLinuxで同じ実装を使う。画面は Svelte 5 で、部品は [@3pino/ui-kit-web](https://github.com/3pino/ui-kit-web)・見た目は [@3pino/design-system](https://github.com/3pino/design-system)（色相 `--hue: 8`）・土台は [@3pino/app-kit-web](https://github.com/3pino/app-kit-web)。ファイルを読み書きするのは Rust 側（`tool/src-tauri/`。コアを使う）だけで、画面は Tauri のコマンドで頼む。IMEとは直接通信せず、IMEと同じファイル（`learning.tsv`・`user_dictionary.tsv`・`romaji.tsv`）を読み書きする。変更は、各アプリで新しく入力を始めたとき（新しい入力セッションの開始時）に反映される。
 
 ## 起動
 
 - Windows: タスクバーの入力インジケーター（あ/A）を右クリックし、「学習履歴...」「ユーザー辞書...」「設定...」を選ぶ（[windows.md](windows.md#入力モードの表示とメニュー)）。
-- fcitx5: アプリランチャー・メニューの「kakiume ツール」（右クリックで「学習履歴...」「ユーザー辞書...」「設定...」）から開く（[fcitx5.md](fcitx5.md#入力モードの表示とメニュー)）。
+- fcitx5: アプリランチャー・メニューの「kakiume ツール」（右クリックで「学習履歴...」「ユーザー辞書...」「ローマ字表...」「設定...」）から開く（[fcitx5.md](fcitx5.md#入力モードの表示とメニュー)）。
 - ツールは 1 つしか開かない。起動済みのときにもう一度起動すると（メニュー・コマンドライン）、新しいウィンドウは作らず、開いているウィンドウを前に出して、求めたページ（`--page`）に切り替える。`--settings` は最初の起動のものを使う。単語登録のウィンドウはこれとは別で、ツールとは独立して開く。
 - キー: 入力中・文節編集中・確定の直後に `Ctrl>F7`（`register_word`）で、語を登録する小さなウィンドウが開く（下記「ユーザー辞書」）。
-- コマンドライン: `kakiume-tool [--page history|dictionary|settings] [--settings <settings.lua>]`。設定ファイルの既定は `~/.kakiume/settings.lua`。ツールは設定からファイルの場所だけを読み、辞書やモデルは読み込まない。単語登録のウィンドウは `kakiume-tool --register [--reading <ひらがな>] [--surface <表記>] [--settings <settings.lua>]`。
+- コマンドライン: `kakiume-tool [--page history|dictionary|romaji|settings] [--settings <settings.lua>]`。設定ファイルの既定は `~/.kakiume/settings.lua`。ツールは設定からファイルの場所だけを読み、辞書やモデルは読み込まない。単語登録のウィンドウは `kakiume-tool --register [--reading <ひらがな>] [--surface <表記>] [--settings <settings.lua>]`。
 
 日本語の表示にはOSのフォントを使う（design-system の `--font`。Windows: Yu Gothic UI／Meiryo、Linux: Noto Sans JP など）。
 
@@ -87,6 +87,15 @@ kakiume-dict add-pos ~/.kakiume/ipadic.kdict /path/to/ipadic-utf8 ~/.kakiume/ipa
 ```
 
 `add-pos` は id.def の行数（または IPADIC の接続行列の大きさ）が辞書と一致しない場合は失敗する。変換結果は変わらない（品詞表を足すだけ）。IPADIC の CSV を直接読む `mecab-ipadic` 形式では、読み込み時に品詞表を作る。
+
+## ローマ字表
+
+`settings.lua` の `romaji` に指定した `romaji.tsv`（[romaji.md](romaji.md)）を、規則の表で編集する。列は キー・出力・残す入力・オプション。見出し（`[romaji]`・`[final]`）ごとの木の形で、開閉できる。
+
+- `s(a, i, u, e, o)  (さ, し, す, せ, そ)` のように複数の規則を 1 行にまとめた行は、もとの書き方のまま一つの枝になる。開くと、**1 規則ずつに展開して**編集できる。編集した行は、保存するとき 1 規則 1 行に書き直す。
+- 編集していない行（コメント・空行・グループを含む）は、書かれていたとおりに残る。編集した行の行末のコメントは消える。コメントの行は表示だけで、ここでは編集しない（テキストエディターで編集する）。
+- 編集のたびに、IME がファイルを読むときと同じ検査（重複キー・不明なオプションなど）を行い、通らない間は保存できない。保存は、同じフォルダーに一時ファイルを書いて入れ替える（半端なファイルを IME が読まない）。反映は、新しく入力を始めたとき。
+- `symbols.tsv`（記号・括弧の変換候補）は、まだツールで編集できない。
 
 ## ビルド
 

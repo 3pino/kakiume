@@ -1,5 +1,5 @@
 -- settings.lua: keyevent = "keyevent.lua"
--- 通常の文字変換表は romaji.lua。制御用の関数は入力コンテキストごとに保持される。
+-- 通常の文字変換表は romaji.tsv。制御用の関数は入力コンテキストごとに保持される。
 bindings = {
     input = {
         Space = "convert", Muhenkan = "ime_off",

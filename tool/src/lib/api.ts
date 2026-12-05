@@ -1,7 +1,7 @@
 // Rust 側（src-tauri/src/commands.rs）の呼び出し。ファイルを読み書きするのは Rust だけ。
 import { invoke } from '@tauri-apps/api/core';
 
-export type Page = 'history' | 'dictionary' | 'settings';
+export type Page = 'history' | 'dictionary' | 'romaji' | 'settings';
 
 export type Paths = {
   settings: string | null;
@@ -28,6 +28,18 @@ export type History = { commits: Commit[]; paused: boolean };
 export type Word = { reading: string; surface: string; pos: string; comment: string };
 export type UserDictionary = { words: Word[]; skipped: number };
 
+/** 文字変換表の 1 規則。各欄はファイルに書かれたとおりの文字列（エスケープを含む） */
+export type RuleText = { key: string; output: string; pending: string; options: string };
+/** romaji.tsv の 1 行。`rules` の行は複数の規則を表すことがある（`s(a, i, u, e, o)`）。`edited` の行は、1 規則 1 行で書き直す */
+export type LineText = {
+  kind: 'blank' | 'comment' | 'section' | 'rules';
+  text: string;
+  section: string;
+  rules: RuleText[];
+  edited: boolean;
+};
+export type RomajiFile = { path: string; lines: LineText[] };
+
 export const api = {
   start: () => invoke<Start>('start'),
   /** 学習が無効なら null */
@@ -43,6 +55,11 @@ export const api = {
   dictionaryRegister: (word: Word) => invoke<void>('dictionary_register', { word }),
   /** 辞書に品詞表があるか。辞書の設定がなければ null */
   dictionaryHasPos: () => invoke<boolean | null>('dictionary_has_pos'),
+  /** settings.lua に文字変換表（romaji）がなければ null */
+  romajiLoad: () => invoke<RomajiFile | null>('romaji_load'),
+  /** 保存できない理由（できるなら null） */
+  romajiCheck: (lines: LineText[]) => invoke<string | null>('romaji_check', { lines }),
+  romajiSave: (lines: LineText[]) => invoke<void>('romaji_save', { lines }),
   openSettings: (target: 'folder' | 'file') => invoke<void>('open_settings', { target }),
   quit: () => invoke<void>('quit'),
 };

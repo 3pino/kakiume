@@ -1,4 +1,4 @@
-//! The command line: `kakiume-tool [--page history|dictionary|settings] [--settings <settings.lua>]`
+//! The command line: `kakiume-tool [--page history|dictionary|romaji|settings] [--settings <settings.lua>]`
 //! and `kakiume-tool --register [--reading <hiragana>] [--surface <text>] [--settings <settings.lua>]`.
 use std::path::PathBuf;
 
@@ -6,6 +6,7 @@ use std::path::PathBuf;
 pub enum Page {
     History,
     Dictionary,
+    Romaji,
     Settings,
 }
 impl Page {
@@ -13,6 +14,7 @@ impl Page {
         match name {
             "history" => Some(Self::History),
             "dictionary" => Some(Self::Dictionary),
+            "romaji" => Some(Self::Romaji),
             "settings" => Some(Self::Settings),
             _ => None,
         }
@@ -21,6 +23,7 @@ impl Page {
         match self {
             Self::History => "history",
             Self::Dictionary => "dictionary",
+            Self::Romaji => "romaji",
             Self::Settings => "settings",
         }
     }
@@ -34,7 +37,7 @@ pub struct Options {
     pub register: Option<(String, String)>,
 }
 
-const USAGE: &str = "usage: kakiume-tool [--page history|dictionary|settings] [--settings settings.lua]\n       kakiume-tool --register [--reading <hiragana>] [--surface <text>] [--settings settings.lua]";
+const USAGE: &str = "usage: kakiume-tool [--page history|dictionary|romaji|settings] [--settings settings.lua]\n       kakiume-tool --register [--reading <hiragana>] [--surface <text>] [--settings settings.lua]";
 
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
     let mut options = Options {
@@ -50,7 +53,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> 
             "--page" => {
                 let name = args.next().ok_or("--page needs a name")?;
                 options.page = Page::parse(&name)
-                    .ok_or("--page must be history, dictionary or settings")?;
+                    .ok_or("--page must be history, dictionary, romaji or settings")?;
             }
             "--settings" => {
                 options.settings = Some(args.next().ok_or("--settings needs a path")?.into())

@@ -46,6 +46,7 @@ impl Fixture {
             fs::write(self.0.join(file), "return {romaji={}}").unwrap();
         }
         fs::write(self.0.join("romaji.tsv"), "[romaji]\n").unwrap();
+        fs::write(self.0.join("symbols.tsv"), "[symbols]\n").unwrap();
         let lua = config::execute_source(source.as_bytes(), name)?;
         let table = config::returned_table(&lua)?;
         let settings = if matches!(
@@ -175,6 +176,26 @@ fn tsv_fences_in_docs_load_as_character_tables() {
         }
     }
     assert!(count >= 4);
+}
+
+// The ```symbols fences are symbols.tsv files.
+#[test]
+fn symbols_fences_in_docs_load_as_symbol_tables() {
+    let fixture = Fixture::new();
+    let mut count = 0;
+    for (name, document) in DOCS {
+        for rest in document.split("```symbols\n").skip(1) {
+            let source = rest.split("```").next().unwrap();
+            fs::write(fixture.0.join("doc.tsv"), source).unwrap();
+            fs::write(fixture.0.join("romaji.tsv"), "[romaji]\n").unwrap();
+            fs::write(fixture.0.join("settings.lua"), "return {romaji='romaji.tsv', symbols='doc.tsv'}").unwrap();
+            let settings = config::load(&fixture.0.join("settings.lua"), false)
+                .unwrap_or_else(|error| panic!("{name}: {error}\n{source}"));
+            assert!(!settings.symbols.is_empty() && !settings.brackets.is_empty());
+            count += 1;
+        }
+    }
+    assert!(count >= 1);
 }
 
 fn chord_name(chord: &Chord) -> String {

@@ -6,12 +6,12 @@ mod keyboard;
 mod keyscript;
 pub mod learning;
 mod neural;
-mod romaji_tsv;
+pub mod romaji_tsv;
 mod restructure;
 mod search;
 mod segmenter;
 pub mod userdict;
-pub use config::{default_path, personal_files, PersonalFiles};
+pub use config::{check_romaji, default_path, personal_files, PersonalFiles};
 pub use dictionary::Dictionary;
 pub use keyboard::ForwardEvent;
 

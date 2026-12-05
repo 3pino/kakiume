@@ -6,6 +6,7 @@
 
 mod commands;
 mod options;
+mod romaji;
 
 use commands::Files;
 use tauri::{image::Image, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
@@ -19,8 +20,7 @@ fn main() {
         }
     };
     let register = options.register.is_some();
-    // The updater installs the signed Windows installer (the Linux package is installed by hand: the
-    // updater reads the new version from the releases page only, see src/lib/updater.svelte.ts).
+    // The updater installs the signed Windows installer or Linux .deb (see src/lib/updater.svelte.ts).
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -55,6 +55,9 @@ fn main() {
             commands::dictionary_save,
             commands::dictionary_register,
             commands::dictionary_has_pos,
+            romaji::romaji_load,
+            romaji::romaji_check,
+            romaji::romaji_save,
             commands::open_settings,
             commands::quit,
         ])

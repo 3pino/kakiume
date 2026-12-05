@@ -4,27 +4,28 @@
 
 ## 連続入力と組み合わせ
 
-```lua
--- romaji.lua: 文字変換のデータ
-return {romaji = {
-    KA = "か", CommaA = "ぁ",
-    ["L>D"] = {text="ない", convert=false},
-    Question = "？", Plus = "＋", Gt = "＞",
-}}
+```tsv
+# romaji.tsv: 文字変換のデータ（キー　出力）
+KA	か
+CommaA	ぁ
+L>D	ない	@fixed
+Question	？
+Plus	＋
+Gt	＞
 ```
 
 - 名前の連結は文字の連続入力。`KA` は K、A。`CommaA` はカンマ、A。数字は `N0`～`N9`。`F12` はF12、`F1N2` はF1と数字2。長さの上限はない。
 - `+` は順不同の組み合わせ、`>` は段階順。`S>N+D` はSを先に、NとDは順不同で押す。
 - **物理的な組み合わせは解放時に判定する。** A↓B↓A↑B↑はA単押し、B単押し。A↓B↓B↑A↑はA修飾のBとなる。`+` 指定でもこの解放時モデルを変更しない。ただし標準スクリプトは `trigger = "press"` で、ほかのキーと組み合わさる可能性のないキーだけ押下時に処理する（[詳細](keyevent.md#実行のタイミング-trigger)）。
 - 主キーを押す前から押され、解放時にも残っているキーだけが修飾候補。使った修飾キーは自身の解放で発火しない。
-- 同じキーの重複と空の段階はエラー。キー数の上限はない。Luaテーブルで同一文字列キーを二度書く場合は、Luaが後の値で上書きする。
+- 同じキーの重複と空の段階はエラー。キー数の上限はない。
 
 状態依存の速記は [keyevent.md](keyevent.md) の `keyevent()` で記述する。bindings は `keyevent()` / romaji表に優先し、修飾付きの入力に単独バインドを無条件に適用しない。ただしShiftで生成した記号は、`At` 等の記号名だけでも照合する（[詳細](keyevent.md#bindings-と前後フック)）。
 
 ## 英字・数字・修飾キー
 
 - 英字：`A`～`Z`。名前の大文字はShift入力を意味しない。
-- 数字：`N0`～`N9`。Luaの表でも `N1 = "１"` のように書く。
+- 数字：`N0`～`N9`。`romaji.tsv` でも `N1	１` のように書く（名前の外の数字 `1` も `N1`）。
 - OS修飾キー：`Shift`、`Ctrl`、`Alt`、`Win`。単独指定も可能。組み合わせは `Shift>Left`、`Ctrl>Shift>J` のように押下順で書く。
 - 左右の名前：`LShift` / `RShift`、`LCtrl` / `RCtrl`、`LAlt` / `RAlt`、`LWin` / `RWin`。`LShift>Left` 等のbindingsでは左右を区別して照合する。
 - `key` と `modifiers` では標準修飾キーを統合し、`modifierslr` では左右を区別する。集合の参照例は `modifiers.Shift`、`modifierslr.LShift`。

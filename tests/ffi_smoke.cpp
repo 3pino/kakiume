@@ -9,7 +9,9 @@
 #include <thread>
 #include <vector>
 
-static constexpr const char* romaji = "romaji={A='あ',KA='か',KO='こ',NN='ん',NI='に',CHI='ち',HA='は',NJ={'ん','j'},JI='じ'},final={N='ん'}";
+// The settings name romaji.tsv, which main() writes next to them.
+static constexpr const char* romaji = "romaji='romaji.tsv'";
+static constexpr const char* romaji_table = "a あ\nka か\nko こ\nnn ん\nni に\nchi ち\nha は\nnj ん j\nji じ\n[final]\nn ん\n";
 // Release-order recognition: the bundled script's bindings with trigger = "release".
 static constexpr const char* release_script = R"lua(
 trigger = "release"
@@ -48,7 +50,7 @@ static void underlines(const std::filesystem::path& dir) {
     assert(kakiume_get_style(nullptr,0).underline == KAKIUME_UNDERLINE_NONE);
     const char* names[]={"none","solid","dotted","bold","wavy","bold_wavy"};
     for(uint8_t i=0;i<6;++i) {
-        std::ofstream(dir/"underline.lua") << "return {romaji={},appearance={preedit={underline='" << names[i]
+        std::ofstream(dir/"underline.lua") << "return {romaji='romaji.tsv',appearance={preedit={underline='" << names[i]
             << "'},converting={underline='" << names[5-i] << "'}}}";
         auto path=(dir/"underline.lua").u8string(); auto c=kakiume_context_create_with_settings(path.c_str()); assert(c);
         auto a=kakiume_get_style(c,0),b=kakiume_get_style(c,1);
@@ -58,7 +60,9 @@ static void underlines(const std::filesystem::path& dir) {
 }
 int main() {
     auto dir=std::filesystem::temp_directory_path()/"kakiume-ffi-keyevent-smoke";
-    std::filesystem::create_directories(dir); underlines(dir);
+    std::filesystem::create_directories(dir);
+    std::ofstream(dir/"romaji.tsv") << romaji_table;
+    underlines(dir);
     std::ofstream(dir/"release.lua") << release_script;
     std::ofstream(dir/"settings.lua") << "return {" << romaji << ",keyevent='release.lua'}";
     auto path=(dir/"settings.lua").u8string(); auto c=kakiume_context_create_with_settings(path.c_str()); assert(c);
@@ -176,7 +180,7 @@ end
     assert(!kakiume_poll(nullptr) && !kakiume_has_pending(nullptr)); kakiume_suspend(nullptr);
     assert(!kakiume_handle_physical_key(nullptr,nullptr)); assert(!kakiume_take_forward_event(nullptr,nullptr));
     kakiume_cancel_physical_key(nullptr,0);
-    std::ofstream(dir/"settings.lua") << "return {romaji={},keyevent='keys.lua'}";
+    std::ofstream(dir/"settings.lua") << "return {romaji='romaji.tsv',keyevent='keys.lua'}";
     std::ofstream(dir/"keys.lua") << "bindings={input={['Y>W|E']='ime_on'}}; function keyevent() end";
     assert(!kakiume_context_create_with_settings(path.c_str())); assert(std::strstr(kakiume_last_error(),"removed"));
     std::filesystem::remove_all(dir);

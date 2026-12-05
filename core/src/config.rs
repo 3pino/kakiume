@@ -558,6 +558,9 @@ fn resolve(path: &str, base: &Path) -> Result<PathBuf, String> {
 const DEFAULT_ROMAJI: &str = include_str!("../../examples/romaji.tsv");
 
 #[cfg(test)]
+const DEFAULT_SYMBOLS: &str = include_str!("../../examples/symbols.tsv");
+
+#[cfg(test)]
 fn default_romaji_lua() -> String {
     crate::romaji_tsv::to_lua(DEFAULT_ROMAJI, "examples/romaji.tsv").unwrap()
 }
@@ -624,18 +627,49 @@ fn execute(path: &Path) -> Result<Lua, String> {
     execute_source(&source, &path.display().to_string())
 }
 
-// The character table: `romaji.tsv` (text, see romaji_tsv.rs) or a Lua file that returns the table.
-fn execute_romaji(path: &Path) -> Result<Lua, String> {
-    let is_tsv = path
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("tsv"));
-    if !is_tsv {
-        return execute(path);
-    }
+fn is_tsv(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("tsv"))
+}
+
+fn read_text(path: &Path) -> Result<String, String> {
     let name = path.display().to_string();
     let source = fs::read(path).map_err(|e| format!("{name}: {e}"))?;
-    let source = std::str::from_utf8(&source).map_err(|_| format!("{name}: not UTF-8"))?;
-    execute_source(crate::romaji_tsv::to_lua(source, &name)?.as_bytes(), &name)
+    String::from_utf8(source).map_err(|_| format!("{name}: not UTF-8"))
+}
+
+// The character table: a `romaji.tsv` (see romaji_tsv.rs). Only the tests may also hand in the Lua
+// table that the text is converted to.
+fn execute_romaji(path: &Path, legacy_lua: bool) -> Result<Lua, String> {
+    let name = path.display().to_string();
+    if !is_tsv(path) {
+        if legacy_lua {
+            return execute(path);
+        }
+        return Err(format!("{name}: the character table is a .tsv file (docs/romaji.md)"));
+    }
+    let source = read_text(path)?;
+    execute_source(crate::romaji_tsv::to_lua(&source, &name)?.as_bytes(), &name)
+}
+
+// `symbols.tsv`: the groups of symbols and of bracket pairs that replace each other when converting.
+fn load_symbols(path: &Path, result: &mut Settings) -> Result<(), String> {
+    let name = path.display().to_string();
+    if !is_tsv(path) {
+        return Err(format!("{name}: the symbols are a .tsv file (docs/romaji.md)"));
+    }
+    let source = read_text(path)?;
+    let lua = execute_source(crate::romaji_tsv::symbols_to_lua(&source, &name)?.as_bytes(), &name)?;
+    let (symbols, brackets) = parse_symbol_groups(&returned_table(&lua)?, &name)?;
+    result.symbols = symbols;
+    result.brackets = brackets;
+    Ok(())
+}
+
+pub(crate) type SymbolGroups = (Vec<Vec<String>>, Vec<Vec<(String, String)>>);
+
+pub(crate) fn parse_symbol_groups(root: &Table, name: &str) -> Result<SymbolGroups, String> {
+    Ok((parse_symbols(root, name)?, parse_brackets(root, name)?))
 }
 
 pub(crate) fn returned_table(lua: &Lua) -> Result<Table, String> {
@@ -1270,6 +1304,16 @@ pub struct PersonalFiles {
     pub user_dictionary: Option<PathBuf>,
     /// The compiled dictionary (`kakiume-binary`), if one is configured.
     pub dictionary: Option<PathBuf>,
+    /// The character table (`romaji.tsv`).
+    pub romaji: Option<PathBuf>,
+    /// The symbol and bracket groups (`symbols.tsv`), if configured.
+    pub symbols: Option<PathBuf>,
+}
+
+/// Checks the text of a `romaji.tsv` the way loading it would (the tool checks while it edits).
+pub fn check_romaji(source: &str, name: &str) -> Result<(), String> {
+    let lua = execute_source(crate::romaji_tsv::to_lua(source, name)?.as_bytes(), name)?;
+    apply_romaji(&mut defaults()?, &returned_table(&lua)?, name)
 }
 
 /// Reads only the file locations from settings.lua; never loads dictionaries
@@ -1291,10 +1335,19 @@ pub fn personal_files(path: &Path) -> Result<PersonalFiles, String> {
             }
         }
     }
+    let path_of = |field: &str| -> Result<Option<PathBuf>, String> {
+        field_string(&settings, field)
+            .ok()
+            .flatten()
+            .map(|file| resolve(&file, base))
+            .transpose()
+    };
     Ok(PersonalFiles {
         learning: learning_options(&settings, base)?.map(|(path, ..)| path),
         user_dictionary: user_dictionary_options(&settings, base)?.map(|(path, _)| path),
         dictionary,
+        romaji: path_of("romaji")?,
+        symbols: path_of("symbols")?,
     })
 }
 
@@ -1336,10 +1389,20 @@ pub(crate) fn test_settings() -> Result<Settings, String> {
     let mut settings = defaults()?;
     let lua = execute_source(default_romaji_lua().as_bytes(), "test romaji.tsv")?;
     apply_romaji(&mut settings, &returned_table(&lua)?, "test romaji.tsv")?;
+    let source = crate::romaji_tsv::symbols_to_lua(DEFAULT_SYMBOLS, "examples/symbols.tsv")?;
+    let lua = execute_source(source.as_bytes(), "test symbols.tsv")?;
+    (settings.symbols, settings.brackets) =
+        parse_symbol_groups(&returned_table(&lua)?, "test symbols.tsv")?;
     Ok(settings)
 }
 
 pub fn load(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
+    load_with(path, missing_is_default, cfg!(test))
+}
+
+// `legacy_lua`: also accept a Lua file or an inline table as the character table (the tests write
+// their tables that way; users write a romaji.tsv).
+fn load_with(path: &Path, missing_is_default: bool, legacy_lua: bool) -> Result<Settings, String> {
     let mut result = defaults()?;
     if missing_is_default {
         match fs::metadata(path) {
@@ -1356,13 +1419,28 @@ pub fn load(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
     match settings.get::<Value>("romaji").map_err(|e| e.to_string())? {
         Value::String(file) => {
             let path = resolve(&file.to_str().map_err(|e| e.to_string())?, base)?;
-            let romaji_lua = execute_romaji(&path)?;
+            let romaji_lua = execute_romaji(&path, legacy_lua)?;
             let root = returned_table(&romaji_lua)?;
             apply_romaji(&mut result, &root, &path.display().to_string())?;
             reject_macros(&root)?;
         }
-        Value::Table(_) => apply_romaji(&mut result, &settings, &path.display().to_string())?,
-        _ => return Err("romaji must be a table or a file path".into()),
+        Value::Table(_) if legacy_lua => {
+            apply_romaji(&mut result, &settings, &path.display().to_string())?
+        }
+        Value::Table(_) => {
+            return Err("romaji = {...} is no longer supported: write the rules in a romaji.tsv and set romaji = \"romaji.tsv\" (docs/romaji.md)".into())
+        }
+        _ => return Err("romaji must be the path of a romaji.tsv".into()),
+    }
+    match settings.get::<Value>("symbols").map_err(|e| e.to_string())? {
+        Value::Nil => (),
+        Value::String(file) => {
+            let path = resolve(&file.to_str().map_err(|e| e.to_string())?, base)?;
+            load_symbols(&path, &mut result)?;
+        }
+        // Inline groups are read by `apply_romaji` (tests only).
+        Value::Table(_) if legacy_lua => (),
+        _ => return Err("symbols must be the path of a symbols.tsv".into()),
     }
     if !matches!(
         settings
@@ -1592,6 +1670,32 @@ mod tests {
         assert_eq!(crate::input::render(",", false, &settings), ",");
         assert_eq!(crate::input::render(",a", false, &settings), "small");
         assert_eq!(crate::input::render("ka", false, &settings), "ka");
+    }
+
+    #[test]
+    fn only_a_tsv_is_a_character_table_for_users() {
+        let dir = env::temp_dir().join(format!("kakiume-tsv-only-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.lua");
+        fs::write(dir.join("romaji.lua"), "return {romaji={}}").unwrap();
+        fs::write(dir.join("romaji.tsv"), "ka\tか\n").unwrap();
+        for (source, error) in [
+            ("return {romaji = 'romaji.lua'}", "is a .tsv file"),
+            ("return {romaji = {KA = 'か'}}", "no longer supported"),
+            ("return {romaji = 1}", "path of a romaji.tsv"),
+            ("return {romaji = 'romaji.tsv', symbols = {}}", "path of a symbols.tsv"),
+            ("return {romaji = 'romaji.tsv', symbols = 'romaji.lua'}", "are a .tsv file"),
+        ] {
+            fs::write(&path, source).unwrap();
+            let message = load_with(&path, false, false).unwrap_err();
+            assert!(message.contains(error), "{source}: {message}");
+        }
+        fs::write(&path, "return {romaji = 'romaji.tsv'}").unwrap();
+        assert_eq!(
+            load_with(&path, false, false).unwrap().romaji["ka"],
+            RomajiRule::Output("か".into())
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -43,6 +43,11 @@ impl Files {
     fn user_dictionary(&self) -> Option<&Path> {
         self.files.as_ref().ok()?.user_dictionary.as_deref()
     }
+
+    /// The character table named by settings.lua.
+    pub fn romaji(&self) -> Option<&Path> {
+        self.files.as_ref().ok()?.romaji.as_deref()
+    }
 }
 
 fn text(path: Option<&Path>) -> Option<String> {
