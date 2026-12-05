@@ -26,6 +26,17 @@ function Copy-Tool($directory) {
     if ($Arch -eq 'x86') { if (Test-Path $tool) { Copy-Item $tool $directory -Force } }
     else { Copy-Item (Join-Path $source 'kakiume-tool.exe') $directory }
 }
+# Already registered: running apps may have the DLLs loaded (they cannot be overwritten in place),
+# so install like an update: a new folder, then point COM at it.
+if (-not $Unregister -and -not $Update) {
+    $existing = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey(
+        'Software\Classes\CLSID\{409A49A3-D87C-4712-A15A-191D31F1D130}\InprocServer32')
+    if ($null -ne $existing) {
+        $existing.Close()
+        $Update = $true
+        Write-Host 'kakiume is already registered: installing it as an update (restart the running apps afterwards).'
+    }
+}
 if ($Update) {
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey(
         'Software\Classes\CLSID\{409A49A3-D87C-4712-A15A-191D31F1D130}\InprocServer32', $true)
