@@ -26,13 +26,15 @@
 
 - 版の置き場所は `core/Cargo.toml`・`tool/src-tauri/Cargo.toml`・`tool/src-tauri/tauri.conf.json`・`tool/package.json`（とそれぞれのロックファイル）。`scripts/bump-version.sh 0.2.0` で全部を揃え、`scripts/bump-version.sh --check` でそろっているかを確かめる（CI も同じ確認をする）。
 - リリースは、揃えてコミットしてからタグ `v0.2.0` を打って push する。`.github/workflows/release.yml` が、タグとファイルの版が合っているかを確かめ、配布物をビルドして GitHub Releases に公開する（変更の一覧は自動生成）。
-  - `kakiume_<版>_linux-x64.tar.gz`: Ubuntu 26.04 以降（fcitx5 5.1.19 以降）用。展開して `./install.sh`（既定は `~/.local`。`--prefix`・`--uninstall` あり）。
-  - `kakiume_<版>_windows.zip`: x64 と、32 ビットのアプリ用の x86（推論なし）。展開して `register.cmd` をダブルクリック（管理者権限を求められる。`-Arch x86`・`-Update`・`-Unregister` は [windows.md](windows.md)）。
-  - どちらも辞書・zenz のモデルは含まない（[zenz.md](zenz.md)・[configuration.md](configuration.md)）。署名はしていない（Windows の SmartScreen が警告を出す）。
+  - `kakiume_<版>_x64-setup.exe`: **Windows のインストーラー**（NSIS）。x64 と、32 ビットのアプリ用の x86（推論なし）の TSF の DLL、ツールを入れて、登録まで行う（管理者権限の確認が出る）。外すと登録も解除する。`tool/src-tauri/windows/hooks.nsh` と、同梱の `register.ps1`。
+  - `kakiume_<版>_amd64.deb`: **Linux のパッケージ**。Ubuntu 26.04 以降（fcitx5 5.1.19 以降）用。`tool/src-tauri/tauri.conf.json` の `bundle.linux.deb` と `scripts/stage-deb.sh`（アドオンを集める）で作る。
+  - 手で展開して入れる版も付く: `kakiume_<版>_linux-x64.tar.gz`（`./install.sh`。root なしで `~/.local` へ）と `kakiume_<版>_windows.zip`（`register.cmd`。[windows.md](windows.md)）。
+  - どれも辞書・zenz のモデルは含まない（[zenz.md](zenz.md)・[configuration.md](configuration.md)）。コード署名はしていない（Windows の SmartScreen が警告を出す）。
+  - インストーラーの更新ファイルには、Tauri の署名鍵で署名する（公開鍵は `tauri.conf.json` の `plugins.updater.pubkey`。秘密鍵とそのパスワードは、リポジトリの Secrets の `TAURI_SIGNING_PRIVATE_KEY`・`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。失くすと、既存の版から更新できなくなる）。リリースには、更新の情報 `latest.json` も付く。
   - Actions の「Release」を手で実行すると、公開せずにビルドだけして、配布物を成果物に置く（試用と、ビルドのキャッシュを温めるため）。
 - ツールは起動時・6 時間おき・フォーカスが戻ったとき（前回の確認から 1 時間以上）に、最新のリリースの版を GitHub に問い合わせる（未認証の API なので、間をあけている）。新しい版があれば、トーストと、ナビゲーションの「設定」の点で知らせ、設定ページの「バージョン」の行から手で確認もできる。単語登録のウィンドウでは確認しない。
 - 新しい版の確認は、認証なしの GitHub API を使うので、**リポジトリが公開（public）でないと見つからない**（非公開だと「リリースなし」と同じ扱いになり、通知は出ない。リリースの配布物のダウンロードにも GitHub へのログインが要る）。
-- 「アップデート」を押すと、リリースのページを開く。ツールだけを自動で入れ替えると IME 本体と版がずれるので、入れ替えは手で行う。
+- 「アップデート」を押すと、**Windows** では、署名つきの更新（`latest.json`）からインストーラーをダウンロードして実行する（管理者権限の確認が出る。インストーラーが IME 本体もツールも入れるので、版はずれない。使用中の DLL は上書きせず、新しいフォルダーに入れて切り替えるので、アプリを開いたままでもよい。切り替わるのはアプリを開き直してから）。**Linux** では、リリースのページを開く（.deb は root が要るので、手で入れ直す）。
 
 ## 学習履歴
 

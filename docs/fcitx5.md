@@ -4,7 +4,12 @@
 
 ## ビルドと導入
 
-ビルド済みのものは GitHub の [Releases](https://github.com/3pino/kakiume/releases) の `kakiume_<版>_linux-x64.tar.gz`（Ubuntu 26.04 以降）。展開したフォルダーで `./install.sh`（`~/.local` へ。`--prefix <フォルダー>`・`--uninstall` あり）。以下はソースからのビルド。
+ビルド済みのものは GitHub の [Releases](https://github.com/3pino/kakiume/releases)（Ubuntu 26.04 以降）。
+
+- **`kakiume_<版>_amd64.deb`（おすすめ）**: `sudo apt install ./kakiume_<版>_amd64.deb`。アドオン（`/usr/lib/x86_64-linux-gnu/fcitx5`）・ツール（`/usr/bin/kakiume-tool`）・辞書の作成（`kakiume-dict`）・アイコンが入る。入れたら fcitx5 を再起動し、fcitx5-configtool で「Kakiume」を追加する。外すときは `sudo apt remove kakiume-tool`（`~/.kakiume` は消えない）。新しい版は、ツールの設定ページに通知が出るので、新しい .deb を入れ直す。
+- `kakiume_<版>_linux-x64.tar.gz`（root なしで `~/.local` に入れる）: 展開したフォルダーで `./install.sh`（`--prefix <フォルダー>`・`--uninstall` あり）。
+
+以下はソースからのビルド。
 
 ```sh
 sudo apt install build-essential cmake libclang-dev clang \

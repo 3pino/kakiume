@@ -11,7 +11,11 @@
 
 ## ビルド済みの配布物
 
-GitHub の [Releases](https://github.com/3pino/kakiume/releases) の `kakiume_<版>_windows.zip` に、x64（zenz つき）・x86（32 ビットのアプリ用。推論なし）・`register.cmd`・`register.ps1` が入っている。**zip は先にすべて展開**し（zip の中からは実行できない）、`register.cmd` をダブルクリックする（管理者権限を求められる。実行ポリシーは `register.cmd` が回避する。ダウンロードした `.ps1` を直接実行しても、既定の Windows では「スクリプトの実行が無効」で止まる）。x86 は続けて PowerShell で `.\register.cmd -Arch x86`。更新は `-Update`、解除は `-Unregister`。署名はしていないので、SmartScreen が警告を出す（「詳細情報」→「実行」）。DLL は C/C++ ランタイムを静的に取り込んでいるので、Visual C++ の再頒布可能パッケージは要らない。以下はソースからのビルド。
+GitHub の [Releases](https://github.com/3pino/kakiume/releases) から。
+
+**インストーラー `kakiume_<版>_x64-setup.exe`（おすすめ）**: 実行すると、管理者権限の確認のあと、`C:\Program Files\kakiume-tool` にツールと `register.ps1`・DLL（x64・x86）を置き、x64 と、、32 ビットのアプリ用の x86 を登録する。あとは、Windows の設定で日本語キーボードに kakiume を追加するだけ。更新は、ツールの「アップデート」か、新しいインストーラーを上から実行する（どちらも、使用中の DLL を上書きせず、`%LOCALAPPDATA%\kakiume\releases` の新しいフォルダーに入れて切り替える。反映はアプリを開き直してから）。解除は、「アプリと機能」から kakiume-tool をアンインストール（登録も解除される。`~/.kakiume` は消えない）。署名はしていないので、SmartScreen が警告を出す（「詳細情報」→「実行」）。CI で、入れる→登録→入れ直す→外す→登録が消える、を試している。
+
+手で入れる版は、`kakiume_<版>_windows.zip` に、x64（zenz つき）・x86（32 ビットのアプリ用。推論なし）・`register.cmd`・`register.ps1` が入っている。**zip は先にすべて展開**し（zip の中からは実行できない）、`register.cmd` をダブルクリックする（管理者権限を求められる。実行ポリシーは `register.cmd` が回避する。ダウンロードした `.ps1` を直接実行しても、既定の Windows では「スクリプトの実行が無効」で止まる）。x86 は続けて PowerShell で `.\register.cmd -Arch x86`。更新は `-Update`、解除は `-Unregister`。署名はしていないので、SmartScreen が警告を出す（「詳細情報」→「実行」）。DLL は C/C++ ランタイムを静的に取り込んでいるので、Visual C++ の再頒布可能パッケージは要らない。以下はソースからのビルド。
 
 ## ビルド
 
