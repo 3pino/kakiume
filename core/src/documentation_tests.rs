@@ -45,8 +45,9 @@ impl Fixture {
         for file in ["romaji.lua", "romaji2.lua"] {
             fs::write(self.0.join(file), "return {romaji={}}").unwrap();
         }
-        fs::write(self.0.join("romaji.tsv"), "[romaji]\n").unwrap();
+        fs::write(self.0.join("romaji.tsv"), "# romaji\n").unwrap();
         fs::write(self.0.join("symbols.tsv"), "[symbols]\n").unwrap();
+        fs::write(self.0.join("final.tsv"), "n\tん\n").unwrap();
         let lua = config::execute_source(source.as_bytes(), name)?;
         let table = config::returned_table(&lua)?;
         let settings = if matches!(
@@ -178,6 +179,26 @@ fn tsv_fences_in_docs_load_as_character_tables() {
     assert!(count >= 4);
 }
 
+// The ```final fences are final.tsv files.
+#[test]
+fn final_fences_in_docs_load_as_end_of_input_tables() {
+    let fixture = Fixture::new();
+    let mut count = 0;
+    for (name, document) in DOCS {
+        for rest in document.split("```final\n").skip(1) {
+            let source = rest.split("```").next().unwrap();
+            fs::write(fixture.0.join("doc.tsv"), source).unwrap();
+            fs::write(fixture.0.join("romaji.tsv"), "ka\tか\n").unwrap();
+            fs::write(fixture.0.join("settings.lua"), "return {romaji='romaji.tsv', final='doc.tsv'}").unwrap();
+            let settings = config::load(&fixture.0.join("settings.lua"), false)
+                .unwrap_or_else(|error| panic!("{name}: {error}\n{source}"));
+            assert!(settings.romaji.contains_key("n"));
+            count += 1;
+        }
+    }
+    assert!(count >= 1);
+}
+
 // The ```symbols fences are symbols.tsv files.
 #[test]
 fn symbols_fences_in_docs_load_as_symbol_tables() {
@@ -187,7 +208,7 @@ fn symbols_fences_in_docs_load_as_symbol_tables() {
         for rest in document.split("```symbols\n").skip(1) {
             let source = rest.split("```").next().unwrap();
             fs::write(fixture.0.join("doc.tsv"), source).unwrap();
-            fs::write(fixture.0.join("romaji.tsv"), "[romaji]\n").unwrap();
+            fs::write(fixture.0.join("romaji.tsv"), "# romaji\n").unwrap();
             fs::write(fixture.0.join("settings.lua"), "return {romaji='romaji.tsv', symbols='doc.tsv'}").unwrap();
             let settings = config::load(&fixture.0.join("settings.lua"), false)
                 .unwrap_or_else(|error| panic!("{name}: {error}\n{source}"));

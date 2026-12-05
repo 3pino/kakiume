@@ -56,6 +56,7 @@ fn main() {
             commands::dictionary_register,
             commands::dictionary_has_pos,
             romaji::romaji_load,
+            romaji::romaji_key_names,
             romaji::romaji_check,
             romaji::romaji_save,
             commands::open_settings,

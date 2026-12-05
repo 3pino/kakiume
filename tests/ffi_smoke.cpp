@@ -10,8 +10,9 @@
 #include <vector>
 
 // The settings name romaji.tsv, which main() writes next to them.
-static constexpr const char* romaji = "romaji='romaji.tsv'";
-static constexpr const char* romaji_table = "a あ\nka か\nko こ\nnn ん\nni に\nchi ち\nha は\nnj ん j\nji じ\n[final]\nn ん\n";
+static constexpr const char* romaji = "romaji='romaji.tsv',final='final.tsv'";
+static constexpr const char* romaji_table = "a あ\nka か\nko こ\nnn ん\nni に\nchi ち\nha は\nnj ん j\nji じ\n";
+static constexpr const char* final_table = "n ん\n";
 // Release-order recognition: the bundled script's bindings with trigger = "release".
 static constexpr const char* release_script = R"lua(
 trigger = "release"
@@ -62,6 +63,7 @@ int main() {
     auto dir=std::filesystem::temp_directory_path()/"kakiume-ffi-keyevent-smoke";
     std::filesystem::create_directories(dir);
     std::ofstream(dir/"romaji.tsv") << romaji_table;
+    std::ofstream(dir/"final.tsv") << final_table;
     underlines(dir);
     std::ofstream(dir/"release.lua") << release_script;
     std::ofstream(dir/"settings.lua") << "return {" << romaji << ",keyevent='release.lua'}";
@@ -180,7 +182,7 @@ end
     assert(!kakiume_poll(nullptr) && !kakiume_has_pending(nullptr)); kakiume_suspend(nullptr);
     assert(!kakiume_handle_physical_key(nullptr,nullptr)); assert(!kakiume_take_forward_event(nullptr,nullptr));
     kakiume_cancel_physical_key(nullptr,0);
-    std::ofstream(dir/"settings.lua") << "return {romaji='romaji.tsv',keyevent='keys.lua'}";
+    std::ofstream(dir/"settings.lua") << "return {romaji='romaji.tsv',final='final.tsv',keyevent='keys.lua'}";
     std::ofstream(dir/"keys.lua") << "bindings={input={['Y>W|E']='ime_on'}}; function keyevent() end";
     assert(!kakiume_context_create_with_settings(path.c_str())); assert(std::strstr(kakiume_last_error(),"removed"));
     std::filesystem::remove_all(dir);

@@ -32,13 +32,14 @@ export type UserDictionary = { words: Word[]; skipped: number };
 export type RuleText = { key: string; output: string; pending: string; options: string };
 /** romaji.tsv の 1 行。`rules` の行は複数の規則を表すことがある（`s(a, i, u, e, o)`）。`edited` の行は、1 規則 1 行で書き直す */
 export type LineText = {
-  kind: 'blank' | 'comment' | 'section' | 'rules';
+  kind: 'blank' | 'comment' | 'heading' | 'rules';
   text: string;
-  section: string;
   rules: RuleText[];
   edited: boolean;
 };
 export type RomajiFile = { path: string; lines: LineText[] };
+/** キーの名前と、それが表す文字（`At` は `@`） */
+export type KeyName = { name: string; glyph: string | null };
 
 export const api = {
   start: () => invoke<Start>('start'),
@@ -58,6 +59,7 @@ export const api = {
   /** settings.lua に文字変換表（romaji）がなければ null */
   romajiLoad: () => invoke<RomajiFile | null>('romaji_load'),
   /** 保存できない理由（できるなら null） */
+  romajiKeyNames: () => invoke<KeyName[]>('romaji_key_names'),
   romajiCheck: (lines: LineText[]) => invoke<string | null>('romaji_check', { lines }),
   romajiSave: (lines: LineText[]) => invoke<void>('romaji_save', { lines }),
   openSettings: (target: 'folder' | 'file') => invoke<void>('open_settings', { target }),

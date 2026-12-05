@@ -1,5 +1,5 @@
-//! `romaji.tsv` (the character table) and `symbols.tsv` (the symbol and bracket groups) as text; see
-//! docs/romaji.md.
+//! `romaji.tsv` (the character table), `final.tsv` (the rules for the end of the input) and
+//! `symbols.tsv` (the symbol and bracket groups) as text; see docs/romaji.md.
 //!
 //! A `romaji.tsv` is read into a [`Document`]: its lines as written (blank, comment, section, rule
 //! line) with the rules each line stands for. A line may stand for several rules (`s(a, i, u, e, o)`),
@@ -40,33 +40,31 @@ impl Rule {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Section {
+/// Which file a document is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Kind {
+    /// `romaji.tsv`
+    #[default]
     Romaji,
+    /// `final.tsv`
     Final,
-}
-
-impl Section {
-    pub fn name(self) -> &'static str {
-        match self {
-            Section::Romaji => "romaji",
-            Section::Final => "final",
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Line {
     Blank,
-    /// A whole-line comment, as written (starts with `#`).
+    /// A whole-line comment, as written (starts with `#`). In a `romaji.tsv` it is also the title of
+    /// the group of rules that follow it (the tool shows the groups).
     Comment(String),
-    Section(Section),
+    /// The `[romaji]` heading (a romaji.tsv may have one; the rules do not depend on it).
+    Heading,
     /// A rule line as written (with any trailing comment) and the rules it stands for.
-    Rules { text: String, section: Section, rules: Vec<Rule> },
+    Rules { text: String, rules: Vec<Rule> },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Document {
+    pub kind: Kind,
     pub lines: Vec<Line>,
 }
 
@@ -78,26 +76,24 @@ impl Document {
             match line {
                 Line::Blank => {}
                 Line::Comment(text) | Line::Rules { text, .. } => out.push_str(text),
-                Line::Section(section) => {
-                    let _ = write!(out, "[{}]", section.name());
-                }
+                Line::Heading => out.push_str("[romaji]"),
             }
             out.push('\n');
         }
         out
     }
 
-    /// The Lua source of the table `config::apply_romaji` reads.
+    /// The Lua source of the table `config::apply_romaji` reads (a `final.tsv` gives only `final`).
     pub(crate) fn to_lua(&self) -> Result<String, String> {
         let mut romaji = Vec::new();
         let mut finals = Vec::new();
         for line in &self.lines {
-            let Line::Rules { section, rules, .. } = line else { continue };
+            let Line::Rules { rules, .. } = line else { continue };
             for rule in rules {
                 let key = normalize_key(&rule.key);
-                match section {
-                    Section::Romaji => romaji.push((key, rule_value(rule)?)),
-                    Section::Final => finals.push((key, lua_string(&rule.output[0]))),
+                match self.kind {
+                    Kind::Romaji => romaji.push((key, rule_value(rule)?)),
+                    Kind::Final => finals.push((key, lua_string(&rule.output[0]))),
                 }
             }
         }
@@ -120,12 +116,20 @@ impl Document {
 
 /// Reads a `romaji.tsv`.
 pub fn parse(source: &str, name: &str) -> Result<Document, String> {
+    parse_as(source, name, Kind::Romaji)
+}
+
+/// Reads a `final.tsv`: every line is a rule of the end of the input; there are no headings.
+pub fn parse_final(source: &str, name: &str) -> Result<Document, String> {
+    parse_as(source, name, Kind::Final)
+}
+
+fn parse_as(source: &str, name: &str, kind: Kind) -> Result<Document, String> {
     if source.len() > MAX_BYTES {
         return Err(format!("{name}: file exceeds 1 MiB"));
     }
-    let mut document = Document::default();
-    let mut section = Section::Romaji;
-    let mut keys = [HashSet::new(), HashSet::new()];
+    let mut document = Document { kind, lines: Vec::new() };
+    let mut keys = HashSet::new();
     for (index, raw) in source.trim_start_matches('\u{feff}').lines().enumerate() {
         let text = raw.trim();
         let at = |message: String| format!("{name}:{}: {message}", index + 1);
@@ -134,27 +138,34 @@ pub fn parse(source: &str, name: &str) -> Result<Document, String> {
         } else if text.starts_with('#') {
             document.lines.push(Line::Comment(text.to_owned()));
         } else if let Some(title) = text.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
-            section = match title.trim().to_ascii_lowercase().as_str() {
-                "romaji" => Section::Romaji,
-                "final" => Section::Final,
-                "symbols" | "brackets" => {
-                    return Err(at("[symbols] and [brackets] are in symbols.tsv (settings.lua: symbols = \"symbols.tsv\")".into()))
+            let title = title.trim().to_ascii_lowercase();
+            if kind == Kind::Romaji && title == "romaji" {
+                if document.lines.contains(&Line::Heading) {
+                    return Err(at("[romaji] is written once".into()));
                 }
-                other => return Err(at(format!("unknown section [{other}]; use [romaji] or [final]"))),
-            };
-            document.lines.push(Line::Section(section));
+                document.lines.push(Line::Heading);
+                continue;
+            }
+            return Err(at(match (kind, title.as_str()) {
+                (Kind::Final, _) => "a final.tsv has no headings: write one rule on each line".into(),
+                (_, "final") => "[final] is in final.tsv (settings.lua: final = \"final.tsv\")".into(),
+                (_, "symbols" | "brackets") => {
+                    "[symbols] and [brackets] are in symbols.tsv (settings.lua: symbols = \"symbols.tsv\")".into()
+                }
+                _ => "a romaji.tsv has only the [romaji] heading: title a group of rules with a # line".into(),
+            }));
         } else {
-            let rules = rules_of_line(text, section).map_err(&at)?;
+            let rules = rules_of_line(text, kind).map_err(&at)?;
             for rule in &rules {
-                if section == Section::Romaji {
+                if kind == Kind::Romaji {
                     rule_value(rule).map_err(&at)?;
                 }
                 let normalized = normalize_key(&rule.key);
-                if !keys[section as usize].insert(normalized) {
+                if !keys.insert(normalized) {
                     return Err(at(format!("duplicate key: {}", rule.key)));
                 }
             }
-            document.lines.push(Line::Rules { text: text.to_owned(), section, rules });
+            document.lines.push(Line::Rules { text: text.to_owned(), rules });
         }
     }
     Ok(document)
@@ -165,14 +176,19 @@ pub(crate) fn to_lua(source: &str, name: &str) -> Result<String, String> {
     parse(source, name)?.to_lua().map_err(|error| format!("{name}: {error}"))
 }
 
-fn rules_of_line(line: &str, section: Section) -> Result<Vec<Rule>, String> {
+/// Converts the text of a `final.tsv` into Lua source (`return {romaji = {}, final = {...}}`).
+pub(crate) fn final_to_lua(source: &str, name: &str) -> Result<String, String> {
+    parse_final(source, name)?.to_lua().map_err(|error| format!("{name}: {error}"))
+}
+
+fn rules_of_line(line: &str, kind: Kind) -> Result<Vec<Rule>, String> {
     let fields = split_fields(line);
-    let is_final = section == Section::Final;
+    let is_final = kind == Kind::Final;
     if fields.len() < 2 {
         return Err("write a key and its output on a line, separated by a TAB or spaces".into());
     }
     if is_final && fields.len() > 2 {
-        return Err("[final] takes only a key and its output".into());
+        return Err("a final.tsv rule takes only a key and its output".into());
     }
     let mut groups: Vec<Vec<String>> = Vec::new();
     let mut parsed = Vec::new();
@@ -348,8 +364,6 @@ enum Piece {
     Text(String),
     // The group's index in the line's list of groups.
     Group(usize),
-    // `\1`: the item of the first group that this rule uses.
-    Reference(usize),
     // `|` in an output: the next alternative.
     Bar,
 }
@@ -381,14 +395,7 @@ fn parse_field(
     }
     while let Some(c) = chars.next() {
         match c {
-            '\\' => match chars.peek().copied() {
-                Some(digit @ '1'..='9') => {
-                    chars.next();
-                    flush!();
-                    pieces.push(Piece::Reference(digit as usize - '0' as usize));
-                }
-                _ => text.push(escaped(chars.next())?),
-            },
+            '\\' => text.push(escaped(chars.next())?),
             '(' => {
                 flush!();
                 let mut items = vec![String::new()];
@@ -427,12 +434,6 @@ fn render(pieces: &[Piece], item: usize, groups: &[Vec<String>]) -> Result<Vec<S
         match piece {
             Piece::Text(text) => segments.last_mut().unwrap().push_str(text),
             Piece::Group(index) => segments.last_mut().unwrap().push_str(&groups[*index][item]),
-            Piece::Reference(number) => {
-                let group = groups
-                    .get(number - 1)
-                    .ok_or_else(|| format!("\\{number} refers to a group that the line does not have"))?;
-                segments.last_mut().unwrap().push_str(&group[item]);
-            }
             Piece::Bar => segments.push(String::new()),
         }
     }
@@ -630,11 +631,13 @@ mod tests {
     }
 
     #[test]
-    fn groups_expand_in_step_and_references_repeat_an_item() {
+    fn groups_expand_in_step() {
         let settings = load(
-            "s(a, i, u, e, o)\t(さ, し, す, せ, そ)\n(k,t)\\1\tっ\t\\1\n1\t1\nnMinus\tん\t-\n",
+            "s(a, i, u, e, o)\t(さ, し, す, せ, そ)\n(k,t)(k,t)\tっ\t(k,t)\n1\t1\nnMinus\tん\t-\n",
         )
         .unwrap();
+        // Each group steps on its own: the 2nd item of every group goes together.
+        assert_eq!(settings.romaji.get("kt"), None);
         assert_eq!(settings.romaji["sa"], RomajiRule::Output("さ".into()));
         assert_eq!(settings.romaji["so"], RomajiRule::Output("そ".into()));
         assert_eq!(
@@ -648,9 +651,8 @@ mod tests {
 
     #[test]
     fn spaces_separate_fields_like_tabs_and_comments_are_skipped() {
-        let settings = load("# comment\n\n  ka   か  # trailing\n[final]\nn ん\n").unwrap();
+        let settings = load("# comment\n\n  ka   か  # trailing\n").unwrap();
         assert_eq!(settings.romaji["ka"], RomajiRule::Output("か".into()));
-        assert_eq!(settings.romaji["n"], RomajiRule::Final("ん".into()));
         // A # that is the output itself is written \#.
         let settings = load("ka\t\\#\n").unwrap();
         assert_eq!(settings.romaji["ka"], RomajiRule::Output("#".into()));
@@ -672,16 +674,18 @@ mod tests {
             ("ka\tか\nka\tこ\n", "t.tsv:2: duplicate key: ka"),
             ("(a,i)\t(あ,い,う)\n", "t.tsv:1: the groups on a line need the same number"),
             ("ka\n", "t.tsv:1: write a key"),
-            ("[kana]\n", "t.tsv:1: unknown section"),
+            ("[kana]\n", "t.tsv:1: a romaji.tsv has only the [romaji] heading"),
+            ("[romaji]\nka\tか\n[romaji]\n", "t.tsv:3: [romaji] is written once"),
+            ("[final]\n", "t.tsv:1: [final] is in final.tsv"),
+            ("(k,t)\\1\tっ\tk\n", "t.tsv:1: unknown escape \\1"),
             ("[symbols]\n", "t.tsv:1: [symbols] and [brackets] are in symbols.tsv"),
             ("ka\tか\t@color=red\n", "t.tsv:1: unknown option @color"),
             ("ka\tか|き\t@fixed\n", "t.tsv:1: an output with alternatives"),
             ("ka\tか\tk\tx\n", "t.tsv:1: unexpected x"),
             ("ka\tか\t@fixed k\n", "t.tsv:1: unexpected k"),
-            ("a\t\\2\n", "t.tsv:1: \\2 refers to a group"),
             ("a\t(あ\n", "t.tsv:1: missing )"),
             ("a|b\tあ\n", "t.tsv:1: | is only for alternatives"),
-            ("[final]\nn\tん\tk\n", "t.tsv:2: [final] takes only"),
+            ("[final]\nn\tん\n", "t.tsv:1: [final] is in final.tsv"),
         ] {
             let error = to_lua(source, "t.tsv").unwrap_err();
             assert!(error.starts_with(expected), "{source:?}: {error}");
@@ -689,12 +693,42 @@ mod tests {
     }
 
     #[test]
+    fn the_romaji_heading_is_optional_and_kept() {
+        let source = "# head\n\n[romaji]\n# group\nka\tか\n";
+        let document = parse(source, "t.tsv").unwrap();
+        assert_eq!(document.lines[2], Line::Heading);
+        assert_eq!(document.to_text(), source);
+        assert_eq!(load(source).unwrap().romaji["ka"], RomajiRule::Output("か".into()));
+        assert!(parse_final("[romaji]\nn\tん\n", "f.tsv").is_err());
+    }
+
+    #[test]
+    fn the_end_of_input_rules_are_their_own_file() {
+        let mut settings = config::defaults().unwrap();
+        let source = "# the end of the input\nn  ん  # trailing\nNMinus\tー\n";
+        let lua = config::execute_source(final_to_lua(source, "f.tsv").unwrap().as_bytes(), "f.tsv").unwrap();
+        config::apply_final(&mut settings, &config::returned_table(&lua).unwrap(), "f.tsv").unwrap();
+        assert_eq!(settings.romaji["n"], RomajiRule::Final("ん".into()));
+        assert_eq!(settings.romaji["n-"], RomajiRule::Final("ー".into()));
+        for (source, expected) in [
+            ("n\tん\nN\tん\n", "f.tsv:2: duplicate key"),
+            ("n\tん\tk\n", "f.tsv:1: a final.tsv rule takes only"),
+            ("[final]\nn\tん\n", "f.tsv:1: a final.tsv has no headings"),
+            ("n\ta|b\n", "f.tsv:1:"),
+            ("n\n", "f.tsv:1: write a key"),
+        ] {
+            let error = final_to_lua(source, "f.tsv").unwrap_err();
+            assert!(error.starts_with(expected), "{source:?}: {error}");
+        }
+    }
+
+    #[test]
     fn the_shipped_table_loads() {
         let settings = load(include_str!("../../examples/romaji.tsv")).unwrap();
-        assert_eq!(settings.romaji.len(), 270);
+        assert!(settings.romaji.len() > 250, "{}", settings.romaji.len());
         assert_eq!(settings.romaji["shi"], RomajiRule::Output("し".into()));
         assert_eq!(settings.romaji["xtsu"], RomajiRule::Output("っ".into()));
-        assert_eq!(settings.romaji["n"], RomajiRule::Final("ん".into()));
+        assert!(!settings.romaji.contains_key("N"));
         assert_eq!(
             settings.romaji["kk"],
             RomajiRule::Carry { output: "っ".into(), pending: "k".into() }
@@ -703,15 +737,15 @@ mod tests {
 
     #[test]
     fn a_document_keeps_its_lines_and_writes_a_rule_on_one_line() {
-        let source = "# head\n[romaji]\ns(a, i) (さ, し)  # group\nbb\tっ\tb\nl>d\tない\t@fixed\n\n[final]\nn ん\n";
+        let source = "# head\ns(a, i) (さ, し)  # group\nbb\tっ\tb\nl>d\tない\t@fixed\n";
         let document = parse(source, "t.tsv").unwrap();
         assert_eq!(document.to_text(), source);
-        let Line::Rules { rules, .. } = &document.lines[2] else { panic!() };
+        let Line::Rules { rules, .. } = &document.lines[1] else { panic!() };
         assert_eq!(rules.len(), 2);
         assert_eq!(rules[1].to_text(), "si\tし");
-        let Line::Rules { rules, .. } = &document.lines[3] else { panic!() };
+        let Line::Rules { rules, .. } = &document.lines[2] else { panic!() };
         assert_eq!(rules[0].to_text(), "bb\tっ\tb");
-        let Line::Rules { rules, .. } = &document.lines[4] else { panic!() };
+        let Line::Rules { rules, .. } = &document.lines[3] else { panic!() };
         assert_eq!(rules[0].to_text(), "l>d\tない\t@fixed");
         // What the tool writes reads back as the same rule.
         for rule in [

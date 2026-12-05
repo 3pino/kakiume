@@ -11,7 +11,7 @@ mod restructure;
 mod search;
 mod segmenter;
 pub mod userdict;
-pub use config::{check_romaji, default_path, personal_files, PersonalFiles};
+pub use config::{check_romaji, default_path, key_names, personal_files, PersonalFiles};
 pub use dictionary::Dictionary;
 pub use keyboard::ForwardEvent;
 

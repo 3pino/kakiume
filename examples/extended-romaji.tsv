@@ -2,7 +2,9 @@
 # settings.lua で romaji = "extended-romaji.tsv" を指定する。
 # 通常のローマ字入力も使う場合は、その規則全体（examples/romaji.tsv）をこの表へ記述する。
 # l>d は L を保持し、D を押して先に離す。@fixed は変換しない表記。a|b は複数の読みから変換する。
+
 [romaji]
+# 拡張入力
 l>d	ない	@fixed
 l>k	感じ	@reading=かんじ
 l>j	漢字	@reading=かんじ

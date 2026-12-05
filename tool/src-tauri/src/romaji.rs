@@ -1,6 +1,7 @@
 //! The character table page: `romaji.tsv` as lines. A line of the file may stand for several rules
 //! (`s(a, i, u, e, o)`); the page shows those expanded. A line the page did not touch is written back as it
-//! was (comments and groups stay); a line it edited is written as one line per rule.
+//! was (comments and groups stay); a line it edited is written as one line per rule. A comment line is
+//! the title of the rules after it; the page groups the lines that way.
 use crate::commands::Files;
 use kakiume_core::romaji_tsv::{self, Document, Line};
 use serde::{Deserialize, Serialize};
@@ -50,12 +51,10 @@ impl RuleText {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LineText {
-    /// `blank`, `comment`, `section` or `rules`.
+    /// `blank`, `comment`, `heading` (the `[romaji]` line) or `rules`.
     kind: String,
-    /// The line as written (a section: its name).
+    /// The line as written.
     text: String,
-    /// The section a `rules` line is in.
-    section: String,
     rules: Vec<RuleText>,
     /// Set by the page when it changed a `rules` line: it is then written one rule per line.
     edited: bool,
@@ -72,13 +71,12 @@ fn lines_of(document: &Document) -> Vec<LineText> {
         .lines
         .iter()
         .map(|line| match line {
-            Line::Blank => LineText { kind: "blank".into(), text: String::new(), section: String::new(), rules: vec![], edited: false },
-            Line::Comment(text) => LineText { kind: "comment".into(), text: text.clone(), section: String::new(), rules: vec![], edited: false },
-            Line::Section(section) => LineText { kind: "section".into(), text: section.name().into(), section: String::new(), rules: vec![], edited: false },
-            Line::Rules { text, section, rules } => LineText {
+            Line::Blank => LineText { kind: "blank".into(), text: String::new(), rules: vec![], edited: false },
+            Line::Heading => LineText { kind: "heading".into(), text: "[romaji]".into(), rules: vec![], edited: false },
+            Line::Comment(text) => LineText { kind: "comment".into(), text: text.clone(), rules: vec![], edited: false },
+            Line::Rules { text, rules } => LineText {
                 kind: "rules".into(),
                 text: text.clone(),
-                section: section.name().into(),
                 rules: rules.iter().map(RuleText::of).collect(),
                 edited: false,
             },
@@ -91,7 +89,6 @@ fn text_of(lines: &[LineText]) -> String {
     let mut out = String::new();
     for line in lines {
         match line.kind.as_str() {
-            "section" => out.push_str(&format!("[{}]", line.text)),
             "rules" if line.edited => {
                 let rows: Vec<String> = line.rules.iter().map(RuleText::line).collect();
                 out.push_str(&rows.join("\n"));
@@ -110,6 +107,21 @@ fn read(path: &Path) -> Result<Document, String> {
     let name = path.display().to_string();
     let text = std::fs::read_to_string(path).map_err(|error| format!("{name}: {error}"))?;
     romaji_tsv::parse(&text, &name)
+}
+
+/// A key name and the character it stands for (`At`: `@`), for the page's key column.
+#[derive(Serialize)]
+pub struct KeyName {
+    name: String,
+    glyph: Option<String>,
+}
+
+#[tauri::command]
+pub fn romaji_key_names() -> Vec<KeyName> {
+    kakiume_core::key_names()
+        .into_iter()
+        .map(|(name, glyph)| KeyName { name, glyph: glyph.map(String::from) })
+        .collect()
 }
 
 /// The character table, or `None` when settings.lua does not name one.
@@ -146,7 +158,7 @@ fn save(path: &Path, lines: &[LineText]) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    const SOURCE: &str = "# head\n[romaji]\ns(a, i) (さ, し)  # group\nbb\tっ\tb\nl>d\tない\t@fixed\n\n[final]\nn ん\n";
+    const SOURCE: &str = "# head\n[romaji]\ns(a, i) (さ, し)  # group\nbb\tっ\tb\nl>d\tない\t@fixed\n\n# tail\nzz んん\n";
 
     fn lines() -> Vec<LineText> {
         lines_of(&romaji_tsv::parse(SOURCE, "t.tsv").unwrap())
@@ -167,7 +179,7 @@ mod tests {
         let text = text_of(&lines);
         assert!(text.contains("# head\n[romaji]\nsa\tさ\nsi\tシ\nbb\tっ\tb\n"), "{text}");
         // The other lines keep their text.
-        assert!(text.ends_with("l>d\tない\t@fixed\n\n[final]\nn ん\n"));
+        assert!(text.ends_with("l>d\tない\t@fixed\n\n# tail\nzz んん\n"));
         let rule = &lines[3].rules[0];
         assert_eq!((rule.key.as_str(), rule.pending.as_str()), ("bb", "b"));
         assert_eq!(lines[4].rules[0].options, "@fixed");

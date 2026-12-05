@@ -121,6 +121,18 @@ pub(crate) const KEY_NAMES: &[(&str, u32)] = &[
     ("RWin", RWIN_KEY),
 ];
 
+/// The key names of the table above and the character each one stands for, if it is one (`At` is `@`).
+/// Letters (`A`), digits (`N1`) and `F1`..`F24` follow the rules of `key_code` and are not in the list.
+pub fn key_names() -> Vec<(String, Option<char>)> {
+    KEY_NAMES
+        .iter()
+        .map(|(name, code)| {
+            let glyph = char::from_u32(*code).filter(|_| *code < 128 && printable(*code));
+            ((*name).to_owned(), glyph)
+        })
+        .collect()
+}
+
 pub(crate) fn key_code(name: &str) -> Result<u32, String> {
     if let Some(n) = name
         .strip_prefix('F')
@@ -558,11 +570,20 @@ fn resolve(path: &str, base: &Path) -> Result<PathBuf, String> {
 const DEFAULT_ROMAJI: &str = include_str!("../../examples/romaji.tsv");
 
 #[cfg(test)]
+const DEFAULT_FINAL: &str = include_str!("../../examples/final.tsv");
+
+#[cfg(test)]
 const DEFAULT_SYMBOLS: &str = include_str!("../../examples/symbols.tsv");
 
 #[cfg(test)]
 fn default_romaji_lua() -> String {
     crate::romaji_tsv::to_lua(DEFAULT_ROMAJI, "examples/romaji.tsv").unwrap()
+}
+
+// The same, with the shipped final.tsv in the table (the tests that only need the character table).
+#[cfg(test)]
+fn default_final_lua() -> String {
+    crate::romaji_tsv::final_to_lua(DEFAULT_FINAL, "examples/final.tsv").unwrap()
 }
 
 pub(crate) fn reset_instruction_limit(lua: &Lua) -> Result<(), String> {
@@ -650,6 +671,18 @@ fn execute_romaji(path: &Path, legacy_lua: bool) -> Result<Lua, String> {
     }
     let source = read_text(path)?;
     execute_source(crate::romaji_tsv::to_lua(&source, &name)?.as_bytes(), &name)
+}
+
+// `final.tsv`: the rules that apply only where the input ends (a trailing `n` is "ん"). They must not
+// repeat a key of the character table, so this runs after it.
+fn load_final(path: &Path, result: &mut Settings) -> Result<(), String> {
+    let name = path.display().to_string();
+    if !is_tsv(path) {
+        return Err(format!("{name}: the end-of-input rules are a .tsv file (docs/romaji.md)"));
+    }
+    let source = read_text(path)?;
+    let lua = execute_source(crate::romaji_tsv::final_to_lua(&source, &name)?.as_bytes(), &name)?;
+    apply_final(result, &returned_table(&lua)?, &name)
 }
 
 // `symbols.tsv`: the groups of symbols and of bracket pairs that replace each other when converting.
@@ -938,7 +971,7 @@ pub(crate) fn apply_romaji(result: &mut Settings, root: &Table, name: &str) -> R
 
 // `final = {N = "ん"}`: keys that are written only when the input ends (commit or
 // convert), like a trailing n.
-fn apply_final(result: &mut Settings, root: &Table, name: &str) -> Result<(), String> {
+pub(crate) fn apply_final(result: &mut Settings, root: &Table, name: &str) -> Result<(), String> {
     let table = match root.get::<Value>("final").map_err(|e| e.to_string())? {
         Value::Nil => return Ok(()),
         Value::Table(table) => table,
@@ -1381,7 +1414,7 @@ pub fn defaults() -> Result<Settings, String> {
 
 #[cfg(test)]
 pub(crate) fn test_romaji(extra: &str) -> String {
-    format!("local base=(function() {} end)(); local extra=(function() {extra} end)(); for k,v in pairs(extra.romaji) do base.romaji[k]=v end; return base", default_romaji_lua())
+    format!("local base=(function() {} end)(); base.final=(function() {} end)().final; local extra=(function() {extra} end)(); for k,v in pairs(extra.romaji) do base.romaji[k]=v end; return base", default_romaji_lua(), default_final_lua())
 }
 
 #[cfg(test)]
@@ -1389,6 +1422,8 @@ pub(crate) fn test_settings() -> Result<Settings, String> {
     let mut settings = defaults()?;
     let lua = execute_source(default_romaji_lua().as_bytes(), "test romaji.tsv")?;
     apply_romaji(&mut settings, &returned_table(&lua)?, "test romaji.tsv")?;
+    let lua = execute_source(default_final_lua().as_bytes(), "test final.tsv")?;
+    apply_final(&mut settings, &returned_table(&lua)?, "test final.tsv")?;
     let source = crate::romaji_tsv::symbols_to_lua(DEFAULT_SYMBOLS, "examples/symbols.tsv")?;
     let lua = execute_source(source.as_bytes(), "test symbols.tsv")?;
     (settings.symbols, settings.brackets) =
@@ -1431,6 +1466,16 @@ fn load_with(path: &Path, missing_is_default: bool, legacy_lua: bool) -> Result<
             return Err("romaji = {...} is no longer supported: write the rules in a romaji.tsv and set romaji = \"romaji.tsv\" (docs/romaji.md)".into())
         }
         _ => return Err("romaji must be the path of a romaji.tsv".into()),
+    }
+    match settings.get::<Value>("final").map_err(|e| e.to_string())? {
+        Value::Nil => (),
+        Value::String(file) => {
+            let path = resolve(&file.to_str().map_err(|e| e.to_string())?, base)?;
+            load_final(&path, &mut result)?;
+        }
+        // An inline table is read by `apply_romaji` (tests only).
+        Value::Table(_) if legacy_lua => (),
+        _ => return Err("final must be the path of a final.tsv".into()),
     }
     match settings.get::<Value>("symbols").map_err(|e| e.to_string())? {
         Value::Nil => (),
@@ -1679,12 +1724,21 @@ mod tests {
         let path = dir.join("settings.lua");
         fs::write(dir.join("romaji.lua"), "return {romaji={}}").unwrap();
         fs::write(dir.join("romaji.tsv"), "ka\tか\n").unwrap();
+        fs::write(dir.join("dup.tsv"), "ka\tか\n").unwrap();
+        fs::write(dir.join("headed.tsv"), "[romaji]\nn\tん\n").unwrap();
+        fs::write(dir.join("final.tsv"), "n\tん\n").unwrap();
         for (source, error) in [
+            ("return {romaji = 'romaji.tsv', final = 'nowhere.tsv'}", "nowhere.tsv"),
             ("return {romaji = 'romaji.lua'}", "is a .tsv file"),
             ("return {romaji = {KA = 'か'}}", "no longer supported"),
             ("return {romaji = 1}", "path of a romaji.tsv"),
             ("return {romaji = 'romaji.tsv', symbols = {}}", "path of a symbols.tsv"),
             ("return {romaji = 'romaji.tsv', symbols = 'romaji.lua'}", "are a .tsv file"),
+            ("return {romaji = 'romaji.tsv', final = {}}", "path of a final.tsv"),
+            ("return {romaji = 'romaji.tsv', final = 'romaji.lua'}", "are a .tsv file"),
+            // The end-of-input rules may not repeat a key of the character table.
+            ("return {romaji = 'romaji.tsv', final = 'dup.tsv'}", "duplicate key"),
+            ("return {romaji = 'romaji.tsv', final = 'headed.tsv'}", "headings"),
         ] {
             fs::write(&path, source).unwrap();
             let message = load_with(&path, false, false).unwrap_err();
@@ -1694,6 +1748,13 @@ mod tests {
         assert_eq!(
             load_with(&path, false, false).unwrap().romaji["ka"],
             RomajiRule::Output("か".into())
+        );
+        // Without final.tsv there is no end-of-input rule; with it, there is.
+        assert!(!load_with(&path, false, false).unwrap().romaji.contains_key("n"));
+        fs::write(&path, "return {romaji = 'romaji.tsv', final = 'final.tsv'}").unwrap();
+        assert_eq!(
+            load_with(&path, false, false).unwrap().romaji["n"],
+            RomajiRule::Final("ん".into())
         );
         fs::remove_dir_all(dir).unwrap();
     }

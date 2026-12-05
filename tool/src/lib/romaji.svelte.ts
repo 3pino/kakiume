@@ -1,17 +1,52 @@
-import { api, errorText, type LineText } from './api';
+import { api, errorText, type KeyName, type LineText, type RuleText } from './api';
 import { matches } from './filter';
 
 /** 画面の 1 行。`key` は描画用の印、`open` はグループ（複数の規則を表す行）を開いているか */
 export type Line = LineText & { key: number; open: boolean };
 
-/** 見出し（`[romaji]` など）で区切った、行のまとまり。先頭の見出しがなければ romaji の続き */
-export type Block = { key: number; name: string; header: Line | null; lines: Line[]; hasRules: boolean };
+/**
+ * `#` のコメントで始まる、規則のまとまり。コメントの最初の行が見出し、続くコメントの行はその説明。
+ * 先頭の見出しの前に規則があるときは、見出しのないまとまり（`title` が null）になる
+ */
+export type Group = { key: number; title: Line | null; notes: Line[]; items: Line[] };
 
 let nextKey = 0;
 const line = (text: LineText): Line => ({ ...text, key: nextKey++, open: false });
 const plain = (lines: Line[]): LineText[] =>
-  lines.map(({ kind, text, section, rules, edited }) => ({ kind, text, section, rules: rules.map((r) => ({ ...r })), edited }));
+  lines.map(({ kind, text, rules, edited }) => ({ kind, text, rules: rules.map((r) => ({ ...r })), edited }));
 const snapshot = (lines: Line[]) => JSON.stringify(plain(lines));
+
+/** 行を、見出しのコメントごとのまとまりに分ける（空行は、まとまりの切れ目になるだけ） */
+export function groupsOf(lines: readonly Line[]): Group[] {
+  const groups: Group[] = [];
+  let current: Group | null = null;
+  let afterComment = false;
+  for (const l of lines) {
+    if (l.kind === 'comment') {
+      // 続けて書いたコメントは、見出しの説明（見出しの次の行から、規則が出るまで）
+      if (afterComment && current && current.title && current.items.length === 0) current.notes.push(l);
+      else {
+        current = { key: l.key, title: l, notes: [], items: [] };
+        groups.push(current);
+      }
+      afterComment = true;
+      continue;
+    }
+    afterComment = false;
+    if (l.kind !== 'rules') continue;
+    if (!current) {
+      current = { key: -1, title: null, notes: [], items: [] };
+      groups.push(current);
+    }
+    current.items.push(l);
+  }
+  return groups;
+}
+
+/** コメントの行の見出しの文字（先頭の `#` と空白を除く） */
+export const titleOf = (l: Line): string => l.text.replace(/^#+\s*/, '');
+
+const emptyRule = (): RuleText => ({ key: '', output: '', pending: '', options: '' });
 
 /** 文字変換表（romaji.tsv）の編集中の行。保存するまでファイルには書かない */
 class RomajiStore {
@@ -26,41 +61,35 @@ class RomajiStore {
   notice = $state('');
   /** 保存できない理由（ファイルを読むときと同じ検査） */
   problem = $state<string | null>(null);
-  /** 閉じている見出し（Block.key ではなく、見出しの行の key。先頭の見出しなしは -1） */
+  /** 閉じているまとまり（見出しの行の key。見出しのないまとまりは -1。`[romaji]` は ROOT） */
   closed = $state.raw<Set<number>>(new Set());
+  /** キーの名前と、それが表す文字 */
+  names = $state.raw<KeyName[]>([]);
   private checking = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
 
+  static readonly ROOT = -2;
+
   dirty = $derived(snapshot(this.lines) !== this.saved);
 
-  blocks = $derived.by(() => {
-    const blocks: Block[] = [{ key: -1, name: 'romaji', header: null, lines: [], hasRules: false }];
-    for (const l of this.lines) {
-      if (l.kind === 'section') blocks.push({ key: l.key, name: l.text, header: l, lines: [], hasRules: false });
-      else {
-        const block = blocks[blocks.length - 1];
-        block.lines.push(l);
-        if (l.kind === 'rules') block.hasRules = true;
-      }
-    }
-    // 見出しなしの先頭に何もなければ出さない
-    return blocks.filter((b, at) => at > 0 || b.lines.some((l) => l.kind !== 'blank'));
-  });
+  /** `[romaji]` の行の位置（なければ -1） */
+  headingAt = $derived(this.lines.findIndex((l) => l.kind === 'heading'));
+  /** `[romaji]` より前（ファイルの説明など）のまとまり */
+  preamble = $derived(groupsOf(this.headingAt < 0 ? [] : this.lines.slice(0, this.headingAt)));
+  /** `[romaji]` のあと（見出しがなければ全部）のまとまり */
+  groups = $derived(groupsOf(this.headingAt < 0 ? this.lines : this.lines.slice(this.headingAt + 1)));
 
   ruleCount = $derived(this.lines.reduce((n, l) => n + (l.kind === 'rules' ? l.rules.length : 0), 0));
 
-  /** 絞り込みに合う行（コメントと、規則のないものは、絞り込み中は出さない） */
-  visible(block: Block): Line[] {
-    const filtering = this.filter.trim() !== '';
-    return block.lines.filter((l) => {
-      if (l.kind === 'blank') return false;
-      if (l.kind === 'comment') return !filtering;
-      return !filtering || l.rules.some((r) => matches(this.filter, [r.key, r.output, r.pending]));
-    });
+  /** 絞り込みに合う規則の行 */
+  visible(group: Group): Line[] {
+    if (this.filter.trim() === '') return group.items;
+    return group.items.filter((l) => l.rules.some((r) => matches(this.filter, [r.key, r.output, r.pending])));
   }
 
   async load(): Promise<void> {
     try {
+      if (this.names.length === 0) this.names = await api.romajiKeyNames();
       const file = await api.romajiLoad();
       this.disabled = file === null;
       this.path = file?.path ?? null;
@@ -87,36 +116,49 @@ class RomajiStore {
     this.schedule();
   }
 
-  add(blockName: string): void {
-    this.filter = '';
-    const at = this.lastIndexOf(blockName);
-    const added = line({ kind: 'rules', text: '', section: blockName, rules: [{ key: '', output: '', pending: '', options: '' }], edited: true });
-    this.lines.splice(at, 0, added);
+  /** 見出しの文字を変えた */
+  setTitle(l: Line, text: string): void {
+    l.text = text.trim() === '' ? '#' : `# ${text}`;
     this.schedule();
   }
 
-  remove(l: Line, index: number): void {
+  /** まとまりの最後に、空の規則を足す。足した行を返す */
+  addRule(group: Group): Line {
+    this.filter = '';
+    const last = group.items.at(-1) ?? group.notes.at(-1) ?? group.title;
+    const at = last ? this.lines.indexOf(last) + 1 : this.lines.length;
+    const added = line({ kind: 'rules', text: '', rules: [emptyRule()], edited: true });
+    this.lines.splice(at, 0, added);
+    this.schedule();
+    return added;
+  }
+
+  /** ファイルの終わりに、新しいまとまり（見出しだけ）を足す。見出しの行を返す */
+  addGroup(): Line {
+    this.filter = '';
+    if (this.lines.length > 0 && this.lines[this.lines.length - 1].kind !== 'blank') {
+      this.lines.push(line({ kind: 'blank', text: '', rules: [], edited: false }));
+    }
+    const title = line({ kind: 'comment', text: '# 新しいグループ', rules: [], edited: false });
+    this.lines.push(title);
+    this.schedule();
+    return title;
+  }
+
+  /** まとまりを、見出し・説明・規則ごと取り除く（直前の空行も） */
+  removeGroup(group: Group): void {
+    const drop = new Set<Line>([...(group.title ? [group.title] : []), ...group.notes, ...group.items]);
+    const first = this.lines.findIndex((l) => drop.has(l));
+    if (first > 0 && this.lines[first - 1].kind === 'blank') drop.add(this.lines[first - 1]);
+    this.lines = this.lines.filter((l) => !drop.has(l));
+    this.schedule();
+  }
+
+  removeRule(l: Line, index: number): void {
     l.rules.splice(index, 1);
     l.edited = true;
     if (l.rules.length === 0) this.lines = this.lines.filter((other) => other !== l);
     this.schedule();
-  }
-
-  // 見出しのまとまりの、最後の（空行でない）行の次
-  private lastIndexOf(blockName: string): number {
-    let start = 0;
-    let end = this.lines.length;
-    const heading = this.lines.findIndex((l) => l.kind === 'section' && l.text === blockName);
-    if (heading >= 0) start = heading + 1;
-    else if (blockName !== 'romaji') return end;
-    for (let i = start; i < this.lines.length; i++) {
-      if (this.lines[i].kind === 'section') {
-        end = i;
-        break;
-      }
-    }
-    while (end > start && this.lines[end - 1].kind === 'blank') end--;
-    return end;
   }
 
   private schedule(): void {
@@ -145,8 +187,6 @@ class RomajiStore {
     }
     try {
       await api.romajiSave(plain(this.lines));
-      this.error = null;
-      this.notice = '保存しました。新しく入力を始めると反映されます。';
       // 書き直した行を読み込み直す（グループは展開されている）
       await this.load();
       this.notice = '保存しました。新しく入力を始めると反映されます。';
