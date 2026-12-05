@@ -16,13 +16,54 @@
     }
   },
   "bundle": {
-    "active": false,
+    "active": true,
+    "targets": [
+      "deb",
+      "nsis"
+    ],
+    "category": "Utility",
+    "publisher": "3pino",
+    "shortDescription": "kakiume — Japanese input method",
+    "longDescription": "kakiume is a Japanese input method (fcitx5 on Linux, TSF on Windows) with a learning history and user dictionary editor.",
+    "copyright": "Copyright (c) 2026 3pino",
+    "license": "MIT",
+    "licenseFile": "../../LICENSE",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "createUpdaterArtifacts": false,
+    "linux": {
+      "deb": {
+        "depends": [
+          "fcitx5"
+        ],
+        "desktopTemplate": "linux/kakiume-tool.desktop",
+        "files": {
+          "/usr": "../../build/deb/usr"
+        }
+      }
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine",
+        "installerHooks": "windows/hooks.nsh",
+        "languages": [
+          "Japanese"
+        ],
+        "displayLanguageSelector": false
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEYxQjE2QkNGNkNENDk5QUUKUldTdW1kUnN6MnV4OFVWcmhIOFBnZG52TGF3RFdxOHN2Q21xZUI1VzNtVGRsVEdXVGhodGc0TkYK",
+      "endpoints": [
+        "https://github.com/3pino/kakiume/releases/latest/download/latest.json"
+      ]
+    }
   }
 }

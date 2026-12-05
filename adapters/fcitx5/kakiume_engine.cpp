@@ -45,20 +45,19 @@ constexpr int kPageSize = 10;
 #define KAKIUME_TOOL_PATH "kakiume-tool"
 #endif
 
-// The tool sits at <prefix>/bin/kakiume-tool next to <prefix>/lib/fcitx5/kakiume.so. Look there first
+// The tool sits at <prefix>/bin/kakiume-tool; the addon at <prefix>/lib/fcitx5/kakiume.so, or at
+// <prefix>/lib/<multiarch>/fcitx5/kakiume.so in a distribution package. Look for it above the addon
 // (the release tarball is unpacked anywhere), then at the prefix given to cmake.
 std::string tool_path() {
     Dl_info info{};
     if (dladdr(reinterpret_cast<void*>(&tool_path), &info) && info.dli_fname) {
-        std::string path = info.dli_fname; // <prefix>/lib/fcitx5/kakiume.so
-        for (int up = 0; up < 3; ++up) {
+        std::string path = info.dli_fname;
+        for (int up = 0; up < 4; ++up) {
             const auto slash = path.rfind('/');
-            if (slash == std::string::npos) { path.clear(); break; }
+            if (slash == std::string::npos) break;
             path.resize(slash);
-        }
-        if (!path.empty()) {
-            path += "/bin/kakiume-tool";
-            if (access(path.c_str(), X_OK) == 0) return path;
+            const std::string tool = path + "/bin/kakiume-tool";
+            if (access(tool.c_str(), X_OK) == 0) return tool;
         }
     }
     return KAKIUME_TOOL_PATH;

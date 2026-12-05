@@ -4,9 +4,11 @@
 # 変更の一覧（リリースノート）は、前のリリースからのコミット・PR から自動で作る。
 #
 # 配布物（どれかのビルドが失敗したら、リリースは作らない）:
-#   kakiume_<版>_linux-x64.tar.gz … Ubuntu 26.04 以降（fcitx5 5.1.19 以降）用（アドオン・ツール・辞書の作成・install.sh）
-#   kakiume_<版>_windows.zip      … Windows 10/11（x64 と、32 ビットのアプリ用の x86。register.ps1 で登録する）
-#   それぞれの .sha256
+#   kakiume_<版>_amd64.deb       … Ubuntu 26.04 以降（fcitx5 5.1.19 以降）用。アドオン・ツール・辞書の作成
+#   kakiume_<版>_x64-setup.exe   … Windows 10/11 のインストーラー。x64 と、32 ビットのアプリ用の x86 を TSF に登録する。
+#                                  署名つきの更新（latest.json）で、アプリから更新できる
+#   kakiume_<版>_linux-x64.tar.gz・kakiume_<版>_windows.zip … 手で展開して入れる版（install.sh・register.cmd）
+#   それぞれの .sha256（インストーラーは .sig も）
 # 手動で実行（Run workflow）すると、公開せずにビルドだけして、配布物を Actions の成果物に置く（動作の確認と、ビルドのキャッシュを温めるため。
 # キャッシュはブランチごとで、タグのビルドは、既定のブランチ（master）のキャッシュを読める）。
 # 署名はしていない（Windows の SmartScreen が警告を出す）。
@@ -70,7 +72,8 @@ jobs:
         working-directory: tool
       - name: アドオンのビルドと試験
         run: |
-          cmake -S adapters/fcitx5 -B build/fcitx5
+          # prefix は /usr（.deb 用）。tar.gz は install のときに --prefix で変える（アドオンは自分の位置からツールを探す）
+          cmake -S adapters/fcitx5 -B build/fcitx5 -DCMAKE_INSTALL_PREFIX=/usr
           cmake --build build/fcitx5
           ctest --test-dir build/fcitx5 --output-on-failure
       - name: 配布物を作る
@@ -86,10 +89,30 @@ jobs:
           find "$name" -type f | sort
           tar czf "$name.tar.gz" "$name"
           sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+      - name: .deb を作る（Tauri のバンドラー。アドオンは scripts/stage-deb.sh が集める）
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          scripts/stage-deb.sh
+          cd tool
+          npx tauri build --bundles deb
+          cd ..
+          cp "tool/src-tauri/target/release/bundle/deb/kakiume-tool_${VERSION}_amd64.deb" "kakiume_${VERSION}_amd64.deb"
+          sha256sum "kakiume_${VERSION}_amd64.deb" > "kakiume_${VERSION}_amd64.deb.sha256"
+          dpkg-deb -c "kakiume_${VERSION}_amd64.deb" | awk '{print $6}'
+          dpkg-deb -I "kakiume_${VERSION}_amd64.deb"
+          # ここで入れて、アドオンとツールの位置関係を確かめる
+          dpkg-deb -x "kakiume_${VERSION}_amd64.deb" "$RUNNER_TEMP/deb"
+          test -x "$RUNNER_TEMP/deb/usr/bin/kakiume-tool"
+          test -f "$RUNNER_TEMP/deb/usr/lib/x86_64-linux-gnu/fcitx5/kakiume.so"
+          test -f "$RUNNER_TEMP/deb/usr/share/fcitx5/addon/kakiume.conf"
+          "$RUNNER_TEMP/deb/usr/bin/kakiume-dict" --help > /dev/null || true
       - uses: actions/upload-artifact@v7
         with:
           name: linux
-          path: kakiume_*_linux-x64.tar.gz*
+          path: |
+            kakiume_*_linux-x64.tar.gz*
+            kakiume_*_amd64.deb*
           if-no-files-found: error
 
   # x64（zenz つき）。build.ps1 が、DLL・ツールのビルドと、C++ の試験まで行う
@@ -155,6 +178,98 @@ jobs:
           path: x86
           if-no-files-found: error
 
+  # インストーラー（NSIS）。IME 本体（x64・x86 の DLL）とツールを入れ、TSF への登録まで行う（tool/src-tauri/windows/hooks.nsh）。
+  # 署名つきの更新ファイル（.sig）も作る。入れる→確かめる→外す→確かめるまでを、ここで試す。
+  windows-installer:
+    needs: [version, windows-x64, windows-x86]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: tool/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tool/src-tauri
+          shared-key: release-windows-installer
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-x64
+          path: tool/src-tauri/windows-dist/x64
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-x86
+          path: tool/src-tauri/windows-dist/x86
+      - name: インストーラーを作る
+        shell: pwsh
+        working-directory: tool
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          # ツール本体はここでもう一度ビルドするので、x64 の成果物のものは入れない
+          Remove-Item src-tauri/windows-dist/x64/kakiume-tool.exe
+          npm ci
+          npx tauri build --bundles nsis --config src-tauri/tauri.windows-release.conf.json
+          if ($LASTEXITCODE -ne 0) { throw 'tauri build failed' }
+      - name: "確かめる: 入れる → 登録 → 外す → 登録が消える"
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = "tool/src-tauri/target/release/bundle/nsis/kakiume-tool_$($env:VERSION)_x64-setup.exe"
+          if (-not (Test-Path $setup)) { Get-ChildItem tool/src-tauri/target/release/bundle -Recurse | Select-Object FullName; throw "no installer: $setup" }
+          $dir = Join-Path $env:ProgramFiles 'kakiume-tool'
+          $clsid = '{409A49A3-D87C-4712-A15A-191D31F1D130}'
+          $x64Key = "HKCU:\Software\Classes\CLSID\$clsid\InprocServer32"
+          $x86Key = "HKCU:\Software\Classes\WOW6432Node\CLSID\$clsid\InprocServer32"
+          Start-Process -FilePath (Resolve-Path $setup) -ArgumentList '/S' -Wait
+          foreach ($f in 'kakiume-tool.exe', 'register.ps1', 'x64\kakiume_tsf.dll', 'x86\kakiume_tsf.dll') {
+            if (-not (Test-Path (Join-Path $dir $f))) { throw "入っていません: $f" }
+          }
+          foreach ($key in $x64Key, $x86Key) {
+            $dll = (Get-ItemProperty $key).'(default)'
+            if (-not $dll -or -not (Test-Path $dll)) { throw "登録がありません: $key ($dll)" }
+            Write-Host "registered: $key -> $dll"
+          }
+          if (-not (Test-Path "$env:LOCALAPPDATA\kakiume\releases")) { throw 'releases がありません' }
+          # もう一度入れる（登録済みの上へ。更新と同じ）
+          Start-Process -FilePath (Resolve-Path $setup) -ArgumentList '/S' -Wait
+          $dll2 = (Get-ItemProperty $x64Key).'(default)'
+          if (-not (Test-Path $dll2)) { throw "再インストール後に登録先がありません: $dll2" }
+          # 外す
+          Start-Process -FilePath (Join-Path $dir 'uninstall.exe') -ArgumentList '/S' -Wait
+          $deadline = (Get-Date).AddSeconds(120)
+          while ((Test-Path (Join-Path $dir 'kakiume-tool.exe')) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Seconds 2 }
+          if (Test-Path (Join-Path $dir 'kakiume-tool.exe')) { throw 'アンインストールが終わりません' }
+          Start-Sleep -Seconds 3
+          foreach ($key in $x64Key, $x86Key) {
+            if (Test-Path $key) { throw "登録が残っています: $key" }
+          }
+          Write-Host '入れる・再インストール・外すを確かめました'
+      - name: 配布する名前にする
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $src = "tool/src-tauri/target/release/bundle/nsis/kakiume-tool_$($env:VERSION)_x64-setup.exe"
+          New-Item -ItemType Directory installer | Out-Null
+          $name = "kakiume_$($env:VERSION)_x64-setup.exe"
+          Copy-Item $src "installer/$name"
+          Copy-Item "$src.sig" "installer/$name.sig"
+          $hash = (Get-FileHash "installer/$name" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name" | Out-File -Encoding ascii "installer/$name.sha256"
+          Get-ChildItem installer
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-installer
+          path: installer
+          if-no-files-found: error
+
   windows-package:
     needs: [version, windows-x64, windows-x86]
     runs-on: ubuntu-latest
@@ -162,7 +277,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          pattern: windows-*
+          pattern: windows-x*
           path: parts
       - name: zip にまとめる
         env:
@@ -194,19 +309,23 @@ jobs:
   publish:
     # タグのときだけ公開する
     if: github.ref_type == 'tag'
-    needs: [linux, windows-package]
+    needs: [linux, windows-package, windows-installer]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          pattern: "{linux,windows}"
+          pattern: "{linux,windows,windows-installer}"
           path: dist
           merge-multiple: true
       - name: リリースを作る
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # アップデーターが読む latest.json（署名はインストーラーの .sig）
+          scripts/release-latest-json.sh "$GITHUB_REF_NAME" "${GITHUB_REF_NAME#v}" "$GITHUB_REPOSITORY" dist
+          mv latest.json dist/
           ls -l dist
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "kakiume $GITHUB_REF_NAME" --generate-notes --verify-tag --latest

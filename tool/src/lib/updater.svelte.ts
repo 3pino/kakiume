@@ -1,8 +1,10 @@
-// kakiume の新しい版の確認（土台 @3pino/app-kit-web/updater の Updater を、GitHub の Releases につないだもの）。
-// kakiume は IME 本体（fcitx5 のアドオン・Windows の DLL）とツールで 1 つの版。ツールだけを自動で入れ替えると
-// 本体と版がずれるので、新しい版を知らせるだけにして、入れるのはリリースのページから手で行う。
+// kakiume の新しい版の確認（土台 @3pino/app-kit-web/updater の Updater をつないだもの）。
+// - Windows: インストーラー（NSIS）を Tauri のアップデーターで入れ替える。署名つきの latest.json（リリースに添付）を見る。
+//   インストーラーが IME 本体（TSF の DLL）もツールも一緒に入れるので、版はずれない。
+// - Linux: 本体は .deb で、アプリは入れ替えられない（root が要る）。GitHub の最新リリースを見て知らせ、
+//   「アップデート」はリリースのページを開く（新しい .deb を入れる）。
 import { isNewer } from '@3pino/app-kit-web/core/semver';
-import { isTauri } from '@3pino/app-kit-web/core/platform';
+import { isTauri, osName } from '@3pino/app-kit-web/core/platform';
 import { Updater, type UpdateBackend, type DesktopUpdate } from '@3pino/app-kit-web/updater';
 import { ui } from './ui.svelte';
 
@@ -63,11 +65,29 @@ export function githubUpdateBackend(): UpdateBackend {
   };
 }
 
-const core = new Updater(githubUpdateBackend(), isTauri());
+/** Windows: Tauri のアップデーター（latest.json の署名を確かめて、インストーラーを実行する） */
+export function tauriUpdateBackend(): UpdateBackend {
+  return {
+    ...githubUpdateBackend(),
+    async checkDesktop(): Promise<DesktopUpdate | null> {
+      const { check } = await import('@tauri-apps/plugin-updater');
+      return (await check({ headers: { 'Cache-Control': 'no-cache' } })) ?? null;
+    },
+    async relaunch() {
+      const { relaunch } = await import('@tauri-apps/plugin-process');
+      await relaunch();
+    },
+  };
+}
+
+/** インストーラーで入れ替えられるのは Windows だけ（上の冒頭） */
+const selfUpdate = osName() === 'windows';
+
+const core = new Updater(selfUpdate ? tauriUpdateBackend() : githubUpdateBackend(), isTauri());
 
 /**
- * 設定の部品（UpdateSettings）と裏の確認（updateWatch）が使う口。Updater と同じ形で、
- * 「アップデート」を押したときは、入れ替えではなくリリースのページを開く。
+ * 設定の部品（UpdateSettings）と裏の確認（updateWatch）が使う口。Updater と同じ形。
+ * 「アップデート」を押したとき、Windows は入れ替える。Linux はリリースのページを開く。
  */
 export const updater = {
   get supported() {
@@ -81,7 +101,7 @@ export const updater = {
   },
   loadVersion: () => core.loadVersion(),
   check: (opts?: { quiet?: boolean }) => core.check(opts),
-  install: openReleasePage,
+  install: () => (selfUpdate ? core.install() : openReleasePage()),
   openReleasePage,
 };
 

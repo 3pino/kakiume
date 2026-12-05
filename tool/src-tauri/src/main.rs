@@ -19,7 +19,12 @@ fn main() {
         }
     };
     let register = options.register.is_some();
-    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+    // The updater installs the signed Windows installer (the Linux package is installed by hand: the
+    // updater reads the new version from the releases page only, see src/lib/updater.svelte.ts).
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init());
     // The tool is one window: starting it again (from the menu, or the desktop file) brings the running
     // one to the front, on the requested page. The word registration window is not part of this,
     // so it neither waits for nor blocks the tool.

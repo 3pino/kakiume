@@ -1,0 +1,10 @@
+{
+  "bundle": {
+    "createUpdaterArtifacts": true,
+    "resources": {
+      "windows-dist/x64": "x64",
+      "windows-dist/x86": "x86",
+      "../../adapters/windows/register.ps1": "register.ps1"
+    }
+  }
+}

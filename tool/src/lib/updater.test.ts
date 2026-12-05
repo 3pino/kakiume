@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 vi.mock('@tauri-apps/api/app', () => ({ getVersion: async () => '0.1.0' }));
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn() }));
 
-import { githubUpdateBackend, RELEASES_URL } from './updater.svelte';
+import { githubUpdateBackend, RELEASES_URL, REPO } from './updater.svelte';
 
 function release(tag: string | null, status = 200) {
   vi.stubGlobal(
@@ -24,6 +24,15 @@ describe('GitHub の Releases での版の確認', () => {
     const patterns: string[] = open.allow.map((a: { url: string }) => a.url);
     const prefix = patterns.map((p) => p.replace(/\*+$/, '')).find((p) => RELEASES_URL.startsWith(p));
     expect(prefix).toBeTruthy();
+  });
+
+  it('アップデーターの確認先が、このリポジトリの latest.json で、公開鍵と権限がある', () => {
+    const conf = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8'));
+    expect(conf.plugins.updater.endpoints).toEqual([`https://github.com/${REPO}/releases/latest/download/latest.json`]);
+    expect(conf.plugins.updater.pubkey).toMatch(/^[A-Za-z0-9+/=]{100,}$/);
+    const caps = JSON.parse(readFileSync('src-tauri/capabilities/default.json', 'utf8'));
+    expect(caps.permissions).toContain('updater:default');
+    expect(caps.permissions).toContain('process:allow-restart');
   });
 
   it('新しい版があれば、その版を返す', async () => {

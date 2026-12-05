@@ -8,4 +8,5 @@
 /tool/dist/
 /tool/src-tauri/target/
 /tool/src-tauri/gen/
+/tool/src-tauri/windows-dist/
 /FEEDBACKS.md

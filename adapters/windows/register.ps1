@@ -20,55 +20,57 @@ function Build-Directory($arch) {
 $source = (Resolve-Path (Build-Directory $Arch)).ProviderPath
 $destination = Join-Path $env:LOCALAPPDATA 'kakiume'
 if ($Arch -eq 'x86') { $destination = Join-Path $destination 'x86' }
-# The 32-bit DLL starts the 64-bit editor that sits next to it.
-$tool = Join-Path (Build-Directory 'x64') 'kakiume-tool.exe'
+# The 32-bit DLL starts the 64-bit editor that sits next to it. The editor is in x64/ (release zip, build tree)
+# or next to this script (the installer).
+function Find-Tool {
+    foreach ($candidate in @((Join-Path (Build-Directory 'x64') 'kakiume-tool.exe'), (Join-Path $PSScriptRoot 'kakiume-tool.exe'))) {
+        if (Test-Path $candidate) { return $candidate }
+    }
+    return $null
+}
 function Copy-Tool($directory) {
-    if ($Arch -eq 'x86') { if (Test-Path $tool) { Copy-Item $tool $directory -Force } }
-    else { Copy-Item (Join-Path $source 'kakiume-tool.exe') $directory }
+    $tool = Find-Tool
+    if ($tool) { Copy-Item $tool $directory -Force }
+    elseif ($Arch -ne 'x86') { throw 'kakiume-tool.exe was not found.' }
 }
-# Already registered: running apps may have the DLLs loaded (they cannot be overwritten in place),
-# so install like an update: a new folder, then point COM at it.
-if (-not $Unregister -and -not $Update) {
-    $existing = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey(
-        'Software\Classes\CLSID\{409A49A3-D87C-4712-A15A-191D31F1D130}\InprocServer32')
-    if ($null -ne $existing) {
-        $existing.Close()
-        $Update = $true
-        Write-Host 'kakiume is already registered: installing it as an update (restart the running apps afterwards).'
+$clsidKey = 'Software\Classes\CLSID\{409A49A3-D87C-4712-A15A-191D31F1D130}\InprocServer32'
+if (-not $Unregister) {
+    # A running TSF host locks the DLLs it loaded, so they cannot be overwritten in place (a re-install and an
+    # update both land here). Always deploy to a new folder; COM is pointed at it below.
+    $release = Join-Path $destination ("releases\" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force $release | Out-Null
+    Copy-Item (Join-Path $source 'kakiume_core.dll') $release
+    Copy-Item (Join-Path $source 'kakiume_tsf.dll') $release
+    Copy-Tool $release
+    $dll = Join-Path $release 'kakiume_tsf.dll'
+    if ($Update) {
+        $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($clsidKey, $true)
+        if ($null -eq $key) { throw 'kakiume is not registered for the current user.' }
+        try {
+            $key.SetValue('', $dll, [Microsoft.Win32.RegistryValueKind]::String)
+            Write-Host 'Updated COM path. Restart the application to load the new DLL.'
+        } finally { $key.Close() }
+        # Categories (e.g. the taskbar indicator support) live under HKLM: an
+        # elevated update also re-registers, pointing at the new release.
+        $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+            [Security.Principal.WindowsBuiltInRole]::Administrator)
+        if (-not $admin) {
+            Write-Host 'Not elevated: TSF categories were not updated. Run -Update from an elevated PowerShell once after upgrading from a version without the taskbar indicator.'
+            return
+        }
     }
 }
-if ($Update) {
-    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey(
-        'Software\Classes\CLSID\{409A49A3-D87C-4712-A15A-191D31F1D130}\InprocServer32', $true)
-    if ($null -eq $key) { throw 'kakiume is not registered for the current user.' }
-    try {
-        # A running TSF host locks its DLLs. Deploy to a new directory instead.
-        $release = Join-Path $destination ("releases\" + [guid]::NewGuid().ToString('N'))
-        New-Item -ItemType Directory -Force $release | Out-Null
-        Copy-Item (Join-Path $source 'kakiume_core.dll') $release
-        Copy-Item (Join-Path $source 'kakiume_tsf.dll') $release
-        Copy-Tool $release
-        $key.SetValue('', (Join-Path $release 'kakiume_tsf.dll'), [Microsoft.Win32.RegistryValueKind]::String)
-        Write-Host 'Updated COM path. Restart the application to load the new DLL.'
-    } finally { $key.Close() }
-    # Categories (e.g. the taskbar indicator support) live under HKLM: an
-    # elevated update also re-registers, pointing at the new release.
-    $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
-        [Security.Principal.WindowsBuiltInRole]::Administrator)
-    if ($admin) {
-        $dll = Join-Path $release 'kakiume_tsf.dll'
-    } else {
-        Write-Host 'Not elevated: TSF categories were not updated. Run -Update from an elevated PowerShell once after upgrading from a version without the taskbar indicator.'
-        return
+if ($Unregister) {
+    # The registered DLL is in releases\<id> (or, from an older version, directly in $destination).
+    $dll = Join-Path $destination 'kakiume_tsf.dll'
+    $registered = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($clsidKey)
+    if ($null -ne $registered) {
+        $path = $registered.GetValue('')
+        $registered.Close()
+        if ($path -and (Test-Path $path)) { $dll = $path }
     }
+    if (-not $dll -or -not (Test-Path $dll)) { Write-Host "Nothing to unregister ($Arch)."; return }
 }
-if (-not $Unregister -and -not $Update) {
-    New-Item -ItemType Directory -Force $destination | Out-Null
-    Copy-Item (Join-Path $source 'kakiume_core.dll') $destination -Force
-    Copy-Item (Join-Path $source 'kakiume_tsf.dll') $destination -Force
-    Copy-Tool $destination
-}
-if (-not $Update) { $dll = Join-Path $destination 'kakiume_tsf.dll' }
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
@@ -95,4 +97,17 @@ try {
     Write-Host "$name succeeded"
 } finally {
     [void][KakiumeRegistration]::FreeLibrary($module)
+}
+if ($Unregister) {
+    # Remove the copies (best effort: a DLL still loaded by a running app stays). The 32-bit copies
+    # live in the x86 folder of the 64-bit one, which is kept while they are registered.
+    Get-ChildItem $destination -Force -ErrorAction SilentlyContinue |
+        Where-Object { $Arch -eq 'x86' -or $_.Name -ne 'x86' } |
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    if (-not (Get-ChildItem $destination -Force -ErrorAction SilentlyContinue)) { Remove-Item $destination -ErrorAction SilentlyContinue }
+}
+if (-not $Unregister) {
+    # Older copies (best effort: the ones running apps still hold stay until a later run).
+    Get-ChildItem (Join-Path $destination 'releases') -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -ne $release } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 }
