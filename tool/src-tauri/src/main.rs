@@ -62,6 +62,8 @@ fn main() {
             romaji::romaji_save,
             romaji::romaji_stamp,
             romaji::romaji_open,
+            romaji::romaji_tables,
+            romaji::romaji_select,
             ime::reload_ime,
             commands::open_settings,
             commands::open_devtools,

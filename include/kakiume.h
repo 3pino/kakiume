@@ -22,6 +22,7 @@ enum {
  * Lua bindings/commands decide editing actions; default may forward to the host. */
 /* Symbol names refer to characters, not physical OEM key positions. */
 #define KAKIUME_KEY_INTL_BACKSLASH 0x110000u
+#define KAKIUME_KEY_YEN 0x110030u /* The yen key of a JIS keyboard, not the backslash (ro) key */
 #define KAKIUME_KEY_ENTER 0x110001u
 #define KAKIUME_KEY_BACKSPACE 0x110002u
 #define KAKIUME_KEY_ESCAPE 0x110003u
@@ -66,12 +67,15 @@ typedef struct KakiumeKeyEvent {
 } KakiumeKeyEvent;
 
 /* Physical is an opaque stable adapter token, retained until key-up even if
- * layout/modifiers change. A known token reuses the original down's key code. */
+ * layout/modifiers change. A known token reuses the original down's key code.
+ * Base is the key without Shift (the key that types `#` with Shift has base '3'); 0 when the
+ * adapter does not know it. A kana table that tells Shift+3 from 3 needs it (shiftMode). */
 typedef struct KakiumePhysicalKeyEvent {
     uint32_t kind;
     uint32_t codepoint;
     uint32_t modifiers;
     uint32_t physical;
+    uint32_t base;
 } KakiumePhysicalKeyEvent;
 typedef KakiumePhysicalKeyEvent KakiumeForwardEvent;
 
@@ -107,7 +111,8 @@ typedef struct KakiumeStyle {
 
 KakiumeStyle kakiume_get_style(const KakiumeContext *context, uint8_t converting);
 
-/* Loads ~/.kakiume/settings.lua once per process. A romaji table/path is required.
+/* Loads ~/.kakiume/settings.json once per process (a settings.lua of an earlier version is turned into it).
+ *  A romaji table/path is required.
  * Returns NULL if configuration/files are missing or invalid, or on internal error.
  */
 KakiumeContext *kakiume_context_create(void);

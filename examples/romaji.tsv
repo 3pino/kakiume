@@ -1,5 +1,5 @@
 # 文字変換表（ローマ字）の全規則例。romaji.tsv にコピーして、必要な表全体を定義する。
-# ~/.kakiume/romaji.tsv にコピーして編集できる（settings.lua に romaji = "romaji.tsv" と書く）。
+# ~/.kakiume/romaji.tsv にコピーして編集できる（settings.json に "romaji": "romaji.tsv" と書く）。
 # 1行が1規則: 「キー列」「出力」「残す入力（省略可）」を TAB（または空白）で区切る。# で始まる行はコメントで、そのあとの規則のグループ名にもなる。
 #   SA,SI,SU,SE,SO  さ,し,す,せ,そ   … カンマで区切った n 番目どうしが対応して、5つの規則になる
 #   BB  っ  B                         … BB → 「っ」を出力し、B を次の入力に残す
@@ -60,8 +60,8 @@ NQuote	ん
 NMinus	んー
 
 # 外来音など
-THI,THU,TWU	てぃ, てゅ, とぅ
-DHI,DHU,DWU	でぃ, でゅ, どぅ
+THI,THU,TWU	てぃ,てゅ,とぅ
+DHI,DHU,DWU	でぃ,でゅ,どぅ
 FA,FI,FU,FE,FO,FYU	ふぁ,ふぃ,ふ,ふぇ,ふぉ,ふゅ
 VA,VI,VU,VE,VO,VYU	ゔぁ,ゔぃ,ゔ,ゔぇ,ゔぉ,ゔゅ
 WI,WE,WHO	うぃ,うぇ,うぉ

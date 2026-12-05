@@ -504,6 +504,7 @@ fn focus_loss_and_lost_release_do_not_finish_a_chord() {
         codepoint: b'A' as u32,
         modifiers: 0,
         physical: 123,
+        base: 0,
     };
     c.handle_physical(e);
     unsafe {
@@ -520,12 +521,14 @@ fn physical_identity_survives_shift_and_layout_changes() {
         codepoint: b'!' as u32,
         modifiers: config::SHIFT,
         physical: 42,
+        base: 0,
     });
     c.handle_physical(ForwardEvent {
         kind: KEY_UP,
         codepoint: b'1' as u32,
         modifiers: 0,
         physical: 42,
+        base: 0,
     });
     assert_eq!(log(&c), ["Exclam:"]);
     assert_eq!(c.preedit(), "！");
@@ -620,12 +623,14 @@ fn physical_release_needs_no_second_layout_translation() {
         codepoint: b'A' as u32,
         modifiers: 0,
         physical: 12,
+        base: 0,
     });
     let out = c.handle_physical(ForwardEvent {
         kind: KEY_UP,
         codepoint: 0,
         modifiers: 0,
         physical: 12,
+        base: 0,
     });
     assert_eq!(out.status, 0);
     assert_eq!(out.preedit, "あ");

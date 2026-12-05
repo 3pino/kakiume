@@ -144,6 +144,8 @@ export function modifierOf(e: KeyEventLike): string | null {
 export function tokenOf(e: KeyEventLike, names: readonly KeyName[]): string | null {
   if (modifierOf(e)) return null;
   if (e.code === 'IntlBackslash') return 'Intlbackslash';
+  // JIS 配列の「¥」キー（「ろ」キーは IntlRo で、`\` を出すので Backslash）
+  if (e.code === 'IntlYen') return 'Yen';
   if (e.key.length === 1) {
     if (/^[a-zA-Z]$/.test(e.key)) return e.key.toUpperCase();
     if (/^\d$/.test(e.key)) return `N${e.key}`;

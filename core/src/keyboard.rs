@@ -1,5 +1,5 @@
 //! Release-order recognition and delivery ownership. No Lua is run by preflight.
-use crate::config::{self, Chord, Command, Context, KeyOutput};
+use crate::config::{self, Chord, Command, Context, KeyOutput, ShiftMode};
 use crate::keyscript::{Operation, Runtime, Script, ScriptKind, Snapshot};
 use crate::{last_error, KakiumeContext, KakiumeKeyEvent, Output, KEY_DOWN, KEY_UP, TEXT};
 use std::collections::VecDeque;
@@ -28,6 +28,13 @@ pub(crate) fn valid(key: u32) -> bool {
         || (config::F1_KEY..config::F1_KEY + 24).contains(&key)
 }
 
+// What a key typed with Shift is, under the `shiftMode` of the table.
+enum Shifted {
+    Same,
+    As(Stroke),
+    Swallow,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ForwardEvent {
@@ -36,6 +43,8 @@ pub struct ForwardEvent {
     pub modifiers: u32,
     /// Opaque adapter identity (Windows VK/scan/extended). Zero for TEXT/legacy callers.
     pub physical: u32,
+    /// The key without Shift (`3` for the key that types `#`); zero when the adapter does not know.
+    pub base: u32,
 }
 #[derive(Clone, Debug)]
 struct Press {
@@ -314,9 +323,10 @@ impl KakiumeContext {
         }
         self.capture(ForwardEvent {
             kind: event.kind,
-            codepoint: event.codepoint,
+            codepoint: self.key_code(event.codepoint),
             modifiers: event.modifiers,
             physical: 0,
+            base: 0,
         })
     }
     // The stroke this press would make if it were pressed now.
@@ -401,9 +411,21 @@ impl KakiumeContext {
             codepoint: event.codepoint,
             modifiers: event.modifiers,
             physical: 0,
+            base: 0,
         })
     }
+    // The yen key is the backslash key unless the table has a rule for it.
+    fn key_code(&self, code: u32) -> u32 {
+        if code == config::YEN_KEY && !self.settings.yen_key {
+            return u32::from(b'\\');
+        }
+        code
+    }
     pub(super) fn handle_physical(&mut self, mut event: ForwardEvent) -> Output {
+        event.codepoint = self.key_code(event.codepoint);
+        if event.base == config::YEN_KEY {
+            event.base = self.key_code(event.base);
+        }
         if event.kind == KEY_UP {
             if let Some(index) = self.keyboard.index(&event) {
                 event.codepoint = self.keyboard.pressed[index].event.codepoint;
@@ -680,6 +702,7 @@ impl KakiumeContext {
                     codepoint: key,
                     modifiers: 0,
                     physical: 0,
+                    base: 0,
                 },
                 used: false,
                 claimed: false,
@@ -922,10 +945,63 @@ impl KakiumeContext {
             }
         }
     }
+    // A key typed with Shift, read by the `shiftMode` of the table (docs/romaji.md): as the key
+    // without Shift (`3` for the key that types `#`), with Shift counted or dropped.
+    fn shifted(&self, s: &Stroke) -> Shifted {
+        let Some(mode) = self.settings.shift_mode else {
+            return Shifted::Same;
+        };
+        let main = s.main().event;
+        if !self.ime_enabled
+            || s.text.is_some()
+            || s.repeat
+            || s.mask != config::SHIFT
+            || modifier(main.codepoint) != 0
+            || main.codepoint == u32::from(b' ')
+        {
+            return Shifted::Same;
+        }
+        let base = if main.base != 0 { main.base } else { main.codepoint };
+        // Keys that type nothing (Enter, arrows) are not the business of the table.
+        if char::from_u32(base).is_none_or(char::is_control) && base != config::YEN_KEY {
+            return Shifted::Same;
+        }
+        let mut based = s.clone();
+        if let Some(press) = based.keys.last_mut() {
+            press.event.codepoint = base;
+        }
+        match mode {
+            ShiftMode::Ignore => {
+                based.keys.retain(|press| modifier(press.event.codepoint) == 0);
+                based.mask = 0;
+                Shifted::As(based)
+            }
+            ShiftMode::Fallback => Shifted::As(based),
+            ShiftMode::Strict => {
+                if self.settings.chords.keys().any(|chord| based.matches(chord)) {
+                    Shifted::As(based)
+                } else {
+                    Shifted::Swallow
+                }
+            }
+        }
+    }
     fn default_stroke(&mut self, s: &Stroke, commit: &mut String) {
         if self.keyboard.press(s.main().id).is_some_and(|p| p.claimed) {
             return;
         }
+        let adjusted;
+        let s = match self.shifted(s) {
+            Shifted::Same => s,
+            Shifted::Swallow => {
+                self.keyboard.mark_claimed(s);
+                return;
+            }
+            Shifted::As(stroke) => {
+                adjusted = stroke;
+                &adjusted
+            }
+        };
         if s.text.is_none() && self.ime_enabled {
             let output = self
                 .settings

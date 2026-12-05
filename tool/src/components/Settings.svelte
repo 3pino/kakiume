@@ -65,7 +65,7 @@
             <Button icon={FolderOpen} disabled={!found?.settings} onclick={() => open('folder')}>開く</Button>
           {/snippet}
         </SettingRow>
-        <SettingRow name="settings.lua" description="設定の変更は settings.lua を編集してください。変更は入力中のアプリを再起動すると反映されます。">
+        <SettingRow name="settings.json" description="設定の変更は settings.json を編集してください。変更は入力中のアプリを再起動すると反映されます。">
           {#snippet control()}
             <Button icon={FileText} disabled={!found?.settings} onclick={() => open('file')}>開く</Button>
           {/snippet}

@@ -11,7 +11,10 @@ mod restructure;
 mod search;
 mod segmenter;
 pub mod userdict;
-pub use config::{check_romaji, default_path, key_names, personal_files, PersonalFiles};
+pub use config::{
+    check_romaji, default_path, key_names, migrate_lua_settings, personal_files, set_setting,
+    PersonalFiles,
+};
 pub use dictionary::Dictionary;
 pub use keyboard::ForwardEvent;
 
@@ -633,6 +636,8 @@ mod chord_tests;
 mod documentation_tests;
 #[cfg(test)]
 mod fixed_input_tests;
+#[cfg(test)]
+mod kana_tests;
 #[cfg(test)]
 mod key_tests;
 #[cfg(test)]

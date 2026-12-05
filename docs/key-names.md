@@ -55,13 +55,13 @@ Gt	＞
 
 ## 特殊キー
 
-`Space`、`Enter`、`Backspace`、`Escape`、`Up`、`Down`、`Left`、`Right`、`Henkan`、`Muhenkan`、`Intlbackslash`、`Tab`、`Delete`、`Home`、`End`、`Pageup`、`Pagedown`、`Insert`、`F1`～`F24`。
+`Space`、`Enter`、`Backspace`、`Escape`、`Up`、`Down`、`Left`、`Right`、`Henkan`、`Muhenkan`、`Intlbackslash`、`Yen`、`Tab`、`Delete`、`Home`、`End`、`Pageup`、`Pagedown`、`Insert`、`F1`～`F24`。
 
-`EnterA` はEnterを離してからAを押す連続入力。特殊キーを含む連続は物理入力で認識する。単独Enterのbindingを外すと、Enterの解放後に次のキーを待てる。`Intlbackslash` は配列から文字を得られない追加キーを表すコード。文字のバックスラッシュには `Backslash` を使う。
+`EnterA` はEnterを離してからAを押す連続入力。特殊キーを含む連続は物理入力で認識する。単独Enterのbindingを外すと、Enterの解放後に次のキーを待てる。`Intlbackslash` は配列から文字を得られない追加キーを表すコード。文字のバックスラッシュには `Backslash` を使う。`Yen` は JIS 配列の「¥」キー（「ろ」キーは `Backslash`。[romaji.md](romaji.md#円記号キーとバックスラッシュキー)）。
 
 ## 配列と配送
 
-記号名は配列に応じた入力文字を表す。USのShift+2は `At`、JISでは `Dquote`。Windowsは押下時の物理トークンと文字を保持し、Shiftや配列が変わっても同じ押下の解放を追跡する。円記号として返るバックスラッシュは `Backslash` に正規化する。
+記号名は配列に応じた入力文字を表す。USのShift+2は `At`、JISでは `Dquote`。Windowsは押下時の物理トークンと文字を保持し、Shiftや配列が変わっても同じ押下の解放を追跡する。「¥」キーは `Yen`。表に `Yen` の規則がないときは `Backslash` として扱う。
 
 標準の文字表は [`examples/romaji.tsv`](../examples/romaji.tsv)（`romaji.tsv` では英小文字と1桁の数字をそのまま書ける。`ka` = `KA`、`1` = `N1`。[romaji.md](romaji.md#romajitsv)）、キー制御は [`examples/keyevent.lua`](../examples/keyevent.lua)。`LbracketRbracket` のようにキー名を連ねると、そのキーの連続を表す。記号の変換候補（`symbols`）と括弧の組（`brackets`）は、キーではなく表記で書く（[romaji.md](romaji.md)）。
 

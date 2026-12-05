@@ -61,6 +61,21 @@ impl InputText {
         if run.text.is_empty() {
             return;
         }
+        // A typed ゛ or ゜ joins the kana before it (か ゛ → が), as on a kana keyboard.
+        if let Some(mark) = sound_mark(&run) {
+            if let Some(last) = self.0.last_mut().filter(|last| !last.fixed && last.alternatives.is_empty()) {
+                if let Some(joined) = last.text.chars().last().and_then(|ch| with_mark(ch, mark)) {
+                    last.text.pop();
+                    last.text.push(joined);
+                    last.reading = None;
+                    match (&mut last.romaji, &run.romaji) {
+                        (Some(keys), Some(more)) => keys.push_str(more),
+                        (keys, _) => *keys = None,
+                    }
+                    return;
+                }
+            }
+        }
         if !run.fixed && run.alternatives.is_empty() {
             // Typed and inserted text stay separate runs: only typed text has romaji.
             if let Some(last) = self.0.last_mut().filter(|last| {
@@ -137,6 +152,39 @@ impl InputText {
         }
         Some(ch)
     }
+}
+
+/// The mark of a typed run that is nothing but ゛ or ゜.
+fn sound_mark(run: &InputRun) -> Option<char> {
+    let mut chars = run.text.chars();
+    let mark = chars.next().filter(|ch| matches!(ch, '\u{309b}' | '\u{309c}'))?;
+    (chars.next().is_none() && !run.fixed && run.alternatives.is_empty() && run.romaji.is_some())
+        .then_some(mark)
+}
+
+// Kana with a voiced mark (゛) and, below it, with a semi-voiced mark (゜).
+const VOICED: [(&str, &str); 2] = [
+    (
+        "うかきくけこさしすせそたちつてとはひふへほゝ",
+        "ゔがぎぐげござじずぜぞだぢづでどばびぶべぼゞ",
+    ),
+    (
+        "ウカキクケコサシスセソタチツテトハヒフヘホヽ",
+        "ヴガギグゲゴザジズゼゾダヂヅデドバビブベボヾ",
+    ),
+];
+const SEMI_VOICED: [(&str, &str); 2] = [
+    ("はひふへほ", "ぱぴぷぺぽ"),
+    ("ハヒフヘホ", "パピプペポ"),
+];
+
+/// `ch` with the mark ゛ or ゜, if there is such a kana.
+pub(crate) fn with_mark(ch: char, mark: char) -> Option<char> {
+    let table = if mark == '\u{309b}' { &VOICED } else { &SEMI_VOICED };
+    table.iter().find_map(|(plain, marked)| {
+        let at = plain.chars().position(|c| c == ch)?;
+        marked.chars().nth(at)
+    })
 }
 
 pub(crate) fn render(raw: &str, finalize: bool, settings: &Settings) -> String {

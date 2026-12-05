@@ -11,7 +11,7 @@ const snapshot = (rows: Row[]) => JSON.stringify(rows.map((r) => r.word));
 class DictionaryStore {
   rows = $state<Row[]>([]);
   private saved = $state('[]');
-  /** ユーザー辞書が無効（settings.lua の user_dictionary） */
+  /** ユーザー辞書が無効（settings.json の user_dictionary） */
   disabled = $state(false);
   loaded = $state(false);
   filter = $state('');

@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import Check from '@lucide/svelte/icons/check';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
+  import Table2 from '@lucide/svelte/icons/table-2';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import FilePen from '@lucide/svelte/icons/file-pen';
   import FolderPlus from '@lucide/svelte/icons/folder-plus';
@@ -13,15 +15,45 @@
   import Undo2 from '@lucide/svelte/icons/undo-2';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import IconButton from '@3pino/ui-kit-web/IconButton.svelte';
+  import Menu from '@3pino/ui-kit-web/Menu.svelte';
+  import MenuItem from '@3pino/ui-kit-web/MenuItem.svelte';
+  import SegmentedButton from '@3pino/ui-kit-web/SegmentedButton.svelte';
   import PanelBar from '@3pino/ui-kit-web/PanelBar.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
   import TextInput from '@3pino/ui-kit-web/TextInput.svelte';
   import { parseKeys, showToken } from '../lib/keys';
-  import { romaji, titleOf, type Group, type Line } from '../lib/romaji.svelte';
+  import { romaji, titleOf, type Group, type Line, type ShiftMode } from '../lib/romaji.svelte';
   import { api, errorText } from '../lib/api';
   import { cellId, MEMO, move, rowsOf, step, titleRef, valueOf, type CellRef, type Direction, type Field } from '../lib/romajiGrid';
   import { ui } from '../lib/ui.svelte';
   import KeyCapture from './KeyCapture.svelte';
+
+  let tableMenu = $state(false);
+  const currentTable = $derived(romaji.tables.find((t) => t.current)?.name ?? '');
+  const SHIFT_MODES: { value: ShiftMode; label: string }[] = [
+    { value: '', label: '既定' },
+    { value: 'ignore', label: 'ignore' },
+    { value: 'fallback', label: 'fallback' },
+    { value: 'strict', label: 'strict' },
+  ];
+  const SHIFT_HINT =
+    '既定: Shift で出た文字をそのまま打つ / ignore: Shift を無視 / fallback: Shift>キー の規則を優先し、なければキーの規則 / strict: Shift>キー の規則だけ';
+
+  /** 使う表を切り替える。編集中の変更は捨てることになるので、確かめる */
+  async function chooseTable(name: string) {
+    tableMenu = false;
+    if (name === currentTable) return;
+    if (romaji.dirty) {
+      const ok = await ui.confirm({
+        title: '表を切り替えます',
+        body: '編集中の変更は保存されません。切り替えますか？',
+        okLabel: '切り替える',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    await romaji.select(name);
+  }
 
   const filtering = $derived(romaji.filter.trim() !== '');
   const isClosed = (key: number) => !filtering && romaji.closed.has(key);
@@ -499,7 +531,7 @@
 
   {#if romaji.disabled}
     <div class="page-notes">
-      <p class="empty">settings.lua に romaji = "romaji.tsv" の指定がありません（docs/romaji.md）。</p>
+      <p class="empty">settings.json に "romaji": "romaji.tsv" の指定がありません（docs/romaji.md）。</p>
     </div>
   {:else}
     <!-- スクロールしない上の部分だけに色を付ける（規則のカードはページの地の上に置く） -->
@@ -507,6 +539,26 @@
       <div class="page-tools">
         <TextInput class="filter" bind:value={romaji.filter} placeholder="絞り込み" aria-label="絞り込み" />
         <Button icon={FolderPlus} onclick={addGroup}>グループを追加</Button>
+        <span class="tools-spacer"></span>
+        <span class="tools-label" title={SHIFT_HINT}>Shift</span>
+        <SegmentedButton
+          options={SHIFT_MODES}
+          value={romaji.shiftMode}
+          label="Shift の扱い"
+          onchange={(mode) => (romaji.shiftMode = mode)}
+        />
+        <div class="table-picker">
+          <Button icon={Table2} disabled={romaji.saving} onclick={() => (tableMenu = !tableMenu)}
+            >{currentTable || '表'}<ChevronDown size={14} /></Button
+          >
+          {#if tableMenu}
+            <Menu label="使う文字変換表" class="table-menu" onclose={() => (tableMenu = false)}>
+              {#each romaji.tables as table (table.name)}
+                <MenuItem icon={table.current ? Check : undefined} onclick={() => void chooseTable(table.name)}>{table.name}</MenuItem>
+              {/each}
+            </Menu>
+          {/if}
+        </div>
       </div>
       {#if romaji.problem || romaji.error || romaji.external || romaji.notice}
         <div class="page-notes">
@@ -578,6 +630,22 @@
   }
   .page-head :global(.page-notes) {
     padding-top: 0;
+  }
+  .tools-spacer {
+    flex: 1;
+  }
+  .tools-label {
+    color: var(--text-muted);
+    font-size: var(--fs-sm);
+  }
+  .table-picker {
+    position: relative;
+  }
+  .table-picker :global(.table-menu) {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    margin-top: 6px;
   }
   .tree {
     flex: 1;

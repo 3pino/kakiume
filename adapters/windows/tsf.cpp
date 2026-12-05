@@ -125,7 +125,7 @@ static std::wstring wide(const char* utf8) {
 }
 
 static void report_config_error() {
-    std::wstring message = L"Failed to load ~/.kakiume/settings.lua:\n" + wide(kakiume_last_error());
+    std::wstring message = L"Failed to load ~/.kakiume/settings.json:\n" + wide(kakiume_last_error());
     OutputDebugStringW(message.c_str());
     if (InterlockedCompareExchange(&g_config_error_reported, 1, 0) == 0)
         MessageBoxW(nullptr, message.c_str(), L"kakiume configuration error", MB_OK | MB_ICONERROR);

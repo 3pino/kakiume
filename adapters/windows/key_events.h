@@ -21,6 +21,8 @@ static inline uint32_t kakiume_physical_key(WPARAM vk, LPARAM flags) {
     else if (vk == VK_MENU) native = extended ? VK_RMENU : VK_LMENU;
     return native | (scan << 8) | (extended ? 1u << 24 : 0);
 }
+// A Japanese (JIS) keyboard has a yen key and a backslash (ro) key where others have one backslash key.
+static inline bool kakiume_jis_keyboard() { return GetKeyboardType(0) == 7; }
 static inline bool event_for_key(WPARAM vk, bool up, KakiumePhysicalKeyEvent* event, LPARAM flags = 0) {
     uint32_t mods = 0;
     if (GetKeyState(VK_SHIFT) < 0) mods |= KAKIUME_MOD_SHIFT;
@@ -30,6 +32,7 @@ static inline bool event_for_key(WPARAM vk, bool up, KakiumePhysicalKeyEvent* ev
     uint32_t physical = kakiume_physical_key(vk, flags);
     UINT native = physical & 0xff;
     uint32_t key = 0;
+    uint32_t base = 0;
     bool layout_only = false;
     if (vk == VK_SPACE || (vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) key = static_cast<uint32_t>(vk);
     else if (vk >= VK_F1 && vk <= VK_F24) key = KAKIUME_KEY_F1 + static_cast<uint32_t>(vk - VK_F1);
@@ -66,10 +69,11 @@ static inline bool event_for_key(WPARAM vk, bool up, KakiumePhysicalKeyEvent* ev
         case VK_OEM_2: key = '/'; break;
         case VK_OEM_3: key = '`'; break;
         case VK_OEM_4: key = '['; break;
-        case VK_OEM_5: key = '\\'; break;
+        // On a JIS keyboard OEM_5 is the yen key and OEM_102 the backslash (ro) key.
+        case VK_OEM_5: key = kakiume_jis_keyboard() ? KAKIUME_KEY_YEN : '\\'; break;
         case VK_OEM_6: key = ']'; break;
         case VK_OEM_7: key = '\''; break;
-        case VK_OEM_102: key = KAKIUME_KEY_INTL_BACKSLASH; break;
+        case VK_OEM_102: key = kakiume_jis_keyboard() ? '\\' : KAKIUME_KEY_INTL_BACKSLASH; break;
         default: layout_only = true; break;
     }
     if (layout_only || (vk >= '0' && vk <= '9') || (vk >= VK_OEM_1 && vk <= VK_OEM_8)
@@ -83,10 +87,27 @@ static inline bool event_for_key(WPARAM vk, bool up, KakiumePhysicalKeyEvent* ev
                 state, text, 8, 4, layout);
             if (count == 1 && text[0] >= L'!' && text[0] != 0x7f &&
                 !(vk >= '0' && vk <= '9' && text[0] >= L'0' && text[0] <= L'9'))
-                key = (text[0] == L'\u00A5' || text[0] == L'\uFFE5') ? static_cast<uint32_t>('\\') : static_cast<uint32_t>(text[0]);
+                key = (text[0] == L'\u00A5' || text[0] == L'\uFFE5') ? KAKIUME_KEY_YEN : static_cast<uint32_t>(text[0]);
+            // The key without Shift, for a table that tells Shift+3 from 3.
+            if (mods & KAKIUME_MOD_SHIFT) {
+                state[VK_SHIFT] = state[VK_LSHIFT] = state[VK_RSHIFT] = 0;
+                wchar_t plain[8]{};
+                int plain_count = ToUnicodeEx(static_cast<UINT>(vk), MapVirtualKeyExW(static_cast<UINT>(vk), MAPVK_VK_TO_VSC, layout),
+                    state, plain, 8, 4, layout);
+                if (plain_count == 1 && plain[0] >= L'!' && plain[0] != 0x7f)
+                    base = (plain[0] == L'\u00A5' || plain[0] == L'\uFFE5') ? KAKIUME_KEY_YEN : static_cast<uint32_t>(plain[0]);
+                else if (vk >= '0' && vk <= '9')
+                    base = static_cast<uint32_t>(vk);
+            }
+            // The yen key may give a plain backslash from the layout: it is still the yen key.
+            if (vk == VK_OEM_5 && kakiume_jis_keyboard()) {
+                if (key == '\\') key = KAKIUME_KEY_YEN;
+                if (base == '\\') base = KAKIUME_KEY_YEN;
+            }
         }
     }
-    *event = {static_cast<uint32_t>(up ? KAKIUME_KEY_UP : KAKIUME_KEY_DOWN), key, mods, physical};
+    if (base == 0 && (vk >= 'A' && vk <= 'Z')) base = static_cast<uint32_t>(vk);
+    *event = {static_cast<uint32_t>(up ? KAKIUME_KEY_UP : KAKIUME_KEY_DOWN), key, mods, physical, base};
     return !(layout_only && !key);
 }
 // IMM-based hosts (Everything, WezTerm, ...) receive some key presses while a

@@ -449,18 +449,24 @@ fn script_commands_convert_the_whole_input_while_typing() {
     let mut ctx = context();
     text(&mut ctx, "kanai");
     command(&mut ctx, Command::Katakana);
-    assert_eq!(command(&mut ctx, Command::Hiragana).preedit, "かナイ");
-    // F9 again moves only the focused clause to its next form.
+    assert_eq!(command(&mut ctx, Command::Hiragana).preedit, "かない");
+    // F9 again moves the clause to its next form.
     let mut ctx = context();
     text(&mut ctx, "kanai");
     command(&mut ctx, Command::Alphabet);
-    assert_eq!(command(&mut ctx, Command::Alphabet).preedit, "ＫＡｎａｉ");
+    assert_eq!(command(&mut ctx, Command::Alphabet).preedit, "ＫＡＮＡＩ");
 
-    // Every clause is written, not only the first.
+    // The whole input is one clause, however the conversion would have split it.
     let mut ctx = context();
     text(&mut ctx, "kannai");
     assert_eq!(command(&mut ctx, Command::Katakana).preedit, "カンアイ");
+    assert_eq!(ctx.segments.len(), 1);
+    // Once converting, a clause is rewritten on its own, as before.
+    let mut ctx = context();
+    text(&mut ctx, "kannai");
+    command(&mut ctx, Command::Convert);
     assert!(ctx.segments.len() > 1);
+    assert_eq!(command(&mut ctx, Command::Katakana).preedit, "カん愛");
 
     // Nothing typed: nothing to rewrite.
     let mut commit = String::new();

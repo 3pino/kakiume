@@ -5,7 +5,7 @@ import { matches } from './filter';
 class HistoryStore {
   commits = $state.raw<Commit[]>([]);
   paused = $state(false);
-  /** 学習が無効（settings.lua の learning） */
+  /** 学習が無効（settings.json の learning） */
   disabled = $state(false);
   loaded = $state(false);
   error = $state<string | null>(null);

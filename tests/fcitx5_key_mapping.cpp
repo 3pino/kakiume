@@ -29,8 +29,27 @@ int main() {
     assert(map(Key(FcitxKey_at, KeyStates(KeyState::Shift), 11)).codepoint == '@');
     assert(map(Key(FcitxKey_quotedbl, KeyStates(KeyState::Shift), 11)).codepoint == '"');
     assert(map(Key(FcitxKey_minus, KeyStates(), 20)).codepoint == '-');
-    assert(map(Key(FcitxKey_yen, KeyStates(), 132)).codepoint == '\\');
+    // The yen key and the backslash key (ro on JIS keyboards) are two keys.
+    assert(map(Key(FcitxKey_yen, KeyStates(), 132)).codepoint == KAKIUME_KEY_YEN);
+    assert(map(Key(FcitxKey_backslash, KeyStates(), 97)).codepoint == '\\');
     assert(map(Key(FcitxKey_backslash, KeyStates(), 51)).codepoint == '\\');
+
+    // The key without Shift: digits by keycode, symbols by the keycode and what Shift typed.
+    auto base = [](Key key) { return map(key).base; };
+    assert(base(Key(FcitxKey_numbersign, KeyStates(KeyState::Shift), 12)) == '3');
+    assert(base(Key(FcitxKey_parenright, KeyStates(KeyState::Shift), 19)) == '0');
+    assert(base(Key(FcitxKey_braceleft, KeyStates(KeyState::Shift), 35)) == '['); // JIS
+    assert(base(Key(FcitxKey_braceleft, KeyStates(KeyState::Shift), 34)) == '['); // US
+    assert(base(Key(FcitxKey_braceright, KeyStates(KeyState::Shift), 51)) == ']'); // JIS
+    assert(base(Key(FcitxKey_bar, KeyStates(KeyState::Shift), 51)) == '\\'); // US
+    assert(base(Key(FcitxKey_less, KeyStates(KeyState::Shift), 59)) == ',');
+    assert(base(Key(FcitxKey_question, KeyStates(KeyState::Shift), 61)) == '/');
+    assert(base(Key(FcitxKey_asciitilde, KeyStates(KeyState::Shift), 21)) == '^'); // JIS
+    assert(base(Key(FcitxKey_bar, KeyStates(KeyState::Shift), 132)) == KAKIUME_KEY_YEN);
+    assert(base(Key(FcitxKey_underscore, KeyStates(KeyState::Shift), 97)) == '\\');
+    assert(base(Key(FcitxKey_A, KeyStates(KeyState::Shift), 38)) == 'A');
+    assert(base(Key(FcitxKey_a, KeyStates(), 38)) == 'A');
+    assert(base(Key(FcitxKey_exclam, KeyStates(KeyState::Shift), 200)) == 0); // An unknown key
     assert(map(Key(FcitxKey_KP_Add, KeyStates(), 86)).codepoint == '+');
 
     // Named keys.

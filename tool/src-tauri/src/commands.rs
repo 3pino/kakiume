@@ -6,6 +6,7 @@ use kakiume_core::{learning, userdict, Dictionary, PersonalFiles};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use tauri::State;
 
 pub struct Files {
@@ -14,6 +15,8 @@ pub struct Files {
     pub files: Result<PersonalFiles, String>,
     /// The history journal; `None` when learning is disabled.
     pub history: Option<Result<learning::Store, String>>,
+    /// The character table chosen on the page since the tool started (`settings.json` has it too).
+    romaji_choice: Mutex<Option<PathBuf>>,
 }
 
 impl Files {
@@ -37,16 +40,38 @@ impl Files {
             settings_path,
             files,
             history,
+            romaji_choice: Mutex::new(None),
         }
+    }
+
+    /// The files the settings name (apart from the character table, which `romaji` answers).
+    pub fn personal(&self) -> Option<&PersonalFiles> {
+        self.files.as_ref().ok()
+    }
+
+    /// The folder of the settings file: the character tables are in it.
+    pub fn folder(&self) -> Option<&Path> {
+        self.settings_path.as_deref()?.parent()
+    }
+
+    /// The character table now in use: the one chosen on the page, else the one the settings name.
+    pub fn romaji(&self) -> Option<PathBuf> {
+        if let Some(path) = self.romaji_choice.lock().ok()?.clone() {
+            return Some(path);
+        }
+        self.files.as_ref().ok()?.romaji.clone()
+    }
+
+    /// Writes `settings.json` to name this character table, and uses it from now on.
+    pub fn choose_romaji(&self, path: PathBuf, setting: &str) -> Result<(), String> {
+        let settings = self.settings_path.as_deref().ok_or("設定ファイルの場所がわかりません")?;
+        kakiume_core::set_setting(settings, "romaji", setting)?;
+        *self.romaji_choice.lock().map_err(|e| e.to_string())? = Some(path);
+        Ok(())
     }
 
     fn user_dictionary(&self) -> Option<&Path> {
         self.files.as_ref().ok()?.user_dictionary.as_deref()
-    }
-
-    /// The character table named by settings.lua.
-    pub fn romaji(&self) -> Option<&Path> {
-        self.files.as_ref().ok()?.romaji.as_deref()
     }
 }
 
@@ -63,7 +88,7 @@ pub struct Paths {
     learning: Option<String>,
     user_dictionary: Option<String>,
     dictionary: Option<String>,
-    /// Why settings.lua could not be read.
+    /// Why settings.json could not be read.
     error: Option<String>,
 }
 
@@ -298,13 +323,13 @@ fn save(path: &Path, words: &[Word]) -> Result<(), String> {
 pub fn dictionary_save(files: State<Files>, words: Vec<Word>) -> Result<(), String> {
     let path = files
         .user_dictionary()
-        .ok_or("ユーザー辞書は無効です（settings.lua の user_dictionary）。")?;
+        .ok_or("ユーザー辞書は無効です（settings.json の user_dictionary）。")?;
     save(path, &words)
 }
 
 /// Adds one word to the file as it is now: other editors' changes stay.
 fn register_into(path: Option<&Path>, word: &Word) -> Result<(), String> {
-    let path = path.ok_or("ユーザー辞書は無効です（settings.lua の user_dictionary）。")?;
+    let path = path.ok_or("ユーザー辞書は無効です（settings.json の user_dictionary）。")?;
     let entry = word.entry()?;
     if let Some(problem) = entry.problem() {
         return Err(problem.to_owned());
@@ -337,7 +362,7 @@ pub async fn dictionary_has_pos(files: State<'_, Files>) -> Result<Option<bool>,
 
 // ---- the settings page ----
 
-/// Opens the settings folder (`folder`) or settings.lua (`file`) with the desktop's default program.
+/// Opens the settings folder (`folder`) or settings.json (`file`) with the desktop's default program.
 #[tauri::command]
 pub fn open_settings(files: State<Files>, target: String) -> Result<(), String> {
     let path = files

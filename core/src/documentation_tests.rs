@@ -104,6 +104,52 @@ fn tap(c: &mut KakiumeContext, key: u32) -> Output {
     event(c, KEY_UP, key, 0)
 }
 
+// The settings the documents show are read by the loader (a snippet without `romaji` gets one).
+#[test]
+fn json_fences_in_docs_are_settings_the_loader_accepts() {
+    let fixture = Fixture::new();
+    fs::write(fixture.0.join("romaji.tsv"), "# romaji\n").unwrap();
+    fs::write(fixture.0.join("symbols.tsv"), "[symbols]\n").unwrap();
+    fs::write(fixture.0.join("final.tsv"), "n\tん\n").unwrap();
+    let mini = fixture.0.join("ipadic-utf8");
+    fs::create_dir_all(&mini).unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/ipadic-mini");
+    for entry in fs::read_dir(source).unwrap() {
+        let entry = entry.unwrap();
+        fs::copy(entry.path(), mini.join(entry.file_name())).unwrap();
+    }
+    let mut count = 0;
+    for (name, document) in DOCS {
+        for rest in document.split("```json\n").skip(1) {
+            let source = rest.split("```").next().unwrap();
+            let mut value: serde_json::Value =
+                serde_json::from_str(source).unwrap_or_else(|e| panic!("{name}: {e}: {source}"));
+            let object = value.as_object_mut().expect("a settings object");
+            object.entry("romaji").or_insert("romaji.tsv".into());
+            let path = fixture.0.join("settings.json");
+            fs::write(&path, value.to_string()).unwrap();
+            let result = config::load(&path, false);
+            assert!(result.is_ok(), "{name}: {:?}\n{source}", result.err());
+            count += 1;
+        }
+    }
+    assert!(count >= 8, "{count} settings examples");
+}
+
+#[test]
+fn the_example_settings_json_loads() {
+    let fixture = Fixture::new();
+    for file in ["romaji.tsv", "final.tsv", "symbols.tsv"] {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples").join(file);
+        fs::copy(source, fixture.0.join(file)).unwrap();
+    }
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/settings.json");
+    let path = fixture.0.join("settings.json");
+    fs::copy(source, &path).unwrap();
+    let settings = config::load(&path, true).unwrap();
+    assert!(settings.romaji.contains_key("ka") && settings.dictionary.is_some());
+}
+
 #[test]
 fn lua_fences_in_docs_use_the_current_loaders() {
     let fixture = Fixture::new();

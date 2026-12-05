@@ -26,7 +26,7 @@ bindings = {
 function keyevent() default() end
 )lua";
 static_assert(sizeof(KakiumeStyle) == 12 && offsetof(KakiumeStyle, underline) == 10);
-static_assert(sizeof(KakiumeKeyEvent) == 12 && sizeof(KakiumePhysicalKeyEvent) == 16);
+static_assert(sizeof(KakiumeKeyEvent) == 12 && sizeof(KakiumePhysicalKeyEvent) == 20);
 struct Result {
     KakiumeResult* p;
     explicit Result(KakiumeResult* v) : p(v) { assert(p && p->status == 0); }

@@ -37,6 +37,8 @@ const api = vi.hoisted(() => ({
   romajiSave: vi.fn(),
   romajiKeyNames: vi.fn(),
   romajiStamp: vi.fn(),
+  romajiTables: vi.fn(),
+  romajiSelect: vi.fn(),
   reloadIme: vi.fn(),
 }));
 vi.mock('./api', () => ({ api, errorText: (e: unknown) => String(e) }));
@@ -51,8 +53,51 @@ describe('ローマ字表の編集', () => {
     api.romajiCheck.mockResolvedValue(null);
     api.romajiSave.mockResolvedValue(undefined);
     api.romajiKeyNames.mockResolvedValue([{ name: 'At', glyph: '@' }]);
+    api.romajiTables.mockResolvedValue([
+      { name: 'romaji.tsv', current: true },
+      { name: 'kana.tsv', current: false },
+    ]);
+    api.romajiSelect.mockResolvedValue(undefined);
     romaji.filter = '';
     await romaji.load();
+  });
+
+  it('shiftMode は、見出しの下の設定の行。無ければ見出しごと足す。消せる', () => {
+    expect(romaji.shiftMode).toBe('');
+    romaji.shiftMode = 'fallback';
+    expect(romaji.lines.slice(3, 6).map((l) => [l.kind, l.text])).toEqual([
+      ['heading', '[romaji]'],
+      ['setting', 'shiftMode=fallback'],
+      ['comment', '# 基本'],
+    ]);
+    expect(romaji.shiftMode).toBe('fallback');
+    expect(romaji.dirty).toBe(true);
+    romaji.shiftMode = 'strict';
+    expect(romaji.lines.filter((l) => l.kind === 'setting').map((l) => l.text)).toEqual(['shiftMode=strict']);
+    romaji.shiftMode = '';
+    expect(romaji.lines.some((l) => l.kind === 'setting')).toBe(false);
+    expect(romaji.dirty).toBe(false);
+    romaji.undo();
+    expect(romaji.shiftMode).toBe('strict');
+  });
+
+  it('見出しがない表では、shiftMode を足すと見出しをファイルの先頭に置く', async () => {
+    api.romajiLoad.mockResolvedValue({ path: '/x', stamp: 'a', lines: [comment('# 基本'), rules('KA か', ['KA'], ['か'])] });
+    await romaji.load();
+    romaji.shiftMode = 'ignore';
+    expect(romaji.lines.slice(0, 3).map((l) => l.kind)).toEqual(['heading', 'setting', 'blank']);
+    expect(romaji.groups.map((g) => g.title && titleOf(g.title))).toEqual(['基本']);
+  });
+
+  it('使う表を選ぶと、settings.json を書き換えて読み直し、IME に反映させる', async () => {
+    expect(romaji.tables.map((t) => t.name)).toEqual(['romaji.tsv', 'kana.tsv']);
+    expect(await romaji.select('kana.tsv')).toBe(true);
+    expect(api.romajiSelect).toHaveBeenCalledWith('kana.tsv');
+    expect(api.reloadIme).toHaveBeenCalled();
+    expect(romaji.notice).toContain('表を切り替えました');
+    api.romajiSelect.mockRejectedValue('読めません');
+    expect(await romaji.select('x.tsv')).toBe(false);
+    expect(romaji.error).toBe('読めません');
   });
 
   it('コメントを見出しにして、規則をまとまりにする。続くコメントは説明', () => {

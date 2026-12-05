@@ -1,0 +1,25 @@
+{
+  "romaji": "romaji.tsv",
+  "final": "final.tsv",
+  "symbols": "symbols.tsv",
+  "keyevent": "keyevent.lua",
+  "dictionaries": [
+    { "format": "kakiume-binary", "path": "mozc.kdict" }
+  ],
+  "conversion": {
+    "backend": "zenz",
+    "model": "models/zenz-v3-small-Q5_K_M.gguf"
+  },
+  "learning": {
+    "enabled": true,
+    "path": "learning.tsv"
+  },
+  "user_dictionary": {
+    "enabled": true,
+    "path": "user_dictionary.tsv"
+  },
+  "appearance": {
+    "preedit": { "foreground": "#202020", "background": "#FFF2B3", "underline": "solid" },
+    "converting": { "foreground": "#FFFFFF", "background": "#3467B2", "underline": "bold" }
+  }
+}

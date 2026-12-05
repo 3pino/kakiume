@@ -1,5 +1,5 @@
 -- メジロ式（同時押し入力）のキー制御スクリプト。~/.kakiume/mejiro.lua にコピーし、
--- settings.lua に keyevent = "mejiro.lua" を指定する。docs/mejiro.md 参照。
+-- settings.json に "keyevent": "mejiro.lua" を指定する。docs/mejiro.md 参照。
 --
 -- どれかのキーを離した時点で、押されているキー全部（key + pressed）を1つの和音として読む。
 -- 各手は「子音 (S K N T)」「母音 (I A U Y)」「追加音 (n t k)」「長音 (l)」。左右とも同じ表を使う。

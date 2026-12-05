@@ -1,15 +1,16 @@
 # 文字変換表（romaji.tsv）・末尾の規則（final.tsv）・記号（symbols.tsv）
 
-`settings.lua` の `romaji` に、文字変換表のファイル `romaji.tsv` を指定する。書いた規則だけを使う（表全体を置き換える）。通常の日本語配列には、全規則を含む [`examples/romaji.tsv`](../examples/romaji.tsv) をコピーして編集する。入力の末尾でだけ使う規則は別ファイル `final.tsv`（[下](#finaltsv)）、記号・括弧の変換候補は別ファイル `symbols.tsv`（[下](#symbolstsv)）。設定ファイル全体の構成は [configuration.md](configuration.md)、キー名は [key-names.md](key-names.md)、キー制御（`insert` など）は [keyevent.md](keyevent.md)。
+`settings.json` の `romaji` に、文字変換表のファイル `romaji.tsv` を指定する。`~/.kakiume` に表を何枚か置いておき、[kakiume ツール](tool.md#ローマ字表)のローマ字表のページで使う表を選べる（ローマ字の表、かな配列の表、…）。書いた規則だけを使う（表全体を置き換える）。通常の日本語配列には、全規則を含む [`examples/romaji.tsv`](../examples/romaji.tsv) をコピーして編集する。入力の末尾でだけ使う規則は別ファイル `final.tsv`（[下](#finaltsv)）、記号・括弧の変換候補は別ファイル `symbols.tsv`（[下](#symbolstsv)）。設定ファイル全体の構成は [configuration.md](configuration.md)、キー名は [key-names.md](key-names.md)、キー制御（`insert` など）は [keyevent.md](keyevent.md)。
 
-```lua
--- ~/.kakiume/settings.lua
-return {
-  romaji = "romaji.tsv",   -- このファイルからの相対パス
-  final = "final.tsv",     -- 省略すると、末尾の n を「ん」にするような規則はない
-  symbols = "symbols.tsv", -- 省略すると、記号・括弧の変換候補は出ない
+```json
+{
+  "romaji": "romaji.tsv",
+  "final": "final.tsv",
+  "symbols": "symbols.tsv"
 }
 ```
+
+（`~/.kakiume/settings.json`。パスはこのファイルからの相対パス。`final` を省略すると、末尾の n を「ん」にするような規則はない。`symbols` を省略すると、記号・括弧の変換候補は出ない。）
 
 Lua の表（`romaji = {...}`、`.lua` ファイル）は使えない。以前のファイルは `romaji.tsv` に書き直す。
 
@@ -29,7 +30,7 @@ Exclam	！
 - **キー列**は[キー名](key-names.md)。標準の書き方は大文字（`KA` は K→A、`Exclam`、`Lbracket`、`F12`、`EnterA`、数字キーは `N1`）。英小文字は1キーずつ大文字として読み（`ka` は `KA`）、名前の外の数字は数字キー（`1` は `N1`）として読むので、小文字で書いてもよい。`NMinus` のように両方を続けてよい。同じキーを二度書くとエラー（行番号つき）。
 - **出力**はそのままの文字列。
 - **残す入力**は、出力を出したあと次の入力に残す文字列。`BB っ B` は、`BB` を消費して「っ」を出力し、`B` を次の入力に残す（`BBA` → っ＋ば）。キーより短いローマ字列（`-` と `'` も可。大文字で書いても小文字として読む）。
-- 入力の末尾でだけ使う規則は `romaji.tsv` ではなく `final.tsv` に書く（`[final]` 見出しはエラー）。見出しは `[romaji]` だけ（ファイルに 1 つだけ、規則の前に書く。省略してもよい）。規則をまとめるには、下の「コメントとグループ」。
+- 入力の末尾でだけ使う規則は `romaji.tsv` ではなく `final.tsv` に書く（`[final]` 見出しはエラー）。見出しは `[romaji]` だけ（ファイルに 1 つだけ、規則の前に書く。省略してもよい）。表の設定（`shiftMode=fallback`）は、この見出しの下に 1 行ずつ書く（[下](#shift-の扱いshiftmode)）。規則をまとめるには、下の「コメントとグループ」。
 - 文字として書きたい `\ , | #` と空白は、`\\`・`\,`・`\|`・`\#`・`\s`（空白）・`\t`（TAB）。`#` と `@` は、フィールドの先頭でだけ特別。
 
 ### まとめて書く（カンマ区切り）
@@ -49,6 +50,37 @@ N1,N2,N3	1,2,3
 ```
 
 上は、`SA`・`SI`・…、`KYA`・`KYU`・`KYO`、`XTU`・`LTU`（どちらも「っ」）、`BB`・`CC`・…（それぞれ「っ」を出力して B・C・… を残す）、`N1`・`N2`・`N3`（そのまま出力）の規則になる。[kakiume ツール](tool.md#ローマ字表)は、この1行をセルで編集する（行はこのまま保つ）。
+
+### Shift の扱い（shiftMode）
+
+かな入力の表では、`3` と `Shift+3` を別の入力として扱いたい。`[romaji]` の下に `shiftMode=…` と書くと、Shift を押して文字を打つキーを、**Shift なしのキーと Shift の組で**見る。`Shift+3` は、配列が `#` を出すキーでも、`Shift>3` と書いた規則に当たる。
+
+```tsv
+[romaji]
+	shiftMode=fallback
+
+3	あ
+Shift>3	ぁ
+```
+
+| 値 | 動き |
+|---|---|
+| `ignore` | Shift を無視し、常に Shift なしのキーの規則を使う（`Shift>` の規則は使わない） |
+| `fallback` | `Shift>3` の規則を優先し、なければ `3` の規則を使う |
+| `strict` | `Shift>3` の規則だけを使い、なければ何もしない（キーは消費される） |
+
+書かないと、これまでどおり（ローマ字入力の表向け）: Shift を押して出た文字をそのまま打つ（Shift+1 は `!` = `Exclam`）。Shift と、文字以外のキー（Enter・矢印・スペースなど）は、どの値でもこの設定の対象にならない（キー割り当て `bindings` が先に動く）。
+
+- 「Shift なしのキー」を知るのはアダプターの仕事。**Windows** は、Shift を離したときの入力文字から求める（どの配列でも）。**Linux (fcitx5)** は、キーコードと、Shift で出た記号から求める（**US 配列と JIS 配列だけ**。他の配列の記号キーは、Shift なしのキーを特定できず、押したとおりの文字を使う）。英字と数字はどの配列でもよい。
+- `Shift>Lbracket` のように、Shift なしのキーの名前で書く。
+
+### 円記号キーとバックスラッシュキー
+
+JIS 配列の「¥」キーと「ろ」キーは別のキー。「ろ」キーが `Backslash`、「¥」キーが **`Yen`**（Shift なしの名前。Shift+¥ は `Shift>Yen`）。US 配列の `\` キーは `Backslash`。表に `Yen` の規則がないときは、「¥」キーも `Backslash` として扱う（以前の表はそのまま動く）。両方を別の規則にするときだけ、`Yen` を書く。
+
+### 濁点・半濁点（゛ ゜）
+
+規則の出力が `゛`（U+309B）または `゜`（U+309C）だけのとき、直前のかなにつけて 1 文字にする（か ゛ → が、は ゜ → ぱ、う ゛ → ゔ）。カタカナも同じ。つけられない文字のあとは、`゛` をそのまま入れる。かな配列の `@`・`[` のキーに使う。つけたあと、Backspace はその文字を消す（に戻すのではない）。
 
 ### コメントとグループ
 
@@ -74,7 +106,7 @@ kya	きゃ
 
 ## final.tsv
 
-入力の**末尾にあるときだけ**、確定・変換開始時に適用する規則（`n ん` は末尾の `n` を「ん」にする）を書くファイル。`settings.lua` の `final` で指定する。標準は [`examples/final.tsv`](../examples/final.tsv)。書き方は `romaji.tsv` と同じ1行1規則だが、**キー列と出力だけ**（残す入力・オプション・`|` は使えない）で、見出しはない。`romaji.tsv` のキーと重なるとエラー（行番号つき）。
+入力の**末尾にあるときだけ**、確定・変換開始時に適用する規則（`n ん` は末尾の `n` を「ん」にする）を書くファイル。`settings.json` の `final` で指定する。標準は [`examples/final.tsv`](../examples/final.tsv)。書き方は `romaji.tsv` と同じ1行1規則だが、**キー列と出力だけ**（残す入力・オプション・`|` は使えない）で、見出しはない。`romaji.tsv` のキーと重なるとエラー（行番号つき）。
 
 ```final
 # キー列  出力
@@ -83,7 +115,7 @@ n	ん
 
 ## symbols.tsv
 
-記号の変換候補（`[symbols]`）と括弧の組（`[brackets]`）を書くファイル。`settings.lua` の `symbols` で指定する。標準は [`examples/symbols.tsv`](../examples/symbols.tsv)。`romaji.tsv` で記号を出力するキー（`Exclam = ！`、`Lbracket = 「` など）は、`romaji.tsv` に個別に書く。
+記号の変換候補（`[symbols]`）と括弧の組（`[brackets]`）を書くファイル。`settings.json` の `symbols` で指定する。標準は [`examples/symbols.tsv`](../examples/symbols.tsv)。`romaji.tsv` で記号を出力するキー（`Exclam = ！`、`Lbracket = 「` など）は、`romaji.tsv` に個別に書く。
 
 ```symbols
 # 1行が1グループ。記号を空白（または TAB）で並べる

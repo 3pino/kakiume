@@ -2,13 +2,14 @@
 
 ローマ字入力の代わりに、同時押しの和音でかなを入力する。専用の機能はコアにはなく、Lua のキー制御スクリプト [`examples/mejiro.lua`](../examples/mejiro.lua) だけで動く。Windows・Linux で同じファイルを使う。
 
-```lua
--- ~/.kakiume/settings.lua
-return {
-  romaji = "romaji.tsv",
-  keyevent = "mejiro.lua", -- examples/mejiro.lua をコピーしたもの
+```json
+{
+  "romaji": "romaji.tsv",
+  "keyevent": "mejiro.lua"
 }
 ```
+
+（`~/.kakiume/settings.json`。`mejiro.lua` は `examples/mejiro.lua` をコピーしたもの。）
 
 `mejiro.lua` は `bindings` を持つ。IME オン中の Space・Enter・Escape・Backspace は和音のキーなので、標準の割り当て（変換・確定など）は使わない。IME オフ中は通常のキーで、Henkan で IME オンに戻る。矢印はアプリへ渡る。
 

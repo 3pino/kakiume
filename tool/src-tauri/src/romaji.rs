@@ -7,7 +7,7 @@
 use crate::commands::Files;
 use kakiume_core::romaji_tsv::{self, Cells, Document, Line};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tauri::State;
 
 /// One line of the file. The cells are as written in the file (escapes included: `\,` is a comma).
@@ -102,19 +102,87 @@ fn stamp(path: &Path) -> String {
 /// The stamp of the file now: it differs from the one `romaji_load` gave when the file changed since.
 #[tauri::command]
 pub fn romaji_stamp(files: State<Files>) -> Option<String> {
-    files.romaji().map(stamp)
+    files.romaji().map(|path| stamp(&path))
 }
 
 /// Opens the file with the desktop's default program.
 #[tauri::command]
 pub fn romaji_open(files: State<Files>) -> Result<(), String> {
-    let path = files.romaji().ok_or("settings.lua に romaji = \"romaji.tsv\" がありません。")?;
+    let path = files.romaji().ok_or(NO_TABLE)?;
     let result = if cfg!(windows) {
-        std::process::Command::new("notepad.exe").arg(path).spawn()
+        std::process::Command::new("notepad.exe").arg(&path).spawn()
     } else {
-        std::process::Command::new("xdg-open").arg(path).spawn()
+        std::process::Command::new("xdg-open").arg(&path).spawn()
     };
     result.map(|_| ()).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+const NO_TABLE: &str = "settings.json に \"romaji\": \"romaji.tsv\" がありません。";
+
+/// A character table the page can switch to.
+#[derive(Serialize)]
+pub struct Table {
+    /// What `settings.json` says for it: the file name (the file is next to `settings.json`) or its path.
+    name: String,
+    current: bool,
+}
+
+/// The character tables: the `.tsv` files next to `settings.json` that read as one (the files the
+/// settings use for something else are left out), and the table in use even if it is elsewhere.
+#[tauri::command]
+pub fn romaji_tables(files: State<Files>) -> Vec<Table> {
+    tables(&files)
+}
+
+fn tables(files: &Files) -> Vec<Table> {
+    let current = files.romaji();
+    let mut tables = Vec::new();
+    if let Some(folder) = files.folder() {
+        let other: Vec<&Path> = files
+            .personal()
+            .into_iter()
+            .flat_map(|found| [&found.learning, &found.user_dictionary, &found.symbols, &found.final_rules])
+            .flatten()
+            .map(PathBuf::as_path)
+            .collect();
+        let mut names: Vec<String> = std::fs::read_dir(folder)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.path().extension().is_some_and(|e| e.eq_ignore_ascii_case("tsv")))
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .collect();
+        names.sort();
+        for name in names {
+            let path = folder.join(&name);
+            let in_use = current.as_deref() == Some(path.as_path());
+            if !in_use && other.contains(&path.as_path()) {
+                continue;
+            }
+            // Reads as a table: the check that loading it would make.
+            let reads = std::fs::read_to_string(&path)
+                .is_ok_and(|text| kakiume_core::check_romaji(&text, &name).is_ok());
+            if !in_use && !reads {
+                continue;
+            }
+            tables.push(Table { name, current: in_use });
+        }
+    }
+    if let Some(path) = current.filter(|_| !tables.iter().any(|table| table.current)) {
+        tables.insert(0, Table { name: path.display().to_string(), current: true });
+    }
+    tables
+}
+
+/// Uses the character table `name` (one of `romaji_tables`): writes it to `settings.json`.
+#[tauri::command]
+pub fn romaji_select(files: State<Files>, name: String) -> Result<(), String> {
+    if !tables(&files).iter().any(|table| table.name == name) {
+        return Err(format!("{name}: 文字変換表として読めるファイルではありません。"));
+    }
+    let folder = files.folder().ok_or("設定フォルダーがわかりません")?;
+    let path = if Path::new(&name).is_absolute() { PathBuf::from(&name) } else { folder.join(&name) };
+    files.choose_romaji(path, &name)
 }
 
 /// One item for each key: a single item is copied to all of them; none is empty ones.
@@ -137,6 +205,7 @@ fn lines_of(document: &Document) -> Vec<LineText> {
             Line::Blank => LineText::plain("blank", ""),
             Line::Comment(text) => LineText::plain("comment", text),
             Line::Heading => LineText::plain("heading", "[romaji]"),
+            Line::Setting { text, .. } => LineText::plain("setting", text),
             Line::Rules { text, cells, .. } => LineText {
                 keys: cells.keys.clone(),
                 outputs: each_key(&cells.outputs, cells.keys.len()),
@@ -188,14 +257,14 @@ pub fn romaji_key_names() -> Vec<KeyName> {
         .collect()
 }
 
-/// The character table, or `None` when settings.lua does not name one.
+/// The character table, or `None` when settings.json does not name one.
 #[tauri::command]
 pub fn romaji_load(files: State<Files>) -> Result<Option<RomajiFile>, String> {
     let Some(path) = files.romaji() else {
         return Ok(None);
     };
-    let stamp = stamp(path);
-    Ok(Some(RomajiFile { path: path.display().to_string(), stamp, lines: lines_of(&read(path)?) }))
+    let stamp = stamp(&path);
+    Ok(Some(RomajiFile { path: path.display().to_string(), stamp, lines: lines_of(&read(&path)?) }))
 }
 
 /// Why this table cannot be saved (`None` when it can), as loading it would say.
@@ -206,8 +275,8 @@ pub fn romaji_check(lines: Vec<LineText>) -> Option<String> {
 
 #[tauri::command]
 pub fn romaji_save(files: State<Files>, lines: Vec<LineText>) -> Result<(), String> {
-    let path = files.romaji().ok_or("settings.lua に romaji = \"romaji.tsv\" がありません。")?;
-    save(path, &lines)
+    let path = files.romaji().ok_or(NO_TABLE)?;
+    save(&path, &lines)
 }
 
 fn save(path: &Path, lines: &[LineText]) -> Result<(), String> {
@@ -302,6 +371,17 @@ mod tests {
         lines[3].keys = vec![String::new()];
         assert!(romaji_check(lines).is_some());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_setting_of_the_table_is_a_line_that_stays_as_written() {
+        let source = "# memo\n\n[romaji]\n\tshiftMode=fallback\n\n# group\nQ\tた\n";
+        let lines = lines_of(&romaji_tsv::parse(source, "t.tsv").unwrap());
+        let kinds: Vec<&str> = lines.iter().map(|l| l.kind.as_str()).collect();
+        assert_eq!(kinds, ["comment", "blank", "heading", "setting", "blank", "comment", "rules"]);
+        // (Lines are read without the space around them.)
+        assert_eq!(text_of(&lines), source.replace("\tshiftMode", "shiftMode"));
+        assert!(romaji_check(lines).is_none());
     }
 
     fn read_lines(path: &Path) -> Vec<LineText> {

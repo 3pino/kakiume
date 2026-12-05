@@ -3,7 +3,7 @@
 -- ルール1: モディファイア扱いされるキーは対象外。
 -- A↓ B↓ C↓ C↑ で key="C", modifiers={A=true,B=true} として発動する。
 -- 修飾に使ったAとBは、自身の解放では発動しない。
--- settings.lua: keyevent = "macros2.lua" （romaji.tsv とは別に指定）。
+-- settings.json: "keyevent": "macros2.lua" （romaji.tsv とは別に指定）。
 -- ルール2: modifierslr は左右を区別する。LShift を押しながら A を押すと、
 -- key = "A", modifiers.Shift = true, modifierslr.LShift = true となる。
 -- ルール3: bindingsを照合後、before_bindings → 適用可否確認・実行 → after_bindings。

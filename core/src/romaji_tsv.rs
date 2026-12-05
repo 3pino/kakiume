@@ -89,6 +89,8 @@ pub enum Line {
     Comment(String),
     /// The `[romaji]` heading (a romaji.tsv may have one; the rules do not depend on it).
     Heading,
+    /// A setting of the table (`shiftMode=fallback`), as written, under the `[romaji]` heading.
+    Setting { text: String, name: String, value: String },
     /// A rule line as written (with any trailing comment), its cells and the rules it stands for.
     Rules { text: String, cells: Cells, rules: Vec<Rule> },
 }
@@ -106,7 +108,9 @@ impl Document {
         for line in &self.lines {
             match line {
                 Line::Blank => {}
-                Line::Comment(text) | Line::Rules { text, .. } => out.push_str(text),
+                Line::Comment(text) | Line::Rules { text, .. } | Line::Setting { text, .. } => {
+                    out.push_str(text)
+                }
                 Line::Heading => out.push_str("[romaji]"),
             }
             out.push('\n');
@@ -118,7 +122,11 @@ impl Document {
     pub(crate) fn to_lua(&self) -> Result<String, String> {
         let mut romaji = Vec::new();
         let mut finals = Vec::new();
+        let mut settings = Vec::new();
         for line in &self.lines {
+            if let Line::Setting { name, value, .. } = line {
+                settings.push(format!("  {name} = {},\n", lua_string(value)));
+            }
             let Line::Rules { rules, .. } = line else { continue };
             for rule in rules {
                 let key = normalize_key(&rule.key);
@@ -129,6 +137,7 @@ impl Document {
             }
         }
         let mut out = String::from("return {\n");
+        out.extend(settings);
         let mut write_rules = |name: &str, rules: &[(String, String)]| {
             let _ = writeln!(out, "  {name} = {{");
             for (key, value) in rules {
@@ -179,12 +188,28 @@ fn parse_as(source: &str, name: &str, kind: Kind) -> Result<Document, String> {
             }
             return Err(at(match (kind, title.as_str()) {
                 (Kind::Final, _) => "a final.tsv has no headings: write one rule on each line".into(),
-                (_, "final") => "[final] is in final.tsv (settings.lua: final = \"final.tsv\")".into(),
+                (_, "final") => "[final] is in final.tsv (settings.json: \"final\": \"final.tsv\")".into(),
                 (_, "symbols" | "brackets") => {
-                    "[symbols] and [brackets] are in symbols.tsv (settings.lua: symbols = \"symbols.tsv\")".into()
+                    "[symbols] and [brackets] are in symbols.tsv (settings.json: \"symbols\": \"symbols.tsv\")".into()
                 }
                 _ => "a romaji.tsv has only the [romaji] heading: title a group of rules with a # line".into(),
             }));
+        } else if let Some((name, value)) = setting_of(text).filter(|_| kind == Kind::Romaji) {
+            if !document.lines.contains(&Line::Heading) {
+                return Err(at(format!("write {name} under the [romaji] heading")));
+            }
+            if document.lines.iter().any(|line| matches!(line, Line::Setting { name: seen, .. } if *seen == name)) {
+                return Err(at(format!("{name} is written once")));
+            }
+            match name.as_str() {
+                "shiftMode" => {
+                    if crate::config::ShiftMode::parse(&value).is_none() {
+                        return Err(at(format!("shiftMode is ignore, fallback or strict, not {value:?}")));
+                    }
+                }
+                _ => return Err(at(format!("unknown setting {name}; the setting of a table is shiftMode"))),
+            }
+            document.lines.push(Line::Setting { text: text.to_owned(), name, value });
         } else {
             let (cells, rules) = rules_of_line(text, kind).map_err(&at)?;
             for rule in &rules {
@@ -200,6 +225,14 @@ fn parse_as(source: &str, name: &str, kind: Kind) -> Result<Document, String> {
         }
     }
     Ok(document)
+}
+
+/// `name=value` on a line of its own: a setting of the table, not a rule.
+fn setting_of(text: &str) -> Option<(String, String)> {
+    let (name, value) = text.split_once('=')?;
+    let word = |text: &str| !text.is_empty() && !text.contains(char::is_whitespace);
+    (word(name) && word(value) && name.chars().all(|ch| ch.is_ascii_alphabetic()))
+        .then(|| (name.to_owned(), value.to_owned()))
 }
 
 /// Converts the text of a `romaji.tsv` into Lua source.

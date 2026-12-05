@@ -2,13 +2,14 @@
 
 通常の文字変換表は `romaji.tsv`、キー制御は `keyevent` スクリプトに分離する。
 
-```lua
--- ~/.kakiume/settings.lua
-return {
-    romaji = "romaji.tsv",
-    keyevent = "keyevent.lua", -- settings.lua からの相対パス
+```json
+{
+  "romaji": "romaji.tsv",
+  "keyevent": "keyevent.lua"
 }
 ```
+
+（`~/.kakiume/settings.json`。`keyevent` は `settings.json` からの相対パス。）
 
 `keyevent` 未指定時は [`examples/keyevent.lua`](../examples/keyevent.lua) の同梱版を使う。独自制御は `keyevent` に任意のファイル名を指定する。制御スクリプトにはグローバルな `keyevent()` と、必要に応じて `bindings` / フックを定義する。[`examples/macros2.lua`](../examples/macros2.lua) は独自制御のサンプル。
 
@@ -242,7 +243,7 @@ press("Enter") -- そのキーが押されたものとして default() と同じ
 `delete_all`:  未確定入力を全消去
 `ime_off`:     未確定入力を全消去し、英語モードにする。
 
-`katakana` / `hiragana` / `half_katakana` / `alphabet` / `half_alphabet` は**入力中 (input)** にも使える（`input` の bindings に書く。標準では F6〜F10）。Space と同じように変換を始め、**すべての文節**を指定の表記にして文節編集へ入る。以降は変換後と同じで、Enter で確定、文節ごとの切り替えもできる。`hiragana` / `katakana` / `half_katakana` で選んだ表記は、手動で選んだ候補として学習する。`alphabet` / `half_alphabet` の対象は打鍵した部分だけで、`insert` や固定表記の部分はそのまま残る（学習しない）。入力が空のときは適用できず `default()` へ戻る。
+`katakana` / `hiragana` / `half_katakana` / `alphabet` / `half_alphabet` は**入力中 (input)** にも使える（`input` の bindings に書く。標準では F6〜F10）。Space と同じように変換を始め、**入力全体を 1 つの文節にして**指定の表記にし、文節編集へ入る（変換が区切った文節は使わない。固定表記など、隣と組めない部分だけは別の文節）。変換中（Space のあと）に押したときは、選んでいる文節だけを変える。以降は変換後と同じで、Enter で確定、文節ごとの切り替えもできる。`hiragana` / `katakana` / `half_katakana` で選んだ表記は、手動で選んだ候補として学習する。`alphabet` / `half_alphabet` の対象は打鍵した部分だけで、`insert` や固定表記の部分はそのまま残る（学習しない）。入力が空のときは適用できず `default()` へ戻る。
 
 ### 文節編集中 (conversion)
 

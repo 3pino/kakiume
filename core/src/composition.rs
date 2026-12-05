@@ -1144,7 +1144,40 @@ impl KakiumeContext {
         true
     }
 
+    // The input is one clause when it is rewritten while typing, however the conversion split it:
+    // only text that may not join its neighbours (fixed text) stays apart.
+    fn merge_clauses(&mut self) {
+        let dict = self.settings.dictionary.as_ref();
+        let mut merged: Vec<ConversionSegment> = Vec::new();
+        let mut open: Option<InputText> = None;
+        for segment in std::mem::take(&mut self.segments) {
+            let source = segment.editable_source().filter(|_| !segment.fixed);
+            match (source, open.as_mut()) {
+                (Some(source), Some(open)) if joins(open, &source) => open.extend(source),
+                (Some(source), _) => {
+                    if let Some(done) = open.replace(source) {
+                        merged.push(source_segment(done, dict));
+                    }
+                }
+                (None, _) => {
+                    if let Some(done) = open.take() {
+                        merged.push(source_segment(done, dict));
+                    }
+                    merged.push(segment);
+                }
+            }
+        }
+        if let Some(done) = open {
+            merged.push(source_segment(done, dict));
+        }
+        self.segments = merged;
+        for index in 0..self.segments.len() {
+            self.refresh_segment(index);
+        }
+    }
+
     fn apply_to_all_segments(&mut self, command: Command) {
+        self.merge_clauses();
         for index in 0..self.segments.len() {
             if !self.segments[index].fixed {
                 self.focused_segment = index;

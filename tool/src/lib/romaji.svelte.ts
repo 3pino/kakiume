@@ -1,13 +1,16 @@
 import { osName } from '@3pino/app-kit-web/core/platform';
-import { api, errorText, type KeyName, type LineText } from './api';
+import { api, errorText, type KeyName, type LineText, type RomajiTable } from './api';
 import { matches } from './filter';
 import { addItem, removeItem, setValue, type Field } from './romajiGrid';
+
+/** 表の設定 shiftMode（Shift の扱い。`''` は書いていない） */
+export type ShiftMode = '' | 'ignore' | 'fallback' | 'strict';
 
 /** 画面の 1 行。`key` は描画用の印 */
 export type Line = LineText & { key: number };
 
 /** 規則のない行（空行・コメント） */
-const textLine = (kind: 'blank' | 'comment', text = ''): LineText => ({
+const textLine = (kind: 'blank' | 'comment' | 'setting', text = ''): LineText => ({
   kind,
   text,
   keys: [],
@@ -98,7 +101,7 @@ class RomajiStore {
   external = $state(false);
   /** 保存している間（IME の読み直しを含む） */
   saving = $state(false);
-  /** settings.lua に romaji の指定がない */
+  /** settings.json に romaji の指定がない */
   disabled = $state(false);
   loaded = $state(false);
   filter = $state('');
@@ -192,6 +195,33 @@ class RomajiStore {
     this.lines = [...lines, ...this.lines.slice(this.headingAt)];
     this.schedule();
   }
+  /** 表の設定 shiftMode の値（書いてなければ `''`） */
+  get shiftMode(): ShiftMode {
+    const found = this.lines.find((l) => l.kind === 'setting');
+    const value = found?.text.trim().replace(/^shiftMode\s*=\s*/, '') ?? '';
+    return value === 'ignore' || value === 'fallback' || value === 'strict' ? value : '';
+  }
+  /** shiftMode を変える（`''` で消す）。見出し `[romaji]` がなければ、ファイルの先頭に足す */
+  set shiftMode(value: ShiftMode) {
+    if (value === this.shiftMode) return;
+    this.checkpoint();
+    const at = this.lines.findIndex((l) => l.kind === 'setting');
+    if (value === '') {
+      if (at >= 0) this.lines.splice(at, 1);
+    } else if (at >= 0) {
+      this.lines[at] = { ...this.lines[at], text: `shiftMode=${value}` };
+    } else {
+      const added: Line[] = [line(textLine('setting', `shiftMode=${value}`))];
+      if (this.headingAt < 0) {
+        added.unshift(line({ ...textLine('blank'), kind: 'heading', text: '[romaji]' }));
+        this.lines.splice(0, 0, ...added, line(textLine('blank')));
+      } else {
+        this.lines.splice(this.headingAt + 1, 0, ...added);
+      }
+    }
+    this.schedule();
+  }
+
   /** 見出しのあと（メモがないときは全部）のグループ */
   groups = $derived(groupsOf(this.hasMemo ? this.lines.slice(this.headingAt + 1) : this.lines));
 
@@ -203,9 +233,31 @@ class RomajiStore {
     return group.items.filter((l) => matches(this.filter, [...l.keys, ...l.outputs, ...l.pendings]));
   }
 
+  /** 使える文字変換表 */
+  tables = $state.raw<RomajiTable[]>([]);
+
+  /**
+   * 使う表を切り替える（編集中の変更は捨てるので、呼び出し側が確かめてから）。settings.json を書き換え、読み直し、IME に反映させる
+   */
+  async select(name: string): Promise<boolean> {
+    this.saving = true;
+    try {
+      await api.romajiSelect(name);
+      await this.load();
+      this.notice = await this.reloadIme('表を切り替えました');
+      return true;
+    } catch (e) {
+      this.error = errorText(e);
+      return false;
+    } finally {
+      this.saving = false;
+    }
+  }
+
   async load(): Promise<void> {
     try {
       if (this.names.length === 0) this.names = await api.romajiKeyNames();
+      this.tables = await api.romajiTables();
       const file = await api.romajiLoad();
       this.disabled = file === null;
       this.path = file?.path ?? null;
@@ -377,7 +429,7 @@ class RomajiStore {
       // 書き直した行を読み込み直す（グループは展開されている）
       await this.load();
       this.notice = '保存しました。fcitx5 を再起動しています…';
-      this.notice = await this.reloadIme();
+      this.notice = await this.reloadIme('保存しました');
       return true;
     } catch (e) {
       this.error = errorText(e);
@@ -388,14 +440,14 @@ class RomajiStore {
   }
 
   /** 動いている IME に設定を反映させる（Linux は fcitx5 の再起動）。結果を伝える文を返す */
-  private async reloadIme(): Promise<string> {
+  private async reloadIme(done: string): Promise<string> {
     try {
-      if ((await api.reloadIme()) === 'done') return '保存して、fcitx5 を再起動しました。';
+      if ((await api.reloadIme()) === 'done') return `${done}。fcitx5 を再起動しました。`;
       return osName() === 'windows'
-        ? '保存しました。入力先のアプリを再起動すると反映されます。'
-        : '保存しました。fcitx5 を再起動すると反映されます。';
+        ? `${done}。入力先のアプリを再起動すると反映されます。`
+        : `${done}。fcitx5 を再起動すると反映されます。`;
     } catch (e) {
-      return `保存しましたが、fcitx5 を再起動できませんでした: ${errorText(e)}`;
+      return `${done}が、fcitx5 を再起動できませんでした: ${errorText(e)}`;
     }
   }
 

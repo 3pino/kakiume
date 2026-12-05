@@ -43,7 +43,7 @@
   </PanelBar>
 
   {#if dictionary.disabled}
-    <div class="page-notes"><p class="empty">ユーザー辞書は無効です（settings.lua の user_dictionary）。</p></div>
+    <div class="page-notes"><p class="empty">ユーザー辞書は無効です（settings.json の user_dictionary）。</p></div>
   {:else}
     <div class="page-tools">
       <TextInput class="filter" bind:value={dictionary.filter} placeholder="絞り込み" aria-label="絞り込み" />

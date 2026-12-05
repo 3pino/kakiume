@@ -1,5 +1,5 @@
-//! The command line: `kakiume-tool [--page history|dictionary|romaji|settings] [--settings <settings.lua>]`
-//! and `kakiume-tool --register [--reading <hiragana>] [--surface <text>] [--settings <settings.lua>]`.
+//! The command line: `kakiume-tool [--page history|dictionary|romaji|settings] [--settings <settings.json>]`
+//! and `kakiume-tool --register [--reading <hiragana>] [--surface <text>] [--settings <settings.json>]`.
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,7 +37,7 @@ pub struct Options {
     pub register: Option<(String, String)>,
 }
 
-const USAGE: &str = "usage: kakiume-tool [--page history|dictionary|romaji|settings] [--settings settings.lua]\n       kakiume-tool --register [--reading <hiragana>] [--surface <text>] [--settings settings.lua]";
+const USAGE: &str = "usage: kakiume-tool [--page history|dictionary|romaji|settings] [--settings settings.json]\n       kakiume-tool --register [--reading <hiragana>] [--surface <text>] [--settings settings.json]";
 
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
     let mut options = Options {

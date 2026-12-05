@@ -36,7 +36,7 @@
   </PanelBar>
 
   {#if history.disabled}
-    <div class="page-notes"><p class="empty">学習は無効です（settings.lua の learning）。</p></div>
+    <div class="page-notes"><p class="empty">学習は無効です（settings.json の learning）。</p></div>
   {:else}
     <div class="page-tools">
       <TextInput class="filter" bind:value={history.filter} placeholder="絞り込み" aria-label="絞り込み" />

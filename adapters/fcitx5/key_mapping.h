@@ -64,13 +64,42 @@ static inline uint32_t kakiume_key_code(fcitx::KeySym sym) {
     case FcitxKey_KP_Divide: return '/';
     case FcitxKey_KP_Decimal: return '.';
     case FcitxKey_KP_Equal: return '=';
-    case FcitxKey_yen: return '\\'; // Yen sign on JIS layouts is the backslash key.
+    case FcitxKey_yen: return KAKIUME_KEY_YEN; // The yen key of JIS keyboards; the ro key types a backslash.
     default: break;
     }
     // Remaining printable symbols: the layout-resolved character itself.
     uint32_t ch = fcitx::Key::keySymToUnicode(sym);
-    if (ch >= '!' && ch != 0x7f && ch < KAKIUME_KEY_INTL_BACKSLASH) return ch == 0xa5 || ch == 0xffe5 ? '\\' : ch;
+    if (ch >= '!' && ch != 0x7f && ch < KAKIUME_KEY_INTL_BACKSLASH) return ch == 0xa5 || ch == 0xffe5 ? KAKIUME_KEY_YEN : ch;
     return 0;
+}
+
+// The key without Shift (`3` for the key that types `#`), from the keycode and what Shift made of
+// it, for the US and the JIS keyboards; 0 when it is not known (the core then uses the typed key).
+// Digits and , . / are the same keys on both; the other symbol keys differ, and the symbol Shift
+// gives tells which keyboard it is.
+static inline uint32_t kakiume_base_code(const fcitx::Key& key, uint32_t code) {
+    if (!key.states().test(fcitx::KeyState::Shift)) return code;
+    if (code >= 'A' && code <= 'Z') return code;
+    const int keycode = key.code();
+    if (keycode >= 10 && keycode <= 18) return '1' + (keycode - 10);
+    if (keycode == 19) return '0';
+    const fcitx::KeySym sym = key.sym();
+    switch (keycode) {
+    case 20: return '-';
+    case 21: return sym == FcitxKey_asciitilde ? '^' : sym == FcitxKey_plus ? '=' : 0;
+    case 34: return sym == FcitxKey_grave ? '@' : sym == FcitxKey_braceleft ? '[' : 0;
+    case 35: return sym == FcitxKey_braceleft ? '[' : sym == FcitxKey_braceright ? ']' : 0;
+    case 47: return ';';
+    case 48: return sym == FcitxKey_asterisk ? ':' : sym == FcitxKey_quotedbl ? '\'' : 0;
+    case 49: return '`';
+    case 51: return sym == FcitxKey_braceright ? ']' : sym == FcitxKey_bar ? '\\' : 0;
+    case 59: return ',';
+    case 60: return '.';
+    case 61: return '/';
+    case 97: return '\\'; // The ro key of JIS keyboards.
+    case 132: return KAKIUME_KEY_YEN;
+    default: return 0;
+    }
 }
 
 // Fills event; returns false when the key cannot be represented.
@@ -86,7 +115,7 @@ static inline bool kakiume_event_for_key(const fcitx::Key& key, bool release, Ka
     // state includes a modifier while pressed and excludes it once released.
     if (uint32_t own = kakiume_modifier_bit(key.sym())) mods = release ? (mods & ~own) : (mods | own);
     *event = {static_cast<uint32_t>(release ? KAKIUME_KEY_UP : KAKIUME_KEY_DOWN), code, mods,
-              kakiume_physical_token(key)};
+              kakiume_physical_token(key), kakiume_base_code(key, code)};
     return true;
 }
 

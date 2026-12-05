@@ -102,6 +102,7 @@ describe('押したキー', () => {
     expect(tokenOf(ev('F25'), names)).toBeNull();
     expect(tokenOf(ev('Convert'), names)).toBe('Henkan');
     expect(tokenOf(ev('\\', 'IntlBackslash'), names)).toBe('Intlbackslash');
+    expect(tokenOf(ev('\\', 'IntlYen'), names)).toBe('Yen');
     expect(tokenOf(ev('Shift', 'ShiftLeft'), names)).toBeNull();
   });
 

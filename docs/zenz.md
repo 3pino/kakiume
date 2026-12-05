@@ -9,30 +9,30 @@
 3. `~/.kakiume/models/zenz-v3-small-Q5_K_M.gguf` に配置する。Windows は `%USERPROFILE%\.kakiume\models\`。
 4. 入力先アプリを完全に再起動する。
 
-`settings.lua` の例:
+`settings.json` の例:
 
-```lua
-return {
-  romaji = "romaji.tsv",
-  dictionaries = {{format = "kakiume-binary", path = "mozc.kdict"}},
-  conversion = {
-    backend = "zenz",
-    model = "models/zenz-v3-small-Q5_K_M.gguf",
-    model_version = "v3",
-    threads = 2,
-    gpu_layers = 0,
-    inference_limit = 2,
-    candidates = 0,
-    english = true,
-    numbers = true,
-    margin = 1.0,
-    live_window = 15,
-    live_context = 15,
-  },
+```json
+{
+  "romaji": "romaji.tsv",
+  "dictionaries": [{ "format": "kakiume-binary", "path": "mozc.kdict" }],
+  "conversion": {
+    "backend": "zenz",
+    "model": "models/zenz-v3-small-Q5_K_M.gguf",
+    "model_version": "v3",
+    "threads": 2,
+    "gpu_layers": 0,
+    "inference_limit": 2,
+    "candidates": 0,
+    "english": true,
+    "numbers": true,
+    "margin": 1.0,
+    "live_window": 15,
+    "live_context": 15
+  }
 }
 ```
 
-`conversion` を省略しても zenz／ライブ変換が既定。ただし省略時のモデル探索先は常にホーム内の `.kakiume/models/zenz-v3-small-Q5_K_M.gguf`。明示した `model` の相対パスは `settings.lua` 基準で、`~/` も使える。
+`conversion` を省略しても zenz／ライブ変換が既定。ただし省略時のモデル探索先は常にホーム内の `.kakiume/models/zenz-v3-small-Q5_K_M.gguf`。明示した `model` の相対パスは `settings.json` 基準で、`~/` も使える。
 
 | 設定 | 既定値 | 意味 |
 |---|---|---|
