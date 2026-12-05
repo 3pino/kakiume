@@ -63,6 +63,7 @@ export const api = {
   romajiCheck: (lines: LineText[]) => invoke<string | null>('romaji_check', { lines }),
   romajiSave: (lines: LineText[]) => invoke<void>('romaji_save', { lines }),
   openSettings: (target: 'folder' | 'file') => invoke<void>('open_settings', { target }),
+  openDevtools: () => invoke<void>('open_devtools'),
   quit: () => invoke<void>('quit'),
 };
 

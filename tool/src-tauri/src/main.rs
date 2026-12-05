@@ -60,6 +60,7 @@ fn main() {
             romaji::romaji_check,
             romaji::romaji_save,
             commands::open_settings,
+            commands::open_devtools,
             commands::quit,
         ])
         .setup(move |app| {

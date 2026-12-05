@@ -18,7 +18,6 @@
   import { ui } from '../lib/ui.svelte';
   import KeyCapture from './KeyCapture.svelte';
 
-  const ROOT = -2;
   const filtering = $derived(romaji.filter.trim() !== '');
   // 複数の規則を 1 行で書いたもの（s(a, i, u, e, o) など）を開いているか
   const opened = (l: Line) => l.open || filtering;
@@ -195,24 +194,18 @@
       <div class="tree">
         <div class="table-head tree-columns"><span>キー</span><span>出力</span><span>残す入力</span><span>オプション</span><span></span></div>
         <div class="tree-scroll">
-          {#each romaji.preamble as group (group.key)}
-            {@render groupView(group, false)}
+          {#if romaji.hasMemo}
+            <textarea
+              class="memo"
+              rows={Math.min(8, Math.max(2, romaji.memo.split('\n').length))}
+              bind:value={romaji.memo}
+              placeholder="メモ（ファイルの説明。[romaji] より上に、# 付きのコメントとして保存する）"
+              aria-label="メモ"
+            ></textarea>
+          {/if}
+          {#each romaji.groups as group (group.key)}
+            {@render groupView(group, true)}
           {/each}
-          {#if romaji.headingAt >= 0}
-            <div class="tree-root">
-              <button class="tree-toggle" onclick={() => romaji.toggle(ROOT)} aria-expanded={!isClosed(ROOT)}>
-                {#if isClosed(ROOT)}<ChevronRight size={15} />{:else}<ChevronDown size={15} />{/if}
-                <span class="tree-name">[romaji]</span>
-              </button>
-            </div>
-          {/if}
-          {#if romaji.headingAt < 0 || !isClosed(ROOT)}
-            <div class:tree-body={romaji.headingAt >= 0}>
-              {#each romaji.groups as group (group.key)}
-                {@render groupView(group, true)}
-              {/each}
-            </div>
-          {/if}
           {#if romaji.loaded && romaji.ruleCount === 0}
             <p class="empty">規則はまだありません。</p>
           {/if}
@@ -261,16 +254,23 @@
   .tree-row .input {
     height: 30px;
   }
-  .tree-root {
-    padding: var(--space-2) var(--space-5) 0;
-    border-top: 1px solid var(--border);
+  .memo {
+    display: block;
+    box-sizing: border-box;
+    width: calc(100% - 2 * var(--space-5));
+    margin: var(--space-4) var(--space-5);
+    padding: var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    color: var(--text-muted);
+    font: inherit;
+    font-size: var(--fs-sm);
+    resize: vertical;
   }
-  .tree-root:first-child {
-    border-top: none;
-  }
-  .tree-body {
-    margin-left: var(--space-5);
-    border-left: 2px solid var(--border);
+  .memo:focus {
+    border-color: var(--accent);
+    outline: none;
   }
   .tree-heading {
     display: flex;
@@ -320,9 +320,6 @@
     color: inherit;
     font: inherit;
     cursor: pointer;
-  }
-  .tree-name {
-    font-weight: var(--fw-bold);
   }
   .tree-comment {
     padding: 0 var(--space-5) var(--space-1) calc(var(--space-5) + 22px);

@@ -44,6 +44,14 @@
     // 右クリックの WebView の既定のメニューは出さない。拡大（Ctrl+ホイールなど）は止める
     const stopMenu = startContextMenuGuard();
     const stopZoom = startZoomGuard();
+    // Ctrl+Shift+I: Web インスペクター（見えない・調べたいとき）
+    const onInspect = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'i') {
+        e.preventDefault();
+        void api.openDevtools();
+      }
+    };
+    window.addEventListener('keydown', onInspect);
     if (isTauri()) {
       loadStart().then(
         (s) => {
@@ -60,6 +68,7 @@
     return () => {
       stopMenu();
       stopZoom();
+      window.removeEventListener('keydown', onInspect);
       stopWatch?.();
     };
   });

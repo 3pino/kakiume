@@ -42,14 +42,25 @@ describe('ローマ字表の編集', () => {
   });
 
   it('コメントを見出しにして、規則をまとまりにする。続くコメントは説明', () => {
-    // [romaji] の前（ファイルの説明）と、あと
-    expect(romaji.preamble.map((g) => [g.title && titleOf(g.title), g.notes.length, g.items.length])).toEqual([['文字変換表の例', 1, 0]]);
     expect(romaji.groups.map((g) => [g.title && titleOf(g.title), g.notes.length, g.items.length])).toEqual([
       ['基本', 0, 2],
       ['拗音', 1, 1],
     ]);
     expect(romaji.ruleCount).toBe(4);
     expect(romaji.dirty).toBe(false);
+  });
+
+  it('[romaji] より上はメモ。直しても、# 付きのコメントとして見出しの前に保たれる', () => {
+    expect(romaji.hasMemo).toBe(true);
+    expect(romaji.memo).toBe('文字変換表の例\n2 行目は説明\n');
+    expect(romaji.dirty).toBe(false);
+    // メモはグループには数えない
+    expect(romaji.groups.map((g) => g.title && titleOf(g.title))).toEqual(['基本', '拗音']);
+    romaji.memo = '新しいメモ\n\n二段落\n\n';
+    expect(romaji.memo).toBe('新しいメモ\n\n二段落\n\n'); // 入力中の末尾の空行を消さない
+    expect(romaji.lines.slice(0, 6).map((l) => l.text)).toEqual(['# 新しいメモ', '', '# 二段落', '', '[romaji]', '# 基本']);
+    expect(romaji.dirty).toBe(true);
+    expect(romaji.ruleCount).toBe(4);
   });
 
   it('見出しの前にある規則は、見出しのないまとまりになる', async () => {

@@ -43,6 +43,9 @@ export function groupsOf(lines: readonly Line[]): Group[] {
   return groups;
 }
 
+/** メモ（`[romaji]` より上）の 1 行の文字: `# ` を除く */
+const memoLine = (l: Line): string => (l.kind === 'comment' ? l.text.replace(/^#\s?/, '') : '');
+
 /** コメントの行の見出しの文字（先頭の `#` と空白を除く） */
 export const titleOf = (l: Line): string => l.text.replace(/^#+\s*/, '');
 
@@ -61,23 +64,43 @@ class RomajiStore {
   notice = $state('');
   /** 保存できない理由（ファイルを読むときと同じ検査） */
   problem = $state<string | null>(null);
-  /** 閉じているまとまり（見出しの行の key。見出しのないまとまりは -1。`[romaji]` は ROOT） */
+  /** 閉じているまとまり（見出しの行の key。見出しのないまとまりは -1） */
   closed = $state.raw<Set<number>>(new Set());
   /** キーの名前と、それが表す文字 */
   names = $state.raw<KeyName[]>([]);
   private checking = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
 
-  static readonly ROOT = -2;
-
   dirty = $derived(snapshot(this.lines) !== this.saved);
 
   /** `[romaji]` の行の位置（なければ -1） */
   headingAt = $derived(this.lines.findIndex((l) => l.kind === 'heading'));
-  /** `[romaji]` より前（ファイルの説明など）のまとまり */
-  preamble = $derived(groupsOf(this.headingAt < 0 ? [] : this.lines.slice(0, this.headingAt)));
-  /** `[romaji]` のあと（見出しがなければ全部）のまとまり */
-  groups = $derived(groupsOf(this.headingAt < 0 ? this.lines : this.lines.slice(this.headingAt + 1)));
+  /**
+   * `[romaji]` より上はメモ（ファイルの説明）。コメントと空行だけのときだけメモとして扱う
+   * （規則があれば、これまでどおりグループの木に出す）
+   */
+  hasMemo = $derived(this.headingAt >= 0 && this.lines.slice(0, this.headingAt).every((l) => l.kind !== 'rules'));
+  /** 入力中のメモ（末尾の空行を消さないため。読み直したら捨てる） */
+  private memoDraft = $state<string | null>(null);
+  get memo(): string {
+    if (this.memoDraft !== null) return this.memoDraft;
+    return this.hasMemo ? this.lines.slice(0, this.headingAt).map(memoLine).join('\n') : '';
+  }
+  /** メモを直した。空でない行は `# ` を付けてコメントにし、`[romaji]` の前に空行を 1 つ置く */
+  set memo(text: string) {
+    if (!this.hasMemo) return;
+    this.memoDraft = text;
+    const rows = text.split('\n');
+    while (rows.length > 0 && rows[rows.length - 1].trim() === '') rows.pop();
+    const lines = rows.map((row) =>
+      line(row.trim() === '' ? { kind: 'blank', text: '', rules: [], edited: false } : { kind: 'comment', text: `# ${row}`, rules: [], edited: false }),
+    );
+    if (lines.length > 0) lines.push(line({ kind: 'blank', text: '', rules: [], edited: false }));
+    this.lines = [...lines, ...this.lines.slice(this.headingAt)];
+    this.schedule();
+  }
+  /** 見出しのあと（メモがないときは全部）のグループ */
+  groups = $derived(groupsOf(this.hasMemo ? this.lines.slice(this.headingAt + 1) : this.lines));
 
   ruleCount = $derived(this.lines.reduce((n, l) => n + (l.kind === 'rules' ? l.rules.length : 0), 0));
 
@@ -98,6 +121,7 @@ class RomajiStore {
       this.error = null;
       this.notice = '';
       this.problem = null;
+      this.memoDraft = null;
     } catch (e) {
       this.error = errorText(e);
     }

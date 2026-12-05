@@ -18,7 +18,8 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 kakiume_core = { path = "../../core", default-features = false }
-tauri = { version = "2", features = ["image-png"] }
+# devtools: the inspector (Ctrl+Shift+I) in release builds too
+tauri = { version = "2", features = ["image-png", "devtools"] }
 tauri-plugin-opener = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
