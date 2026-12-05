@@ -81,7 +81,40 @@ impl LineText {
 #[derive(Serialize)]
 pub struct RomajiFile {
     path: String,
+    /// Changes when the file does (see `stamp`), to notice an edit made elsewhere.
+    stamp: String,
     lines: Vec<LineText>,
+}
+
+/// The modification time and size of the file, as text (empty when it cannot be read).
+fn stamp(path: &Path) -> String {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return String::new();
+    };
+    let nanos = meta
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    format!("{nanos}:{}", meta.len())
+}
+
+/// The stamp of the file now: it differs from the one `romaji_load` gave when the file changed since.
+#[tauri::command]
+pub fn romaji_stamp(files: State<Files>) -> Option<String> {
+    files.romaji().map(stamp)
+}
+
+/// Opens the file with the desktop's default program.
+#[tauri::command]
+pub fn romaji_open(files: State<Files>) -> Result<(), String> {
+    let path = files.romaji().ok_or("settings.lua に romaji = \"romaji.tsv\" がありません。")?;
+    let result = if cfg!(windows) {
+        std::process::Command::new("notepad.exe").arg(path).spawn()
+    } else {
+        std::process::Command::new("xdg-open").arg(path).spawn()
+    };
+    result.map(|_| ()).map_err(|error| format!("{}: {error}", path.display()))
 }
 
 /// One item for each key: a single item is copied to all of them; none is empty ones.
@@ -161,7 +194,8 @@ pub fn romaji_load(files: State<Files>) -> Result<Option<RomajiFile>, String> {
     let Some(path) = files.romaji() else {
         return Ok(None);
     };
-    Ok(Some(RomajiFile { path: path.display().to_string(), lines: lines_of(&read(path)?) }))
+    let stamp = stamp(path);
+    Ok(Some(RomajiFile { path: path.display().to_string(), stamp, lines: lines_of(&read(path)?) }))
 }
 
 /// Why this table cannot be saved (`None` when it can), as loading it would say.

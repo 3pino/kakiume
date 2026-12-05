@@ -6,6 +6,7 @@
 import { isNewer } from '@3pino/app-kit-web/core/semver';
 import { isTauri, osName } from '@3pino/app-kit-web/core/platform';
 import { Updater, type UpdateBackend, type DesktopUpdate } from '@3pino/app-kit-web/updater';
+import { api } from './api';
 import { ui } from './ui.svelte';
 
 export const REPO = '3pino/kakiume';
@@ -71,7 +72,18 @@ export function tauriUpdateBackend(): UpdateBackend {
     ...githubUpdateBackend(),
     async checkDesktop(): Promise<DesktopUpdate | null> {
       const { check } = await import('@tauri-apps/plugin-updater');
-      return (await check({ headers: { 'Cache-Control': 'no-cache' } })) ?? null;
+      const update = await check({ headers: { 'Cache-Control': 'no-cache' } });
+      if (!update || osName() !== 'linux') return update ?? null;
+      // Linux: .deb を入れたあと、fcitx5 を再起動して新しい IME 本体を読ませる（失敗しても更新は済んでいるので、止めない）
+      return {
+        version: update.version,
+        body: update.body,
+        close: () => update.close(),
+        async downloadAndInstall(onEvent) {
+          await update.downloadAndInstall(onEvent);
+          await api.reloadIme().catch(() => undefined);
+        },
+      };
     },
     async relaunch() {
       const { relaunch } = await import('@tauri-apps/plugin-process');

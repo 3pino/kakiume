@@ -5,6 +5,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod ime;
 mod options;
 mod romaji;
 
@@ -59,6 +60,9 @@ fn main() {
             romaji::romaji_key_names,
             romaji::romaji_check,
             romaji::romaji_save,
+            romaji::romaji_stamp,
+            romaji::romaji_open,
+            ime::reload_ime,
             commands::open_settings,
             commands::open_devtools,
             commands::quit,

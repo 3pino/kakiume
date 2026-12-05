@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addItem, cellId, cellText, move, removeItem, rowsOf, setValue, step, valueOf, type GridLine } from './romajiGrid';
+import { addItem, cellId, cellText, MEMO, move, removeItem, rowsOf, setValue, step, titleRef, valueOf, type GridLine } from './romajiGrid';
 
 const line = (key: number, keys: string[], outputs: string[], pendings = keys.map(() => '')): GridLine => ({
   key,
@@ -17,6 +17,19 @@ describe('セルの並び', () => {
       ['2:outputs:0', '2:outputs:1'],
       ['2:pendings:0', '2:pendings:1'],
     ]);
+  });
+
+  it('次の入力を開いていない行は、キーと出力の段だけ', () => {
+    expect(ids(rowsOf(line(2, ['SA', 'SI'], ['さ', 'し']), false))).toEqual([['2:keys:0', '2:keys:1'], ['2:outputs:0', '2:outputs:1']]);
+  });
+
+  it('上下の矢印で、メモやグループの名前を出入りできる', () => {
+    const rows = [[MEMO], [titleRef(7)], ...rowsOf(line(1, ['KA', 'KI'], ['か', 'き']), false)];
+    expect(cellId(move(rows, rows[0][0], 'down'))).toBe('7:title:0');
+    expect(cellId(move(rows, rows[1][0], 'down'))).toBe('1:keys:0');
+    expect(cellId(move(rows, rows[3][1], 'up'))).toBe('1:keys:1');
+    expect(cellId(move(rows, rows[2][1], 'up'))).toBe('7:title:0');
+    expect(cellId(move(rows, rows[0][0], 'up'))).toBe('0:memo:0'); // 一番上では動かない
   });
 
   it('矢印は隣のセルへ。端では動かず、上下は同じ項目の次の段へ（行をまたぐときは近い項目へ）', () => {

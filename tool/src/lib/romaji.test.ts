@@ -36,6 +36,8 @@ const api = vi.hoisted(() => ({
   romajiCheck: vi.fn(),
   romajiSave: vi.fn(),
   romajiKeyNames: vi.fn(),
+  romajiStamp: vi.fn(),
+  reloadIme: vi.fn(),
 }));
 vi.mock('./api', () => ({ api, errorText: (e: unknown) => String(e) }));
 
@@ -43,7 +45,9 @@ import { romaji, titleOf } from './romaji.svelte';
 
 describe('ローマ字表の編集', () => {
   beforeEach(async () => {
-    api.romajiLoad.mockResolvedValue({ path: '/x/romaji.tsv', lines: file() });
+    api.romajiLoad.mockResolvedValue({ path: '/x/romaji.tsv', stamp: 'a', lines: file() });
+    api.romajiStamp.mockResolvedValue('a');
+    api.reloadIme.mockResolvedValue('done');
     api.romajiCheck.mockResolvedValue(null);
     api.romajiSave.mockResolvedValue(undefined);
     api.romajiKeyNames.mockResolvedValue([{ name: 'At', glyph: '@' }]);
@@ -193,6 +197,43 @@ describe('ローマ字表の編集', () => {
     const sent = api.romajiSave.mock.calls[0][0] as Record<string, unknown>[];
     expect(Object.keys(sent[5]).sort()).toEqual(['comment', 'edited', 'keys', 'kind', 'options', 'outputs', 'pendings', 'text']);
     expect(api.romajiLoad).toHaveBeenCalledTimes(2);
+  });
+
+  it('保存したあと、動いている IME に反映させる', async () => {
+    romaji.groups[0].items[0].outputs[0] = 'サ';
+    romaji.touch(romaji.groups[0].items[0]);
+    await romaji.save();
+    expect(api.reloadIme).toHaveBeenCalledTimes(1);
+    expect(romaji.notice).toContain('再起動しました');
+    api.reloadIme.mockResolvedValue('manual');
+    romaji.groups[0].items[0].outputs[0] = 'さ';
+    romaji.touch(romaji.groups[0].items[0]);
+    await romaji.save();
+    expect(romaji.notice).toContain('再起動すると反映');
+  });
+
+  it('直して元の値に戻すと、変更なしと見なす（保存できない）', () => {
+    const l = romaji.groups[0].items[0];
+    expect(romaji.setCell(l, 'outputs', 0, 'サ')).toBe(true);
+    expect(romaji.dirty).toBe(true);
+    expect(romaji.setCell(l, 'outputs', 0, 'さ')).toBe(true);
+    expect(l.edited).toBe(true);
+    expect(romaji.dirty).toBe(false);
+  });
+
+  it('外でファイルが変わったとき、編集中でなければ読み直し、編集中なら知らせるだけ', async () => {
+    await romaji.syncOutside();
+    expect(api.romajiLoad).toHaveBeenCalledTimes(1); // 変わっていない: beforeEach の読み込みだけ
+    api.romajiStamp.mockResolvedValue('b');
+    await romaji.syncOutside();
+    expect(api.romajiLoad).toHaveBeenCalledTimes(2);
+    expect(romaji.notice).toContain('外で変更');
+    romaji.setCell(romaji.groups[0].items[0], 'outputs', 0, 'サ');
+    api.romajiStamp.mockResolvedValue('c');
+    await romaji.syncOutside();
+    expect(romaji.external).toBe(true);
+    expect(romaji.groups[0].items[0].outputs[0]).toBe('サ'); // 編集中の変更は消えない
+    expect(await romaji.changedOutside()).toBe(true);
   });
 
   it('保存できない理由があるときは、保存しない', async () => {

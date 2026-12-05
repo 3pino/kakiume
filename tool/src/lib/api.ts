@@ -46,7 +46,8 @@ export type LineText = {
   comment: string;
   edited: boolean;
 };
-export type RomajiFile = { path: string; lines: LineText[] };
+/** `stamp`: ファイルの更新の印（外で変わったかを見分ける） */
+export type RomajiFile = { path: string; stamp: string; lines: LineText[] };
 /** キーの名前と、それが表す文字（`At` は `@`） */
 export type KeyName = { name: string; glyph: string | null };
 
@@ -71,6 +72,15 @@ export const api = {
   romajiKeyNames: () => invoke<KeyName[]>('romaji_key_names'),
   romajiCheck: (lines: LineText[]) => invoke<string | null>('romaji_check', { lines }),
   romajiSave: (lines: LineText[]) => invoke<void>('romaji_save', { lines }),
+  /** いまのファイルの更新の印（読み込んだときの `stamp` と違えば、外で変わっている）。指定がなければ null */
+  romajiStamp: () => invoke<string | null>('romaji_stamp'),
+  /** ファイルを、OS の既定のプログラムで開く */
+  romajiOpen: () => invoke<void>('romaji_open'),
+  /**
+   * 動いている IME に設定を読み直させる（Linux: fcitx5 の再起動）。`manual`: できなかった（Windows は入力先のアプリを
+   * 再起動するしかない）
+   */
+  reloadIme: () => invoke<'done' | 'manual'>('reload_ime'),
   openSettings: (target: 'folder' | 'file') => invoke<void>('open_settings', { target }),
   openDevtools: () => invoke<void>('open_devtools'),
   quit: () => invoke<void>('quit'),

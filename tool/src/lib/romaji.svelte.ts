@@ -1,3 +1,4 @@
+import { osName } from '@3pino/app-kit-web/core/platform';
 import { api, errorText, type KeyName, type LineText } from './api';
 import { matches } from './filter';
 import { addItem, removeItem, setValue, type Field } from './romajiGrid';
@@ -49,7 +50,8 @@ const plain = (lines: Line[]): LineText[] =>
     comment,
     edited,
   }));
-const snapshot = (lines: Line[]) => JSON.stringify(plain(lines));
+/** 中身の印（`edited` は含めない: 直して元に戻した行は、変えたことにしない） */
+const snapshot = (lines: Line[]) => JSON.stringify(plain(lines).map(({ edited: _edited, ...rest }) => rest));
 
 /** 行を、見出しのコメントごとのまとまりに分ける（空行は、まとまりの切れ目になるだけ） */
 export function groupsOf(lines: readonly Line[]): Group[] {
@@ -90,6 +92,12 @@ class RomajiStore {
   lines = $state<Line[]>([]);
   private saved = $state('[]');
   path = $state<string | null>(null);
+  /** 読み込んだときのファイルの更新の印 */
+  private stamp = '';
+  /** 編集中に、ファイルが外で変わった（読み直すと編集中の変更が消えるので、知らせるだけ） */
+  external = $state(false);
+  /** 保存している間（IME の読み直しを含む） */
+  saving = $state(false);
   /** settings.lua に romaji の指定がない */
   disabled = $state(false);
   loaded = $state(false);
@@ -118,6 +126,7 @@ class RomajiStore {
 
   /** これから行を変える。変える前の状態を、元に戻せるように取っておく */
   private checkpoint(tag: string | null = null): void {
+    this.notice = '';
     if (tag !== null && tag === this.lastTag) return;
     this.lastTag = tag;
     this.undoStack.push(this.lines.map(copy));
@@ -200,6 +209,8 @@ class RomajiStore {
       const file = await api.romajiLoad();
       this.disabled = file === null;
       this.path = file?.path ?? null;
+      this.stamp = file?.stamp ?? '';
+      this.external = false;
       this.lines = (file?.lines ?? []).map(line);
       this.saved = snapshot(this.lines);
       this.undoStack = [];
@@ -214,6 +225,29 @@ class RomajiStore {
       this.error = errorText(e);
     }
     this.loaded = true;
+  }
+
+  /** ファイルが、読み込んだあと外で変わっているか */
+  async changedOutside(): Promise<boolean> {
+    try {
+      const now = await api.romajiStamp();
+      return now !== null && now !== this.stamp;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * ウィンドウに戻ったときなどに、外での変更を取り込む。編集中の変更がないときだけ読み直す（あるときは `external` で知らせる）
+   */
+  async syncOutside(): Promise<void> {
+    if (this.disabled || !this.loaded || this.saving || !(await this.changedOutside())) return;
+    if (this.dirty) {
+      this.external = true;
+      return;
+    }
+    await this.load();
+    this.notice = '外で変更されたファイルを読み込みました。';
   }
 
   toggle(key: number): void {
@@ -337,15 +371,31 @@ class RomajiStore {
       this.error = this.problem;
       return false;
     }
+    this.saving = true;
     try {
       await api.romajiSave(plain(this.lines));
       // 書き直した行を読み込み直す（グループは展開されている）
       await this.load();
-      this.notice = '保存しました。新しく入力を始めると反映されます。';
+      this.notice = '保存しました。fcitx5 を再起動しています…';
+      this.notice = await this.reloadIme();
       return true;
     } catch (e) {
       this.error = errorText(e);
       return false;
+    } finally {
+      this.saving = false;
+    }
+  }
+
+  /** 動いている IME に設定を反映させる（Linux は fcitx5 の再起動）。結果を伝える文を返す */
+  private async reloadIme(): Promise<string> {
+    try {
+      if ((await api.reloadIme()) === 'done') return '保存して、fcitx5 を再起動しました。';
+      return osName() === 'windows'
+        ? '保存しました。入力先のアプリを再起動すると反映されます。'
+        : '保存しました。fcitx5 を再起動すると反映されます。';
+    } catch (e) {
+      return `保存しましたが、fcitx5 を再起動できませんでした: ${errorText(e)}`;
     }
   }
 

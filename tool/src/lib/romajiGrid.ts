@@ -11,14 +11,20 @@ export type GridLine = {
   pendings: string[];
 };
 
-export type CellRef = { line: number; field: Field; index: number };
+/** 上下の矢印で行き来する場所: 規則のセルのほか、メモ（`memo`）とグループの名前（`title`。`line` はグループの印）もある */
+export type CellRef = { line: number; field: Field | 'title' | 'memo'; index: number };
 
 export const cellId = (c: CellRef): string => `${c.line}:${c.field}:${c.index}`;
 
-/** 1 行が持つセルの並び（画面の上から下の段ごと）: キー・出力・次の入力 */
-export function rowsOf(l: GridLine): CellRef[][] {
+/** メモの欄 */
+export const MEMO: CellRef = { line: 0, field: 'memo', index: 0 };
+/** グループの名前の欄 */
+export const titleRef = (group: number): CellRef => ({ line: group, field: 'title', index: 0 });
+
+/** 1 行が持つセルの並び（画面の上から下の段ごと）: キー・出力、開いていれば次の入力 */
+export function rowsOf(l: GridLine, withPendings = true): CellRef[][] {
   const each = (field: Field): CellRef[] => l.keys.map((_, index) => ({ line: l.key, field, index }));
-  return [each('keys'), each('outputs'), each('pendings')];
+  return withPendings ? [each('keys'), each('outputs'), each('pendings')] : [each('keys'), each('outputs')];
 }
 
 export type Direction = 'left' | 'right' | 'up' | 'down';
