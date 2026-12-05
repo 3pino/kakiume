@@ -43,7 +43,7 @@ GitHub の [Releases](https://github.com/3pino/kakiume/releases) の `kakiume_<�
 この環境では通常権限での登録が `RegisterProfile: 0x80004005` で失敗した。昇格した Windows PowerShell（同じユーザーの「管理者として実行」）から、リポジトリの絶対パスを使って次を実行する。スクリプトは DLL を `%LOCALAPPDATA%\kakiume` に配置して登録し、失敗時には HRESULT を表示する。WSL の UNC パスも指定可能。
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "\\wsl.localhost\Ubuntu\home\sanpino\repos\kakiume\adapters\windows\register.ps1"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "\\wsl.localhost\Ubuntu\home\<ユーザー名>\repos\kakiume\adapters\windows\register.ps1"
 ```
 
 上のパスは各自のリポジトリの場所に読み替える。**`regsvr32` で WSL の UNC 上の DLL を直接登録しないこと**（依存 DLL のロードに失敗する）。登録が成功したら、Windows の設定で日本語キーボードに `kakiume (prototype)` を追加／選択し、メモ帳など TSF 対応アプリで `konnnichiha` → Enter を試す。期待結果は未確定文字列「こんにちは」の表示と Enter での確定。入力中の Backspace は元の入力の末尾1文字を消し（OR範囲は丸ごと）、Escape は未確定文字列を破棄する。

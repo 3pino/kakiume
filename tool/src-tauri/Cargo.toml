@@ -2,6 +2,7 @@
 name = "kakiume-tool"
 version = "0.1.1"
 edition = "2021"
+license = "MIT"
 description = "History and user dictionary editor for kakiume"
 publish = false
 

@@ -172,7 +172,7 @@ jobs:
           mkdir -p "$name"
           mv parts/windows-x64 "$name/x64"
           mv parts/windows-x86 "$name/x86"
-          cp adapters/windows/register.ps1 "$name/"
+          cp adapters/windows/register.ps1 LICENSE "$name/"
           cat > "$name/README.txt" <<'TEXT'
           kakiume (Windows)
           1. 昇格した Windows PowerShell（管理者として実行）で、このフォルダーの register.ps1 を実行する。
