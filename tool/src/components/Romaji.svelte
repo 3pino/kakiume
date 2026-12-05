@@ -4,10 +4,11 @@
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import FolderPlus from '@lucide/svelte/icons/folder-plus';
   import Plus from '@lucide/svelte/icons/plus';
+  import Redo2 from '@lucide/svelte/icons/redo-2';
+  import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
   import Save from '@lucide/svelte/icons/save';
   import Trash2 from '@lucide/svelte/icons/trash-2';
   import Undo2 from '@lucide/svelte/icons/undo-2';
-  import X from '@lucide/svelte/icons/x';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import IconButton from '@3pino/ui-kit-web/IconButton.svelte';
   import PanelBar from '@3pino/ui-kit-web/PanelBar.svelte';
@@ -15,26 +16,14 @@
   import TextInput from '@3pino/ui-kit-web/TextInput.svelte';
   import { parseKeys, showToken } from '../lib/keys';
   import { romaji, titleOf, type Group, type Line } from '../lib/romaji.svelte';
-  import {
-    cellId,
-    move,
-    outputMode,
-    pendingMode,
-    rowsOf,
-    setValue,
-    step,
-    valueOf,
-    type CellRef,
-    type Direction,
-    type Field,
-  } from '../lib/romajiGrid';
+  import { cellId, move, rowsOf, step, valueOf, type CellRef, type Direction, type Field } from '../lib/romajiGrid';
   import { ui } from '../lib/ui.svelte';
   import KeyCapture from './KeyCapture.svelte';
 
   const filtering = $derived(romaji.filter.trim() !== '');
   const isClosed = (key: number) => !filtering && romaji.closed.has(key);
 
-  // 画面に出ているセル（上から下、左から右）。矢印キー・Tab はこの並びで動く
+  // 画面に出ているセル（上から下、左から右）。矢印キー・Tab・Enter はこの並びで動く
   const rows = $derived(
     romaji.groups
       .filter((group) => !isClosed(group.key))
@@ -44,13 +33,16 @@
 
   /** 選んでいるセルの印（`cellId`） */
   let active = $state<string | null>(null);
-  /** 編集しているセルの印と、その入力中の文字 */
-  let editing = $state<string | null>(null);
-  let draft = $state('');
+  /** 「次の入力」を開いている項目（`行:項目`）。空のままでも入力欄で見せる（フォーカスが外れて空なら閉じる） */
+  let openPending = $state.raw<Set<string>>(new Set());
   /** キーを入力しているところ。`fresh`: 足したばかりの行・項目（何も入れずにやめると取り消す） */
   let capture = $state<{ line: Line; index: number; fresh: 'line' | 'item' | null } | null>(null);
 
-  onMount(() => void romaji.load());
+  onMount(() => {
+    void romaji.load();
+    window.addEventListener('keydown', onUndoKey);
+    return () => window.removeEventListener('keydown', onUndoKey);
+  });
 
   const refOf = (element: HTMLElement): CellRef => ({
     line: Number(element.dataset.line),
@@ -59,6 +51,7 @@
   });
   const cellElement = (id: string) => document.querySelector<HTMLElement>(`[data-cell="${id}"]`);
   const tabbable = (id: string) => (id === (active ?? (rows[0] ? cellId(rows[0][0]) : null)) ? 0 : -1);
+  const pendingKey = (line: number, index: number) => `${line}:${index}`;
 
   async function select(at: CellRef) {
     const id = cellId(at);
@@ -69,72 +62,112 @@
     element?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
-  // ---- セルの編集 ----
+  // ---- 元に戻す・やり直す ----
 
-  /** そのセルを編集する（キーは、キーを押して入力するダイアログ。ほかは、そのセルだけ入力欄にする） */
-  function begin(at: CellRef) {
+  /** Ctrl+Z・Ctrl+Shift+Z・Ctrl+Y（メモやグループ名などの入力欄の中は、その欄の元に戻す） */
+  function onUndoKey(e: KeyboardEvent) {
+    if (capture || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k !== 'z' && k !== 'y') return;
+    const target = e.target as HTMLElement;
+    const cell = target.closest<HTMLElement>('[data-cell]');
+    if (!cell && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
+    e.preventDefault();
+    const redo = k === 'y' || e.shiftKey;
+    if (cell instanceof HTMLInputElement && !redo) {
+      // 入力中の文字がセルの値と違うときは、まず、そのセルの入力を取り消す
+      const at = refOf(cell);
+      const l = lineOf(at.line);
+      if (l && cell.value !== valueOf(l, at.field, at.index)) {
+        cell.value = valueOf(l, at.field, at.index);
+        cell.select();
+        return;
+      }
+    }
+    if (redo) redoEdit();
+    else undoEdit();
+  }
+
+  // 元に戻す・やり直すと、開いていた「次の入力」は、値のあるものだけに戻る
+  function undoEdit() {
+    romaji.undo();
+    openPending = new Set();
+  }
+  function redoEdit() {
+    romaji.redo();
+    openPending = new Set();
+  }
+
+  // ---- 入力欄のセル（出力・次の入力）----
+
+  /** 入力欄の文字をセルに書く */
+  function commit(input: HTMLInputElement) {
+    const at = refOf(input);
     const l = lineOf(at.line);
     if (!l) return;
-    active = cellId(at);
-    if (at.field === 'keys') {
-      capture = { line: l, index: at.index, fresh: null };
-      return;
-    }
-    draft = valueOf(l, at.field, at.index);
-    editing = cellId(at);
+    romaji.setCell(l, at.field, at.index, input.value);
+    input.value = valueOf(l, at.field, at.index);
   }
 
-  function commit() {
-    if (editing === null) return;
-    const at = refOf(cellElement(editing) ?? document.body);
-    const l = lineOf(at.line);
-    editing = null;
-    if (l && Number.isFinite(at.line) && draft !== valueOf(l, at.field, at.index)) {
-      setValue(l, at.field, at.index, draft);
-      romaji.touch(l);
-    }
-    if (Number.isFinite(at.line)) void select(at);
-  }
-
-  function cancelEdit() {
-    if (editing === null) return;
-    const at = refOf(cellElement(editing) ?? document.body);
-    editing = null;
-    if (Number.isFinite(at.line)) void select(at);
-  }
-
-  function onEditKey(e: KeyboardEvent) {
-    // 日本語入力の変換中の Enter・Esc は、変換の操作
-    if (e.isComposing || e.keyCode === 229) return;
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      commit();
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      cancelEdit();
-    } else if (e.key === 'Tab' && editing !== null) {
-      e.preventDefault();
-      const at = refOf(cellElement(editing) ?? document.body);
-      commit();
-      void select(step(rows, at, e.shiftKey ? -1 : 1));
+  function onInputBlur(e: FocusEvent & { currentTarget: HTMLInputElement }) {
+    const input = e.currentTarget;
+    commit(input);
+    const at = refOf(input);
+    if (at.field === 'pendings' && input.value.trim() === '') {
+      const next = new Set(openPending);
+      next.delete(pendingKey(at.line, at.index));
+      openPending = next;
     }
   }
 
-  const focusInput = (node: HTMLInputElement) => {
-    node.focus();
-    node.select();
+  // 入力欄に移ったら、文字を全部選ぶ（マウスで押したときも、押した位置にキャレットを置かない。すでに移っている欄で押すと、ふつうにキャレットを置く）
+  const onInputFocus = (e: FocusEvent & { currentTarget: HTMLInputElement }) => e.currentTarget.select();
+  const onInputMouseDown = (e: MouseEvent & { currentTarget: HTMLInputElement }) => {
+    if (document.activeElement === e.currentTarget) return;
+    e.preventDefault();
+    e.currentTarget.focus();
   };
+
+  /** 全部選んだままか、キャレットが端にあるとき、矢印キーでセルを移る */
+  function atEdge(input: HTMLInputElement, direction: 'left' | 'right'): boolean {
+    const { selectionStart: from, selectionEnd: to, value } = input;
+    if (from === 0 && to === value.length) return true;
+    return direction === 'left' ? from === 0 && to === 0 : from === value.length && to === value.length;
+  }
 
   const DIRECTIONS: Record<string, Direction> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
 
-  /** セルを選んでいるとき（編集中ではないとき）のキー操作 */
   function onGridKey(e: KeyboardEvent) {
-    if (editing !== null || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    // 日本語入力の変換中の Enter・Esc・矢印は、変換の操作
+    if (e.isComposing || e.keyCode === 229) return;
     const element = (e.target as HTMLElement).closest<HTMLElement>('[data-cell]');
     if (!element) return;
     const at = refOf(element);
     const direction = DIRECTIONS[e.key];
+
+    if (element instanceof HTMLInputElement) {
+      const go = (to: CellRef) => {
+        e.preventDefault();
+        commit(element);
+        void select(to);
+      };
+      if (e.key === 'Enter') go(step(rows, at, e.shiftKey ? -1 : 1));
+      else if (e.key === 'Tab') {
+        const to = step(rows, at, e.shiftKey ? -1 : 1);
+        if (cellId(to) !== cellId(at)) go(to);
+      } else if (direction === 'up' || direction === 'down') go(move(rows, at, direction));
+      else if (direction && atEdge(element, direction)) go(move(rows, at, direction));
+      else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        const l = lineOf(at.line);
+        if (l) element.value = valueOf(l, at.field, at.index);
+        element.select();
+      }
+      return;
+    }
+
     if (direction) {
       e.preventDefault();
       void select(move(rows, at, direction));
@@ -144,43 +177,50 @@
         e.preventDefault();
         void select(to);
       }
-    } else if (e.key === 'Enter' || e.key === 'F2') {
+    } else if (e.key === 'Enter' || e.key === 'F2' || e.key === ' ') {
       e.preventDefault();
       begin(at);
-    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && at.field === 'keys') {
       e.preventDefault();
-      clear(at);
+      removeItem(at);
     }
   }
 
-  /** Delete: 出力・残す入力・オプションは空にする。キーは、その項目（対の出力・残す入力も）を消す */
-  function clear(at: CellRef) {
+  /** キーのセルは、キー入力のダイアログを開く。閉じている「次の入力」は、入力欄にする */
+  async function begin(at: CellRef) {
     const l = lineOf(at.line);
     if (!l) return;
     if (at.field === 'keys') {
-      const remaining = l.keys.length - 1;
-      const below = move(rows, at, 'down');
-      const above = move(rows, at, 'up');
-      romaji.removeItem(l, at.index);
-      if (remaining > 0) void select({ line: l.key, field: 'keys', index: Math.min(at.index, remaining - 1) });
-      else {
-        // 行ごと消えたときは、隣の行を選ぶ
-        const to = cellId(below) !== cellId(at) ? below : above;
-        if (cellId(to) !== cellId(at)) void select(to);
-      }
-      return;
+      active = cellId(at);
+      capture = { line: l, index: at.index, fresh: null };
+    } else if (at.field === 'pendings') {
+      openPending = new Set(openPending).add(pendingKey(at.line, at.index));
+      await select(at);
     }
-    setValue(l, at.field, at.index, '');
-    romaji.touch(l);
+  }
+
+  /** キーのセルで Delete: その項目（対の出力・次の入力も）を消す。キーがなくなれば、行ごと消える */
+  function removeItem(at: CellRef) {
+    const l = lineOf(at.line);
+    if (!l) return;
+    const below = move(rows, at, 'down');
+    const above = move(rows, at, 'up');
+    const remaining = l.keys.length - 1;
+    romaji.removeItem(l, at.index);
+    if (remaining > 0) void select({ line: l.key, field: 'keys', index: Math.min(at.index, remaining - 1) });
+    else {
+      // 行ごと消えたときは、隣の行を選ぶ
+      const to = cellId(below) !== cellId(at) && below.line !== at.line ? below : above;
+      if (to.line !== at.line) void select(to);
+    }
   }
 
   // ---- 行・項目・グループ ----
 
-  async function addRule(group: Group) {
+  function addRule(group: Group) {
     if (isClosed(group.key)) romaji.toggle(group.key);
     const line = romaji.addRule(group);
     capture = { line, index: 0, fresh: 'line' };
-    await tick();
   }
 
   function addItem(l: Line) {
@@ -211,141 +251,114 @@
 
   function saveKey(text: string) {
     if (!capture) return;
-    const { line, index } = capture;
-    line.keys[index] = text;
-    romaji.touch(line);
+    const { line, index, fresh } = capture;
     capture = null;
-    void select({ line: line.key, field: 'keys', index });
+    romaji.setKey(line, index, text, fresh !== null);
+    // 足したばかりのときは、続けて出力を入れる
+    void select({ line: line.key, field: fresh ? 'outputs' : 'keys', index });
   }
 
   function cancelKey() {
     if (!capture) return;
     const { line, index, fresh } = capture;
     capture = null;
-    const blank = (text: string[]) => text.every((t) => t === '');
-    // 足したばかりで何も入れていない行・項目は、取り消すと消える
-    if (fresh === 'item' && line.keys[index] === '') romaji.removeItem(line, index);
-    else if (fresh === 'line' && blank(line.keys) && blank(line.outputs) && blank(line.pendings) && blank(line.options)) romaji.removeLine(line);
+    // 足したばかりの行・項目は、何も入れずにやめると、足す前に戻す
+    if (fresh) romaji.rollback();
     else void select({ line: line.key, field: 'keys', index });
   }
 </script>
 
-{#snippet cell(l: Line, field: Field, index: number, label: string)}
+{#snippet keyCell(l: Line, index: number)}
+  {@const id = cellId({ line: l.key, field: 'keys', index })}
+  {@const text = l.keys[index]}
+  {@const keys = parseKeys(text)}
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <div
+    class="cell"
+    class:cell-active={active === id}
+    role="gridcell"
+    tabindex={tabbable(id)}
+    data-cell={id}
+    data-line={l.key}
+    data-field="keys"
+    data-index={index}
+    aria-label={`キー: ${text || '未設定'}`}
+    title="Enter でキーを入力、Delete でこの項目を消す"
+    onclick={() => void select({ line: l.key, field: 'keys', index })}
+    ondblclick={() => void begin({ line: l.key, field: 'keys', index })}
+  >
+    {#if text === ''}
+      <span class="cell-hint">キー…</span>
+    {:else if keys}
+      {#each keys.tokens as token, i}
+        {#if i > 0 && keys.seps[i - 1] !== ''}<span class="key-sep">{keys.seps[i - 1]}</span>{/if}
+        <kbd class="kbd key-chip">{showToken(token, romaji.names)}</kbd>
+      {/each}
+    {:else}
+      <kbd class="kbd key-chip key-unknown" title="読めないキー列">{text}</kbd>
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet textCell(l: Line, field: 'outputs' | 'pendings', index: number)}
   {@const id = cellId({ line: l.key, field, index })}
-  {#if editing === id}
-    <input
-      class="input cell-input"
-      data-cell={id}
-      data-line={l.key}
-      data-field={field}
-      data-index={index}
-      bind:value={draft}
-      use:focusInput
-      onkeydown={onEditKey}
-      onblur={commit}
-      aria-label={label}
-    />
+  <input
+    class="input cell-input"
+    class:cell-active={active === id}
+    class:cell-small={field === 'pendings'}
+    tabindex={tabbable(id)}
+    data-cell={id}
+    data-line={l.key}
+    data-field={field}
+    data-index={index}
+    value={valueOf(l, field, index)}
+    placeholder={field === 'outputs' ? '出力' : '次の入力'}
+    aria-label={field === 'outputs' ? '出力' : '次の入力'}
+    autocomplete="off"
+    spellcheck="false"
+    onfocus={onInputFocus}
+    onblur={onInputBlur}
+    onmousedown={onInputMouseDown}
+  />
+{/snippet}
+
+{#snippet pendingCell(l: Line, index: number)}
+  {#if valueOf(l, 'pendings', index) !== '' || openPending.has(pendingKey(l.key, index))}
+    {@render textCell(l, 'pendings', index)}
   {:else}
-    {@const text = valueOf(l, field, index)}
+    {@const id = cellId({ line: l.key, field: 'pendings', index })}
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <div
-      class="cell"
+      class="cell cell-add"
       class:cell-active={active === id}
-      class:cell-empty={text === ''}
       role="gridcell"
       tabindex={tabbable(id)}
       data-cell={id}
       data-line={l.key}
-      data-field={field}
+      data-field="pendings"
       data-index={index}
-      aria-label={`${label}: ${text || '未設定'}`}
-      title="選んで Enter で編集"
-      onclick={() => void select({ line: l.key, field, index })}
-      ondblclick={() => begin({ line: l.key, field, index })}
+      aria-label="次の入力を足す"
+      title="出力のあと、次の入力に残す文字を足す（BB → っ を出して B を残す、など）"
+      onclick={() => void begin({ line: l.key, field: 'pendings', index })}
     >
-      {#if field === 'keys'}
-        {@const keys = parseKeys(text)}
-        {#if text === ''}
-          <span class="cell-hint">キー…</span>
-        {:else if keys}
-          {#each keys.tokens as token, i}
-            {#if i > 0 && keys.seps[i - 1] !== ''}<span class="key-sep">{keys.seps[i - 1]}</span>{/if}
-            <kbd class="kbd key-chip">{showToken(token, romaji.names)}</kbd>
-          {/each}
-        {:else}
-          <kbd class="kbd key-chip key-unknown" title="読めないキー列">{text}</kbd>
-        {/if}
-      {:else if text !== ''}
-        <span class="cell-text">{text}</span>
-      {:else}
-        <span class="cell-hint">{field === 'outputs' ? '出力…' : field === 'pendings' ? '—' : 'オプション…'}</span>
-      {/if}
+      <Plus size={12} /> 次の入力
     </div>
   {/if}
 {/snippet}
 
 {#snippet lineView(l: Line)}
-  {#if l.keys.length <= 1}
-    <div class="tree-row tree-columns line-row">
-      {@render cell(l, 'keys', 0, 'キー')}
-      {@render cell(l, 'outputs', 0, '出力')}
-      {@render cell(l, 'pendings', 0, '残す入力')}
-      {@render cell(l, 'options', 0, 'オプション')}
-      <span class="row-actions">
-        <IconButton label="項目を足す（キーと出力の組を、この行にもう 1 つ）" icon={Plus} iconSize={15} onclick={() => addItem(l)} />
-        <IconButton label="この行を削除" icon={X} iconSize={15} onclick={() => romaji.removeLine(l)} />
-      </span>
-    </div>
-  {:else}
-    {@const sharedOutput = outputMode(l) === 'shared'}
-    {@const pending = pendingMode(l)}
-    <div class="line-card">
-      <div class="card-main">
-        <div class="card-labels">
-          <span>キー</span>
-          {#if !sharedOutput}<span>出力</span>{/if}
-          {#if pending === 'each'}<span>残す入力</span>{/if}
+  <div class="line-card">
+    <div class="card-items">
+      {#each l.keys as _, i}
+        <div class="card-item">
+          {@render keyCell(l, i)}
+          {@render textCell(l, 'outputs', i)}
+          {@render pendingCell(l, i)}
         </div>
-        <div class="card-items">
-          {#each l.keys as _, i}
-            <div class="card-item">
-              {@render cell(l, 'keys', i, 'キー')}
-              {#if !sharedOutput}{@render cell(l, 'outputs', i, '出力')}{/if}
-              {#if pending === 'each'}{@render cell(l, 'pendings', i, '残す入力')}{/if}
-            </div>
-          {/each}
-        </div>
-      </div>
-      <div class="card-foot">
-        {#if sharedOutput}
-          <span class="foot-field">
-            <span class="foot-label">出力（全部に同じ）</span>
-            {@render cell(l, 'outputs', 0, '出力')}
-            <button class="link-button" onclick={() => romaji.toggleShared(l, 'outputs')}>キーごとにする</button>
-          </span>
-        {:else}
-          <button class="link-button" onclick={() => romaji.toggleShared(l, 'outputs')}>出力を全部に同じにする</button>
-        {/if}
-        <span class="foot-field">
-          <span class="foot-label">残す入力{pending === 'shared' ? '（全部に同じ）' : ''}</span>
-          {#if pending !== 'each'}{@render cell(l, 'pendings', 0, '残す入力')}{/if}
-          {#if pending === 'shared'}
-            <button class="link-button" onclick={() => romaji.toggleShared(l, 'pendings')}>キーごとにする</button>
-          {:else if pending === 'each'}
-            <button class="link-button" onclick={() => romaji.toggleShared(l, 'pendings')}>全部に同じにする</button>
-          {/if}
-        </span>
-        <span class="foot-field">
-          <span class="foot-label">オプション</span>
-          {@render cell(l, 'options', 0, 'オプション')}
-        </span>
-        <span class="row-actions">
-          <IconButton label="項目を足す" icon={Plus} iconSize={15} onclick={() => addItem(l)} />
-          <IconButton label="この行を削除" icon={X} iconSize={15} onclick={() => romaji.removeLine(l)} />
-        </span>
-      </div>
+      {/each}
+      <IconButton label="項目を足す（キーと出力の組を、この行にもう 1 つ）" icon={Plus} iconSize={15} onclick={() => addItem(l)} />
     </div>
-  {/if}
+  </div>
 {/snippet}
 
 {#snippet groupView(group: Group)}
@@ -382,7 +395,9 @@
   <PanelBar>
     <h1 class="page-title">ローマ字表{#if romaji.loaded && !romaji.disabled}<span class="count">{romaji.ruleCount} 規則</span>{/if}</h1>
     {#snippet actions()}
-      <Button icon={Undo2} disabled={!romaji.dirty} onclick={() => romaji.discard()}>変更を破棄</Button>
+      <IconButton label="元に戻す（Ctrl+Z）" icon={Undo2} iconSize={16} disabled={!romaji.canUndo} onclick={undoEdit} />
+      <IconButton label="やり直す（Ctrl+Shift+Z）" icon={Redo2} iconSize={16} disabled={!romaji.canRedo} onclick={redoEdit} />
+      <Button icon={RotateCcw} disabled={!romaji.dirty} onclick={() => romaji.discard()}>変更を破棄</Button>
       <Button variant="primary" icon={Save} disabled={!romaji.dirty || romaji.problem !== null} onclick={() => romaji.save()}
         >{romaji.dirty ? '保存 *' : '保存'}</Button
       >
@@ -405,15 +420,24 @@
         <StatusLine kind="error">{romaji.error}</StatusLine>
       {:else}
         <StatusLine kind="muted">
-          {romaji.notice || 'セルを矢印キー・Tab で選び、Enter でそのセルだけ編集（Esc で取り消し）。Delete で内容を消す（キーは項目ごと消す）。'}
+          {romaji.notice || '矢印キー・Tab・Enter でセルを移る。出力・次の入力は、移るとそのまま入力できる（Esc で取り消し）。キーは Enter で入力、Delete で項目を消す。Ctrl+Z で元に戻す。'}
         </StatusLine>
       {/if}
     </div>
     <div class="page-body">
       <div class="tree">
-        <div class="table-head tree-columns"><span>キー</span><span>出力</span><span>残す入力</span><span>オプション</span><span></span></div>
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-        <div class="tree-scroll" role="grid" tabindex="-1" aria-label="ローマ字表" onkeydown={onGridKey}>
+        <div
+          class="tree-scroll"
+          role="grid"
+          tabindex="-1"
+          aria-label="ローマ字表"
+          onkeydown={onGridKey}
+          onfocusin={(e) => {
+            const id = (e.target as HTMLElement).closest<HTMLElement>('[data-cell]')?.dataset.cell;
+            if (id) active = id;
+          }}
+        >
           {#if romaji.hasMemo}
             <textarea
               class="memo"
@@ -457,19 +481,6 @@
     min-height: 0;
     overflow-y: auto;
     padding-bottom: var(--space-4);
-  }
-  .tree-columns {
-    display: grid;
-    align-items: center;
-    column-gap: var(--space-4);
-    padding: 0 var(--space-5);
-    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) minmax(0, 1.5fr) minmax(0, 2fr) 64px;
-  }
-  .tree-row {
-    height: 40px;
-  }
-  .tree-row:hover {
-    background: var(--hover);
   }
   .memo {
     display: block;
@@ -550,12 +561,33 @@
     white-space: nowrap;
   }
 
-  /* セル: 選んでいるセルは枠で示す。Enter でそのセルだけ入力欄になる */
+  /* 規則の行: 項目（キー・出力・次の入力を縦に）を横に並べ、その右に「項目を足す」 */
+  .line-card {
+    margin: var(--space-2) var(--space-5);
+    padding: var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+  .card-items {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--space-3);
+  }
+  .card-item {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    width: 92px;
+  }
+
+  /* セル: 選んでいるセルは枠で示す。出力・次の入力は、移るとそのまま入力できる */
   .cell,
   .cell-input {
     box-sizing: border-box;
     height: 30px;
     min-width: 0;
+    width: 100%;
   }
   .cell {
     display: flex;
@@ -577,9 +609,20 @@
     outline: none;
     background: var(--surface-2);
   }
-  .cell-text {
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .cell-input.cell-small {
+    height: 24px;
+    font-size: var(--fs-sm);
+  }
+  .cell-add {
+    height: 24px;
+    color: var(--text-muted);
+    font-size: var(--fs-sm);
+    opacity: 0.7;
+    cursor: pointer;
+  }
+  .cell-add:hover,
+  .cell-add:focus {
+    opacity: 1;
   }
   .cell-hint {
     color: var(--text-muted);
@@ -594,90 +637,5 @@
   }
   .key-unknown {
     color: var(--danger, #e5484d);
-  }
-  .row-actions {
-    display: inline-flex;
-    justify-content: flex-end;
-    opacity: 0.35;
-  }
-  .line-row:hover .row-actions,
-  .line-card:hover .row-actions,
-  .row-actions:focus-within {
-    opacity: 1;
-  }
-
-  /* 項目が 2 つ以上の行: 項目ごとに、キー・出力・残す入力を縦に並べる */
-  .line-card {
-    margin: var(--space-2) var(--space-5);
-    padding: var(--space-3);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-  }
-  .card-main {
-    display: flex;
-    gap: var(--space-4);
-  }
-  .card-labels {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    flex: none;
-    color: var(--text-muted);
-    font-size: var(--fs-sm);
-  }
-  .card-labels > span {
-    height: 30px;
-    display: flex;
-    align-items: center;
-  }
-  .card-items {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2) var(--space-3);
-    min-width: 0;
-  }
-  .card-item {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    width: 84px;
-  }
-  .card-foot {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2) var(--space-5);
-    margin-top: var(--space-2);
-    padding-top: var(--space-2);
-    border-top: 1px solid var(--border);
-  }
-  .foot-field {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-3);
-  }
-  .foot-field .cell {
-    min-width: 72px;
-    border-color: var(--border);
-  }
-  .link-button {
-    padding: 0;
-    background: none;
-    border: none;
-    color: var(--text-muted);
-    font: inherit;
-    font-size: var(--fs-sm);
-    text-decoration: underline;
-    cursor: pointer;
-  }
-  .link-button:hover {
-    color: var(--accent);
-  }
-  .foot-label {
-    color: var(--text-muted);
-    font-size: var(--fs-sm);
-  }
-  .card-foot .row-actions {
-    margin-left: auto;
   }
 </style>

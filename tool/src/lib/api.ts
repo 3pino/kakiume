@@ -36,9 +36,9 @@ export type LineText = {
   kind: 'blank' | 'comment' | 'heading' | 'rules';
   text: string;
   keys: string[];
-  /** キーごとに 1 つ、または全部のキーに同じ 1 つ */
+  /** キーごとに 1 つ（ファイルが全部に同じ 1 つとしているときは、読むときにキーごとにする） */
   outputs: string[];
-  /** なし、全部に同じ 1 つ、またはキーごと */
+  /** キーごとに 1 つ（空は「次の入力なし」）。書くとき、全部同じなら 1 つにまとめる */
   pendings: string[];
   /** `@fixed`・`@reading=かんじ`（`@` を含む） */
   options: string[];

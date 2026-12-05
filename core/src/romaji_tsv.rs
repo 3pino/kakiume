@@ -47,7 +47,7 @@ impl Rule {
 pub struct Cells {
     pub keys: Vec<String>,
     pub outputs: Vec<String>,
-    /// The input to keep: none, one for all the keys, or one for each.
+    /// The input to keep: none, one for all the keys, or one for each (`\0` keeps nothing).
     pub pendings: Vec<String>,
     /// `@fixed`, `@reading=かんじ`, ... as written (with the `@`).
     pub options: Vec<String>,
@@ -274,8 +274,11 @@ fn rules_of_line(line: &str, kind: Kind) -> Result<(Cells, Vec<Rule>), String> {
             [one] => Some(one),
             many => Some(&many[item]),
         };
+        // One for each of several keys may be empty: that key keeps nothing (`BB,CC,SA  っ,っ,さ  B,C,\0`).
+        let each = count > 1 && cells.pendings.len() == count;
         let pending = match pending {
             Some(text) => match unescape(text, false)?.remove(0) {
+                text if text.is_empty() && each => None,
                 text if text.is_empty() => return Err("empty input to keep".into()),
                 text => Some(text),
             },
@@ -459,7 +462,12 @@ fn unescape(item: &str, allow_bar: bool) -> Result<Vec<String>, String> {
     let mut chars = item.chars();
     while let Some(c) = chars.next() {
         match c {
-            '\\' => segments.last_mut().unwrap().push(escaped(chars.next())?),
+            // `\0` is nothing: an item that is empty (`BB,CC,SA  っ,っ,さ  B,C,\0`), which a bare empty item
+            // cannot be (a TAB beside a comma does not end a field).
+            '\\' => match chars.next() {
+                Some('0') => {}
+                next => segments.last_mut().unwrap().push(escaped(next)?),
+            },
             '|' if allow_bar => segments.push(String::new()),
             '|' => return Err("| is only for alternatives in the output (write \\| for the character)".into()),
             c => segments.last_mut().unwrap().push(c),
@@ -661,9 +669,13 @@ mod tests {
     #[test]
     fn the_items_of_a_line_go_together() {
         let settings = load(
-            "sa,si,su,se,so\tさ, し, す, せ, そ\nKK,TT\tっ\tK,T\n1\t1\nnMinus\tん\t-\nBB,CC\tっ\tB\nQ,W\tx,y\n",
+            "sa,si,su,se,so\tさ, し, す, せ, そ\nKK,TT\tっ\tK,T\n1\t1\nnMinus\tん\t-\nBB,CC\tっ\tB\nQ,W\tx,y\nGG,HH,JJ\tu,v,w\ta,\\0,c\n",
         )
         .unwrap();
+        // An empty item of the kept inputs: that key keeps nothing.
+        assert_eq!(settings.romaji["gg"], RomajiRule::Carry { output: "u".into(), pending: "a".into() });
+        assert_eq!(settings.romaji["hh"], RomajiRule::Output("v".into()));
+        assert_eq!(settings.romaji["jj"], RomajiRule::Carry { output: "w".into(), pending: "c".into() });
         // The 1st item of each field goes with the 1st of the others (no combinations).
         assert_eq!(settings.romaji.get("kt"), None);
         assert_eq!(settings.romaji["q"], RomajiRule::Output("x".into()));
@@ -708,7 +720,8 @@ mod tests {
             ("a,i,u\tあ\tx,y\n", "t.tsv:1: the input to keep is one for all the keys, or one for each"),
             ("a,,i\tあ\n", "t.tsv:1: empty key"),
             ("a,i\tあ,\n", "t.tsv:1: empty output"),
-            ("a,i\tあ\tk,\n", "t.tsv:1: empty input to keep"),
+            ("a\tあ\t\\s,\n", "t.tsv:1: the input to keep is one for all the keys, or one for each"),
+            ("a,i,u\tあ\tk,k\n", "t.tsv:1: the input to keep is one for all the keys, or one for each"),
             ("ka\n", "t.tsv:1: write a key"),
             ("[kana]\n", "t.tsv:1: a romaji.tsv has only the [romaji] heading"),
             ("[romaji]\nka\tか\n[romaji]\n", "t.tsv:3: [romaji] is written once"),

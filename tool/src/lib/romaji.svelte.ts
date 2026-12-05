@@ -1,6 +1,6 @@
 import { api, errorText, type KeyName, type LineText } from './api';
 import { matches } from './filter';
-import { addItem, removeItem, toggleShared } from './romajiGrid';
+import { addItem, removeItem, setValue, type Field } from './romajiGrid';
 
 /** 画面の 1 行。`key` は描画用の印 */
 export type Line = LineText & { key: number };
@@ -24,7 +24,20 @@ const textLine = (kind: 'blank' | 'comment', text = ''): LineText => ({
 export type Group = { key: number; title: Line | null; notes: Line[]; items: Line[] };
 
 let nextKey = 0;
-const line = (text: LineText): Line => ({ ...text, key: nextKey++ });
+/** 出力・次の入力は、キーごとに 1 つ（足りなければ空） */
+const line = (text: LineText): Line => {
+  const pad = (items: string[]) => text.keys.map((_, i) => items[i] ?? '');
+  return { ...text, outputs: pad(text.outputs), pendings: pad(text.pendings), key: nextKey++ };
+};
+const copy = (l: Line): Line => ({
+  ...l,
+  keys: [...l.keys],
+  outputs: [...l.outputs],
+  pendings: [...l.pendings],
+  options: [...l.options],
+});
+/** 元に戻せる回数の上限 */
+const HISTORY = 200;
 const plain = (lines: Line[]): LineText[] =>
   lines.map(({ kind, text, keys, outputs, pendings, options, comment, edited }) => ({
     kind,
@@ -91,6 +104,55 @@ class RomajiStore {
   names = $state.raw<KeyName[]>([]);
   private checking = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  // 元に戻す・やり直す: 直す前の行の写し。同じ `tag` の続けての変更（見出しの入力中など）は 1 回にまとめる
+  private undoStack: Line[][] = [];
+  private redoStack: Line[][] = [];
+  private lastTag: string | null = null;
+  canUndo = $state(false);
+  canRedo = $state(false);
+
+  private syncHistory(): void {
+    this.canUndo = this.undoStack.length > 0;
+    this.canRedo = this.redoStack.length > 0;
+  }
+
+  /** これから行を変える。変える前の状態を、元に戻せるように取っておく */
+  private checkpoint(tag: string | null = null): void {
+    if (tag !== null && tag === this.lastTag) return;
+    this.lastTag = tag;
+    this.undoStack.push(this.lines.map(copy));
+    if (this.undoStack.length > HISTORY) this.undoStack.shift();
+    this.redoStack = [];
+    this.syncHistory();
+  }
+
+  private restore(lines: Line[]): void {
+    this.lines = lines;
+    this.memoDraft = null;
+    this.lastTag = null;
+    this.syncHistory();
+    this.schedule();
+  }
+
+  undo(): void {
+    const before = this.undoStack.pop();
+    if (!before) return;
+    this.redoStack.push(this.lines.map(copy));
+    this.restore(before);
+  }
+
+  redo(): void {
+    const after = this.redoStack.pop();
+    if (!after) return;
+    this.undoStack.push(this.lines.map(copy));
+    this.restore(after);
+  }
+
+  /** 直前の変更を、やり直せない形で取り消す（足したばかりの行・項目に何も入れずにやめたとき） */
+  rollback(): void {
+    const before = this.undoStack.pop();
+    if (before) this.restore(before);
+  }
 
   dirty = $derived(snapshot(this.lines) !== this.saved);
 
@@ -110,6 +172,7 @@ class RomajiStore {
   /** メモを直した。空でない行は `# ` を付けてコメントにし、`[romaji]` の前に空行を 1 つ置く */
   set memo(text: string) {
     if (!this.hasMemo) return;
+    this.checkpoint('memo');
     this.memoDraft = text;
     const rows = text.split('\n');
     while (rows.length > 0 && rows[rows.length - 1].trim() === '') rows.pop();
@@ -139,6 +202,10 @@ class RomajiStore {
       this.path = file?.path ?? null;
       this.lines = (file?.lines ?? []).map(line);
       this.saved = snapshot(this.lines);
+      this.undoStack = [];
+      this.redoStack = [];
+      this.lastTag = null;
+      this.syncHistory();
       this.error = null;
       this.notice = '';
       this.problem = null;
@@ -163,16 +230,18 @@ class RomajiStore {
 
   /** 見出しの文字を変えた */
   setTitle(l: Line, text: string): void {
+    this.checkpoint(`title:${l.key}`);
     l.text = text.trim() === '' ? '#' : `# ${text}`;
     this.schedule();
   }
 
   /** まとまりの最後に、空の規則を足す。足した行を返す */
   addRule(group: Group): Line {
+    this.checkpoint();
     this.filter = '';
     const last = group.items.at(-1) ?? group.notes.at(-1) ?? group.title;
     const at = last ? this.lines.indexOf(last) + 1 : this.lines.length;
-    const added = line({ ...textLine('blank'), kind: 'rules', keys: [''], outputs: [''], edited: true });
+    const added = line({ ...textLine('blank'), kind: 'rules', keys: [''], outputs: [''], pendings: [''], edited: true });
     this.lines.splice(at, 0, added);
     this.schedule();
     return added;
@@ -180,6 +249,7 @@ class RomajiStore {
 
   /** ファイルの終わりに、新しいまとまり（見出しだけ）を足す。見出しの行を返す */
   addGroup(): Line {
+    this.checkpoint();
     this.filter = '';
     if (this.lines.length > 0 && this.lines[this.lines.length - 1].kind !== 'blank') {
       this.lines.push(line(textLine('blank')));
@@ -192,6 +262,7 @@ class RomajiStore {
 
   /** まとまりを、見出し・説明・規則ごと取り除く（直前の空行も） */
   removeGroup(group: Group): void {
+    this.checkpoint();
     const drop = new Set<Line>([...(group.title ? [group.title] : []), ...group.notes, ...group.items]);
     const first = this.lines.findIndex((l) => drop.has(l));
     if (first > 0 && this.lines[first - 1].kind === 'blank') drop.add(this.lines[first - 1]);
@@ -201,12 +272,14 @@ class RomajiStore {
 
   /** 行を消す */
   removeLine(l: Line): void {
+    this.checkpoint();
     this.lines = this.lines.filter((other) => other !== l);
     this.schedule();
   }
 
-  /** 項目（キーと、対の出力・残す入力）を行の最後に足す。足した項目の番号を返す */
+  /** 項目（キーと、対の出力・次の入力）を行の最後に足す。足した項目の番号を返す */
   addItem(l: Line): number {
+    this.checkpoint();
     addItem(l);
     this.touch(l);
     return l.keys.length - 1;
@@ -214,14 +287,29 @@ class RomajiStore {
 
   /** i 番目の項目を消す。最後の項目なら行ごと消える */
   removeItem(l: Line, index: number): void {
+    if (l.keys.length === 1) return this.removeLine(l);
+    this.checkpoint();
     removeItem(l, index);
-    if (l.keys.length === 0) this.removeLine(l);
-    else this.touch(l);
+    this.touch(l);
   }
 
-  /** 出力・残す入力を、「全部に同じ 1 つ」と「キーごと」で切り替える */
-  toggleShared(l: Line, field: 'outputs' | 'pendings'): void {
-    toggleShared(l, field);
+  /** セルの文字を直す（同じなら何もしない。戻り値: 変わったか） */
+  setCell(l: Line, field: Field, index: number, text: string): boolean {
+    const before = l[field][index];
+    const probe = { ...l, [field]: [...l[field]] };
+    setValue(probe, field, index, text);
+    if (probe[field][index] === before) return false;
+    this.checkpoint();
+    l[field][index] = probe[field][index];
+    this.touch(l);
+    return true;
+  }
+
+  /** キーのセルを直す（キー入力のダイアログの結果）。`added`: 足したばかりの行・項目のキー（足した操作と、元に戻す 1 回にする） */
+  setKey(l: Line, index: number, text: string, added = false): void {
+    if (l.keys[index] === text) return;
+    if (!added) this.checkpoint();
+    l.keys[index] = text;
     this.touch(l);
   }
 

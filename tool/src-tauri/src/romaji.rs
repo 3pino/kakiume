@@ -1,7 +1,9 @@
 //! The character table page: `romaji.tsv` as lines. A rule line is shown by its cells (the items of its
 //! fields: `KA,KI,KU  か,き,く` is three keys and three outputs in one line) and edited as that line: it
-//! stays one line. A line the page did not touch is written back as it was; a line it edited is written
-//! from its cells. A comment line is the title of the rules after it; the page groups the lines that way.
+//! stays one line. The page shows one output and one next input for each key (a single one that the file
+//! writes for all the keys is copied to each); a line it edited is written from its cells, and the items
+//! that are all the same are written as a single one again. A line the page did not touch is written
+//! back as it was. A comment line is the title of the rules after it; the page groups the lines that way.
 use crate::commands::Files;
 use kakiume_core::romaji_tsv::{self, Cells, Document, Line};
 use serde::{Deserialize, Serialize};
@@ -18,9 +20,9 @@ pub struct LineText {
     text: String,
     /// The keys, one per rule. A `rules` line has at least one.
     keys: Vec<String>,
-    /// The outputs: one for each key, or one for all of them.
+    /// The outputs: one for each key.
     outputs: Vec<String>,
-    /// The input to keep: none, one for all of the keys, or one for each.
+    /// The input to keep (shown as the next input): one for each key; empty keeps nothing.
     pendings: Vec<String>,
     /// `@fixed`, `@reading=かんじ`; each with its `@`.
     options: Vec<String>,
@@ -45,11 +47,31 @@ impl LineText {
     }
 
     fn cells(&self) -> Cells {
-        let trimmed = |items: &[String]| items.iter().map(|item| item.trim().to_owned()).collect();
+        let trimmed = |items: &[String]| -> Vec<String> { items.iter().map(|item| item.trim().to_owned()).collect() };
+        let keys = trimmed(&self.keys);
+        // Items that are all the same are written once (for all the keys).
+        let once = |items: Vec<String>| {
+            if keys.len() > 1 && items.len() == keys.len() && items.iter().all(|item| *item == items[0]) {
+                vec![items[0].clone()]
+            } else {
+                items
+            }
+        };
+        let mut pendings = trimmed(&self.pendings);
+        if pendings.iter().all(String::is_empty) {
+            pendings.clear();
+        }
+        // A key that keeps nothing is `\0` (a bare empty item would make a TAB beside a comma).
+        let pendings = once(pendings);
+        let pendings = if pendings.len() > 1 {
+            pendings.into_iter().map(|item| if item.is_empty() { NOTHING.to_owned() } else { item }).collect()
+        } else {
+            pendings
+        };
         Cells {
-            keys: trimmed(&self.keys),
-            outputs: trimmed(&self.outputs),
-            pendings: trimmed(&self.pendings),
+            outputs: once(trimmed(&self.outputs)),
+            pendings,
+            keys,
             options: self.options.iter().map(|option| option.trim().to_owned()).filter(|o| !o.is_empty()).collect(),
             comment: self.comment.trim().to_owned(),
         }
@@ -62,6 +84,18 @@ pub struct RomajiFile {
     lines: Vec<LineText>,
 }
 
+/// One item for each key: a single item is copied to all of them; none is empty ones.
+fn each_key(items: &[String], count: usize) -> Vec<String> {
+    match items {
+        [] => vec![String::new(); count],
+        [one] => vec![one.clone(); count],
+        many => many.iter().map(|item| if item == NOTHING { String::new() } else { item.clone() }).collect(),
+    }
+}
+
+/// The item of the kept inputs that keeps nothing.
+const NOTHING: &str = "\\0";
+
 fn lines_of(document: &Document) -> Vec<LineText> {
     document
         .lines
@@ -72,8 +106,8 @@ fn lines_of(document: &Document) -> Vec<LineText> {
             Line::Heading => LineText::plain("heading", "[romaji]"),
             Line::Rules { text, cells, .. } => LineText {
                 keys: cells.keys.clone(),
-                outputs: cells.outputs.clone(),
-                pendings: cells.pendings.clone(),
+                outputs: each_key(&cells.outputs, cells.keys.len()),
+                pendings: each_key(&cells.pendings, cells.keys.len()),
                 options: cells.options.clone(),
                 comment: cells.comment.clone(),
                 ..LineText::plain("rules", text)
@@ -182,6 +216,28 @@ mod tests {
         assert!(text.ends_with("l>d\tない\t@fixed\n\n# tail\nzz んん\n"));
         assert_eq!(lines[3].pendings, ["B"]);
         assert_eq!(lines[4].options, ["@fixed"]);
+        // No next input: an empty one for each key.
+        assert_eq!(lines[2].pendings, ["", ""]);
+    }
+
+    #[test]
+    fn the_same_item_for_every_key_is_shown_for_each_and_written_once() {
+        let document = romaji_tsv::parse("BB,CC\tっ\tB\nSA,SI\tさ,し\n", "t.tsv").unwrap();
+        let mut lines = lines_of(&document);
+        assert_eq!((lines[0].outputs.clone(), lines[0].pendings.clone()), (vec!["っ".to_owned(); 2], vec!["B".to_owned(); 2]));
+        // The same pending written for each key stays the same one after an edit; a different one is kept.
+        lines[0].edited = true;
+        assert_eq!(text_of(&lines), "BB,CC\tっ\tB\nSA,SI\tさ,し\n");
+        lines[0].pendings[1] = "C".into();
+        assert_eq!(text_of(&lines), "BB,CC\tっ\tB,C\nSA,SI\tさ,し\n");
+        // One key without a next input: an empty item.
+        lines[0].pendings[1].clear();
+        assert_eq!(text_of(&lines), "BB,CC\tっ\tB,\\0\nSA,SI\tさ,し\n");
+        assert_eq!(lines_of(&romaji_tsv::parse(&text_of(&lines), "t.tsv").unwrap())[0].pendings, ["B", ""]);
+        // Every output the same: written once.
+        lines[1].edited = true;
+        lines[1].outputs[1] = "さ".into();
+        assert_eq!(text_of(&lines), "BB,CC\tっ\tB,\\0\nSA,SI\tさ\n");
     }
 
     #[test]

@@ -35,6 +35,47 @@
   /** 修飾キーを押しているあいだに、ほかのキーを押したか */
   let used = false;
 
+  /** Enter・Esc の長押しで、決定・キャンセルするまでの時間（ms）。短く押したときは、ふつうのキーとして入力する */
+  const HOLD_MS = 600;
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
+  /** 長押しの判定中の、修飾キーなしの Enter・Esc */
+  let holding = $state<'Enter' | 'Escape' | null>(null);
+  /** 長押しで処理したあと、そのキーを離すまでは入力に入れない */
+  let heldDone = false;
+
+  /**
+   * 長押しで閉じたあと、そのキーを離すまでは、元の画面に届けない
+   * （押しっぱなしの繰り返しが、元の画面の Enter・Esc として働いてしまうのを防ぐ）
+   */
+  function swallowUntilKeyUp(key: string): void {
+    const off = (): void => {
+      window.removeEventListener('keydown', swallow, true);
+      window.removeEventListener('keyup', release, true);
+      clearTimeout(guard);
+    };
+    const swallow = (e: KeyboardEvent): void => {
+      if (e.key !== key) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    };
+    const release = (e: KeyboardEvent): void => {
+      if (e.key !== key) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      off();
+    };
+    // 離したことを見逃しても（ウィンドウが外れたなど）、止まらないようにする
+    const guard = setTimeout(off, 10_000);
+    window.addEventListener('keydown', swallow, true);
+    window.addEventListener('keyup', release, true);
+  }
+
+  function confirm() {
+    if (!empty && !mixed) onsave(serializeKeys(keys));
+  }
+
+  const isPlain = (e: KeyboardEvent) => !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
+
   const mixed = $derived(mixesSeparators(keys));
   const empty = $derived(keys.tokens.length === 0);
 
@@ -47,6 +88,21 @@
     e.preventDefault();
     e.stopPropagation();
     if (e.isComposing || e.keyCode === 229 || e.repeat) return;
+    // Enter・Esc は、離したときにキーとして入力し、長く押せば「決定」「キャンセル」にする
+    if ((e.key === 'Enter' || e.key === 'Escape') && isPlain(e)) {
+      if (holding !== null || heldDone) return;
+      holding = e.key;
+      holdTimer = setTimeout(() => {
+        heldDone = true;
+        const was = holding;
+        holding = null;
+        if (!was) return;
+        swallowUntilKeyUp(was);
+        if (was === 'Enter') confirm();
+        else oncancel();
+      }, HOLD_MS);
+      return;
+    }
     const modifier = modifierOf(e);
     if (modifier) {
       if (!held.includes(modifier)) held.push(modifier);
@@ -61,6 +117,20 @@
   }
 
   function onKeyUp(e: KeyboardEvent) {
+    if (e.key === 'Enter' || e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (heldDone) {
+        heldDone = false;
+      } else if (holding === e.key) {
+        // 長押しにならなかった: ふつうのキーとして入力する
+        clearTimeout(holdTimer);
+        holding = null;
+        const token = tokenOf(e, names);
+        if (token) add([token]);
+      }
+      return;
+    }
     const modifier = modifierOf(e);
     if (!modifier) return;
     e.preventDefault();
@@ -74,6 +144,8 @@
   const reset = () => {
     held = [];
     used = false;
+    clearTimeout(holdTimer);
+    holding = null;
   };
 
   onMount(() => {
@@ -84,6 +156,7 @@
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keyup', onKeyUp, true);
       window.removeEventListener('blur', reset);
+      clearTimeout(holdTimer);
     };
   });
 
@@ -99,7 +172,12 @@
 </script>
 
 <Modal title="キーを入力" onclose={oncancel} width={480}>
-  <p class="capture-help">入力したいキーを押してください。押したキーが順に並びます。</p>
+  <p class="capture-help">
+    入力したいキーを押してください。押したキーが順に並びます。Enter や Esc をキーにするときは短く押し、<b>Enter を長押しで決定、Esc を長押しでキャンセル</b>です。
+  </p>
+  {#if holding}
+    <p class="capture-note" role="status">{holding === 'Enter' ? '決定' : 'キャンセル'}します…（押し続けてください）</p>
+  {/if}
   <div class="capture-keys" role="status" aria-live="polite">
     {#each keys.tokens as token, i}
       {#if i > 0}
@@ -133,7 +211,7 @@
   </div>
   <div class="modal-actions">
     <Button onclick={oncancel}>キャンセル</Button>
-    <Button variant="primary" disabled={empty || mixed} onclick={() => onsave(serializeKeys(keys))}>決定</Button>
+    <Button variant="primary" disabled={empty || mixed} onclick={confirm}>決定</Button>
   </div>
 </Modal>
 

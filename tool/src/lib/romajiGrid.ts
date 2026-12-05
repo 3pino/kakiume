@@ -1,8 +1,7 @@
-// ローマ字表のセルの操作（表計算のように、セルを選んで移動し、Enter でそのセルだけ編集する）。
-// 1 行 = 1 つの規則行。キー・出力・残す入力は、カンマで区切った項目が n 番目どうし対になる
-// （`KA,KI,KU  か,き,く`）。出力と残す入力は、項目が 1 つなら全部のキーに同じものが使われる。
+// ローマ字表のセルの操作。1 行 = 1 つの規則行で、項目（キー・出力・次の入力の組）を横に並べる
+// （`KA,KI,KU  か,き,く`）。出力と次の入力は、キーごとに 1 つ（次の入力が空なら、そのキーは何も残さない）。
 
-export type Field = 'keys' | 'outputs' | 'pendings' | 'options';
+export type Field = 'keys' | 'outputs' | 'pendings';
 
 /** 規則行のセルを持つ部分 */
 export type GridLine = {
@@ -10,50 +9,33 @@ export type GridLine = {
   keys: string[];
   outputs: string[];
   pendings: string[];
-  options: string[];
 };
 
 export type CellRef = { line: number; field: Field; index: number };
 
 export const cellId = (c: CellRef): string => `${c.line}:${c.field}:${c.index}`;
 
-/** 残す入力の形: なし・全部に同じ 1 つ・キーごと */
-export type Mode = 'none' | 'shared' | 'each';
-
-/** 出力の形（キーが 1 つなら、共通ではなく「キーごと」） */
-export function outputMode(l: Pick<GridLine, 'keys' | 'outputs'>): Mode {
-  return l.outputs.length === 1 && l.keys.length > 1 ? 'shared' : 'each';
-}
-
-export function pendingMode(l: Pick<GridLine, 'keys' | 'pendings'>): Mode {
-  if (l.pendings.length === 0) return 'none';
-  return l.pendings.length === 1 && l.keys.length > 1 ? 'shared' : 'each';
-}
-
-/** 1 行が持つセルの並び（画面の上から下の行ごと）。キーが 1 つの行は 1 行、それ以外は 項目の行・出力・残す入力・オプション */
+/** 1 行が持つセルの並び（画面の上から下の段ごと）: キー・出力・次の入力 */
 export function rowsOf(l: GridLine): CellRef[][] {
-  const cell = (field: Field, index: number): CellRef => ({ line: l.key, field, index });
-  const count = (mode: Mode) => (mode === 'each' ? l.keys.length : 1);
-  const each = (field: Field, n: number) => Array.from({ length: n }, (_, i) => cell(field, i));
-  if (l.keys.length <= 1) {
-    return [[cell('keys', 0), cell('outputs', 0), cell('pendings', 0), cell('options', 0)]];
-  }
-  return [
-    each('keys', l.keys.length),
-    each('outputs', count(outputMode(l))),
-    each('pendings', count(pendingMode(l))),
-    each('options', 1),
-  ];
+  const each = (field: Field): CellRef[] => l.keys.map((_, index) => ({ line: l.key, field, index }));
+  return [each('keys'), each('outputs'), each('pendings')];
 }
 
 export type Direction = 'left' | 'right' | 'up' | 'down';
 
-/** 矢印キーで動いた先（端では動かない） */
-export function move(rows: readonly (readonly CellRef[])[], at: CellRef, direction: Direction): CellRef {
+const locate = (rows: readonly (readonly CellRef[])[], at: CellRef): [number, number] => {
   const id = cellId(at);
-  const r = rows.findIndex((row) => row.some((c) => cellId(c) === id));
+  for (let r = 0; r < rows.length; r++) {
+    const c = rows[r].findIndex((cell) => cellId(cell) === id);
+    if (c >= 0) return [r, c];
+  }
+  return [-1, -1];
+};
+
+/** 矢印キーで動いた先（端では動かない）。上下は、同じ項目の次の段へ（行をまたぐときは、近い項目へ） */
+export function move(rows: readonly (readonly CellRef[])[], at: CellRef, direction: Direction): CellRef {
+  const [r, c] = locate(rows, at);
   if (r < 0) return at;
-  const c = rows[r].findIndex((cell) => cellId(cell) === id);
   switch (direction) {
     case 'left':
       return rows[r][Math.max(0, c - 1)];
@@ -68,7 +50,7 @@ export function move(rows: readonly (readonly CellRef[])[], at: CellRef, directi
   }
 }
 
-/** Tab で動いた先（読む順。端では動かない） */
+/** Tab・Enter で動いた先（読む順。端では動かない） */
 export function step(rows: readonly (readonly CellRef[])[], at: CellRef, by: 1 | -1): CellRef {
   const all = rows.flat();
   const i = all.findIndex((c) => cellId(c) === cellId(at));
@@ -77,11 +59,8 @@ export function step(rows: readonly (readonly CellRef[])[], at: CellRef, by: 1 |
 
 // ---- 値 ----
 
-/** セルの文字（ファイルに書いたまま。オプションは空白で並べる） */
-export function valueOf(l: GridLine, field: Field, index: number): string {
-  if (field === 'options') return l.options.join(' ');
-  return l[field][index] ?? '';
-}
+/** セルの文字（ファイルに書いたまま） */
+export const valueOf = (l: GridLine, field: Field, index: number): string => l[field][index] ?? '';
 
 /** 1 つのセルに書いた文字は 1 つの項目。カンマと空白は、項目の区切りにならないよう `\,`・`\s` にする */
 export function cellText(text: string): string {
@@ -98,42 +77,23 @@ export function cellText(text: string): string {
   return out;
 }
 
-/** セルの文字を書き込む（残す入力は、空にすると「なし」） */
+/** セルの文字を書き込む */
 export function setValue(l: GridLine, field: Field, index: number, text: string): void {
-  if (field === 'options') {
-    l.options = text.split(/\s+/).filter((option) => option !== '');
-    return;
-  }
-  const value = cellText(text.trim());
-  if (field === 'pendings' && (l.keys.length <= 1 || pendingMode(l) !== 'each')) {
-    l.pendings = value === '' ? [] : [value];
-    return;
-  }
-  l[field][index] = value;
+  l[field][index] = cellText(text.trim());
 }
 
 // ---- 項目 ----
 
-/** 項目（キーと、対の出力・残す入力）を最後に足す。共通の出力・残す入力はそのまま */
+/** 項目（キーと、対の出力・次の入力）を最後に足す */
 export function addItem(l: GridLine): void {
-  const n = l.keys.length;
   l.keys.push('');
-  if (l.outputs.length === n) l.outputs.push('');
-  if (l.pendings.length === n) l.pendings.push('');
+  l.outputs.push('');
+  l.pendings.push('');
 }
 
 /** i 番目の項目を取り除く。キーがなくなったら、行を消す印として keys が空になる */
 export function removeItem(l: GridLine, index: number): void {
-  const n = l.keys.length;
   l.keys.splice(index, 1);
-  if (l.outputs.length === n) l.outputs.splice(index, 1);
-  if (l.pendings.length === n) l.pendings.splice(index, 1);
-}
-
-/** 出力・残す入力を、キーごとの値にする（共通の値を全部に写す）／全部に同じ 1 つにする（先頭の値） */
-export function toggleShared(l: GridLine, field: 'outputs' | 'pendings'): void {
-  const n = l.keys.length;
-  if (n < 2 || l[field].length === 0) return;
-  if (l[field].length === 1) l[field] = Array.from({ length: n }, () => l[field][0]);
-  else l[field] = [l[field][0]];
+  l.outputs.splice(index, 1);
+  l.pendings.splice(index, 1);
 }

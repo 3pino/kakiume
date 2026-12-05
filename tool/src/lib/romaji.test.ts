@@ -81,8 +81,9 @@ describe('ローマ字表の編集', () => {
 
   it('セルを変えると、その行が「書き直す」になり、保存できる状態になる', () => {
     const group = romaji.groups[0].items[0];
-    group.outputs[1] = 'シ';
-    romaji.touch(group);
+    expect(romaji.setCell(group, 'outputs', 1, 'シ')).toBe(true);
+    expect(group.outputs).toEqual(['さ', 'シ']);
+    expect(romaji.setCell(group, 'outputs', 1, 'シ')).toBe(false); // 同じなら何もしない
     expect(group.edited).toBe(true);
     expect(romaji.groups[0].items[1].edited).toBe(false);
     expect(romaji.dirty).toBe(true);
@@ -107,19 +108,53 @@ describe('ローマ字表の編集', () => {
     expect(group.edited).toBe(true);
   });
 
-  it('項目を足すと、キーごとの出力・残す入力も対に足り、共通のものはそのまま', () => {
+  it('項目を足すと、対の出力・次の入力も空で足り、読み込んだときにはキーごとに揃う', () => {
     const group = romaji.groups[0].items[0];
+    // 次の入力を書いていない行は、空の次の入力をキーの数だけ持つ
+    expect(group.pendings).toEqual(['', '']);
     expect(romaji.addItem(group)).toBe(2);
     expect(group.keys).toEqual(['SA', 'SI', '']);
     expect(group.outputs).toEqual(['さ', 'し', '']);
-    expect(group.pendings).toEqual([]);
-    // 出力を共通にすると、項目を足しても出力は 1 つ
-    romaji.toggleShared(group, 'outputs');
-    expect(group.outputs).toEqual(['さ']);
-    romaji.addItem(group);
-    expect(group.outputs).toEqual(['さ']);
-    romaji.toggleShared(group, 'outputs');
-    expect(group.outputs).toEqual(['さ', 'さ', 'さ', 'さ']);
+    expect(group.pendings).toEqual(['', '', '']);
+  });
+
+  it('元に戻す・やり直す。見出しの入力中は 1 回にまとめる', () => {
+    const group = romaji.groups[0].items[0];
+    expect(romaji.canUndo).toBe(false);
+    romaji.setCell(group, 'outputs', 0, 'サ');
+    romaji.setCell(group, 'pendings', 0, 'k');
+    expect(romaji.canUndo).toBe(true);
+    romaji.undo();
+    expect(romaji.lines.find((l) => l.key === group.key)!.pendings).toEqual(['', '']);
+    expect(romaji.lines.find((l) => l.key === group.key)!.outputs[0]).toBe('サ');
+    romaji.undo();
+    expect(romaji.dirty).toBe(false); // 最初に戻ると、変更なし
+    expect(romaji.canUndo).toBe(false);
+    romaji.redo();
+    romaji.redo();
+    expect(romaji.lines.find((l) => l.key === group.key)!.pendings[0]).toBe('k');
+    expect(romaji.canRedo).toBe(false);
+    // 新しい変更をすると、やり直しは消える
+    romaji.undo();
+    romaji.removeGroup(romaji.groups[1]);
+    expect(romaji.canRedo).toBe(false);
+    romaji.undo();
+    expect(romaji.groups).toHaveLength(2);
+    // 見出しの文字を続けて直しても、元に戻すのは 1 回
+    const title = romaji.groups[0].title!;
+    romaji.setTitle(title, 'あ');
+    romaji.setTitle(title, 'あい');
+    romaji.undo();
+    expect(titleOf(romaji.groups[0].title!)).toBe('基本');
+  });
+
+  it('足したばかりの行・項目をやめると、足す前に戻り、やり直しにも残らない', () => {
+    const added = romaji.addRule(romaji.groups[0]);
+    expect(romaji.ruleCount).toBe(5);
+    romaji.rollback();
+    expect(romaji.lines.some((l) => l.key === added.key)).toBe(false);
+    expect(romaji.canRedo).toBe(false);
+    expect(romaji.dirty).toBe(false);
   });
 
   it('規則の追加は、そのまとまりの最後の規則の次に入る', () => {
