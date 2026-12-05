@@ -1,9 +1,10 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@tauri-apps/api/app', () => ({ getVersion: async () => '0.1.0' }));
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn() }));
 
-import { githubUpdateBackend } from './updater.svelte';
+import { githubUpdateBackend, RELEASES_URL } from './updater.svelte';
 
 function release(tag: string | null, status = 200) {
   vi.stubGlobal(
@@ -14,6 +15,16 @@ function release(tag: string | null, status = 200) {
 
 describe('GitHub の Releases での版の確認', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  // opener:allow-open-url は、開ていい URL の範囲（scope）を付けないとどの URL も断られる（「アップデート」が効かなかった原因）
+  it('リリースのページを開く権限が、その URL を含む範囲で与えられている', () => {
+    const caps = JSON.parse(readFileSync('src-tauri/capabilities/default.json', 'utf8'));
+    const open = caps.permissions.find((p: unknown) => typeof p === 'object' && (p as { identifier: string }).identifier === 'opener:allow-open-url');
+    expect(open, 'opener:allow-open-url に allow の範囲が必要').toBeTruthy();
+    const patterns: string[] = open.allow.map((a: { url: string }) => a.url);
+    const prefix = patterns.map((p) => p.replace(/\*+$/, '')).find((p) => RELEASES_URL.startsWith(p));
+    expect(prefix).toBeTruthy();
+  });
 
   it('新しい版があれば、その版を返す', async () => {
     release('v0.2.0');

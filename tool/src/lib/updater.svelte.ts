@@ -4,6 +4,7 @@
 import { isNewer } from '@3pino/app-kit-web/core/semver';
 import { isTauri } from '@3pino/app-kit-web/core/platform';
 import { Updater, type UpdateBackend, type DesktopUpdate } from '@3pino/app-kit-web/updater';
+import { ui } from './ui.svelte';
 
 export const REPO = '3pino/kakiume';
 export const RELEASES_URL = `https://github.com/${REPO}/releases/latest`;
@@ -80,6 +81,15 @@ export const updater = {
   },
   loadVersion: () => core.loadVersion(),
   check: (opts?: { quiet?: boolean }) => core.check(opts),
-  install: () => core.openReleasePage(),
-  openReleasePage: () => core.openReleasePage(),
+  install: openReleasePage,
+  openReleasePage,
 };
+
+/** 開けなかったときは、黙らずに知らせる（ブラウザの起動に失敗した・開く URL の権限がない、など） */
+async function openReleasePage(): Promise<void> {
+  try {
+    await core.openReleasePage();
+  } catch (e) {
+    ui.toast(`リリースのページを開けませんでした (${e instanceof Error ? e.message : String(e)})。${RELEASES_URL} を開いてください`, 'error', undefined, 12_000);
+  }
+}
