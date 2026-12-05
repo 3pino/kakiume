@@ -24,9 +24,10 @@ if ($NoZenz) {
 $savedRustflags = $env:RUSTFLAGS
 $env:RUSTFLAGS = (@($env:RUSTFLAGS, '-C target-feature=+crt-static') | Where-Object { $_ }) -join ' '
 $env:LLAMA_STATIC_CRT = '1'
+$env:CMAKE_MSVC_RUNTIME_LIBRARY = 'MultiThreaded' # llama.cpp's CMake picks /MD otherwise
 & cargo build --release --manifest-path (Join-Path $root 'core/Cargo.toml') --target $target @cargoOptions
 $env:RUSTFLAGS = $savedRustflags
-Remove-Item Env:LLAMA_STATIC_CRT -ErrorAction SilentlyContinue
+Remove-Item Env:LLAMA_STATIC_CRT, Env:CMAKE_MSVC_RUNTIME_LIBRARY -ErrorAction SilentlyContinue
 if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
 # zenz (llama.cpp/MSBuild) fails under a WSL UNC target directory; set
 # CARGO_TARGET_DIR to a local Windows path in that case.
