@@ -60,7 +60,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<repo>\adapters\windows
 
 登録済みの環境を更新するときは、ビルド後に上記のスクリプトへ `-Update` を付ける（再登録・昇格は不要）。稼働中の DLL を上書きせず、新しいフォルダーにコピーして COM の参照先を変更する。対象アプリを**完全に終了して起動し直し**、動作を確認する。反映されない場合は Windows からサインアウト／サインインする。初回登録の部分的失敗は `-Unregister` で解除できる。`-Update` は `kakiume-tool.exe` も新しいフォルダーへ配置する。`-Update` 自体には検査・バックアップ・ロールバック機能はないため、実行前にレジストリの更新前の `InprocServer32` 値を控える。DLL更新は設定ファイルや既定IMEの切り替えを行わない。
 
-標準のキー制御は同梱版で動作するため、スクリプトを別途コピー・有効化する必要はない。独自制御が必要な場合だけ、例えば `mykeys.lua` を `%USERPROFILE%\.kakiume\` に作り、既存のsettings.jsonへ `"keyevent": "mykeys.lua"` を追加する。ファイル名は任意。
+標準のキー制御は同梱版で動作するため、スクリプトを別途コピー・有効化する必要はない。独自制御が必要な場合だけ、例えば `mykeys.lua` を `%USERPROFILE%\.kakiume\` に作り、既存のsettings.jsoncへ `"keyevent": "mykeys.lua"` を追加する。ファイル名は任意。
 
 ```lua
 -- 標準のキー制御を使う例。romaji.tsv はコピー済みとする。

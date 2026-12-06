@@ -36,23 +36,19 @@
   </PanelBar>
 
   {#if history.disabled}
-    <div class="page-notes"><p class="empty">学習は無効です（settings.json の learning）。</p></div>
+    <div class="page-notes"><p class="empty">学習は無効です（settings.jsonc の learning）。</p></div>
   {:else}
-    <div class="page-tools">
-      <TextInput class="filter" bind:value={history.filter} placeholder="絞り込み" aria-label="絞り込み" />
-      <span class="grow"></span>
-      <label class="toggle-label" title="すべてのアプリで新しい学習を止める。履歴は変換に使い続ける。">
-        <Toggle label="学習を一時停止" checked={history.paused} onchange={(paused) => history.setPaused(paused)} />
-        学習を一時停止
-      </label>
-    </div>
-    <div class="page-notes">
+    <div class="page-head">
+      <div class="page-tools">
+        <TextInput class="filter" bind:value={history.filter} placeholder="絞り込み" aria-label="絞り込み" />
+        <span class="grow"></span>
+        <label class="toggle-label" title="すべてのアプリで新しい学習を止める。履歴は変換に使い続ける。">
+          <Toggle label="学習を一時停止" checked={history.paused} onchange={(paused) => history.setPaused(paused)} />
+          学習を一時停止
+        </label>
+      </div>
       {#if history.error}
-        <StatusLine kind="error">{history.error}</StatusLine>
-      {:else}
-        <StatusLine kind="muted">
-          確定ごとに 1 行（新しいものが上）。色つきは、選び直した文節。表記にカーソルを合わせると、学習した中身が見える。
-        </StatusLine>
+        <div class="page-notes"><StatusLine kind="error">{history.error}</StatusLine></div>
       {/if}
     </div>
     <div class="page-body">

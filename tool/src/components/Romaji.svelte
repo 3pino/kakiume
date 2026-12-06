@@ -58,6 +58,125 @@
   const filtering = $derived(romaji.filter.trim() !== '');
   const isClosed = (key: number) => !filtering && romaji.closed.has(key);
 
+  // 保存の結果などの知らせは、アプリ内の通知（トースト）で見せる。保存の途中（再起動を待つ間）は出さない
+  let toasted = '';
+  $effect(() => {
+    const text = romaji.notice;
+    if (text === '') toasted = '';
+    else if (!romaji.saving && text !== toasted) {
+      toasted = text;
+      ui.toast(text);
+    }
+  });
+
+  // ---- グループの並べ替え: 見出しを押したまま縦に動かす（つまみは無い） ----
+  // 動かしている間は全グループを閉じて（長い規則の列を越えなくてよいように）、離したところへ入れる。Esc でやめる
+  type GroupDrag = {
+    group: Group;
+    /** 見出しの上端から、押した位置まで */
+    grab: number;
+    /** 閉じたあとの見出しの上端（画面の座標）と、そのときのスクロール。測るまで null */
+    layout: { top: number; scroll: number } | null;
+    y: number;
+    /** 動かしているブロックの表示のずれ（px） */
+    dy: number;
+    /** 入れる位置（動かしたあとの番号） */
+    to: number;
+    closedBefore: Set<number>;
+  };
+  let drag = $state<GroupDrag | null>(null);
+  let press: { group: Group; pointerId: number; x: number; y: number; el: HTMLElement } | null = null;
+  let scroller: HTMLElement | undefined = $state();
+  let dragTimer: ReturnType<typeof setInterval> | undefined;
+  const DRAG_START = 6;
+  const EDGE = 48;
+
+  const draggedIndex = $derived(drag ? romaji.groups.findIndex((g) => g.key === drag!.group.key) : -1);
+  /** 見出しのない先頭のグループより前には置けない */
+  const firstSlot = $derived(romaji.groups[0]?.title === null ? 1 : 0);
+  /** このブロックの前（あるいは後ろ）に入れるところか */
+  function dropMark(index: number): 'before' | 'after' | null {
+    if (!drag || drag.layout === null || index === draggedIndex) return null;
+    const count = romaji.groups.length;
+    const other = index > draggedIndex ? index - 1 : index;
+    if (other === drag.to) return 'before';
+    const lastOther = draggedIndex === count - 1 ? count - 2 : count - 1;
+    return index === lastOther && drag.to === count - 1 ? 'after' : null;
+  }
+
+  function onHeadingDown(e: PointerEvent, group: Group) {
+    if (e.button !== 0 || filtering || !group.title || drag) return;
+    if ((e.target as Element).closest('[data-nodrag]')) return;
+    press = { group, pointerId: e.pointerId, x: e.clientX, y: e.clientY, el: e.currentTarget as HTMLElement };
+  }
+
+  function onHeadingMove(e: PointerEvent) {
+    if (drag) {
+      drag.y = e.clientY;
+      refreshDrag();
+      return;
+    }
+    if (!press || e.pointerId !== press.pointerId) return;
+    const dx = e.clientX - press.x;
+    const dy = e.clientY - press.y;
+    if (Math.hypot(dx, dy) < DRAG_START) return;
+    // 横の動きは、入力欄の文字の選択
+    if (Math.abs(dy) < Math.abs(dx)) {
+      press = null;
+      return;
+    }
+    void startDrag(e);
+  }
+
+  async function startDrag(e: PointerEvent) {
+    const p = press;
+    press = null;
+    if (!p) return;
+    const grab = p.y - p.el.getBoundingClientRect().top;
+    try {
+      p.el.setPointerCapture(p.pointerId);
+    } catch {
+      // 捕まえられないときは、見出しの外で離すと止まらないことがある
+    }
+    window.getSelection()?.removeAllRanges();
+    const closedBefore = romaji.closed;
+    const at = romaji.groups.findIndex((g) => g.key === p.group.key);
+    romaji.closed = new Set(romaji.groups.map((g) => g.key));
+    drag = { group: p.group, grab, layout: null, y: e.clientY, dy: 0, to: at, closedBefore };
+    await tick();
+    if (!drag) return;
+    drag.layout = { top: p.el.getBoundingClientRect().top, scroll: scroller?.scrollTop ?? 0 };
+    refreshDrag();
+    dragTimer = setInterval(refreshDrag, 16);
+  }
+
+  /** 端に近いときはスクロールし、ブロックの表示位置と入れる位置を求め直す */
+  function refreshDrag() {
+    if (!drag || drag.layout === null || !scroller) return;
+    const box = scroller.getBoundingClientRect();
+    if (drag.y < box.top + EDGE) scroller.scrollTop -= 14;
+    else if (drag.y > box.bottom - EDGE) scroller.scrollTop += 14;
+    const top = drag.layout.top - (scroller.scrollTop - drag.layout.scroll);
+    drag.dy = drag.y - drag.grab - top;
+    const blocks = [...scroller.querySelectorAll<HTMLElement>(':scope > .tree-block')].filter((_, i) => i !== draggedIndex);
+    const above = blocks.filter((b) => {
+      const r = b.getBoundingClientRect();
+      return (r.top + r.bottom) / 2 < drag!.y;
+    }).length;
+    drag.to = Math.max(firstSlot, above);
+  }
+
+  function finishDrag(apply: boolean) {
+    clearInterval(dragTimer);
+    dragTimer = undefined;
+    press = null;
+    const d = drag;
+    if (!d) return;
+    drag = null;
+    romaji.closed = d.closedBefore;
+    if (apply) romaji.moveGroup(d.group, d.to);
+  }
+
   /** 「次の入力」を開いている行（行の印）。行全体で入力欄を見せる。空のままフォーカスが行を出たら閉じる */
   let openPending = $state.raw<Set<number>>(new Set());
   /** 次の入力を入力欄で見せる行（値がある、または開いた） */
@@ -478,11 +597,26 @@
   </div>
 {/snippet}
 
-{#snippet groupView(group: Group)}
+{#snippet groupView(group: Group, index: number)}
   {#if !filtering || romaji.visible(group).length > 0}
     {@const closed = isClosed(group.key)}
-    <div class="tree-block">
-      <div class="tree-heading" data-title={group.title?.key}>
+    {@const dropAt = dropMark(index)}
+    <div
+      class="tree-block"
+      class:tree-block-dragging={drag?.group.key === group.key}
+      class:drop-before={dropAt === 'before'}
+      class:drop-after={dropAt === 'after'}
+      style:transform={drag?.group.key === group.key && drag.layout ? `translateY(${drag.dy}px)` : undefined}
+    >
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div
+        class="tree-heading"
+        data-title={group.title?.key}
+        onpointerdown={(e) => onHeadingDown(e, group)}
+        onpointermove={onHeadingMove}
+        onpointerup={() => finishDrag(true)}
+        onpointercancel={() => finishDrag(false)}
+      >
         <button class="tree-toggle" onclick={() => romaji.toggle(group.key)} aria-expanded={!closed} aria-label={closed ? '開く' : '閉じる'}>
           {#if closed}<ChevronRight size={15} />{:else}<ChevronDown size={15} />{/if}
         </button>
@@ -500,8 +634,10 @@
           <span class="tree-title tree-title-fixed tree-untitled">（グループ名なし）</span>
         {/if}
         <span class="tree-count">{group.items.reduce((n, l) => n + l.keys.length, 0)} 規則</span>
-        <IconButton label="このグループに規則を追加" icon={Plus} iconSize={15} onclick={() => addRule(group)} />
-        <IconButton label="このグループを削除" icon={Trash2} iconSize={15} onclick={() => removeGroup(group)} />
+        <span class="tree-actions" data-nodrag>
+          <IconButton label="このグループに規則を追加" icon={Plus} iconSize={15} onclick={() => addRule(group)} />
+          <IconButton label="このグループを削除" icon={Trash2} iconSize={15} onclick={() => removeGroup(group)} />
+        </span>
       </div>
       {#if !closed}
         {#each group.notes as note (note.key)}
@@ -514,6 +650,16 @@
     </div>
   {/if}
 {/snippet}
+
+<svelte:window
+  onkeydowncapture={(e) => {
+    if (drag && e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      finishDrag(false);
+    }
+  }}
+/>
 
 <div class="page">
   <PanelBar>
@@ -531,7 +677,7 @@
 
   {#if romaji.disabled}
     <div class="page-notes">
-      <p class="empty">settings.json に "romaji": "romaji.tsv" の指定がありません（docs/romaji.md）。</p>
+      <p class="empty">settings.jsonc に "romaji": "romaji.tsv" の指定がありません（docs/romaji.md）。</p>
     </div>
   {:else}
     <!-- スクロールしない上の部分だけに色を付ける（規則のカードはページの地の上に置く） -->
@@ -540,13 +686,6 @@
         <TextInput class="filter" bind:value={romaji.filter} placeholder="絞り込み" aria-label="絞り込み" />
         <Button icon={FolderPlus} onclick={addGroup}>グループを追加</Button>
         <span class="tools-spacer"></span>
-        <span class="tools-label" title={SHIFT_HINT}>Shift</span>
-        <SegmentedButton
-          options={SHIFT_MODES}
-          value={romaji.shiftMode}
-          label="Shift の扱い"
-          onchange={(mode) => (romaji.shiftMode = mode)}
-        />
         <div class="table-picker">
           <Button icon={Table2} disabled={romaji.saving} onclick={() => (tableMenu = !tableMenu)}
             >{currentTable || '表'}<ChevronDown size={14} /></Button
@@ -560,19 +699,17 @@
           {/if}
         </div>
       </div>
-      {#if romaji.problem || romaji.error || romaji.external || romaji.notice}
+      {#if romaji.problem || romaji.error || romaji.external}
         <div class="page-notes">
           {#if romaji.problem}
             <StatusLine kind="error">{romaji.problem}</StatusLine>
           {:else if romaji.error}
             <StatusLine kind="error">{romaji.error}</StatusLine>
-          {:else if romaji.external}
+          {:else}
             <StatusLine kind="warn">
               ファイルが外で変更されました。編集中の変更があるため、読み込んでいません。
               <Button onclick={() => romaji.discard()}>変更を捨てて読み直す</Button>
             </StatusLine>
-          {:else}
-            <StatusLine kind="muted">{romaji.notice}</StatusLine>
           {/if}
         </div>
       {/if}
@@ -581,7 +718,8 @@
       <div class="tree">
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <div
-          class="tree-scroll"
+          class="tree-scroll scroll"
+          bind:this={scroller}
           role="grid"
           tabindex="-1"
           aria-label="ローマ字表"
@@ -604,8 +742,17 @@
               aria-label="メモ"
             ></textarea>
           {/if}
-          {#each romaji.groups as group (group.key)}
-            {@render groupView(group)}
+          <div class="tree-options">
+            <span class="tools-label" title={SHIFT_HINT}>Shift</span>
+            <SegmentedButton
+              options={SHIFT_MODES}
+              value={romaji.shiftMode}
+              label="Shift の扱い"
+              onchange={(mode) => (romaji.shiftMode = mode)}
+            />
+          </div>
+          {#each romaji.groups as group, index (group.key)}
+            {@render groupView(group, index)}
           {/each}
           {#if romaji.loaded && romaji.ruleCount === 0}
             <p class="empty">規則はまだありません。</p>
@@ -623,14 +770,6 @@
 {/if}
 
 <style>
-  /* 上のスクロールしない部分だけに色を付け、規則のカードはページの地の上に置く */
-  .page-head {
-    background: var(--surface);
-    border-bottom: 1px solid var(--border);
-  }
-  .page-head :global(.page-notes) {
-    padding-top: 0;
-  }
   .tools-spacer {
     flex: 1;
   }
@@ -657,8 +796,37 @@
   .tree-scroll {
     flex: 1;
     min-height: 0;
-    overflow-y: auto;
     padding-bottom: var(--space-4);
+  }
+  .tree-options {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    padding: var(--space-4) var(--space-5) 0;
+  }
+  .tree-actions {
+    display: contents;
+  }
+  .tree-heading {
+    cursor: grab;
+    touch-action: pan-x;
+  }
+  .tree-block-dragging {
+    position: relative;
+    z-index: 2;
+    background: var(--surface);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    opacity: 0.95;
+  }
+  .tree-block-dragging .tree-heading {
+    cursor: grabbing;
+  }
+  .drop-before {
+    box-shadow: inset 0 2px 0 var(--accent);
+  }
+  .drop-after {
+    box-shadow: inset 0 -2px 0 var(--accent);
   }
   .memo {
     display: block;

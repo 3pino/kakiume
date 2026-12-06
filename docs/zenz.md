@@ -9,7 +9,7 @@
 3. `~/.kakiume/models/zenz-v3-small-Q5_K_M.gguf` に配置する。Windows は `%USERPROFILE%\.kakiume\models\`。
 4. 入力先アプリを完全に再起動する。
 
-`settings.json` の例:
+`settings.jsonc` の例:
 
 ```json
 {
@@ -32,7 +32,7 @@
 }
 ```
 
-`conversion` を省略しても zenz／ライブ変換が既定。ただし省略時のモデル探索先は常にホーム内の `.kakiume/models/zenz-v3-small-Q5_K_M.gguf`。明示した `model` の相対パスは `settings.json` 基準で、`~/` も使える。
+`conversion` を省略しても zenz／ライブ変換が既定。ただし省略時のモデル探索先は常にホーム内の `.kakiume/models/zenz-v3-small-Q5_K_M.gguf`。明示した `model` の相対パスは `settings.jsonc` 基準で、`~/` も使える。
 
 | 設定 | 既定値 | 意味 |
 |---|---|---|

@@ -1,6 +1,6 @@
 # 文字変換表（romaji.tsv）・末尾の規則（final.tsv）・記号（symbols.tsv）
 
-`settings.json` の `romaji` に、文字変換表のファイル `romaji.tsv` を指定する。`~/.kakiume` に表を何枚か置いておき、[kakiume ツール](tool.md#ローマ字表)のローマ字表のページで使う表を選べる（ローマ字の表、かな配列の表、…）。書いた規則だけを使う（表全体を置き換える）。通常の日本語配列には、全規則を含む [`examples/romaji.tsv`](../examples/romaji.tsv) をコピーして編集する。入力の末尾でだけ使う規則は別ファイル `final.tsv`（[下](#finaltsv)）、記号・括弧の変換候補は別ファイル `symbols.tsv`（[下](#symbolstsv)）。設定ファイル全体の構成は [configuration.md](configuration.md)、キー名は [key-names.md](key-names.md)、キー制御（`insert` など）は [keyevent.md](keyevent.md)。
+`settings.jsonc` の `romaji` に、文字変換表のファイル `romaji.tsv` を指定する。`~/.kakiume` に表を何枚か置いておき、[kakiume ツール](tool.md#ローマ字表)のローマ字表のページで使う表を選べる（ローマ字の表、かな配列の表、…）。書いた規則だけを使う（表全体を置き換える）。通常の日本語配列には、全規則を含む [`examples/romaji.tsv`](../examples/romaji.tsv) をコピーして編集する。入力の末尾でだけ使う規則は別ファイル `final.tsv`（[下](#finaltsv)）、記号・括弧の変換候補は別ファイル `symbols.tsv`（[下](#symbolstsv)）。設定ファイル全体の構成は [configuration.md](configuration.md)、キー名は [key-names.md](key-names.md)、キー制御（`insert` など）は [keyevent.md](keyevent.md)。
 
 ```json
 {
@@ -10,7 +10,7 @@
 }
 ```
 
-（`~/.kakiume/settings.json`。パスはこのファイルからの相対パス。`final` を省略すると、末尾の n を「ん」にするような規則はない。`symbols` を省略すると、記号・括弧の変換候補は出ない。）
+（`~/.kakiume/settings.jsonc`。パスはこのファイルからの相対パス。`final` を省略すると、末尾の n を「ん」にするような規則はない。`symbols` を省略すると、記号・括弧の変換候補は出ない。）
 
 Lua の表（`romaji = {...}`、`.lua` ファイル）は使えない。以前のファイルは `romaji.tsv` に書き直す。
 
@@ -106,7 +106,7 @@ kya	きゃ
 
 ## final.tsv
 
-入力の**末尾にあるときだけ**、確定・変換開始時に適用する規則（`n ん` は末尾の `n` を「ん」にする）を書くファイル。`settings.json` の `final` で指定する。標準は [`examples/final.tsv`](../examples/final.tsv)。書き方は `romaji.tsv` と同じ1行1規則だが、**キー列と出力だけ**（残す入力・オプション・`|` は使えない）で、見出しはない。`romaji.tsv` のキーと重なるとエラー（行番号つき）。
+入力の**末尾にあるときだけ**、確定・変換開始時に適用する規則（`n ん` は末尾の `n` を「ん」にする）を書くファイル。`settings.jsonc` の `final` で指定する。標準は [`examples/final.tsv`](../examples/final.tsv)。書き方は `romaji.tsv` と同じ1行1規則だが、**キー列と出力だけ**（残す入力・オプション・`|` は使えない）で、見出しはない。`romaji.tsv` のキーと重なるとエラー（行番号つき）。
 
 ```final
 # キー列  出力
@@ -115,7 +115,7 @@ n	ん
 
 ## symbols.tsv
 
-記号の変換候補（`[symbols]`）と括弧の組（`[brackets]`）を書くファイル。`settings.json` の `symbols` で指定する。標準は [`examples/symbols.tsv`](../examples/symbols.tsv)。`romaji.tsv` で記号を出力するキー（`Exclam = ！`、`Lbracket = 「` など）は、`romaji.tsv` に個別に書く。
+記号の変換候補（`[symbols]`）と括弧の組（`[brackets]`）を書くファイル。`settings.jsonc` の `symbols` で指定する。標準は [`examples/symbols.tsv`](../examples/symbols.tsv)。`romaji.tsv` で記号を出力するキー（`Exclam = ！`、`Lbracket = 「` など）は、`romaji.tsv` に個別に書く。
 
 ```symbols
 # 1行が1グループ。記号を空白（または TAB）で並べる

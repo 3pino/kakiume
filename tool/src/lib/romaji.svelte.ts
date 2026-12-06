@@ -101,7 +101,7 @@ class RomajiStore {
   external = $state(false);
   /** 保存している間（IME の読み直しを含む） */
   saving = $state(false);
-  /** settings.json に romaji の指定がない */
+  /** settings.jsonc に romaji の指定がない */
   disabled = $state(false);
   loaded = $state(false);
   filter = $state('');
@@ -237,7 +237,7 @@ class RomajiStore {
   tables = $state.raw<RomajiTable[]>([]);
 
   /**
-   * 使う表を切り替える（編集中の変更は捨てるので、呼び出し側が確かめてから）。settings.json を書き換え、読み直し、IME に反映させる
+   * 使う表を切り替える（編集中の変更は捨てるので、呼び出し側が確かめてから）。settings.jsonc を書き換え、読み直し、IME に反映させる
    */
   async select(name: string): Promise<boolean> {
     this.saving = true;
@@ -354,6 +354,29 @@ class RomajiStore {
     if (first > 0 && this.lines[first - 1].kind === 'blank') drop.add(this.lines[first - 1]);
     this.lines = this.lines.filter((l) => !drop.has(l));
     this.schedule();
+  }
+
+  /**
+   * グループ（見出し・説明・規則・続く空行）を、グループの並びの `to` 番目（動かしたあとの位置）に動かす。
+   * 見出しのないグループ（先頭）は動かさず、その前にも置かない。グループの間には空行を 1 つ置く
+   */
+  moveGroup(group: Group, to: number): boolean {
+    const groups = this.groups;
+    const from = groups.findIndex((g) => g.key === group.key);
+    const first = groups[0]?.title === null ? 1 : 0;
+    if (from < first || to < first || to >= groups.length || from === to) return false;
+    const starts = groups.map((g) => this.lines.indexOf((g.title ?? g.items[0]) as Line));
+    if (starts.some((at) => at < 0)) return false;
+    const spans = groups.map((_, i) => this.lines.slice(starts[i], i + 1 < groups.length ? starts[i + 1] : this.lines.length));
+    const [moved] = spans.splice(from, 1);
+    spans.splice(to, 0, moved);
+    this.checkpoint();
+    const joined = spans.flatMap((span, i) =>
+      i < spans.length - 1 && span.at(-1)?.kind !== 'blank' ? [...span, line(textLine('blank'))] : span,
+    );
+    this.lines = [...this.lines.slice(0, starts[0]), ...joined];
+    this.schedule();
+    return true;
   }
 
   /** 行を消す */

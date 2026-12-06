@@ -89,7 +89,7 @@ describe('ローマ字表の編集', () => {
     expect(romaji.groups.map((g) => g.title && titleOf(g.title))).toEqual(['基本']);
   });
 
-  it('使う表を選ぶと、settings.json を書き換えて読み直し、IME に反映させる', async () => {
+  it('使う表を選ぶと、settings.jsonc を書き換えて読み直し、IME に反映させる', async () => {
     expect(romaji.tables.map((t) => t.name)).toEqual(['romaji.tsv', 'kana.tsv']);
     expect(await romaji.select('kana.tsv')).toBe(true);
     expect(api.romajiSelect).toHaveBeenCalledWith('kana.tsv');
@@ -217,6 +217,36 @@ describe('ローマ字表の編集', () => {
       const empty = romaji.addRule(romaji.groups[0]);
       expect(romaji.lines.indexOf(empty)).toBe(1);
     });
+  });
+
+  it('グループを動かすと、見出し・説明・規則ごと移り、グループの間に空行が残る。元に戻せる', () => {
+    const titles = () => romaji.groups.map((g) => g.title && titleOf(g.title));
+    romaji.addGroup();
+    expect(romaji.moveGroup(romaji.groups[2], 0)).toBe(true);
+    expect(titles()).toEqual(['新しいグループ', '基本', '拗音']);
+    expect(romaji.moveGroup(romaji.groups[2], 1)).toBe(true);
+    expect(titles()).toEqual(['新しいグループ', '拗音', '基本']);
+    // 拗音の説明・規則もいっしょに移る
+    expect(romaji.groups[1].notes).toHaveLength(1);
+    expect(romaji.groups[1].items.map((l) => l.text)).toEqual(['KYA きゃ']);
+    expect(romaji.groups[2].items).toHaveLength(2);
+    // 見出しの前には空行（ファイルの先頭のグループを除く）
+    romaji.lines.forEach((l, i) => {
+      if (l.kind === 'comment' && ['# 新しいグループ', '# 拗音', '# 基本'].includes(l.text) && i > 4) expect(romaji.lines[i - 1].kind).toBe('blank');
+    });
+    expect(romaji.moveGroup(romaji.groups[1], 1)).toBe(false);
+    romaji.undo();
+    romaji.undo();
+    romaji.undo();
+    expect(titles()).toEqual(['基本', '拗音']);
+    expect(romaji.dirty).toBe(false);
+  });
+
+  it('見出しのない先頭のグループは動かせず、その前にも置けない', async () => {
+    api.romajiLoad.mockResolvedValue({ path: '/x', stamp: 'a', lines: [rules('KA か', ['KA'], ['か']), blank, comment('# 次'), rules('KI き', ['KI'], ['き'])] });
+    await romaji.load();
+    expect(romaji.moveGroup(romaji.groups[1], 0)).toBe(false);
+    expect(romaji.moveGroup(romaji.groups[0], 1)).toBe(false);
   });
 
   it('グループの追加は、ファイルの終わり。削除は、見出し・説明・規則と直前の空行ごと', () => {

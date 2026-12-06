@@ -15,7 +15,7 @@ pub struct Files {
     pub files: Result<PersonalFiles, String>,
     /// The history journal; `None` when learning is disabled.
     pub history: Option<Result<learning::Store, String>>,
-    /// The character table chosen on the page since the tool started (`settings.json` has it too).
+    /// The character table chosen on the page since the tool started (`settings.jsonc` has it too).
     romaji_choice: Mutex<Option<PathBuf>>,
 }
 
@@ -62,7 +62,7 @@ impl Files {
         self.files.as_ref().ok()?.romaji.clone()
     }
 
-    /// Writes `settings.json` to name this character table, and uses it from now on.
+    /// Writes `settings.jsonc` to name this character table, and uses it from now on.
     pub fn choose_romaji(&self, path: PathBuf, setting: &str) -> Result<(), String> {
         let settings = self.settings_path.as_deref().ok_or("設定ファイルの場所がわかりません")?;
         kakiume_core::set_setting(settings, "romaji", setting)?;
@@ -88,7 +88,7 @@ pub struct Paths {
     learning: Option<String>,
     user_dictionary: Option<String>,
     dictionary: Option<String>,
-    /// Why settings.json could not be read.
+    /// Why settings.jsonc could not be read.
     error: Option<String>,
 }
 
@@ -323,13 +323,13 @@ fn save(path: &Path, words: &[Word]) -> Result<(), String> {
 pub fn dictionary_save(files: State<Files>, words: Vec<Word>) -> Result<(), String> {
     let path = files
         .user_dictionary()
-        .ok_or("ユーザー辞書は無効です（settings.json の user_dictionary）。")?;
+        .ok_or("ユーザー辞書は無効です（settings.jsonc の user_dictionary）。")?;
     save(path, &words)
 }
 
 /// Adds one word to the file as it is now: other editors' changes stay.
 fn register_into(path: Option<&Path>, word: &Word) -> Result<(), String> {
-    let path = path.ok_or("ユーザー辞書は無効です（settings.json の user_dictionary）。")?;
+    let path = path.ok_or("ユーザー辞書は無効です（settings.jsonc の user_dictionary）。")?;
     let entry = word.entry()?;
     if let Some(problem) = entry.problem() {
         return Err(problem.to_owned());
@@ -362,7 +362,7 @@ pub async fn dictionary_has_pos(files: State<'_, Files>) -> Result<Option<bool>,
 
 // ---- the settings page ----
 
-/// Opens the settings folder (`folder`) or settings.json (`file`) with the desktop's default program.
+/// Opens the settings folder (`folder`) or settings.jsonc (`file`) with the desktop's default program.
 #[tauri::command]
 pub fn open_settings(files: State<Files>, target: String) -> Result<(), String> {
     let path = files

@@ -1,4 +1,4 @@
-# 記号と括弧の変換候補。symbols.tsv にコピーして編集する（settings.json に "symbols": "symbols.tsv" と書く）。
+# 記号と括弧の変換候補。symbols.tsv にコピーして編集する（settings.jsonc に "symbols": "symbols.tsv" と書く）。
 # 1行が1グループ。# で始まる行と、行末の # 以降はコメント。
 
 # 変換候補で入れ替えられる記号のグループ。romaji.tsv で出力する記号は、グループのどれでもよい。

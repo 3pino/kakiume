@@ -572,23 +572,178 @@ fn home() -> Result<PathBuf, String> {
         .ok_or_else(|| format!("{key} is not set"))
 }
 
-/// The settings file: `~/.kakiume/settings.json`. A `settings.lua` of an earlier version is turned
-/// into it the first time (the Lua file is kept as `settings.lua.bak`); if that fails, the Lua file
-/// is still read.
+/// The settings file: `~/.kakiume/settings.jsonc`. A `settings.json` (v0.9.0) is renamed to it, and a
+/// `settings.lua` of an earlier version is turned into it the first time (the Lua file is kept as
+/// `settings.lua.bak`); if that fails, the old file is still read.
 pub fn default_path() -> Result<PathBuf, String> {
     let dir = home()?.join(".kakiume");
-    let (json, lua) = (dir.join("settings.json"), dir.join("settings.lua"));
-    if !json.exists() && lua.exists() {
-        if migrate_lua_settings(&lua, &json).is_err() {
-            return Ok(lua);
-        }
+    let (jsonc, json, lua) = (dir.join("settings.jsonc"), dir.join("settings.json"), dir.join("settings.lua"));
+    if jsonc.exists() {
+        return Ok(jsonc);
     }
-    Ok(json)
+    if json.exists() {
+        return Ok(if fs::rename(&json, &jsonc).is_ok() { jsonc } else { json });
+    }
+    if lua.exists() && migrate_lua_settings(&lua, &jsonc).is_err() {
+        return Ok(lua);
+    }
+    Ok(jsonc)
 }
 
 fn is_json(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+    path.extension().is_some_and(|extension| {
+        extension.eq_ignore_ascii_case("json") || extension.eq_ignore_ascii_case("jsonc")
+    })
+}
+
+/// The text of a JSONC file (JSON with `//` and `/* */` comments and trailing commas) with the
+/// comments and the trailing commas blanked out: it is JSON, and every other character keeps its place.
+fn blank_jsonc(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out: Vec<char> = chars.clone();
+    let blank = |out: &mut Vec<char>, at: usize| {
+        if out[at] != '\n' {
+            out[at] = ' ';
+        }
+    };
+    let mut at = 0;
+    // The position of the last comma that may be a trailing one (nothing but blanks since).
+    let mut comma: Option<usize> = None;
+    while at < chars.len() {
+        match chars[at] {
+            '"' => {
+                comma = None;
+                at += 1;
+                while at < chars.len() && chars[at] != '"' {
+                    at += if chars[at] == '\\' { 2 } else { 1 };
+                }
+                at += 1;
+            }
+            '/' if chars.get(at + 1) == Some(&'/') => {
+                while at < chars.len() && chars[at] != '\n' {
+                    blank(&mut out, at);
+                    at += 1;
+                }
+            }
+            '/' if chars.get(at + 1) == Some(&'*') => {
+                let start = at;
+                at += 2;
+                while at < chars.len() && !(chars[at] == '*' && chars.get(at + 1) == Some(&'/')) {
+                    at += 1;
+                }
+                at = (at + 2).min(chars.len());
+                for i in start..at {
+                    blank(&mut out, i);
+                }
+            }
+            ',' => {
+                comma = Some(at);
+                at += 1;
+            }
+            '}' | ']' => {
+                if let Some(position) = comma.take() {
+                    out[position] = ' ';
+                }
+                at += 1;
+            }
+            c => {
+                if !c.is_whitespace() {
+                    comma = None;
+                }
+                at += 1;
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// The settings file's text as JSON (see `blank_jsonc`).
+fn parse_jsonc(source: &[u8], name: &str) -> Result<serde_json::Value, String> {
+    let text = std::str::from_utf8(source).map_err(|_| format!("{name}: not UTF-8"))?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    serde_json::from_str(&blank_jsonc(text)).map_err(|e| format!("{name}: {e}"))
+}
+
+/// Where the value of the top-level `field` is in the (comment-blanked) text: `(start, end)`, or
+/// `None` when there is no such field. Also gives where a new field goes (just after the last value).
+fn top_level_value(blank: &[char], field: &str) -> (Option<(usize, usize)>, Option<usize>) {
+    let mut depth = 0usize;
+    let mut at = 0;
+    let mut found = None;
+    let mut last_end = None;
+    while at < blank.len() {
+        match blank[at] {
+            '{' | '[' => {
+                depth += 1;
+                at += 1;
+            }
+            '}' | ']' => {
+                depth = depth.saturating_sub(1);
+                at += 1;
+            }
+            '"' => {
+                at += 1;
+                let mut key = String::new();
+                while at < blank.len() && blank[at] != '"' {
+                    if blank[at] == '\\' {
+                        at += 1;
+                    }
+                    if let Some(c) = blank.get(at) {
+                        key.push(*c);
+                    }
+                    at += 1;
+                }
+                at += 1;
+                let mut after = at;
+                while after < blank.len() && blank[after].is_whitespace() {
+                    after += 1;
+                }
+                if depth == 1 && blank.get(after) == Some(&':') {
+                    // The value: up to the comma or the closing brace of the top level.
+                    let mut value_start = after + 1;
+                    while value_start < blank.len() && blank[value_start].is_whitespace() {
+                        value_start += 1;
+                    }
+                    let mut end = value_start;
+                    let mut level = 0usize;
+                    let mut in_text = false;
+                    while end < blank.len() {
+                        let c = blank[end];
+                        if in_text {
+                            if c == '\\' {
+                                end += 1;
+                            } else if c == '"' {
+                                in_text = false;
+                            }
+                        } else if c == '"' {
+                            in_text = true;
+                        } else if c == '{' || c == '[' {
+                            level += 1;
+                        } else if c == '}' || c == ']' {
+                            if level == 0 {
+                                break;
+                            }
+                            level -= 1;
+                        } else if c == ',' && level == 0 {
+                            break;
+                        }
+                        end += 1;
+                    }
+                    let mut value_end = end.min(blank.len());
+                    while value_end > value_start && blank[value_end - 1].is_whitespace() {
+                        value_end -= 1;
+                    }
+                    if key == field {
+                        found = Some((value_start, value_end));
+                    }
+                    last_end = Some(value_end);
+                    at = end;
+                }
+            }
+            _ => at += 1,
+        }
+    }
+    (found, last_end)
 }
 
 // The top-level fields of a settings file, in the order a written file lists them.
@@ -664,13 +819,14 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     })
 }
 
-/// Writes the settings of a `settings.lua` as a `settings.json` and keeps the Lua file as
+/// Writes the settings of a `settings.lua` as a `settings.jsonc` and keeps the Lua file as
 /// `settings.lua.bak` (comments in the Lua file are not carried over).
 pub fn migrate_lua_settings(lua: &Path, json: &Path) -> Result<(), String> {
     let source = execute(lua)?;
     let table = returned_table(&source)?;
     let value = lua_to_json(Value::Table(table), "")?;
-    let mut text = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
+    let mut text = String::from("// kakiume settings (JSONC: comments and trailing commas are allowed)\n");
+    text.push_str(&serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?);
     text.push('\n');
     write_atomic(json, &text)?;
     let mut backup = lua.with_extension("lua.bak");
@@ -682,22 +838,49 @@ pub fn migrate_lua_settings(lua: &Path, json: &Path) -> Result<(), String> {
     fs::rename(lua, &backup).map_err(|e| format!("{}: {e}", lua.display()))
 }
 
-/// Sets a text field of a `settings.json` (`romaji`, ...) and writes the file back, keeping the
-/// other fields as they are.
+/// Sets a text field of a `settings.jsonc` (`romaji`, ...) and writes the file back. Only that value
+/// changes: the other fields, the comments and the layout stay as they are.
 pub fn set_setting(path: &Path, field: &str, text: &str) -> Result<(), String> {
     if !is_json(path) {
-        return Err(format!("{}: only a settings.json can be changed here", path.display()));
+        return Err(format!("{}: only a settings.jsonc can be changed here", path.display()));
     }
     let name = path.display().to_string();
     let source = fs::read(path).map_err(|e| format!("{name}: {e}"))?;
-    let mut value: serde_json::Value = serde_json::from_slice(&source).map_err(|e| format!("{name}: {e}"))?;
-    let serde_json::Value::Object(fields) = &mut value else {
+    if !parse_jsonc(&source, &name)?.is_object() {
         return Err(format!("{name}: expected a JSON object"));
+    }
+    let original = String::from_utf8(source).map_err(|_| format!("{name}: not UTF-8"))?;
+    let (bom, original) = match original.strip_prefix('\u{feff}') {
+        Some(rest) => ("\u{feff}", rest.to_owned()),
+        None => ("", original),
     };
-    fields.insert(field.to_owned(), serde_json::Value::String(text.to_owned()));
-    let mut out = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
-    out.push('\n');
-    write_atomic(path, &out)
+    let chars: Vec<char> = original.chars().collect();
+    let blank: Vec<char> = blank_jsonc(&original).chars().collect();
+    let quoted = serde_json::Value::String(text.to_owned()).to_string();
+    let (found, last_end) = top_level_value(&blank, field);
+    let mut out: String;
+    if let Some((start, end)) = found {
+        out = chars[..start].iter().collect();
+        out.push_str(&quoted);
+        out.extend(&chars[end..]);
+    } else {
+        // A new field after the last one (or inside empty braces).
+        let close = blank.iter().rposition(|c| *c == '}').ok_or_else(|| format!("{name}: expected a JSON object"))?;
+        let key = serde_json::Value::String(field.to_owned()).to_string();
+        match last_end {
+            Some(end) => {
+                out = chars[..end].iter().collect();
+                out.push_str(&format!(",\n  {key}: {quoted}"));
+                out.extend(&chars[end..]);
+            }
+            None => {
+                out = chars[..close].iter().collect();
+                out.push_str(&format!("\n  {key}: {quoted}\n"));
+                out.extend(&chars[close..]);
+            }
+        }
+    }
+    write_atomic(path, &format!("{bom}{out}"))
 }
 
 fn json_to_lua(lua: &Lua, value: &serde_json::Value, name: &str) -> Result<Value, String> {
@@ -824,8 +1007,8 @@ pub(crate) fn execute_source(source: &[u8], name: &str) -> Result<Lua, String> {
     Ok(lua)
 }
 
-// A settings file: `settings.json` (the Lua `settings.lua` of earlier versions is still read, and is
-// turned into a settings.json by `default_path`). Either way the rest of the loader reads a table.
+// A settings file: `settings.jsonc` (an earlier `settings.json` or the Lua `settings.lua` is still read,
+// and is turned into a settings.jsonc by `default_path`). Either way the rest of the loader reads a table.
 fn execute(path: &Path) -> Result<Lua, String> {
     let source = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let name = path.display().to_string();
@@ -835,8 +1018,7 @@ fn execute(path: &Path) -> Result<Lua, String> {
     if source.len() > 1024 * 1024 {
         return Err(format!("{name}: file exceeds 1 MiB"));
     }
-    let json: serde_json::Value =
-        serde_json::from_slice(&source).map_err(|e| format!("{name}: {e}"))?;
+    let json = parse_jsonc(&source, &name)?;
     if !json.is_object() {
         return Err(format!("{name}: expected a JSON object ({{...}})"));
     }
@@ -1542,7 +1724,7 @@ fn user_dictionary_options(
     Ok(enabled.then_some((path, zenz_margin)))
 }
 
-/// Files the kakiume tool edits, as configured by a settings.json.
+/// Files the kakiume tool edits, as configured by a settings.jsonc.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PersonalFiles {
     /// Conversion history journal, unless learning is disabled.
@@ -1565,7 +1747,7 @@ pub fn check_romaji(source: &str, name: &str) -> Result<(), String> {
     apply_romaji(&mut defaults()?, &returned_table(&lua)?, name)
 }
 
-/// Reads only the file locations from settings.json; never loads dictionaries
+/// Reads only the file locations from settings.jsonc; never loads dictionaries
 /// or models.
 pub fn personal_files(path: &Path) -> Result<PersonalFiles, String> {
     let lua = execute(path)?;
@@ -1660,7 +1842,7 @@ fn load_with(path: &Path, missing_is_default: bool, legacy_lua: bool) -> Result<
         match fs::metadata(path) {
             Ok(_) => (),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Err("settings.json with romaji is required".into())
+                return Err("settings.jsonc with romaji is required".into())
             }
             Err(error) => return Err(format!("{}: {error}", path.display())),
         }
@@ -2051,6 +2233,35 @@ mod tests {
         assert_eq!(value["romaji"], "kana.tsv");
         assert_eq!(value["conversion"]["threads"], 3);
         assert!(set_setting(&dir.join("settings.lua"), "romaji", "x").is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_settings_jsonc_may_have_comments_and_trailing_commas() {
+        let dir = env::temp_dir().join(format!("kakiume-jsonc-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("romaji.tsv"), "ka\tか\n").unwrap();
+        let path = dir.join("settings.jsonc");
+        let source = "// the table\n{\n  /* which */ \"romaji\": \"romaji.tsv\", // http://x\n  \"dictionaries\": [],\n  \"conversion\": {\"backend\": \"dictionary\", \"threads\": 3,},\n}\n";
+        fs::write(&path, source).unwrap();
+        assert_eq!(load_with(&path, true, false).unwrap().conversion.threads, 3);
+        // A change keeps the comments, the layout and the other fields.
+        set_setting(&path, "romaji", "kana.tsv").unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(text, source.replace("\"romaji.tsv\"", "\"kana.tsv\""));
+        // A field that is not there is added after the last one.
+        set_setting(&path, "final", "final.tsv").unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"threads\": 3,},\n  \"final\": \"final.tsv\",\n}"), "{text}");
+        let value = parse_jsonc(text.as_bytes(), "t").unwrap();
+        assert_eq!((value["romaji"].as_str(), value["final"].as_str()), (Some("kana.tsv"), Some("final.tsv")));
+        // The value may be a table, and a field of the same name deeper down is not the one.
+        fs::write(&path, "{\"conversion\": {\"romaji\": 1}, \"romaji\": {\"a\": [1, 2]}}").unwrap();
+        set_setting(&path, "romaji", "x.tsv").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{\"conversion\": {\"romaji\": 1}, \"romaji\": \"x.tsv\"}");
+        fs::write(&path, "{}").unwrap();
+        set_setting(&path, "romaji", "x.tsv").unwrap();
+        assert_eq!(parse_jsonc(&fs::read(&path).unwrap(), "t").unwrap()["romaji"], "x.tsv");
         fs::remove_dir_all(dir).unwrap();
     }
 

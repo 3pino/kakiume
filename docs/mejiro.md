@@ -9,7 +9,7 @@
 }
 ```
 
-（`~/.kakiume/settings.json`。`mejiro.lua` は `examples/mejiro.lua` をコピーしたもの。）
+（`~/.kakiume/settings.jsonc`。`mejiro.lua` は `examples/mejiro.lua` をコピーしたもの。）
 
 `mejiro.lua` は `bindings` を持つ。IME オン中の Space・Enter・Escape・Backspace は和音のキーなので、標準の割り当て（変換・確定など）は使わない。IME オフ中は通常のキーで、Henkan で IME オンに戻る。矢印はアプリへ渡る。
 

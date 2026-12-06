@@ -43,8 +43,9 @@
   </PanelBar>
 
   {#if dictionary.disabled}
-    <div class="page-notes"><p class="empty">ユーザー辞書は無効です（settings.json の user_dictionary）。</p></div>
+    <div class="page-notes"><p class="empty">ユーザー辞書は無効です（settings.jsonc の user_dictionary）。</p></div>
   {:else}
+    <div class="page-head">
     <div class="page-tools">
       <TextInput class="filter" bind:value={dictionary.filter} placeholder="絞り込み" aria-label="絞り込み" />
       <Button icon={Plus} onclick={add}>追加</Button>
@@ -64,6 +65,7 @@
           {dictionary.notice || '読みはひらがなで入力します。短縮よみは、その読み全体を入力したときに優先されます。'}
         </StatusLine>
       {/if}
+    </div>
     </div>
     <div class="page-body">
       <div class="table">

@@ -126,7 +126,7 @@ fn json_fences_in_docs_are_settings_the_loader_accepts() {
                 serde_json::from_str(source).unwrap_or_else(|e| panic!("{name}: {e}: {source}"));
             let object = value.as_object_mut().expect("a settings object");
             object.entry("romaji").or_insert("romaji.tsv".into());
-            let path = fixture.0.join("settings.json");
+            let path = fixture.0.join("settings.jsonc");
             fs::write(&path, value.to_string()).unwrap();
             let result = config::load(&path, false);
             assert!(result.is_ok(), "{name}: {:?}\n{source}", result.err());
@@ -143,8 +143,8 @@ fn the_example_settings_json_loads() {
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples").join(file);
         fs::copy(source, fixture.0.join(file)).unwrap();
     }
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/settings.json");
-    let path = fixture.0.join("settings.json");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/settings.jsonc");
+    let path = fixture.0.join("settings.jsonc");
     fs::copy(source, &path).unwrap();
     let settings = config::load(&path, true).unwrap();
     assert!(settings.romaji.contains_key("ka") && settings.dictionary.is_some());

@@ -117,17 +117,17 @@ pub fn romaji_open(files: State<Files>) -> Result<(), String> {
     result.map(|_| ()).map_err(|error| format!("{}: {error}", path.display()))
 }
 
-const NO_TABLE: &str = "settings.json に \"romaji\": \"romaji.tsv\" がありません。";
+const NO_TABLE: &str = "settings.jsonc に \"romaji\": \"romaji.tsv\" がありません。";
 
 /// A character table the page can switch to.
 #[derive(Serialize)]
 pub struct Table {
-    /// What `settings.json` says for it: the file name (the file is next to `settings.json`) or its path.
+    /// What `settings.jsonc` says for it: the file name (the file is next to `settings.jsonc`) or its path.
     name: String,
     current: bool,
 }
 
-/// The character tables: the `.tsv` files next to `settings.json` that read as one (the files the
+/// The character tables: the `.tsv` files next to `settings.jsonc` that read as one (the files the
 /// settings use for something else are left out), and the table in use even if it is elsewhere.
 #[tauri::command]
 pub fn romaji_tables(files: State<Files>) -> Vec<Table> {
@@ -174,7 +174,7 @@ fn tables(files: &Files) -> Vec<Table> {
     tables
 }
 
-/// Uses the character table `name` (one of `romaji_tables`): writes it to `settings.json`.
+/// Uses the character table `name` (one of `romaji_tables`): writes it to `settings.jsonc`.
 #[tauri::command]
 pub fn romaji_select(files: State<Files>, name: String) -> Result<(), String> {
     if !tables(&files).iter().any(|table| table.name == name) {
@@ -257,7 +257,7 @@ pub fn romaji_key_names() -> Vec<KeyName> {
         .collect()
 }
 
-/// The character table, or `None` when settings.json does not name one.
+/// The character table, or `None` when settings.jsonc does not name one.
 #[tauri::command]
 pub fn romaji_load(files: State<Files>) -> Result<Option<RomajiFile>, String> {
     let Some(path) = files.romaji() else {

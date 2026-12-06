@@ -1,7 +1,7 @@
 //! Conversion accuracy on a file of real (reading, surface) pairs. Ignored by
 //! default; it needs a settings file with the dictionary and model:
 //!
-//! `KAKIUME_PROBE_SETTINGS=settings.json KAKIUME_PROBE_CASES=cases.tsv \
+//! `KAKIUME_PROBE_SETTINGS=settings.jsonc KAKIUME_PROBE_CASES=cases.tsv \
 //!  cargo test --release accuracy_probe -- --ignored --nocapture`
 //!
 //! `cases.tsv` has `reading<TAB>surface` per line (more columns are ignored).

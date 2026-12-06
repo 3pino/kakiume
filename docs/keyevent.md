@@ -9,7 +9,7 @@
 }
 ```
 
-（`~/.kakiume/settings.json`。`keyevent` は `settings.json` からの相対パス。）
+（`~/.kakiume/settings.jsonc`。`keyevent` は `settings.jsonc` からの相対パス。）
 
 `keyevent` 未指定時は [`examples/keyevent.lua`](../examples/keyevent.lua) の同梱版を使う。独自制御は `keyevent` に任意のファイル名を指定する。制御スクリプトにはグローバルな `keyevent()` と、必要に応じて `bindings` / フックを定義する。[`examples/macros2.lua`](../examples/macros2.lua) は独自制御のサンプル。
 

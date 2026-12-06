@@ -1,6 +1,6 @@
 # fcitx5 アダプター
 
-`adapters/fcitx5/` は Ubuntu の fcitx5 用アドオン（C++20）。変換ロジックは Rust コア（`libkakiume_core.so`、C ABI）にあり、アダプターは fcitx5 のキー・プリエディット・候補窓とコアの間の変換だけを行う。設定は Windows と同じ `~/.kakiume/settings.json`（[configuration.md](configuration.md)）。
+`adapters/fcitx5/` は Ubuntu の fcitx5 用アドオン（C++20）。変換ロジックは Rust コア（`libkakiume_core.so`、C ABI）にあり、アダプターは fcitx5 のキー・プリエディット・候補窓とコアの間の変換だけを行う。設定は Windows と同じ `~/.kakiume/settings.jsonc`（[configuration.md](configuration.md)）。
 
 ## ビルドと導入
 

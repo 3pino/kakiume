@@ -8,7 +8,7 @@ export type Paths = {
   learning: string | null;
   userDictionary: string | null;
   dictionary: string | null;
-  /** settings.json を読めなかった理由 */
+  /** settings.jsonc を読めなかった理由 */
   error: string | null;
 };
 
@@ -48,7 +48,7 @@ export type LineText = {
 };
 /** `stamp`: ファイルの更新の印（外で変わったかを見分ける） */
 export type RomajiFile = { path: string; stamp: string; lines: LineText[] };
-/** 切り替えられる文字変換表。`name` は settings.json に書く名前（ファイル名） */
+/** 切り替えられる文字変換表。`name` は settings.jsonc に書く名前（ファイル名） */
 export type RomajiTable = { name: string; current: boolean };
 /** キーの名前と、それが表す文字（`At` は `@`） */
 export type KeyName = { name: string; glyph: string | null };
@@ -68,7 +68,7 @@ export const api = {
   dictionaryRegister: (word: Word) => invoke<void>('dictionary_register', { word }),
   /** 辞書に品詞表があるか。辞書の設定がなければ null */
   dictionaryHasPos: () => invoke<boolean | null>('dictionary_has_pos'),
-  /** settings.json に文字変換表（romaji）がなければ null */
+  /** settings.jsonc に文字変換表（romaji）がなければ null */
   romajiLoad: () => invoke<RomajiFile | null>('romaji_load'),
   /** 保存できない理由（できるなら null） */
   romajiKeyNames: () => invoke<KeyName[]>('romaji_key_names'),
@@ -80,7 +80,7 @@ export const api = {
   romajiOpen: () => invoke<void>('romaji_open'),
   /** 使える文字変換表（設定フォルダーの .tsv で、表として読めるもの） */
   romajiTables: () => invoke<RomajiTable[]>('romaji_tables'),
-  /** 使う表を切り替える（settings.json の romaji を書き換える）。読み直しは呼び出し側 */
+  /** 使う表を切り替える（settings.jsonc の romaji を書き換える）。読み直しは呼び出し側 */
   romajiSelect: (name: string) => invoke<void>('romaji_select', { name }),
   /**
    * 動いている IME に設定を読み直させる（Linux: fcitx5 の再起動）。`manual`: できなかった（Windows は入力先のアプリを

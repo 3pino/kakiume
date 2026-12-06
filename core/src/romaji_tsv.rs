@@ -188,9 +188,9 @@ fn parse_as(source: &str, name: &str, kind: Kind) -> Result<Document, String> {
             }
             return Err(at(match (kind, title.as_str()) {
                 (Kind::Final, _) => "a final.tsv has no headings: write one rule on each line".into(),
-                (_, "final") => "[final] is in final.tsv (settings.json: \"final\": \"final.tsv\")".into(),
+                (_, "final") => "[final] is in final.tsv (settings.jsonc: \"final\": \"final.tsv\")".into(),
                 (_, "symbols" | "brackets") => {
-                    "[symbols] and [brackets] are in symbols.tsv (settings.json: \"symbols\": \"symbols.tsv\")".into()
+                    "[symbols] and [brackets] are in symbols.tsv (settings.jsonc: \"symbols\": \"symbols.tsv\")".into()
                 }
                 _ => "a romaji.tsv has only the [romaji] heading: title a group of rules with a # line".into(),
             }));

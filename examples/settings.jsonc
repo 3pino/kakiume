@@ -1,7 +1,15 @@
+// kakiume の設定。~/.kakiume/settings.jsonc にコピーして使う。
+// コメント（// と /* */）と、最後の項目の後ろのカンマが使える（JSONC）。
+// パスは、このファイルのあるフォルダーからの相対パス・絶対パス・~/... で書く。
+// 書き方は docs/configuration.md を参照。
 {
+  // 文字変換表（必須）。~/.kakiume に何枚か置いて、kakiume ツールで選べる
   "romaji": "romaji.tsv",
+  // 入力の末尾だけで使う規則
   "final": "final.tsv",
+  // 記号・括弧の変換候補（省略すると候補は出ない）
   "symbols": "symbols.tsv",
+  // キー制御スクリプト（Lua。省略すると同梱版）
   "keyevent": "keyevent.lua",
   "dictionaries": [
     { "format": "kakiume-binary", "path": "mozc.kdict" }

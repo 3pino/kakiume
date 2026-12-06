@@ -55,7 +55,7 @@ TSFのテスト通知・キー通知と `PM_NOREMOVE` は透過し、Luaを実�
 本物の（読み, 表記）の組を使って、設定ごとの一致率を比べられる（無視されるテストで、通常の `cargo test` では動かない）。
 
 ```
-KAKIUME_PROBE_SETTINGS=settings.json KAKIUME_PROBE_CASES=cases.tsv \
+KAKIUME_PROBE_SETTINGS=settings.jsonc KAKIUME_PROBE_CASES=cases.tsv \
   cargo test --release accuracy_probe -- --ignored --nocapture
 ```
 

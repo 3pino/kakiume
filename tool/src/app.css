@@ -70,10 +70,17 @@ textarea,
 .page-notes > :first-child {
   margin-top: 0;
 }
+/* スクロールしない上の部分（ツール行・通知）だけに色を付け、その下の本文は端まで使ってスクロールする */
+.page-head {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+.page-head > .page-notes {
+  padding-top: 0;
+}
 .page-body {
   flex: 1;
   min-height: 0;
-  padding: 0 var(--space-7) var(--space-7);
   display: flex;
   flex-direction: column;
 }
@@ -103,9 +110,6 @@ textarea,
   min-height: 0;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
   overflow: hidden;
 }
 .table-head,
@@ -113,7 +117,7 @@ textarea,
   display: grid;
   align-items: center;
   column-gap: var(--space-4);
-  padding: 0 var(--space-5);
+  padding: 0 var(--space-7);
 }
 .table-head {
   height: 32px;
