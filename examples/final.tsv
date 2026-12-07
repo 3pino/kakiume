@@ -1,3 +1,4 @@
 # 入力の末尾にあるときだけ、確定・変換開始時に適用する規則（キー列と出力だけ）。
-# romaji.tsv のキーと重ならないこと。書き方は docs/romaji.md
+# ~/.kakiume/final.tsv にコピーして編集できる（settings.jsonc に "final": "final.tsv" と書く）。
+# romaji.tsv のキーと重ならないこと。書き方は docs/romaji.md を参照。
 n	ん

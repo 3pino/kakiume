@@ -1,6 +1,6 @@
 # 文字変換表（romaji.tsv）・末尾の規則（final.tsv）・記号（symbols.tsv）
 
-`settings.jsonc` の `romaji` に、文字変換表のファイル `romaji.tsv` を指定する。`~/.kakiume` に表を何枚か置いておき、[kakiume ツール](tool.md#ローマ字表)のローマ字表のページで使う表を選べる（ローマ字の表、かな配列の表、…）。書いた規則だけを使う（表全体を置き換える）。通常の日本語配列には、全規則を含む [`examples/romaji.tsv`](../examples/romaji.tsv) をコピーして編集する。入力の末尾でだけ使う規則は別ファイル `final.tsv`（[下](#finaltsv)）、記号・括弧の変換候補は別ファイル `symbols.tsv`（[下](#symbolstsv)）。設定ファイル全体の構成は [configuration.md](configuration.md)、キー名は [key-names.md](key-names.md)、キー制御（`insert` など）は [keyevent.md](keyevent.md)。
+`settings.jsonc` の `romaji` に、文字変換表のファイル `romaji.tsv` を指定する。`~/.kakiume` に表を何枚か置いておき、[kakiume ツール](tool.md#ローマ字表)のローマ字表のページで使う表を選べる（ローマ字の表、かな配列の表、…）。書いた規則だけを使う（表全体を置き換える）。通常の日本語配列には、全規則を含む [`examples/romaji.tsv`](../examples/romaji.tsv) をコピーして編集する。入力の末尾でだけ使う規則は別ファイル `final.tsv`（[下](#finaltsv)）、記号・括弧の変換候補は別ファイル `symbols.tsv`（[symbols.md](symbols.md)）。設定ファイル全体の構成は [configuration.md](configuration.md)、キー名は [key-names.md](key-names.md)、キー制御（`insert` など）は [keyevent.md](keyevent.md)。
 
 ```json
 {
@@ -115,40 +115,7 @@ n	ん
 
 ## symbols.tsv
 
-記号の変換候補（`[[candidates]]`）、確定後のカーソル移動（`[[autocursor]]`）、組み合わせの制約（`[[pairs]]`）を書くファイル。`settings.jsonc` の `symbols` で指定する。標準は [`examples/symbols.tsv`](../examples/symbols.tsv)（[kakiume ツール](tool.md#記号入力)の「記号入力」ページで編集できる）。`romaji.tsv` で記号を出力するキー（`Exclam ！`、`Lbracket 「` など）は、`romaji.tsv` に個別に書く。
-
-```symbols
-[symbols]
-[[candidates]]
-！	‼	❗	!
-？	⁇	❓	¿	?
-（	｟	(
-）	｠	)
-「	『	【	[
-」	』	】	]
-
-[[autocursor]]
-（c）	｟c｠	(c)
-「c」	『c』	【c】	[c]
-
-[[pairs]]
-（	）
-「	」
-『	』
-【	】
-。	、	！	？
-!	?	(	)	[	]
-```
-
-### 変換候補（`[[candidates]]`）と組み合わせ（`[[pairs]]`）
-
-1行が1グループ（記号を空白または TAB で並べる）。入力にその記号が含まれていれば、変換中にその記号を先頭に、同じ記号を含む行の候補を書いた順に Space / ↑ / ↓ で選べる。1つの文節に複数の記号があるときは、`[[pairs]]` の同じ行に登録されている組み合わせのみを候補にする。例外として、`ー`・`-`・`～` は日本語（ひらがな・カタカナ・漢字）を含む入力では発動せず、通常の変換経路を通る。
-
-`！？` を合字 `⁉` のように変換するには、読み `！？`・表記 `⁉` を[ユーザー辞書](tool.md)に登録する。
-
-### 自動カーソル移動（`[[autocursor]]`）
-
-テキストを確定したとき、`c`（または `C`）を除いた文字列が確定文字列に部分一致すると、確定後に `c` の位置へカーソルを戻す（`（）` を確定すると `（|）` の位置へ移動する）。また、対になった括弧が文節をまたぐときは、片方だけの変換候補は出さない。
+記号・括弧の変換候補（`[[candidates]]`）、確定後のカーソル移動（`[[autocursor]]`）、組み合わせの制約（`[[pairs]]`）を書くファイル。書式と動作の詳細は **[symbols.md](symbols.md)** を参照。`romaji.tsv` で記号を出力するキー（`Exclam ！`、`Lbracket 「` など）は、`romaji.tsv` に個別に書く。
 
 ## 変換しない拡張入力
 

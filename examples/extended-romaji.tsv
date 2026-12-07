@@ -1,7 +1,10 @@
-# 拡張入力だけを持つ文字変換表の例。
-# settings.jsonc で "romaji": "extended-romaji.tsv" を指定する。
+# 拡張入力だけを持つ文字変換表の例（settings.jsonc に "romaji": "extended-romaji.tsv" と書く）。
 # 通常のローマ字入力も使う場合は、その規則全体（examples/romaji.tsv）をこの表へ記述する。
-# l>d は L を保持し、D を押して先に離す。@fixed は変換しない表記。a|b は複数の読みから変換する。
+#   l>d      : L を保持したまま D を押して先に離す（同時・順序付き入力）
+#   EnterA   : Enter のあとに A を押す（キー名を並べた連続入力。F12 は F12 キー、F1N2 は F1 → 2）
+#   @fixed   : 変換しない固定表記（@reading= や @restruct などオプションを付けた行も既定で固定表記になる）
+#   @reading=: 固定表記の読みを指定し、前後の変換に使う。@restruct は文節の分割・結合を許す
+#   a|b      : 複数の読みから変換する（OR 入力）。詳しい仕様は docs/romaji.md を参照。
 
 [romaji]
 # 拡張入力
