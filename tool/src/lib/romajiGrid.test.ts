@@ -1,5 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { addItem, cellId, cellText, MEMO, move, removeItem, rowsOf, setValue, step, titleRef, valueOf, type GridLine } from './romajiGrid';
+import {
+  ADD_GROUP,
+  addItem,
+  addRuleRef,
+  cellId,
+  cellText,
+  MEMO,
+  move,
+  removeItem,
+  rowsOf,
+  setValue,
+  step,
+  titleRef,
+  valueOf,
+  type GridLine,
+} from './romajiGrid';
 
 const line = (key: number, keys: string[], outputs: string[], pendings = keys.map(() => '')): GridLine => ({
   key,
@@ -45,6 +60,24 @@ describe('セルの並び', () => {
     expect(cellId(step(rows, rows[1][0], 1))).toBe('1:pendings:0');
     expect(cellId(step(rows, rows[0][0], -1))).toBe('1:keys:0');
     expect(cellId(step(rows, rows[3][0], 1))).toBe('2:keys:1');
+  });
+
+  it('ボタンを含めた並びでも矢印キーで「項目を足す」「次の入力を足す」「規則を追加」「グループを追加」へ移れる', () => {
+    const rows = [
+      [titleRef(7)],
+      ...rowsOf(line(1, ['KA', 'KI'], ['か', 'き']), false, true),
+      [addRuleRef(7)],
+      [ADD_GROUP],
+    ];
+    // 行末の右が「項目を足す」、その下が「次の入力を足す」
+    expect(cellId(move(rows, rows[1][1], 'right'))).toBe('1:addItem:0');
+    expect(cellId(move(rows, rows[1][2], 'down'))).toBe('1:addPending:0');
+    expect(cellId(move(rows, rows[2][2], 'left'))).toBe('1:outputs:1');
+    expect(cellId(move(rows, rows[2][2], 'up'))).toBe('1:addItem:0');
+    // 出力の段から下へ「規則を追加」、さらに下へ「グループを追加」
+    expect(cellId(move(rows, rows[2][0], 'down'))).toBe('7:addRule:0');
+    expect(cellId(move(rows, rows[3][0], 'down'))).toBe('0:addGroup:0');
+    expect(cellId(move(rows, rows[4][0], 'up'))).toBe('7:addRule:0');
   });
 });
 

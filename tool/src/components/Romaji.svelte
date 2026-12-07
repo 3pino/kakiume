@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from 'svelte';
-  import { slide } from 'svelte/transition';
+  import { visibleSlide } from '../lib/slide';
   import Check from '@lucide/svelte/icons/check';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import Table2 from '@lucide/svelte/icons/table-2';
@@ -26,7 +26,23 @@
   import { parseKeys, showToken } from '../lib/keys';
   import { romaji, titleOf, type Group, type Line, type ShiftMode } from '../lib/romaji.svelte';
   import { api, errorText } from '../lib/api';
-  import { cellId, MEMO, move, rowsOf, step, titleRef, valueOf, type CellRef, type Direction, type Field } from '../lib/romajiGrid';
+  import {
+    ADD_GROUP,
+    addItemRef,
+    addPendingRef,
+    addRuleRef,
+    cellId,
+    MEMO,
+    move,
+    rowsOf,
+    step,
+    titleRef,
+    valueOf,
+    type CellField,
+    type CellRef,
+    type Direction,
+    type Field,
+  } from '../lib/romajiGrid';
   import { ui } from '../lib/ui.svelte';
   import KeyCapture from './KeyCapture.svelte';
 
@@ -61,15 +77,13 @@
   const isClosed = (key: number) => !filtering && romaji.closed.has(key);
   const reducedMotion = () =>
     typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const slideMs = () => (drag || reducedMotion() ? 0 : 180);
+  const canSlide = () => !drag && !reducedMotion();
 
-  // 保存の結果などの知らせは、アプリ内の通知（トースト）で見せる。保存の途中（再起動を待つ間）は出さない
-  let toasted = '';
+  // 保存の結果などの知らせは、アプリ内の通知（トースト）で見せる。保存の途中（再起動を待つ間）は出さず、タブ切り替えで再表示しないよう消費時に消す
   $effect(() => {
     const text = romaji.notice;
-    if (text === '') toasted = '';
-    else if (!romaji.saving && text !== toasted) {
-      toasted = text;
+    if (text !== '' && !romaji.saving) {
+      romaji.notice = '';
       ui.toast(text);
     }
   });
@@ -407,7 +421,7 @@
   /** 次の入力を入力欄で見せる行（値がある、または開いた） */
   const pendingShown = (l: Line) => openPending.has(l.key) || l.pendings.some((p) => p !== '');
 
-  // 画面に出ている場所（上から下、左から右）。メモ・グループの名前も含む。矢印キー・Tab・Enter はこの並びで動く
+  // 画面に出ている場所（上から下、左から右）。メモ・グループの名前・行内や末尾の追加ボタンも含む。矢印キー・Tab・Enter はこの並びで動く
   const rows = $derived<CellRef[][]>([
     ...(romaji.hasMemo ? [[MEMO]] : []),
     ...romaji.groups.flatMap((group) => {
@@ -415,16 +429,22 @@
       if (filtering && lines.length === 0) return [];
       return [
         ...(group.title ? [[titleRef(group.key)]] : []),
-        ...(isClosed(group.key) ? [] : lines.flatMap((l) => rowsOf(l, pendingShown(l)))),
+        ...(isClosed(group.key)
+          ? []
+          : [
+              ...lines.flatMap((l) => rowsOf(l, pendingShown(l), true)),
+              ...(filtering ? [] : [[addRuleRef(group.key)]]),
+            ]),
       ];
     }),
+    ...(filtering ? [] : [[ADD_GROUP]]),
   ]);
   const lineOf = (key: number) => romaji.lines.find((l) => l.key === key);
 
   /** 選んでいるセルの印（`cellId`） */
   let active = $state<string | null>(null);
   /** キーを入力しているところ。`fresh`: 足したばかりの行・項目（何も入れずにやめると取り消す） */
-  let capture = $state<{ line: Line; index: number; fresh: 'line' | 'item' | null } | null>(null);
+  let capture = $state<{ line: Line; index: number; fresh: 'line' | 'item' | null; groupKey?: number } | null>(null);
 
   onMount(() => {
     void romaji.load();
@@ -443,17 +463,21 @@
 
   const refOf = (element: HTMLElement): CellRef => ({
     line: Number(element.dataset.line),
-    field: element.dataset.field as Field,
+    field: element.dataset.field as CellField,
     index: Number(element.dataset.index),
   });
   const cellElement = (id: string) => document.querySelector<HTMLElement>(`[data-cell="${id}"]`);
-  /** 直前に選んでいた規則のセル（メモ・グループ名は含めない）。Tab でセルの並びに入るときの入口にする */
+  /** 直前に選んでいた規則のセル・ボタン（メモ・グループ名は含めない）。Tab でセルの並びに入るときの入口にする */
   let anchor = $state<string | null>(null);
-  const isRuleCell = (c: CellRef): c is CellRef & { field: Field } => c.field !== 'memo' && c.field !== 'title';
-  /** Tab で入れるセル（直前に選んでいたセル。なければ、最初のセル） */
+  const isRuleCell = (c: CellRef): c is CellRef & { field: Field } =>
+    c.field === 'keys' || c.field === 'outputs' || c.field === 'pendings';
+  const isTabCell = (c: CellRef): boolean => c.field !== 'memo' && c.field !== 'title';
+  /** Tab で入れるセル（直前に選んでいたセル。なければ、最初の規則セルまたは先頭） */
   const current = $derived.by(() => {
-    const cells = rows.flat().filter(isRuleCell);
-    return cells.find((c) => cellId(c) === anchor) ? anchor : cells[0] ? cellId(cells[0]) : null;
+    const cells = rows.flat().filter(isTabCell);
+    if (cells.find((c) => cellId(c) === anchor)) return anchor;
+    const first = cells.find(isRuleCell) ?? cells[0];
+    return first ? cellId(first) : null;
   });
   const tabbable = (id: string) => (id === current ? 0 : -1);
   function mark(element: HTMLElement) {
@@ -466,7 +490,7 @@
   async function select(at: CellRef) {
     const id = cellId(at);
     active = id;
-    if (isRuleCell(at)) anchor = id;
+    if (isTabCell(at)) anchor = id;
     await tick();
     const element = cellElement(id);
     element?.focus({ preventScroll: true });
@@ -611,7 +635,7 @@
     const direction = DIRECTIONS[e.key];
 
     // メモとグループの名前は普通の入力欄: 上下の矢印だけ、ここから出入りする（メモは、最初の行・最後の行で押したときだけ）
-    if (!isRuleCell(at)) {
+    if (at.field === 'memo' || at.field === 'title') {
       const leaving =
         element instanceof HTMLTextAreaElement
           ? direction === 'up'
@@ -624,7 +648,7 @@
       return;
     }
 
-    if (element instanceof HTMLInputElement) {
+    if (element instanceof HTMLInputElement && isRuleCell(at)) {
       const go = (to: CellRef) => {
         e.preventDefault();
         commit(element);
@@ -642,6 +666,20 @@
         const l = lineOf(at.line);
         if (l) element.value = valueOf(l, at.field, at.index);
         element.select();
+      }
+      return;
+    }
+
+    if (element instanceof HTMLButtonElement) {
+      if (direction) {
+        e.preventDefault();
+        void select(move(rows, at, direction));
+      } else if (e.key === 'Tab') {
+        const to = step(rows, at, e.shiftKey ? -1 : 1);
+        if (cellId(to) !== cellId(at)) {
+          e.preventDefault();
+          void select(to);
+        }
       }
       return;
     }
@@ -699,7 +737,7 @@
   function addRule(group: Group) {
     if (isClosed(group.key)) romaji.toggle(group.key);
     const line = romaji.addRule(group);
-    capture = { line, index: 0, fresh: 'line' };
+    capture = { line, index: 0, fresh: 'line', groupKey: group.key };
   }
 
   function addItem(l: Line) {
@@ -739,11 +777,14 @@
 
   function cancelKey() {
     if (!capture) return;
-    const { line, index, fresh } = capture;
+    const { line, index, fresh, groupKey } = capture;
     capture = null;
     // 足したばかりの行・項目は、何も入れずにやめると、足す前に戻す
-    if (fresh) romaji.rollback();
-    else void select({ line: line.key, field: 'keys', index });
+    if (fresh) {
+      romaji.rollback();
+      if (fresh === 'line' && groupKey !== undefined) void select(addRuleRef(groupKey));
+      else if (fresh === 'item') void select(addItemRef(line.key));
+    } else void select({ line: line.key, field: 'keys', index });
   }
 </script>
 
@@ -804,6 +845,7 @@
 {#snippet lineView(l: Line, group: Group, lineIndex: number)}
   {@const withPendings = pendingShown(l)}
   {@const dropLine = lineDropMark(group, lineIndex)}
+  {@const addItemId = cellId(addItemRef(l.key))}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="line-card"
@@ -826,9 +868,32 @@
         </div>
       {/each}
       <div class="card-side">
-        <IconButton label="項目を足す" icon={Plus} iconSize={15} onclick={() => addItem(l)} />
+        <IconButton
+          label="項目を足す"
+          icon={Plus}
+          iconSize={15}
+          active={active === addItemId}
+          tabindex={tabbable(addItemId)}
+          data-cell={addItemId}
+          data-line={l.key}
+          data-field="addItem"
+          data-index="0"
+          onclick={() => addItem(l)}
+        />
         {#if !withPendings}
-          <IconButton label="次の入力を足す" icon={CornerDownRight} iconSize={15} onclick={() => void openPendings(l)} />
+          {@const addPendingId = cellId(addPendingRef(l.key))}
+          <IconButton
+            label="次の入力を足す"
+            icon={CornerDownRight}
+            iconSize={15}
+            active={active === addPendingId}
+            tabindex={tabbable(addPendingId)}
+            data-cell={addPendingId}
+            data-line={l.key}
+            data-field="addPending"
+            data-index="0"
+            onclick={() => void openPendings(l)}
+          />
         {/if}
       </div>
     </div>
@@ -877,7 +942,7 @@
         </span>
       </div>
       {#if !closed}
-        <div class="tree-body" transition:slide={{ duration: slideMs() }}>
+        <div class="tree-body" transition:visibleSlide={{ enabled: canSlide() }}>
           {#each group.notes as note (note.key)}
             <div class="tree-comment selectable">{titleOf(note)}</div>
           {/each}
@@ -885,10 +950,17 @@
             {@render lineView(l, group, lineIndex)}
           {/each}
           {#if !filtering}
+            {@const addRuleId = cellId(addRuleRef(group.key))}
             <button
               type="button"
               class="tree-add-row"
+              class:cell-active={active === addRuleId}
               class:drop-empty={rowDrag && rowDrag.targetGroup.key === group.key && group.items.length === 0}
+              tabindex={tabbable(addRuleId)}
+              data-cell={addRuleId}
+              data-line={group.key}
+              data-field="addRule"
+              data-index="0"
               onclick={() => addRule(group)}
             >
               <Plus size={15} />
@@ -1010,7 +1082,18 @@
             <p class="empty">規則はまだありません。</p>
           {/if}
           {#if !filtering}
-            <button type="button" class="tree-add-group" onclick={addGroup}>
+            {@const addGroupId = cellId(ADD_GROUP)}
+            <button
+              type="button"
+              class="tree-add-group"
+              class:cell-active={active === addGroupId}
+              tabindex={tabbable(addGroupId)}
+              data-cell={addGroupId}
+              data-line="0"
+              data-field="addGroup"
+              data-index="0"
+              onclick={addGroup}
+            >
               <FolderPlus size={16} />
               <span>グループを追加</span>
             </button>
@@ -1108,9 +1191,13 @@
     font-size: var(--fs-base);
   }
   .tree-add-row:hover,
+  .tree-add-row:focus,
   .tree-add-row:focus-visible,
+  .tree-add-row.cell-active,
   .tree-add-group:hover,
+  .tree-add-group:focus,
   .tree-add-group:focus-visible,
+  .tree-add-group.cell-active,
   .drop-empty {
     border-color: var(--accent);
     color: var(--accent);

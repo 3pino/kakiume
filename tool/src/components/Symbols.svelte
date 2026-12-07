@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { slide } from 'svelte/transition';
+  import { visibleSlide } from '../lib/slide';
   import Check from '@lucide/svelte/icons/check';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -67,8 +67,8 @@
 
   const filtering = $derived(symbols.filter.trim() !== '');
   const isClosed = (section: SymbolSection) => !filtering && symbols.closed.has(section);
-  const slideMs = () =>
-    typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 180;
+  const canSlide = () =>
+    !(typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
 
   const navRows = $derived<SymbolCellRef[][]>([
     ...(symbols.hasMemo ? [[SYMBOLS_MEMO]] : []),
@@ -86,7 +86,7 @@
     ArrowDown: 'down',
   };
 
-  async function focusSymbol(target: SymbolCellRef) {
+  async function focusSymbol(target: SymbolCellRef, edge?: 'start' | 'end') {
     await tick();
     const el =
       target.kind === 'memo'
@@ -95,16 +95,12 @@
             `[data-sym-row="${target.row}"][data-sym-idx="${target.idx}"]`,
           );
     el?.focus({ preventScroll: true });
-    if (el instanceof HTMLInputElement) el.select();
+    if (el instanceof HTMLInputElement) {
+      const pos = edge === 'start' ? 0 : el.value.length;
+      el.setSelectionRange(pos, pos);
+    }
     el?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
-
-  const onInputFocus = (e: FocusEvent & { currentTarget: HTMLInputElement }) => e.currentTarget.select();
-  const onInputMouseDown = (e: MouseEvent & { currentTarget: HTMLInputElement }) => {
-    if (document.activeElement === e.currentTarget) return;
-    e.preventDefault();
-    e.currentTarget.focus();
-  };
 
   function onGridKey(e: KeyboardEvent) {
     if (e.ctrlKey || e.altKey || e.metaKey) return;
@@ -143,16 +139,14 @@
     const to = moveSymbol(navRows, at, direction);
     if (symbolCellId(to) !== symbolCellId(at)) {
       e.preventDefault();
-      void focusSymbol(to);
+      void focusSymbol(to, direction === 'right' ? 'start' : direction === 'left' ? 'end' : undefined);
     }
   }
 
-  let toasted = '';
   $effect(() => {
     const text = symbols.notice;
-    if (text === '') toasted = '';
-    else if (!symbols.saving && text !== toasted) {
-      toasted = text;
+    if (text !== '' && !symbols.saving) {
+      symbols.notice = '';
       ui.toast(text);
     }
   });
@@ -379,7 +373,7 @@
                 <Button icon={Plus} onclick={() => addRow(sec.id)}>行を追加</Button>
               </div>
               {#if !closed}
-                <div class="sym-body" transition:slide={{ duration: slideMs() }}>
+                <div class="sym-body" transition:visibleSlide={{ enabled: canSlide() }}>
                   <p class="sym-hint">{sec.hint}</p>
                   {#each rows as line (line.key)}
                     <div class="sym-card">
@@ -395,8 +389,6 @@
                               aria-label={`${sec.title} ${idx + 1}`}
                               autocomplete="off"
                               spellcheck="false"
-                              onfocus={onInputFocus}
-                              onmousedown={onInputMouseDown}
                               oninput={(e) => symbols.setItem(line, idx, e.currentTarget.value)}
                             />
                             <button

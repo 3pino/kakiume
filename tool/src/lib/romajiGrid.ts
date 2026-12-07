@@ -11,8 +11,9 @@ export type GridLine = {
   pendings: string[];
 };
 
-/** 上下の矢印で行き来する場所: 規則のセルのほか、メモ（`memo`）とグループの名前（`title`。`line` はグループの印）もある */
-export type CellRef = { line: number; field: Field | 'title' | 'memo'; index: number };
+/** 上下の矢印で行き来する場所: 規則のセルのほか、メモ（`memo`）・グループの名前（`title`）・行内/一覧の追加ボタンもある */
+export type CellField = Field | 'title' | 'memo' | 'addItem' | 'addPending' | 'addRule' | 'addGroup';
+export type CellRef = { line: number; field: CellField; index: number };
 
 export const cellId = (c: CellRef): string => `${c.line}:${c.field}:${c.index}`;
 
@@ -20,11 +21,21 @@ export const cellId = (c: CellRef): string => `${c.line}:${c.field}:${c.index}`;
 export const MEMO: CellRef = { line: 0, field: 'memo', index: 0 };
 /** グループの名前の欄 */
 export const titleRef = (group: number): CellRef => ({ line: group, field: 'title', index: 0 });
+/** 行末の「項目を足す」ボタン */
+export const addItemRef = (line: number): CellRef => ({ line, field: 'addItem', index: 0 });
+/** 行末の「次の入力を足す」ボタン */
+export const addPendingRef = (line: number): CellRef => ({ line, field: 'addPending', index: 0 });
+/** グループ末尾の「規則を追加」ボタン */
+export const addRuleRef = (group: number): CellRef => ({ line: group, field: 'addRule', index: 0 });
+/** 一覧末尾の「グループを追加」ボタン */
+export const ADD_GROUP: CellRef = { line: 0, field: 'addGroup', index: 0 };
 
 /** 1 行が持つセルの並び（画面の上から下の段ごと）: キー・出力、開いていれば次の入力 */
-export function rowsOf(l: GridLine, withPendings = true): CellRef[][] {
+export function rowsOf(l: GridLine, withPendings = true, withButtons = false): CellRef[][] {
   const each = (field: Field): CellRef[] => l.keys.map((_, index) => ({ line: l.key, field, index }));
-  return withPendings ? [each('keys'), each('outputs'), each('pendings')] : [each('keys'), each('outputs')];
+  const keys = withButtons ? [...each('keys'), addItemRef(l.key)] : each('keys');
+  const outputs = withButtons && !withPendings ? [...each('outputs'), addPendingRef(l.key)] : each('outputs');
+  return withPendings ? [keys, outputs, each('pendings')] : [keys, outputs];
 }
 
 export type Direction = 'left' | 'right' | 'up' | 'down';

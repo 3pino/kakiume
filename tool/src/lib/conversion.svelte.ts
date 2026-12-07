@@ -111,6 +111,7 @@ class ConversionStore {
       const next = await api.conversionLoad();
       this.applyState(next);
       this.error = null;
+      this.notice = '';
     } catch (e) {
       this.error = errorText(e);
     }

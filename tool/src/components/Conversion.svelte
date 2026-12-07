@@ -14,13 +14,10 @@
   import TextInput from '@3pino/ui-kit-web/TextInput.svelte';
   import Toggle from '@3pino/ui-kit-web/Toggle.svelte';
   import { isTauri } from '@3pino/app-kit-web/core/platform';
-  import type { ConversionModelVersion, ConversionProgress } from '../lib/api';
+  import type { ConversionProgress } from '../lib/api';
   import { conversion } from '../lib/conversion.svelte';
   import { loadStart } from '../lib/start.svelte';
   import { ui } from '../lib/ui.svelte';
-
-  let installVariant = $state<ConversionModelVersion>('v3');
-  let syncedVariant = false;
 
   const BACKEND_OPTIONS = [
     { value: 'zenz', label: 'zenz' },
@@ -32,20 +29,11 @@
     { value: 'v3.2', label: 'v3.2' },
   ] as const;
 
-  let toasted = '';
   $effect(() => {
     const text = conversion.notice;
-    if (text === '') toasted = '';
-    else if (!conversion.saving && !conversion.installing && text !== toasted) {
-      toasted = text;
+    if (text !== '' && !conversion.saving && !conversion.installing) {
+      conversion.notice = '';
       ui.toast(text);
-    }
-  });
-
-  $effect(() => {
-    if (!syncedVariant && conversion.draft) {
-      installVariant = conversion.draft.modelVersion;
-      syncedVariant = true;
     }
   });
 
@@ -83,7 +71,7 @@
   }
 
   async function installZenz() {
-    if (await conversion.installZenz(installVariant)) {
+    if (await conversion.installZenz('v3.2')) {
       await loadStart();
     }
   }
@@ -181,33 +169,23 @@
         </SettingRow>
 
         <SettingRow
-          name="zenz モデル（GGUF）"
+          name="zenz v3.2 モデル（GGUF）"
           description={conversion.page?.options.modelExists
             ? `現在: ${conversion.page.options.modelResolved}`
             : `未配置: ${conversion.page?.options.modelResolved ?? '~/.kakiume/models/'}`}
         >
           {#snippet control()}
-            <div class="conv-install-row">
-              <SegmentedButton
-                label="インストールする zenz モデル版"
-                options={[
-                  { value: 'v3', label: 'v3 (small)' },
-                  { value: 'v3.2', label: 'v3.2 (右文脈)' },
-                ]}
-                bind:value={installVariant}
-              />
-              <Button
-                icon={Download}
-                disabled={!conversion.page?.editable || !!conversion.installing || conversion.saving}
-                onclick={installZenz}
-              >
-                {conversion.installing === 'zenz'
-                  ? '取得中…'
-                  : conversion.page?.options.modelExists
-                    ? '再取得'
-                    : 'インストール'}
-              </Button>
-            </div>
+            <Button
+              icon={Download}
+              disabled={!conversion.page?.editable || !!conversion.installing || conversion.saving}
+              onclick={installZenz}
+            >
+              {conversion.installing === 'zenz'
+                ? '取得中…'
+                : conversion.page?.options.modelExists
+                  ? '再取得'
+                  : 'インストール'}
+            </Button>
           {/snippet}
         </SettingRow>
 
@@ -443,13 +421,6 @@
     flex-direction: column;
     gap: var(--space-2);
     margin-bottom: var(--space-4);
-  }
-  .conv-install-row {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    flex-wrap: wrap;
-    justify-content: flex-end;
   }
   .conv-progress-box {
     display: flex;
