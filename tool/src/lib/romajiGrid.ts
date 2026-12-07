@@ -25,7 +25,7 @@ export const titleRef = (group: number): CellRef => ({ line: group, field: 'titl
 export const addItemRef = (line: number): CellRef => ({ line, field: 'addItem', index: 0 });
 /** 行末の「次の入力を足す」ボタン */
 export const addPendingRef = (line: number): CellRef => ({ line, field: 'addPending', index: 0 });
-/** グループ末尾の「規則を追加」ボタン */
+/** グループ末尾の「行を追加」ボタン */
 export const addRuleRef = (group: number): CellRef => ({ line: group, field: 'addRule', index: 0 });
 /** 一覧末尾の「グループを追加」ボタン */
 export const ADD_GROUP: CellRef = { line: 0, field: 'addGroup', index: 0 };

@@ -964,7 +964,7 @@
               onclick={() => addRule(group)}
             >
               <Plus size={15} />
-              <span>規則を追加</span>
+              <span>行を追加</span>
             </button>
           {/if}
         </div>

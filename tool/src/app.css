@@ -15,8 +15,7 @@ body {
 input,
 textarea,
 [contenteditable='true'],
-.selectable,
-.setting-row-description {
+.selectable {
   -webkit-user-select: text;
   user-select: text;
 }

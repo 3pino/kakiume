@@ -62,7 +62,7 @@ describe('セルの並び', () => {
     expect(cellId(step(rows, rows[3][0], 1))).toBe('2:keys:1');
   });
 
-  it('ボタンを含めた並びでも矢印キーで「項目を足す」「次の入力を足す」「規則を追加」「グループを追加」へ移れる', () => {
+  it('ボタンを含めた並びでも矢印キーで「項目を足す」「次の入力を足す」「行を追加」「グループを追加」へ移れる', () => {
     const rows = [
       [titleRef(7)],
       ...rowsOf(line(1, ['KA', 'KI'], ['か', 'き']), false, true),
@@ -74,7 +74,7 @@ describe('セルの並び', () => {
     expect(cellId(move(rows, rows[1][2], 'down'))).toBe('1:addPending:0');
     expect(cellId(move(rows, rows[2][2], 'left'))).toBe('1:outputs:1');
     expect(cellId(move(rows, rows[2][2], 'up'))).toBe('1:addItem:0');
-    // 出力の段から下へ「規則を追加」、さらに下へ「グループを追加」
+    // 出力の段から下へ「行を追加」、さらに下へ「グループを追加」
     expect(cellId(move(rows, rows[2][0], 'down'))).toBe('7:addRule:0');
     expect(cellId(move(rows, rows[3][0], 'down'))).toBe('0:addGroup:0');
     expect(cellId(move(rows, rows[4][0], 'up'))).toBe('7:addRule:0');
