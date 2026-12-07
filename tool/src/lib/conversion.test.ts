@@ -11,9 +11,9 @@ const sampleState = (overrides: Partial<ConversionPageState> = {}): ConversionPa
   options: {
     backend: 'zenz',
     model: '',
-    modelResolved: '/home/u/.kakiume/models/zenz-v3-small-Q5_K_M.gguf',
+    modelResolved: '/home/u/.kakiume/models/zenz-v3.2-small-Q5_K_M.gguf',
     modelExists: false,
-    modelVersion: 'v3',
+    modelVersion: 'v3.2',
     inferenceLimit: 2,
     candidates: 0,
     threads: 2,

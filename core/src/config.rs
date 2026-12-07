@@ -1150,28 +1150,14 @@ fn home() -> Result<PathBuf, String> {
         .ok_or_else(|| format!("{key} is not set"))
 }
 
-/// The settings file: `~/.kakiume/settings.jsonc`. A `settings.json` (v0.9.0) is renamed to it, and a
-/// `settings.lua` of an earlier version is turned into it the first time (the Lua file is kept as
-/// `settings.lua.bak`); if that fails, the old file is still read.
+/// The settings file: `~/.kakiume/settings.jsonc`.
 pub fn default_path() -> Result<PathBuf, String> {
-    let dir = home()?.join(".kakiume");
-    let (jsonc, json, lua) = (dir.join("settings.jsonc"), dir.join("settings.json"), dir.join("settings.lua"));
-    if jsonc.exists() {
-        return Ok(jsonc);
-    }
-    if json.exists() {
-        return Ok(if fs::rename(&json, &jsonc).is_ok() { jsonc } else { json });
-    }
-    if lua.exists() && migrate_lua_settings(&lua, &jsonc).is_err() {
-        return Ok(lua);
-    }
-    Ok(jsonc)
+    Ok(home()?.join(".kakiume").join("settings.jsonc"))
 }
 
-fn is_json(path: &Path) -> bool {
-    path.extension().is_some_and(|extension| {
-        extension.eq_ignore_ascii_case("json") || extension.eq_ignore_ascii_case("jsonc")
-    })
+fn is_jsonc(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("jsonc"))
 }
 
 /// The text of a JSONC file (JSON with `//` and `/* */` comments and trailing commas) with the
@@ -1324,69 +1310,6 @@ fn top_level_value(blank: &[char], field: &str) -> (Option<(usize, usize)>, Opti
     (found, last_end)
 }
 
-// The top-level fields of a settings file, in the order a written file lists them.
-const FIELD_ORDER: [&str; 9] = [
-    "romaji",
-    "final",
-    "symbols",
-    "keyevent",
-    "dictionaries",
-    "conversion",
-    "learning",
-    "user_dictionary",
-    "appearance",
-];
-
-fn lua_to_json(value: Value, field: &str) -> Result<serde_json::Value, String> {
-    use serde_json::Value as Json;
-    Ok(match value {
-        Value::Boolean(value) => Json::Bool(value),
-        Value::Integer(value) => Json::from(value),
-        Value::Number(value) => serde_json::Number::from_f64(value)
-            .map(Json::Number)
-            .ok_or("a number that JSON cannot write")?,
-        Value::String(text) => Json::String(text.to_str().map_err(|e| e.to_string())?.to_owned()),
-        Value::Table(table) => {
-            let mut entries: Vec<(Value, Value)> = Vec::new();
-            for entry in table.pairs::<Value, Value>() {
-                entries.push(entry.map_err(|e| e.to_string())?);
-            }
-            let list = !entries.is_empty()
-                && (1..=entries.len() as i64).all(|index| {
-                    entries.iter().any(|(key, _)| matches!(key, Value::Integer(at) if *at == index))
-                });
-            if list {
-                entries.sort_by_key(|(key, _)| match key {
-                    Value::Integer(at) => *at,
-                    _ => 0,
-                });
-                Json::Array(
-                    entries
-                        .into_iter()
-                        .map(|(_, value)| lua_to_json(value, field))
-                        .collect::<Result<_, _>>()?,
-                )
-            } else if entries.is_empty() && field == "dictionaries" {
-                Json::Array(Vec::new())
-            } else {
-                let mut fields = Vec::new();
-                for (key, value) in entries {
-                    let Value::String(key) = key else {
-                        return Err(format!("{field}: a mix of list and named entries cannot be JSON"));
-                    };
-                    let key = key.to_str().map_err(|e| e.to_string())?.to_owned();
-                    fields.push((key.clone(), lua_to_json(value, &key)?));
-                }
-                fields.sort_by_key(|(key, _)| {
-                    (FIELD_ORDER.iter().position(|name| name == key).unwrap_or(FIELD_ORDER.len()), key.clone())
-                });
-                Json::Object(fields.into_iter().collect())
-            }
-        }
-        _ => return Err(format!("{field}: only text, numbers, booleans and tables can be settings")),
-    })
-}
-
 /// Writes `text` to `path` through a temporary file in the same folder, so a reader never sees half of it.
 fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     let temp = path.with_extension(format!("tmp{}", std::process::id()));
@@ -1395,25 +1318,6 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
         let _ = fs::remove_file(&temp);
         format!("{}: {e}", path.display())
     })
-}
-
-/// Writes the settings of a `settings.lua` as a `settings.jsonc` and keeps the Lua file as
-/// `settings.lua.bak` (comments in the Lua file are not carried over).
-pub fn migrate_lua_settings(lua: &Path, json: &Path) -> Result<(), String> {
-    let source = execute(lua)?;
-    let table = returned_table(&source)?;
-    let value = lua_to_json(Value::Table(table), "")?;
-    let mut text = String::from("// kakiume settings (JSONC: comments and trailing commas are allowed)\n");
-    text.push_str(&serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?);
-    text.push('\n');
-    write_atomic(json, &text)?;
-    let mut backup = lua.with_extension("lua.bak");
-    let mut number = 1;
-    while backup.exists() {
-        backup = lua.with_extension(format!("lua.bak{number}"));
-        number += 1;
-    }
-    fs::rename(lua, &backup).map_err(|e| format!("{}: {e}", lua.display()))
 }
 
 /// Sets a text field of a `settings.jsonc` (`romaji`, ...) and writes the file back. Only that value
@@ -1436,7 +1340,7 @@ pub fn set_setting_json(path: &Path, field: &str, value: &serde_json::Value) -> 
 }
 
 fn set_setting_raw(path: &Path, field: &str, raw_value: &str) -> Result<(), String> {
-    if !is_json(path) {
+    if !is_jsonc(path) {
         return Err(format!("{}: only a settings.jsonc can be changed here", path.display()));
     }
     let name = path.display().to_string();
@@ -1600,14 +1504,13 @@ pub(crate) fn execute_source(source: &[u8], name: &str) -> Result<Lua, String> {
     Ok(lua)
 }
 
-// A settings file: `settings.jsonc` (an earlier `settings.json` or the Lua `settings.lua` is still read,
-// and is turned into a settings.jsonc by `default_path`). Either way the rest of the loader reads a table.
+// A settings file: `settings.jsonc`.
 fn execute(path: &Path) -> Result<Lua, String> {
-    let source = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let name = path.display().to_string();
-    if !is_json(path) {
-        return execute_source(&source, &name);
+    if !is_jsonc(path) {
+        return Err(format!("{name}: settings file must be settings.jsonc"));
     }
+    let source = fs::read(path).map_err(|e| format!("{name}: {e}"))?;
     if source.len() > 1024 * 1024 {
         return Err(format!("{name}: file exceeds 1 MiB"));
     }
@@ -1633,14 +1536,10 @@ fn read_text(path: &Path) -> Result<String, String> {
     String::from_utf8(source).map_err(|_| format!("{name}: not UTF-8"))
 }
 
-// The character table: a `romaji.tsv` (see romaji_tsv.rs). Only the tests may also hand in the Lua
-// table that the text is converted to.
-fn execute_romaji(path: &Path, legacy_lua: bool) -> Result<Lua, String> {
+// The character table: a `romaji.tsv` (see romaji_tsv.rs).
+fn execute_romaji(path: &Path) -> Result<Lua, String> {
     let name = path.display().to_string();
     if !is_tsv(path) {
-        if legacy_lua {
-            return execute(path);
-        }
         return Err(format!("{name}: the character table is a .tsv file (docs/romaji.md)"));
     }
     let source = read_text(path)?;
@@ -2167,11 +2066,12 @@ fn parse_conversion(
         options.model = resolve(&model, base)?;
     }
     if let Some(version) = field_string(&table, "model_version")? {
-        options.right_context = match version.as_str() {
-            "v3" => false,
-            "v3.2" => true,
-            _ => return Err("conversion.model_version must be v3 or v3.2".into()),
-        };
+        match version.as_str() {
+            // v3 is no longer supported; ignore it so existing settings keep working.
+            "v3" | "v3.2" => (),
+            _ => return Err("conversion.model_version must be v3.2".into()),
+        }
+        options.right_context = true;
     }
     let integer = |field: &str, default: i64, min, max| -> Result<i64, String> {
         match table.get::<Value>(field).map_err(|e| e.to_string())? {
@@ -2411,7 +2311,7 @@ pub fn conversion_settings(path: &Path) -> Result<ConversionSettings, String> {
         },
         model: raw_model.unwrap_or_default(),
         model_resolved: options.model,
-        model_version: if options.right_context { "v3.2" } else { "v3" }.into(),
+        model_version: "v3.2".into(),
         inference_limit: options.inference_limit,
         candidates: if options.candidates == usize::MAX { 0 } else { options.candidates },
         threads: options.threads,
@@ -2432,8 +2332,8 @@ pub fn save_conversion_settings(path: &Path, value: &ConversionSettings) -> Resu
     if value.model.contains('\0') {
         return Err("conversion.model contains NUL".into());
     }
-    if !matches!(value.model_version.as_str(), "v3" | "v3.2") {
-        return Err("conversion.model_version must be v3 or v3.2".into());
+    if value.model_version != "v3.2" {
+        return Err("conversion.model_version must be v3.2".into());
     }
     if !(1..=8).contains(&value.inference_limit) {
         return Err("conversion.inference_limit must be an integer in 1..8".into());
@@ -2476,6 +2376,40 @@ pub fn save_conversion_settings(path: &Path, value: &ConversionSettings) -> Resu
     set_setting_json(path, "conversion", &serde_json::Value::Object(obj))
 }
 
+/// Adds or updates a primary `kakiume-binary` dictionary entry in `settings.jsonc`,
+/// keeping any additional dictionaries intact.
+pub fn upsert_binary_dictionary(path: &Path, setting: &str) -> Result<(), String> {
+    let name = path.display().to_string();
+    let mut entries: Vec<serde_json::Value> = Vec::new();
+    if path.exists() {
+        let source = fs::read(path).map_err(|e| format!("{name}: {e}"))?;
+        let json = parse_jsonc(&source, &name)?;
+        if let Some(list) = json.get("dictionaries").and_then(serde_json::Value::as_array) {
+            for entry in list {
+                let is_mozc = entry
+                    .get("format")
+                    .and_then(serde_json::Value::as_str)
+                    == Some("kakiume-binary")
+                    && entry.get("path").and_then(serde_json::Value::as_str).is_some_and(|p| {
+                        p == setting
+                            || Path::new(p)
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                == Path::new(setting).file_name().and_then(|n| n.to_str())
+                    });
+                if !is_mozc {
+                    entries.push(entry.clone());
+                }
+            }
+        }
+    }
+    entries.insert(
+        0,
+        serde_json::json!({ "format": "kakiume-binary", "path": setting }),
+    );
+    set_setting_json(path, "dictionaries", &serde_json::Value::Array(entries))
+}
+
 /// Reads only the file locations from settings.jsonc; never loads dictionaries
 /// or models.
 pub fn personal_files(path: &Path) -> Result<PersonalFiles, String> {
@@ -2490,7 +2424,14 @@ pub fn personal_files(path: &Path) -> Result<PersonalFiles, String> {
         for item in list.sequence_values::<Table>().flatten() {
             if field_string(&item, "format")?.as_deref() == Some("kakiume-binary") {
                 if let Some(file) = field_string(&item, "path")? {
-                    dictionary = Some(resolve(&file, base)?);
+                    let resolved = resolve(&file, base)?;
+                    let is_mozc = resolved.file_name().is_some_and(|n| n == "mozc.kdict");
+                    if dictionary.is_none() || is_mozc {
+                        dictionary = Some(resolved);
+                    }
+                    if is_mozc {
+                        break;
+                    }
                 }
             }
         }
@@ -2516,7 +2457,7 @@ pub fn defaults() -> Result<Settings, String> {
     let mut result = Settings::default();
     result.preedit_style.underline = Underline::Solid;
     result.converting_style.underline = Underline::Bold;
-    result.conversion.model = home()?.join(".kakiume/models/zenz-v3-small-Q5_K_M.gguf");
+    result.conversion.model = home()?.join(".kakiume/models/zenz-v3.2-small-Q5_K_M.gguf");
     let script = KeyScript {
         source: Arc::from(include_bytes!("../../examples/keyevent.lua").as_slice()),
         source_name: "examples/keyevent.lua".into(),
@@ -2541,8 +2482,66 @@ pub fn defaults() -> Result<Settings, String> {
 }
 
 #[cfg(test)]
-pub(crate) fn test_romaji(extra: &str) -> String {
-    format!("local base=(function() {} end)(); base.final=(function() {} end)().final; local extra=(function() {extra} end)(); for k,v in pairs(extra.romaji) do base.romaji[k]=v end; return base", default_romaji_lua(), default_final_lua())
+pub(crate) fn test_romaji_tsv(extra: &str) -> String {
+    let overrides: std::collections::HashSet<String> = extra
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('[') {
+                return None;
+            }
+            trimmed.split('\t').next().map(crate::romaji_tsv::normalize_key)
+        })
+        .collect();
+    let mut lines = Vec::new();
+    for line in DEFAULT_ROMAJI.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('[') || overrides.is_empty() {
+            lines.push(line.to_owned());
+            continue;
+        }
+        let parts: Vec<&str> = line.split('\t').collect();
+        if parts.len() < 2 {
+            lines.push(line.to_owned());
+            continue;
+        }
+        let keys: Vec<&str> = parts[0].split(',').collect();
+        let keep: Vec<bool> = keys
+            .iter()
+            .map(|k| !overrides.contains(&crate::romaji_tsv::normalize_key(k.trim())))
+            .collect();
+        if keep.iter().all(|&k| k) {
+            lines.push(line.to_owned());
+            continue;
+        }
+        if !keep.iter().any(|&k| k) {
+            continue;
+        }
+        let filter_cells = |cell: &str| -> String {
+            let items: Vec<&str> = cell.split(',').collect();
+            if items.len() == keys.len() {
+                items
+                    .into_iter()
+                    .zip(&keep)
+                    .filter_map(|(v, &ok)| ok.then_some(v))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            } else {
+                cell.to_owned()
+            }
+        };
+        let mut rebuilt = vec![filter_cells(parts[0]), filter_cells(parts[1])];
+        for extra_col in &parts[2..] {
+            if !extra_col.starts_with('#') && !extra_col.starts_with('@') {
+                rebuilt.push(filter_cells(extra_col));
+            } else {
+                rebuilt.push((*extra_col).to_owned());
+            }
+        }
+        lines.push(rebuilt.join("\t"));
+    }
+    lines.push(extra.to_owned());
+    lines.join("\n")
 }
 
 #[cfg(test)]
@@ -2560,12 +2559,6 @@ pub(crate) fn test_settings() -> Result<Settings, String> {
 }
 
 pub fn load(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
-    load_with(path, missing_is_default, cfg!(test))
-}
-
-// `legacy_lua`: also accept a Lua file or an inline table as the character table (the tests write
-// their tables that way; users write a romaji.tsv).
-fn load_with(path: &Path, missing_is_default: bool, legacy_lua: bool) -> Result<Settings, String> {
     let mut result = defaults()?;
     if missing_is_default {
         match fs::metadata(path) {
@@ -2582,13 +2575,10 @@ fn load_with(path: &Path, missing_is_default: bool, legacy_lua: bool) -> Result<
     match settings.get::<Value>("romaji").map_err(|e| e.to_string())? {
         Value::String(file) => {
             let path = resolve(&file.to_str().map_err(|e| e.to_string())?, base)?;
-            let romaji_lua = execute_romaji(&path, legacy_lua)?;
+            let romaji_lua = execute_romaji(&path)?;
             let root = returned_table(&romaji_lua)?;
             apply_romaji(&mut result, &root, &path.display().to_string())?;
             reject_macros(&root)?;
-        }
-        Value::Table(_) if legacy_lua => {
-            apply_romaji(&mut result, &settings, &path.display().to_string())?
         }
         Value::Table(_) => {
             return Err("romaji = {...} is no longer supported: write the rules in a romaji.tsv and set romaji = \"romaji.tsv\" (docs/romaji.md)".into())
@@ -2601,8 +2591,6 @@ fn load_with(path: &Path, missing_is_default: bool, legacy_lua: bool) -> Result<
             let path = resolve(&file.to_str().map_err(|e| e.to_string())?, base)?;
             load_final(&path, &mut result)?;
         }
-        // An inline table is read by `apply_romaji` (tests only).
-        Value::Table(_) if legacy_lua => (),
         _ => return Err("final must be the path of a final.tsv".into()),
     }
     match settings.get::<Value>("symbols").map_err(|e| e.to_string())? {
@@ -2611,8 +2599,6 @@ fn load_with(path: &Path, missing_is_default: bool, legacy_lua: bool) -> Result<
             let path = resolve(&file.to_str().map_err(|e| e.to_string())?, base)?;
             load_symbols(&path, &mut result)?;
         }
-        // Inline groups are read by `apply_romaji` (tests only).
-        Value::Table(_) if legacy_lua => (),
         _ => return Err("symbols must be the path of a symbols.tsv".into()),
     }
     if !matches!(
@@ -2640,21 +2626,24 @@ fn load_with(path: &Path, missing_is_default: bool, legacy_lua: bool) -> Result<
     {
         Value::Nil => (),
         Value::Table(t) => {
+            let mut primary: Option<Dictionary> = None;
             for item in t.sequence_values::<Table>() {
                 let item = item.map_err(|e| e.to_string())?;
                 let format =
                     field_string(&item, "format")?.ok_or("dictionaries: missing format")?;
                 let path = field_string(&item, "path")?.ok_or("dictionaries: missing path")?;
-                if result.dictionary.is_some() {
-                    return Err("dictionaries: only one dictionary is supported".into());
-                }
                 let path = resolve(&path, base)?;
-                result.dictionary = Some(match format.as_str() {
+                let dictionary = match format.as_str() {
                     "mecab-ipadic" => Dictionary::load_ipadic(&path)?,
                     "kakiume-binary" => Dictionary::load_compiled(&path)?,
                     _ => return Err("dictionaries: unsupported format".into()),
-                });
+                };
+                match &mut primary {
+                    None => primary = Some(dictionary),
+                    Some(base_dict) => base_dict.merge(&dictionary)?,
+                }
             }
+            result.dictionary = primary;
         }
         _ => return Err("dictionaries must be a list".into()),
     }
@@ -2859,64 +2848,56 @@ mod tests {
     fn only_a_tsv_is_a_character_table_for_users() {
         let dir = env::temp_dir().join(format!("kakiume-tsv-only-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("settings.lua");
+        let path = dir.join("settings.jsonc");
         fs::write(dir.join("romaji.lua"), "return {romaji={}}").unwrap();
         fs::write(dir.join("romaji.tsv"), "ka\tか\n").unwrap();
         fs::write(dir.join("dup.tsv"), "ka\tか\n").unwrap();
         fs::write(dir.join("headed.tsv"), "[romaji]\nn\tん\n").unwrap();
         fs::write(dir.join("final.tsv"), "n\tん\n").unwrap();
         for (source, error) in [
-            ("return {romaji = 'romaji.tsv', final = 'nowhere.tsv'}", "nowhere.tsv"),
-            ("return {romaji = 'romaji.lua'}", "is a .tsv file"),
-            ("return {romaji = {KA = 'か'}}", "no longer supported"),
-            ("return {romaji = 1}", "path of a romaji.tsv"),
-            ("return {romaji = 'romaji.tsv', symbols = {}}", "path of a symbols.tsv"),
-            ("return {romaji = 'romaji.tsv', symbols = 'romaji.lua'}", "are a .tsv file"),
-            ("return {romaji = 'romaji.tsv', final = {}}", "path of a final.tsv"),
-            ("return {romaji = 'romaji.tsv', final = 'romaji.lua'}", "are a .tsv file"),
+            ("{\"romaji\": \"romaji.tsv\", \"final\": \"nowhere.tsv\"}", "nowhere.tsv"),
+            ("{\"romaji\": \"romaji.lua\"}", "is a .tsv file"),
+            ("{\"romaji\": {\"KA\": \"か\"}}", "no longer supported"),
+            ("{\"romaji\": 1}", "path of a romaji.tsv"),
+            ("{\"romaji\": \"romaji.tsv\", \"symbols\": {}}", "path of a symbols.tsv"),
+            ("{\"romaji\": \"romaji.tsv\", \"symbols\": \"romaji.lua\"}", "are a .tsv file"),
+            ("{\"romaji\": \"romaji.tsv\", \"final\": {}}", "path of a final.tsv"),
+            ("{\"romaji\": \"romaji.tsv\", \"final\": \"romaji.lua\"}", "are a .tsv file"),
             // The end-of-input rules may not repeat a key of the character table.
-            ("return {romaji = 'romaji.tsv', final = 'dup.tsv'}", "duplicate key"),
-            ("return {romaji = 'romaji.tsv', final = 'headed.tsv'}", "headings"),
+            ("{\"romaji\": \"romaji.tsv\", \"final\": \"dup.tsv\"}", "duplicate key"),
+            ("{\"romaji\": \"romaji.tsv\", \"final\": \"headed.tsv\"}", "headings"),
         ] {
             fs::write(&path, source).unwrap();
-            let message = load_with(&path, false, false).unwrap_err();
+            let message = load(&path, false).unwrap_err();
             assert!(message.contains(error), "{source}: {message}");
         }
-        fs::write(&path, "return {romaji = 'romaji.tsv'}").unwrap();
+        fs::write(&path, "{\"romaji\": \"romaji.tsv\"}").unwrap();
         assert_eq!(
-            load_with(&path, false, false).unwrap().romaji_rule("ka"),
+            load(&path, false).unwrap().romaji_rule("ka"),
             Some(&RomajiRule::Output("か".into()))
         );
         // Without final.tsv there is no end-of-input rule; with it, there is.
-        assert!(load_with(&path, false, false).unwrap().romaji_rule("n").is_none());
-        fs::write(&path, "return {romaji = 'romaji.tsv', final = 'final.tsv'}").unwrap();
+        assert!(load(&path, false).unwrap().romaji_rule("n").is_none());
+        fs::write(&path, "{\"romaji\": \"romaji.tsv\", \"final\": \"final.tsv\"}").unwrap();
         assert_eq!(
-            load_with(&path, false, false).unwrap().romaji_rule("n"),
+            load(&path, false).unwrap().romaji_rule("n"),
             Some(&RomajiRule::Final("ん".into()))
         );
         fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn a_settings_json_is_read_like_the_lua_settings_were() {
-        let dir = env::temp_dir().join(format!("kakiume-json-{}", std::process::id()));
+    fn non_jsonc_settings_files_are_rejected() {
+        let dir = env::temp_dir().join(format!("kakiume-jsonc-only-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("romaji.tsv"), "ka\tか\n").unwrap();
-        fs::write(dir.join("final.tsv"), "n\tん\n").unwrap();
-        let path = dir.join("settings.json");
-        fs::write(
-            &path,
-            r##"{"romaji": "romaji.tsv", "final": "final.tsv", "dictionaries": [],
-                "conversion": {"backend": "dictionary", "threads": 3, "margin": 0.5, "english": false},
-                "appearance": {"preedit": {"foreground": "#123456"}}}"##,
-        )
-        .unwrap();
-        let settings = load_with(&path, true, false).unwrap();
-        assert_eq!(settings.romaji_rule("ka"), Some(&RomajiRule::Output("か".into())));
-        assert_eq!(settings.romaji_rule("n"), Some(&RomajiRule::Final("ん".into())));
-        assert_eq!(settings.conversion.threads, 3);
-        assert!(!settings.conversion.english);
-        assert_eq!(settings.preedit_style.foreground, Some(0x123456));
+        for name in ["settings.lua", "settings.json"] {
+            let path = dir.join(name);
+            fs::write(&path, "{\"romaji\": \"romaji.tsv\"}").unwrap();
+            let message = load(&path, false).unwrap_err();
+            assert!(message.contains("settings.jsonc"), "{name}: {message}");
+        }
+        let path = dir.join("settings.jsonc");
         for (source, error) in [
             ("{\"romaji\": ", "EOF"),
             ("[]", "JSON object"),
@@ -2924,40 +2905,9 @@ mod tests {
             ("{\"romaji\": \"romaji.tsv\", \"final\": \"nowhere.tsv\"}", "nowhere.tsv"),
         ] {
             fs::write(&path, source).unwrap();
-            let message = load_with(&path, true, false).unwrap_err();
+            let message = load(&path, true).unwrap_err();
             assert!(message.contains(error), "{source}: {message}");
         }
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn a_settings_lua_becomes_a_settings_json_and_is_kept_as_a_backup() {
-        let dir = env::temp_dir().join(format!("kakiume-migrate-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("romaji.tsv"), "ka\tか\n").unwrap();
-        let lua = dir.join("settings.lua");
-        fs::write(
-            &lua,
-            "-- a note\nreturn {romaji = 'romaji.tsv', dictionaries = {},\n\
-             conversion = {backend = 'dictionary', threads = 3, margin = 0.5},\n\
-             appearance = {preedit = {foreground = '#123456'}}}",
-        )
-        .unwrap();
-        let json = dir.join("settings.json");
-        migrate_lua_settings(&lua, &json).unwrap();
-        assert!(!lua.exists() && dir.join("settings.lua.bak").exists());
-        let text = fs::read_to_string(&json).unwrap();
-        // The fields are listed in the usual order, and the empty list stays a list.
-        assert!(text.find("\"romaji\"").unwrap() < text.find("\"dictionaries\"").unwrap());
-        assert!(text.contains("\"dictionaries\": []"), "{text}");
-        let settings = load_with(&json, true, false).unwrap();
-        assert_eq!(settings.conversion.threads, 3);
-        assert_eq!(settings.conversion.margin, 0.5);
-        assert_eq!(settings.preedit_style.foreground, Some(0x123456));
-        // A second Lua file does not overwrite the backup.
-        fs::write(&lua, "return {romaji = 'romaji.tsv'}").unwrap();
-        migrate_lua_settings(&lua, &dir.join("other.json")).unwrap();
-        assert!(dir.join("settings.lua.bak1").exists());
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2965,13 +2915,14 @@ mod tests {
     fn one_setting_is_changed_and_the_rest_stays() {
         let dir = env::temp_dir().join(format!("kakiume-set-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("settings.json");
+        let path = dir.join("settings.jsonc");
         fs::write(&path, "{\"romaji\": \"romaji.tsv\", \"conversion\": {\"threads\": 3}}").unwrap();
         set_setting(&path, "romaji", "kana.tsv").unwrap();
         let value: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(value["romaji"], "kana.tsv");
         assert_eq!(value["conversion"]["threads"], 3);
         assert!(set_setting(&dir.join("settings.lua"), "romaji", "x").is_err());
+        assert!(set_setting(&dir.join("settings.json"), "romaji", "x").is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2984,8 +2935,14 @@ mod tests {
         let missing = conversion_settings(&path).unwrap();
         assert_eq!(missing.backend, "zenz");
         assert_eq!(missing.model, "");
+        assert_eq!(missing.model_version, "v3.2");
         assert_eq!(missing.candidates, 0);
         assert_eq!(missing.threads, 2);
+
+        // Legacy model_version "v3" in settings.jsonc is accepted without error and treated as v3.2.
+        fs::write(&path, "{\n  \"romaji\": \"romaji.tsv\",\n  \"conversion\": {\"model_version\": \"v3\"}\n}\n").unwrap();
+        let loaded_v3 = conversion_settings(&path).unwrap();
+        assert_eq!(loaded_v3.model_version, "v3.2");
 
         fs::write(&path, "// note\n{\n  \"romaji\": \"romaji.tsv\",\n}\n").unwrap();
         let edited = ConversionSettings {
@@ -3012,6 +2969,9 @@ mod tests {
         let mut bad = edited.clone();
         bad.threads = 0;
         assert!(save_conversion_settings(&path, &bad).is_err());
+        let mut bad_ver = edited.clone();
+        bad_ver.model_version = "v3".into();
+        assert!(save_conversion_settings(&path, &bad_ver).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -3023,7 +2983,7 @@ mod tests {
         let path = dir.join("settings.jsonc");
         let source = "// the table\n{\n  /* which */ \"romaji\": \"romaji.tsv\", // http://x\n  \"dictionaries\": [],\n  \"conversion\": {\"backend\": \"dictionary\", \"threads\": 3,},\n}\n";
         fs::write(&path, source).unwrap();
-        assert_eq!(load_with(&path, true, false).unwrap().conversion.threads, 3);
+        assert_eq!(load(&path, true).unwrap().conversion.threads, 3);
         // A change keeps the comments, the layout and the other fields.
         set_setting(&path, "romaji", "kana.tsv").unwrap();
         let text = fs::read_to_string(&path).unwrap();
@@ -3148,24 +3108,15 @@ mod tests {
             std::thread::current().id()
         ));
         fs::create_dir_all(&dir).unwrap();
-        assert!(load(&dir.join("absent.lua"), true).is_err());
-        assert!(load(&dir.join("absent.lua"), false).is_err());
+        assert!(load(&dir.join("absent.jsonc"), true).is_err());
+        assert!(load(&dir.join("absent.jsonc"), false).is_err());
         fs::write(
-            dir.join("romaji.lua"),
-            "return {romaji = {KA = 'カ', NYA = 'にゃ', [\"Period\"] = '。', [\"Space+E\"] = 'き', [\"Ctrl>J\"] = 'じ', [\"Space+Minus\"] = '〜'}}",
+            dir.join("romaji.tsv"),
+            "ka\tカ\nnya\tにゃ\nPeriod\t。\nSpace+E\tき\nCtrl>J\tじ\nSpace+Minus\t〜\n",
         )
         .unwrap();
-        let path = dir.join("settings.lua");
-        fs::write(&path, "return {romaji = 'romaji.lua', dictionaries = {}}").unwrap();
-        let lua = execute(&path).unwrap();
-        for name in [
-            "dofile", "loadfile", "require", "io", "os", "package", "debug",
-        ] {
-            assert!(
-                matches!(lua.globals().get::<Value>(name).unwrap(), Value::Nil),
-                "{name}"
-            );
-        }
+        let path = dir.join("settings.jsonc");
+        fs::write(&path, "{\"romaji\": \"romaji.tsv\", \"dictionaries\": []}").unwrap();
         let settings = load(&path, false).unwrap();
         assert_eq!(settings.romaji_rule("ka"), Some(&RomajiRule::Output("カ".into())));
         assert!(settings.romaji_rule("shi").is_none());
@@ -3304,11 +3255,17 @@ mod tests {
             ("return {romaji = {}, pairs = {{'「'}}}", "at least 2"),
             ("return {romaji = {}, pairs = {'「」'}}", "list of symbols"),
         ] {
-            fs::write(dir.join("romaji.lua"), source).unwrap();
-            assert!(load(&path, false).unwrap_err().contains(error), "{source}");
+            let lua = execute_source(source.as_bytes(), "validation").unwrap();
+            let root = returned_table(&lua).unwrap();
+            let mut tmp = defaults().unwrap();
+            let message = apply_romaji(&mut tmp, &root, "validation")
+                .and_then(|()| reject_macros(&root))
+                .unwrap_err();
+            assert!(message.contains(error), "{source}: {message}");
         }
+        fs::write(dir.join("empty.tsv"), "# romaji\n").unwrap();
         fs::write(dir.join("controls.lua"), "bindings={input={Space='commit'},conversion={['Ctrl>Enter']='cancel'}}; function keyevent() default() end").unwrap();
-        fs::write(&path, "return {romaji={},keyevent='controls.lua', appearance={preedit={foreground='#123456', background='#F0F0F0'}}}").unwrap();
+        fs::write(&path, "{\"romaji\": \"empty.tsv\", \"keyevent\": \"controls.lua\", \"appearance\": {\"preedit\": {\"foreground\": \"#123456\", \"background\": \"#F0F0F0\"}}}").unwrap();
         let customized = load(&path, false).unwrap();
         assert_eq!(
             customized.bindings[&(parse_chord("Space").unwrap(), Context::Input)],
@@ -3319,19 +3276,19 @@ mod tests {
             Command::Cancel
         );
         assert_eq!(customized.preedit_style.foreground, Some(0x123456));
-        fs::write(&path, "return {bindings='bindings.lua'}").unwrap();
+        fs::write(&path, "{\"bindings\": \"bindings.lua\"}").unwrap();
         assert!(load(&path, false).is_err());
         fs::write(
             &path,
-            "return {romaji={},appearance={preedit={foreground='red'}}}",
+            "{\"romaji\": \"empty.tsv\", \"appearance\": {\"preedit\": {\"foreground\": \"red\"}}}",
         )
         .unwrap();
         assert!(load(&path, false).unwrap_err().contains("#RRGGBB"));
-        fs::write(&path, "return {romaji = 'missing.lua'}").unwrap();
-        assert!(load(&path, false).unwrap_err().contains("missing.lua"));
+        fs::write(&path, "{\"romaji\": \"missing.tsv\"}").unwrap();
+        assert!(load(&path, false).unwrap_err().contains("missing.tsv"));
         fs::write(
             &path,
-            "return {romaji={},dictionaries = {{format='mecab-ipadic',path='dict'}}}",
+            "{\"romaji\": \"empty.tsv\", \"dictionaries\": [{\"format\": \"mecab-ipadic\", \"path\": \"dict\"}]}",
         )
         .unwrap();
         assert!(load(&path, false).unwrap_err().contains("matrix.def"));
@@ -3342,7 +3299,7 @@ mod tests {
             .unwrap();
         fs::write(
             &path,
-            "return {romaji={},dictionaries={{format='kakiume-binary',path='mini.kdict'}}}",
+            "{\"romaji\": \"empty.tsv\", \"dictionaries\": [{\"format\": \"kakiume-binary\", \"path\": \"mini.kdict\"}]}",
         )
         .unwrap();
         assert_eq!(
@@ -3353,7 +3310,34 @@ mod tests {
                 .candidates("かんじ", 9)[0],
             "漢字"
         );
-        fs::write(&path, "while true do end").unwrap();
+        // Multiple .kdict dictionaries are merged, and upsert preserves extra dictionaries.
+        let mut extra_dict = Dictionary::load_ipadic(&fixture).unwrap();
+        extra_dict.words.insert(
+            "みーむ".into(),
+            vec![crate::dictionary::Word {
+                surface: "ミーム".into(),
+                left: 1,
+                right: 1,
+                cost: 5,
+            }],
+        );
+        extra_dict.max_reading = extra_dict.max_reading.max("みーむ".len());
+        extra_dict.write_compiled(&dir.join("extra.kdict")).unwrap();
+        fs::write(
+            &path,
+            "{\"romaji\": \"empty.tsv\", \"dictionaries\": [{\"format\": \"kakiume-binary\", \"path\": \"mini.kdict\"}, {\"format\": \"kakiume-binary\", \"path\": \"extra.kdict\"}]}",
+        )
+        .unwrap();
+        let merged = load(&path, false).unwrap().dictionary.unwrap();
+        assert_eq!(merged.candidates("かんじ", 9)[0], "漢字");
+        assert_eq!(merged.candidates("みーむ", 9)[0], "ミーム");
+        upsert_binary_dictionary(&path, "mini.kdict").unwrap();
+        let json = parse_jsonc(&fs::read(&path).unwrap(), "upsert").unwrap();
+        assert_eq!(json["dictionaries"].as_array().unwrap().len(), 2);
+        assert_eq!(json["dictionaries"][0]["path"], "mini.kdict");
+        assert_eq!(json["dictionaries"][1]["path"], "extra.kdict");
+        fs::write(dir.join("loop.lua"), "while true do end").unwrap();
+        fs::write(&path, "{\"romaji\": \"empty.tsv\", \"keyevent\": \"loop.lua\"}").unwrap();
         assert!(load(&path, false)
             .unwrap_err()
             .contains("instruction limit"));

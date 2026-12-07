@@ -60,12 +60,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<repo>\adapters\windows
 
 登録済みの環境を更新するときは、ビルド後に上記のスクリプトへ `-Update` を付ける（再登録・昇格は不要）。稼働中の DLL を上書きせず、新しいフォルダーにコピーして COM の参照先を変更する。対象アプリを**完全に終了して起動し直し**、動作を確認する。反映されない場合は Windows からサインアウト／サインインする。初回登録の部分的失敗は `-Unregister` で解除できる。`-Update` は `kakiume-tool.exe` も新しいフォルダーへ配置する。`-Update` 自体には検査・バックアップ・ロールバック機能はないため、実行前にレジストリの更新前の `InprocServer32` 値を控える。DLL更新は設定ファイルや既定IMEの切り替えを行わない。
 
-標準のキー制御は同梱版で動作するため、スクリプトを別途コピー・有効化する必要はない。独自制御が必要な場合だけ、例えば `mykeys.lua` を `%USERPROFILE%\.kakiume\` に作り、既存のsettings.jsoncへ `"keyevent": "mykeys.lua"` を追加する。ファイル名は任意。
+標準のキー制御は同梱版で動作するため、スクリプトを別途コピー・有効化する必要はない。独自制御が必要な場合だけ、例えば `mykeys.lua` を `%USERPROFILE%\.kakiume\` に作り、既存の `settings.jsonc` へ `"keyevent": "mykeys.lua"` を追加する。ファイル名は任意。
 
-```lua
--- 標準のキー制御を使う例。romaji.tsv はコピー済みとする。
-return {romaji = "romaji.tsv"}
--- 独自制御を使うなら return 内に keyevent = "mykeys.lua" を追加する。
+```json
+{
+  "romaji": "romaji.tsv"
+}
 ```
 
 書き方は [keyevent.md](keyevent.md) を参照。`examples/keyevent.lua` は標準定義、`examples/macros2.lua` は独自モードのサンプル。指定したスクリプトには `keyevent()` が必要。設定だけの変更ならDLL更新は不要だが、対象アプリの完全な再起動は必要。
@@ -74,7 +74,7 @@ return {romaji = "romaji.tsv"}
 
 zenz のモデル配置とライブ変換の設定・操作は **[docs/zenz.md](zenz.md)** を参照。推論待ちの間だけ16msタイマーで非同期結果を取得し、フォーカス中の未確定文字列だけを TSF 編集セッションで更新する。
 
-以下の操作例は標準bindingsを前提にする。辞書変換の接続確認には `conversion = {backend="dictionary"}` を設定する。そのうえで `examples/ipadic-mini/` を `%USERPROFILE%\.kakiume\ipadic-mini\` にコピーし、`settings.lua` の `dictionaries` に `{{format="mecab-ipadic", path="ipadic-mini"}}` を追加する。メモ帳を完全に再起動後、`kanji` → Space → Space → Enter を試す。候補は「漢字」「感じ」「かんじ」の順を想定する。実用辞書は `build/windows-x64/kakiume-dict.exe compile-mozc` でMozc OSS辞書から `.kdict` を生成できる（同じ `id.def` 由来の `segmenter.dat` を任意で指定可能。IPADIC CSVは `compile`）。`settings.lua` に `{format="kakiume-binary", path="mozc.kdict"}` を指定する。変換中に `Shift>Left` で文節を縮めて右側へ分割し、`Shift>Right` で右側を取り込む。`Left` / `Right` で文節を移動し、Space / ↑ / ↓ でフォーカス中の候補を選ぶ。候補窓には対象文節の候補だけを表示する。未確定文字列のフォーカス中の文節には `appearance.converting`、他の文節には `appearance.preedit` の色を適用する（入力先アプリのTSF表示属性対応に依存）。色と独立した下線も利用でき、`appearance.preedit.underline` と `appearance.converting.underline` に `solid`（実線）、`dotted`（点線）、`bold`（太線）、`wavy`（波線）、`bold_wavy`（太波線）を指定する。省略時は入力中が実線、選択文節が太線。色を無視するアプリでも下線に対応していれば区別できるが、太さ・波線などの再現は入力先に依存する。詳細は `docs/configuration.md` を参照。
+以下の操作例は標準bindingsを前提にする。辞書変換の接続確認には `"conversion": {"backend": "dictionary"}` を設定する。そのうえで `examples/ipadic-mini/` を `%USERPROFILE%\.kakiume\ipadic-mini\` にコピーし、`settings.jsonc` の `dictionaries` に `[{"format": "mecab-ipadic", "path": "ipadic-mini"}]` を追加する。メモ帳を完全に再起動後、`kanji` → Space → Space → Enter を試す。候補は「漢字」「感じ」「かんじ」の順を想定する。実用辞書は `build/windows-x64/kakiume-dict.exe compile-mozc` でMozc OSS辞書から `.kdict` を生成できる（同じ `id.def` 由来の `segmenter.dat` を任意で指定可能。IPADIC CSVは `compile`）。`settings.jsonc` に `{"format": "kakiume-binary", "path": "mozc.kdict"}` を指定する。変換中に `Shift>Left` で文節を縮めて右側へ分割し、`Shift>Right` で右側を取り込む。`Left` / `Right` で文節を移動し、Space / ↑ / ↓ でフォーカス中の候補を選ぶ。候補窓には対象文節の候補だけを表示する。未確定文字列のフォーカス中の文節には `appearance.converting`、他の文節には `appearance.preedit` の色を適用する（入力先アプリのTSF表示属性対応に依存）。色と独立した下線も利用でき、`appearance.preedit.underline` と `appearance.converting.underline` に `solid`（実線）、`dotted`（点線）、`bold`（太線）、`wavy`（波線）、`bold_wavy`（太波線）を指定する。省略時は入力中が実線、選択文節が太線。色を無視するアプリでも下線に対応していれば区別できるが、太さ・波線などの再現は入力先に依存する。詳細は `docs/configuration.md` を参照。
 
 ## 入力モードの表示とメニュー
 

@@ -525,11 +525,11 @@ fn loaded_through_settings_the_script_acts_on_release() {
     std::fs::copy("../examples/mejiro.lua", dir.join("mejiro.lua")).unwrap();
     std::fs::copy("../examples/romaji.tsv", dir.join("romaji.tsv")).unwrap();
     std::fs::write(
-        dir.join("settings.lua"),
-        "return {romaji = 'romaji.tsv', keyevent = 'mejiro.lua'}",
+        dir.join("settings.jsonc"),
+        "{\"romaji\": \"romaji.tsv\", \"keyevent\": \"mejiro.lua\"}",
     )
     .unwrap();
-    let settings = config::load(&dir.join("settings.lua"), false).unwrap();
+    let settings = config::load(&dir.join("settings.jsonc"), false).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(!settings.trigger_on_press);
     let mut c = KakiumeContext::with_settings(Arc::new(settings));

@@ -5,13 +5,12 @@ fn settings() -> Arc<Settings> {
     SETTINGS.get_or_init(|| {
         let dir = std::env::temp_dir().join(format!("kakiume-or-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("settings.lua"), "return {romaji='romaji.lua', keyevent='keys.lua'}").unwrap();
-        std::fs::write(dir.join("romaji.lua"), config::test_romaji(r#"return {
-          romaji={
-            ZZ={alternatives={'かえりたい','かえたい'}},
-            W={alternatives={'かえり','かえ'}},
-          }
-        }"#)).unwrap();
+        std::fs::write(dir.join("settings.jsonc"), "{\"romaji\": \"romaji.tsv\", \"keyevent\": \"keys.lua\"}").unwrap();
+        std::fs::write(
+            dir.join("romaji.tsv"),
+            config::test_romaji_tsv("ZZ\tかえりたい|かえたい\nW\tかえり|かえ"),
+        )
+        .unwrap();
         std::fs::write(dir.join("keys.lua"), r#"function keyevent()
           if key=='R' or key=='G' or key=='Q' or (key=='D' and modifiers.L) then insert{alternatives={'かえり','かえ'}}; insert{text='たい',convert=false}
           elseif key=='W' then insert{alternatives={'かえり','かえ'}}
@@ -20,7 +19,7 @@ fn settings() -> Arc<Settings> {
           elseif key=='T' then command('delete_char'); insert{alternatives={'かえり','かえ'},text='bad'}
           else default() end
         end"#).unwrap();
-        let settings = Arc::new(config::load(&dir.join("settings.lua"), false).unwrap());
+        let settings = Arc::new(config::load(&dir.join("settings.jsonc"), false).unwrap());
         std::fs::remove_dir_all(dir).unwrap();
         settings
     }).clone()
@@ -156,24 +155,16 @@ fn chords_lua_operations_and_failures_keep_or_attributes() {
 fn invalid_alternatives_and_unknown_fields_are_rejected() {
     let dir = std::env::temp_dir().join(format!("kakiume-invalid-or-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("settings.lua");
-    std::fs::write(&path, "return {romaji='romaji.lua'}").unwrap();
+    let path = dir.join("settings.jsonc");
+    std::fs::write(&path, "{\"romaji\": \"romaji.tsv\"}").unwrap();
     for rule in [
-        "{alternatives={'かえり'}}",
-        "{alternatives={}}",
-        "{alternatives={'かえ','かえ'}}",
-        "{alternatives={[1]='かえり',[3]='かえ'}}",
-        "{alternatives={'かえり',''}}",
-        "{alternatives={'かえり','かえ'},convert=false}",
-        "{alternatives={'かえり','かえ'},reading='かえり'}",
-        "{parts={{parts={'かえり','かえ'}}}}",
-        "{parts={{macro='foo'}}}",
+        "Q\tかえ|\n",
+        "Q\t|かえ\n",
+        "Q\tかえ|かえ\n",
+        "Q\tかえり|かえ\t@fixed\n",
+        "Q\tかえり|かえ\t@reading=かえり\n",
     ] {
-        std::fs::write(
-            dir.join("romaji.lua"),
-            format!("return {{romaji={{Q={rule}}}}}"),
-        )
-        .unwrap();
+        std::fs::write(dir.join("romaji.tsv"), rule).unwrap();
         assert!(config::load(&path, false).is_err(), "{rule}");
     }
     std::fs::remove_dir_all(dir).unwrap();

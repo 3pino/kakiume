@@ -116,11 +116,7 @@ impl Files {
     /// Writes `settings.jsonc` to configure a compiled `kakiume-binary` dictionary, and remembers it.
     pub fn choose_dictionary(&self, path: PathBuf, setting: &str) -> Result<(), String> {
         let settings = self.settings_path.as_deref().ok_or("設定ファイルの場所がわかりません")?;
-        kakiume_core::set_setting_json(
-            settings,
-            "dictionaries",
-            &serde_json::json!([{ "format": "kakiume-binary", "path": setting }]),
-        )?;
+        kakiume_core::upsert_binary_dictionary(settings, setting)?;
         *self.dictionary_choice.lock().map_err(|e| e.to_string())? = Some(path);
         Ok(())
     }

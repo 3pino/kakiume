@@ -31,12 +31,6 @@ struct ZenzVariant {
     url: &'static str,
 }
 
-const ZENZ_V3: ZenzVariant = ZenzVariant {
-    version: "v3",
-    filename: "zenz-v3-small-Q5_K_M.gguf",
-    url: "https://huggingface.co/Miwa-Keita/zenz-v3-small-gguf/resolve/main/ggml-model-Q5_K_M.gguf",
-};
-
 const ZENZ_V3_2: ZenzVariant = ZenzVariant {
     version: "v3.2",
     filename: "zenz-v3.2-small-Q5_K_M.gguf",
@@ -45,7 +39,6 @@ const ZENZ_V3_2: ZenzVariant = ZenzVariant {
 
 fn zenz_variant(variant: &str) -> Result<&'static ZenzVariant, String> {
     match variant {
-        "v3" => Ok(&ZENZ_V3),
         "v3.2" => Ok(&ZENZ_V3_2),
         _ => Err(format!("未知のモデル版です: {variant}")),
     }
@@ -181,7 +174,7 @@ pub struct ConversionPageState {
 
 fn is_editable_json(path: &Path) -> bool {
     path.extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("json") || e.eq_ignore_ascii_case("jsonc"))
+        .is_some_and(|e| e.eq_ignore_ascii_case("jsonc"))
 }
 
 fn ensure_settings_jsonc(path: &Path) -> Result<(), String> {
@@ -555,8 +548,8 @@ mod tests {
 
     #[test]
     fn zenz_variant_rejects_unknown_name() {
-        assert_eq!(zenz_variant("v3").unwrap().version, "v3");
         assert_eq!(zenz_variant("v3.2").unwrap().version, "v3.2");
+        assert!(zenz_variant("v3").is_err());
         assert!(zenz_variant("v1").is_err());
     }
 

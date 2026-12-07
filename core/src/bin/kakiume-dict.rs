@@ -19,6 +19,18 @@ fn run() -> Result<(), String> {
             dictionary.write_compiled(Path::new(target))?;
             println!("compiled with segmenter: {target}");
         }
+        [_, "compile-tsv", base, target, tsvs @ ..] if !tsvs.is_empty() => {
+            let base_path = Path::new(base);
+            let base_dict = if base_path.is_dir() {
+                Dictionary::load_mozc_oss(base_path)?
+            } else {
+                Dictionary::load_compiled(base_path)?
+            };
+            let tsv_paths: Vec<&Path> = tsvs.iter().map(Path::new).collect();
+            let dictionary = Dictionary::from_mozc_tsv(&base_dict, &tsv_paths)?;
+            dictionary.write_compiled(Path::new(target))?;
+            println!("compiled TSV dictionary: {target}");
+        }
         [_, "add-pos", path, source, target] => {
             // Older .kdict files lack the part-of-speech table user words need.
             let mut dictionary = Dictionary::load_compiled(Path::new(path))?;
@@ -48,7 +60,7 @@ fn run() -> Result<(), String> {
                 println!("{}. {candidate}", i + 1);
             }
         }
-        _ => return Err("usage: kakiume-dict compile <UTF-8 IPADIC directory> <output.kdict>\n       kakiume-dict compile-mozc <Mozc dictionary_oss directory> [matching segmenter.dat] <output.kdict>\n       kakiume-dict add-pos <dictionary.kdict> <Mozc id.def | UTF-8 IPADIC directory> <output.kdict>\n       kakiume-dict query <dictionary.kdict> <hiragana reading>\n       kakiume-dict words <dictionary.kdict> <hiragana reading>\n       kakiume-dict query-boundary <dictionary.kdict> <hiragana reading> <split character offset>".into()),
+        _ => return Err("usage: kakiume-dict compile <UTF-8 IPADIC directory> <output.kdict>\n       kakiume-dict compile-mozc <Mozc dictionary_oss directory> [matching segmenter.dat] <output.kdict>\n       kakiume-dict compile-tsv <base.kdict | Mozc dictionary_oss directory> <output.kdict> <tsv>...\n       kakiume-dict add-pos <dictionary.kdict> <Mozc id.def | UTF-8 IPADIC directory> <output.kdict>\n       kakiume-dict query <dictionary.kdict> <hiragana reading>\n       kakiume-dict words <dictionary.kdict> <hiragana reading>\n       kakiume-dict query-boundary <dictionary.kdict> <hiragana reading> <split character offset>".into()),
     }
     Ok(())
 }

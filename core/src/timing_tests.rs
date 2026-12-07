@@ -6,12 +6,12 @@ use std::time::{Duration, Instant};
 fn settings(backend: &str) -> Arc<Settings> {
     let home = std::env::var("HOME").unwrap();
     let dir = std::path::PathBuf::from(&home).join(".kakiume");
-    let path = std::env::temp_dir().join(format!("kakiume-timing-{backend}.lua"));
+    let path = std::env::temp_dir().join(format!("kakiume-timing-{backend}.jsonc"));
     std::fs::write(
         &path,
         format!(
-            "return {{romaji = '{d}/romaji.lua', dictionaries = {{{{format = 'kakiume-binary', path = '{d}/mozc.kdict'}}}}, \
-             conversion = {{backend = '{backend}', model = '{d}/models/zenz-v3-small-Q5_K_M.gguf'}}}}",
+            "{{\"romaji\": \"{d}/romaji.tsv\", \"dictionaries\": [{{\"format\": \"kakiume-binary\", \"path\": \"{d}/mozc.kdict\"}}], \
+             \"conversion\": {{\"backend\": \"{backend}\", \"model\": \"{d}/models/zenz-v3.2-small-Q5_K_M.gguf\"}}}}",
             d = dir.display()
         ),
     )

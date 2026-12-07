@@ -4,8 +4,6 @@ Windows・Linux ともに、起動時にユーザーのホームディレクト�
 
 `settings.jsonc` は JSON にコメント（`//` と `/* */`）と、最後の項目の後ろのカンマを許した形式（JSONC）。キー制御スクリプト（[keyevent.md](keyevent.md)）だけが Lua で、`settings.jsonc` の `keyevent` で指定する。[kakiume ツール](tool.md#ローマ字表)が書き換える（ローマ字表の選択）ときは、その項目の値だけを変え、コメントも他の項目もそのまま残る。
 
-**以前の版の `settings.json`（v0.9.0）は、最初に読むとき（IME かツールの起動時）に `settings.jsonc` へ名前を変える。`settings.lua` は、同じとき自動で `settings.jsonc` へ書き直される**。元のファイルは `settings.lua.bak` として残る（Lua のコメントは移らない）。変えられなかったときは、今までどおりのファイルを読む。
-
 ## Windows と Linux の違い
 
 設定ファイル（`settings.jsonc`・`romaji.tsv`・辞書・モデル）は両 OS で共通。違うのは設定の置き場所の `~`、IME の動作するプロセス、変更の反映方法。
@@ -68,7 +66,7 @@ bindings（キーの割り当て）は制御スクリプトに書く。標準値
 
 （`dictionaries` は、事前コンパイル済みの `kakiume-binary` を推奨。）
 
-- `kakiume-binary` は後述のCLIで生成する移植可能なバージョン付きバイナリ。Mozc OSS辞書とIPADICはそれぞれの接続行列・IDを持つ別モデルとして扱う（**まだ1つのラティスへの統合は未実装**）。まずMozc OSSモデル単独を推奨。`mecab-ipadic` を指定すると起動時にCSVを直接読み込む。IPADICの入力はディレクトリ内の `*.csv`（13列）と `matrix.def`。**CSVはUTF-8が必要**。`examples/ipadic-mini/` は接続確認用の極小CSV。複数辞書は未実装（変換履歴の学習は下記）。ライブ結果を引き継ぐ場合は辞書経路から文節を区切る（`docs/zenz.md`）。辞書なしでもかな候補を表示する。コスト順のため、頻度・文脈を反映した自然な順位はまだ保証されない。読みと同じひらがなの表記も他の経路と同じコスト順で並ぶ（「そもそも」「やはり」のように、ひらがなが最も低コストならそれが第1候補）。辞書の経路として現れない場合だけ末尾に付ける。
+- `kakiume-binary` は後述のCLIで生成する移植可能なバージョン付きバイナリ。`dictionaries` 配列に複数の `.kdict` を並べると先頭を基準にして順番に統合する（後続の辞書は重複語をもとにコスト尺度を自動調整する。Mozc OSS辞書とIPADICは異なる品詞体系だが名詞IDなどへフォールバックして統合でき、Mozc OSSモデルどうしの併用を推奨）。`mecab-ipadic` を指定すると起動時にCSVを直接読み込む。IPADICの入力はディレクトリ内の `*.csv`（13列）と `matrix.def`。**CSVはUTF-8が必要**。`examples/ipadic-mini/` は接続確認用の極小CSV。ライブ結果を引き継ぐ場合は辞書経路から文節を区切る（`docs/zenz.md`）。辞書なしでもかな候補を表示する。コスト順のため、頻度・文脈を反映した自然な順位はまだ保証されない。読みと同じひらがなの表記も他の経路と同じコスト順で並ぶ（「そもそも」「やはり」のように、ひらがなが最も低コストならそれが第1候補）。辞書の経路として現れない場合だけ末尾に付ける。
 - `dictionaries`、`conversion`、`learning`、`user_dictionary`、`appearance` は **`settings.jsonc` の直下**に指定する。`romaji.tsv` に書いても反映されない。色は `#RRGGBB`。色を省略するとOS標準色を使う。下線は色と独立して指定でき、色を無視するアプリでも対応していれば下線を表示する。OS／入力先アプリが表示属性を無視・簡略化する場合があり、すべてのアプリで同じ見た目になる保証はない。fcitx5アダプターは色・下線種別を適用しない（[fcitx5.md](fcitx5.md)）。
 
 ### 下線
@@ -157,10 +155,12 @@ WindowsはTSFの `lsStyle`（実線・点線・波線）と `fBoldLine`（太さ
 
 ### 辞書の事前コンパイル
 
-Mozc OSSの `src/data/dictionary_oss/`（`dictionary00.txt`～`dictionary09.txt`、`id.def`、`connection_single_column.txt`）を入手した場合は、**同じ版のファイルを揃えて**コンパイルできる。Mozc OSSはGoogle日本語入力の非公開辞書とは異なり、語彙の多くはIPADIC由来。追加辞書・n-gramはまだ未実装。
+Mozc OSSの `src/data/dictionary_oss/`（`dictionary00.txt`～`dictionary09.txt`、`id.def`、`connection_single_column.txt`）を入手した場合は、**同じ版のファイルを揃えて**コンパイルできる。Mozc OSSはGoogle日本語入力の非公開辞書とは異なり、語彙の多くはIPADIC由来。UT辞書・医歯薬・各種IMEテキスト辞書など Mozc 互換の TSV（5列の `読み\t左ID\t右ID\tコスト\t表記`、または 3〜4列の `読み\t表記\t品詞[\tコメント]`）は、`mozc.kdict` または Mozc OSS ディレクトリを基準にして `compile-tsv` で `.kdict` へ変換し、`settings.jsonc` の `dictionaries` に並べて併用できる（SudachiDict 形式や n-gram は未実装）。
 
 ```sh
 cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- compile-mozc /path/to/mozc/src/data/dictionary_oss ~/.kakiume/mozc.kdict
+# 追加の Mozc 互換 TSV（UT辞書や IME ユーザー辞書 TSV）を .kdict へ変換:
+cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- compile-tsv ~/.kakiume/mozc.kdict ~/.kakiume/ut.kdict /path/to/mozcdic-ut.txt
 # 境界モデルがある場合は辞書と同じ id.def 由来の segmenter.dat を間に指定する:
 cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- compile-mozc /path/to/mozc/src/data/dictionary_oss /path/to/segmenter.dat ~/.kakiume/mozc.kdict
 cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- query ~/.kakiume/mozc.kdict きょうはいいてんきですね
@@ -183,4 +183,4 @@ cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- query 
 
 Windowsでは `build/windows-x64/kakiume-dict.exe compile <UTF-8 CSVフォルダー> <出力.kdict>` を使用できる。生成した `.kdict` は同じ形式でWindows/Ubuntuの双方から読み込める。`settings.jsonc` の `dictionaries` を上記の `kakiume-binary` 指定に変更してアプリを再起動する。辞書ファイルと元辞書のライセンス表記は自身で管理すること（辞書はリポジトリに同梱しない）。破損・未対応バージョンのバイナリはエラーとして拒否する。
 
-C ABI では `kakiume_context_create_with_settings(path)` に UTF-8 の明示的な設定パスを渡せる（未存在ならエラー）。`kakiume_last_error()` は設定・Lua実行等のエラーを返す（設定ファイルは `.json`、拡張子が `.lua` なら以前の `settings.lua`）。物理打鍵には押下・解放の両方を渡し、再送キューも処理する。詳細はヘッダーと [keyevent.md](keyevent.md) を参照。
+C ABI では `kakiume_context_create_with_settings(path)` に UTF-8 の明示的な設定パスを渡せる（未存在ならエラー）。`kakiume_last_error()` は設定・Lua実行等のエラーを返す（設定ファイルは `settings.jsonc`）。物理打鍵には押下・解放の両方を渡し、再送キューも処理する。詳細はヘッダーと [keyevent.md](keyevent.md) を参照。

@@ -19,9 +19,9 @@ fn context(table: &str, mode: &str) -> KakiumeContext {
     let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("kakiume-kana-{}-{next}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("settings.lua"), "return {romaji='kana.tsv'}").unwrap();
+    std::fs::write(dir.join("settings.jsonc"), "{\"romaji\": \"kana.tsv\"}").unwrap();
     std::fs::write(dir.join("kana.tsv"), table.replace("MODE", mode)).unwrap();
-    let mut settings = config::load(&dir.join("settings.lua"), false).unwrap();
+    let mut settings = config::load(&dir.join("settings.jsonc"), false).unwrap();
     settings.conversion.backend = neural::Backend::Dictionary;
     std::fs::remove_dir_all(dir).unwrap();
     KakiumeContext::with_settings(Arc::new(settings))

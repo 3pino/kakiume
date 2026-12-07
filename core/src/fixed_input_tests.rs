@@ -9,31 +9,30 @@ fn settings() -> Arc<Settings> {
                 std::env::temp_dir().join(format!("kakiume-fixed-input-{}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("symbols.tsv"), crate::default_symbols()).unwrap();
+            std::fs::copy("../examples/final.tsv", dir.join("final.tsv")).unwrap();
             std::fs::write(
-                dir.join("settings.lua"),
-                r#"return {romaji='romaji.lua', symbols='symbols.tsv'}"#,
+                dir.join("settings.jsonc"),
+                "{\"romaji\": \"romaji.tsv\", \"final\": \"final.tsv\", \"symbols\": \"symbols.tsv\"}",
             )
             .unwrap();
             std::fs::write(
-                dir.join("romaji.lua"),
-                config::test_romaji(
-                    r#"return {romaji={
-            ["L>D"]={text='ない', convert=false},
-            ["L>K"]={text='感じ', reading='かんじ', convert=false},
-            ["L>J"]={text='漢字', reading='かんじ', convert=false},
-            ["Ctrl>J"]={text='ない', convert=false},
-            ["Q>R"]={text='ない', convert=false},
-            ["Q>R>T"]={text='漢字', reading='かんじ', convert=false},
-            ZZ={text='ない', convert=false},
-            ZX={text='漢字', reading='かんじ', convert=false},
-            ZV={text='𠮷ない', convert=false},
-            ZB={text='「', convert=false},
-            ZC={text='か', convert=true},
-        }}"#,
+                dir.join("romaji.tsv"),
+                config::test_romaji_tsv(
+                    "L>D\tない\t@fixed\n\
+                     L>K\t感じ\t@fixed\t@reading=かんじ\n\
+                     L>J\t漢字\t@fixed\t@reading=かんじ\n\
+                     Ctrl>J\tない\t@fixed\n\
+                     Q>R\tない\t@fixed\n\
+                     Q>R>T\t漢字\t@fixed\t@reading=かんじ\n\
+                     ZZ\tない\t@fixed\n\
+                     ZX\t漢字\t@fixed\t@reading=かんじ\n\
+                     ZV\t𠮷ない\t@fixed\n\
+                     ZB\t「\t@fixed\n\
+                     ZC\tか\t@convert=true",
                 ),
             )
             .unwrap();
-            let mut settings = config::load(&dir.join("settings.lua"), false).unwrap();
+            let mut settings = config::load(&dir.join("settings.jsonc"), false).unwrap();
             // Isolate from a model installed under ~/.kakiume.
             settings.conversion.backend = neural::Backend::Dictionary;
             std::fs::remove_dir_all(dir).unwrap();

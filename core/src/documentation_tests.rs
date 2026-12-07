@@ -42,28 +42,6 @@ impl Fixture {
         }
         Self(path)
     }
-    fn load_table(&self, source: &str, name: &str) -> Result<Settings, String> {
-        for file in ["romaji.lua", "romaji2.lua"] {
-            fs::write(self.0.join(file), "return {romaji={}}").unwrap();
-        }
-        fs::write(self.0.join("romaji.tsv"), "# romaji\n").unwrap();
-        fs::write(self.0.join("symbols.tsv"), "[symbols]\n").unwrap();
-        fs::write(self.0.join("final.tsv"), "n\tん\n").unwrap();
-        let lua = config::execute_source(source.as_bytes(), name)?;
-        let table = config::returned_table(&lua)?;
-        let settings = if matches!(
-            table.raw_get::<mlua::Value>("romaji").unwrap(),
-            mlua::Value::Table(ref map) if map.raw_len() == 0
-        ) {
-            fs::write(self.0.join("romaji.lua"), source).unwrap();
-            "return {romaji='romaji.lua'}"
-        } else {
-            source
-        };
-        let path = self.0.join("settings.lua");
-        fs::write(&path, settings).unwrap();
-        config::load(&path, false)
-    }
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
@@ -153,7 +131,6 @@ fn the_example_settings_json_loads() {
 
 #[test]
 fn lua_fences_in_docs_use_the_current_loaders() {
-    let fixture = Fixture::new();
     let mut count = 0;
     for (name, document) in DOCS {
         for rest in document.split("```lua\n").skip(1) {
@@ -163,9 +140,7 @@ fn lua_fences_in_docs_use_the_current_loaders() {
                 .map(str::trim)
                 .find(|line| !line.is_empty() && !line.starts_with("--"))
                 .unwrap();
-            let result = if first.starts_with("return") {
-                fixture.load_table(source, name).map(|_| ())
-            } else if first.starts_with("bindings") || first.starts_with("function ") {
+            let result = if first.starts_with("bindings") || first.starts_with("function ") {
                 let script = KeyScript {
                     source: Arc::from(source.as_bytes()),
                     source_name: name.to_string(),
@@ -189,23 +164,13 @@ fn lua_fences_in_docs_use_the_current_loaders() {
                 assert!(LAST_ERROR.with(|e| e.borrow().as_bytes().is_empty()));
                 Ok(())
             } else {
-                // Configuration fragments are labelled as fields inside return {...}.
-                assert!(
-                    first.starts_with("appearance")
-                        || first.starts_with("dictionaries")
-                        || first.starts_with("learning")
-                        || first.starts_with("user_dictionary"),
-                    "unclassified example in {name}: {first}"
-                );
-                fixture
-                    .load_table(&format!("return {{romaji={{}},\n{source}\n}}"), name)
-                    .map(|_| ())
+                panic!("unexpected lua fence in {name}: {first}");
             };
             result.unwrap_or_else(|error| panic!("{name}: {error}\n{source}"));
             count += 1;
         }
     }
-    assert!(count >= 10);
+    assert!(count >= 9);
 }
 
 // The ```tsv fences are romaji.tsv files: each must load as a whole table.
@@ -217,8 +182,8 @@ fn tsv_fences_in_docs_load_as_character_tables() {
         for rest in document.split("```tsv\n").skip(1) {
             let source = rest.split("```").next().unwrap();
             fs::write(fixture.0.join("doc.tsv"), source).unwrap();
-            fs::write(fixture.0.join("settings.lua"), "return {romaji='doc.tsv'}").unwrap();
-            config::load(&fixture.0.join("settings.lua"), false)
+            fs::write(fixture.0.join("settings.jsonc"), "{\"romaji\": \"doc.tsv\"}").unwrap();
+            config::load(&fixture.0.join("settings.jsonc"), false)
                 .unwrap_or_else(|error| panic!("{name}: {error}\n{source}"));
             count += 1;
         }
@@ -236,8 +201,8 @@ fn final_fences_in_docs_load_as_end_of_input_tables() {
             let source = rest.split("```").next().unwrap();
             fs::write(fixture.0.join("doc.tsv"), source).unwrap();
             fs::write(fixture.0.join("romaji.tsv"), "ka\tか\n").unwrap();
-            fs::write(fixture.0.join("settings.lua"), "return {romaji='romaji.tsv', final='doc.tsv'}").unwrap();
-            let settings = config::load(&fixture.0.join("settings.lua"), false)
+            fs::write(fixture.0.join("settings.jsonc"), "{\"romaji\": \"romaji.tsv\", \"final\": \"doc.tsv\"}").unwrap();
+            let settings = config::load(&fixture.0.join("settings.jsonc"), false)
                 .unwrap_or_else(|error| panic!("{name}: {error}\n{source}"));
             assert!(settings.romaji_rule("n").is_some());
             count += 1;
@@ -256,8 +221,8 @@ fn symbols_fences_in_docs_load_as_symbol_tables() {
             let source = rest.split("```").next().unwrap();
             fs::write(fixture.0.join("doc.tsv"), source).unwrap();
             fs::write(fixture.0.join("romaji.tsv"), "# romaji\n").unwrap();
-            fs::write(fixture.0.join("settings.lua"), "return {romaji='romaji.tsv', symbols='doc.tsv'}").unwrap();
-            let settings = config::load(&fixture.0.join("settings.lua"), false)
+            fs::write(fixture.0.join("settings.jsonc"), "{\"romaji\": \"romaji.tsv\", \"symbols\": \"doc.tsv\"}").unwrap();
+            let settings = config::load(&fixture.0.join("settings.jsonc"), false)
                 .unwrap_or_else(|error| panic!("{name}: {error}\n{source}"));
             assert!(
                 !settings.symbols.is_empty()

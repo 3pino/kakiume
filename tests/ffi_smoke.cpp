@@ -66,8 +66,8 @@ int main() {
     std::ofstream(dir/"final.tsv") << final_table;
     underlines(dir);
     std::ofstream(dir/"release.lua") << release_script;
-    std::ofstream(dir/"settings.lua") << "return {" << romaji << ",keyevent='release.lua'}";
-    auto path=(dir/"settings.lua").u8string(); auto c=kakiume_context_create_with_settings(path.c_str()); assert(c);
+    std::ofstream(dir/"settings.jsonc") << "{\"romaji\":\"romaji.tsv\",\"final\":\"final.tsv\",\"keyevent\":\"release.lua\"}";
+    auto path=(dir/"settings.jsonc").u8string(); auto c=kakiume_context_create_with_settings(path.c_str()); assert(c);
     type(c,"konnnichiha"); { Result r(tap(c,KAKIUME_KEY_ENTER)); assert(std::strcmp(r.p->commit,"こんにちは")==0); }
     { Result r(key(c,KAKIUME_KEY_DOWN,'A')); assert(!*r.p->preedit); }
     { Result r(key(c,KAKIUME_KEY_DOWN,'B')); assert(!*r.p->preedit); }
@@ -101,7 +101,7 @@ int main() {
     kakiume_context_destroy(c);
 
     // The bundled script runs plain keys when pressed; the release does nothing more.
-    std::ofstream(dir/"settings.lua") << "return {" << romaji << "}";
+    std::ofstream(dir/"settings.jsonc") << "{\"romaji\":\"romaji.tsv\",\"final\":\"final.tsv\"}";
     c=kakiume_context_create_with_settings(path.c_str()); assert(c);
     { Result r(key(c,KAKIUME_KEY_DOWN,'A')); assert(std::strcmp(r.p->preedit,"あ")==0); }
     { Result r(key(c,KAKIUME_KEY_UP,'A')); assert(std::strcmp(r.p->preedit,"あ")==0); }
@@ -125,7 +125,7 @@ function keyevent()
   else default() end
 end
 )lua";
-    std::ofstream(dir/"settings.lua") << "return {" << romaji << ",keyevent='keys.lua'}";
+    std::ofstream(dir/"settings.jsonc") << "{\"romaji\":\"romaji.tsv\",\"final\":\"final.tsv\",\"keyevent\":\"keys.lua\"}";
     c=kakiume_context_create_with_settings(path.c_str()); assert(c);
     { Result r(tap(c,KAKIUME_KEY_F1)); }
     { Result r(tap(c,'P')); assert(std::strcmp(r.p->preedit,"たい")==0); }
@@ -154,7 +154,7 @@ end
     auto dictionary=dir/"dict"; std::filesystem::create_directories(dictionary);
     std::ofstream(dictionary/"matrix.def") << "2 2\n0 0 0\n1 0 -10\n0 1 5\n1 1 0\n";
     std::ofstream(dictionary/"noun.csv") << "漢字,1,1,10,名詞,一般,*,*,*,*,漢字,カンジ,カンジ\n感じ,1,1,20,名詞,一般,*,*,*,*,感じ,カンジ,カンジ\n";
-    std::ofstream(dir/"settings.lua") << "return {" << romaji << ",keyevent='release.lua',conversion={backend='dictionary'}, dictionaries={{format='mecab-ipadic',path='dict'}}}";
+    std::ofstream(dir/"settings.jsonc") << "{\"romaji\":\"romaji.tsv\",\"final\":\"final.tsv\",\"keyevent\":\"release.lua\",\"conversion\":{\"backend\":\"dictionary\"},\"dictionaries\":[{\"format\":\"mecab-ipadic\",\"path\":\"dict\"}]}";
     c=kakiume_context_create_with_settings(path.c_str()); assert(c); type(c,"kanji");
     bool updated=false; auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
     while(kakiume_has_pending(c)) {
@@ -182,7 +182,7 @@ end
     assert(!kakiume_poll(nullptr) && !kakiume_has_pending(nullptr)); kakiume_suspend(nullptr);
     assert(!kakiume_handle_physical_key(nullptr,nullptr)); assert(!kakiume_take_forward_event(nullptr,nullptr));
     kakiume_cancel_physical_key(nullptr,0);
-    std::ofstream(dir/"settings.lua") << "return {romaji='romaji.tsv',final='final.tsv',keyevent='keys.lua'}";
+    std::ofstream(dir/"settings.jsonc") << "{\"romaji\":\"romaji.tsv\",\"final\":\"final.tsv\",\"keyevent\":\"keys.lua\"}";
     std::ofstream(dir/"keys.lua") << "bindings={input={['Y>W|E']='ime_on'}}; function keyevent() end";
     assert(!kakiume_context_create_with_settings(path.c_str())); assert(std::strstr(kakiume_last_error(),"removed"));
     std::filesystem::remove_all(dir);

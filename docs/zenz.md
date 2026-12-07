@@ -5,8 +5,8 @@
 ## 準備
 
 1. `docs/configuration.md` に従って Mozc OSS または IPADIC の辞書を設定する。モデルだけでは変換しない。
-2. [Miwa-Keita/zenz-v3-small-gguf](https://huggingface.co/Miwa-Keita/zenz-v3-small-gguf) の `ggml-model-Q5_K_M.gguf` を入手する。
-3. `~/.kakiume/models/zenz-v3-small-Q5_K_M.gguf` に配置する。Windows は `%USERPROFILE%\.kakiume\models\`。
+2. [Miwa-Keita/zenz-v3.2-small-gguf](https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf) の `ggml-model-Q5_K_M.gguf` を入手する。
+3. `~/.kakiume/models/zenz-v3.2-small-Q5_K_M.gguf` に配置する。Windows は `%USERPROFILE%\.kakiume\models\`。
 4. 入力先アプリを完全に再起動する。
 
 `settings.jsonc` の例:
@@ -17,8 +17,8 @@
   "dictionaries": [{ "format": "kakiume-binary", "path": "mozc.kdict" }],
   "conversion": {
     "backend": "zenz",
-    "model": "models/zenz-v3-small-Q5_K_M.gguf",
-    "model_version": "v3",
+    "model": "models/zenz-v3.2-small-Q5_K_M.gguf",
+    "model_version": "v3.2",
     "threads": 2,
     "gpu_layers": 0,
     "inference_limit": 2,
@@ -32,13 +32,13 @@
 }
 ```
 
-`conversion` を省略しても zenz／ライブ変換が既定。ただし省略時のモデル探索先は常にホーム内の `.kakiume/models/zenz-v3-small-Q5_K_M.gguf`。明示した `model` の相対パスは `settings.jsonc` 基準で、`~/` も使える。
+`conversion` を省略しても zenz／ライブ変換が既定。ただし省略時のモデル探索先は常にホーム内の `.kakiume/models/zenz-v3.2-small-Q5_K_M.gguf`。明示した `model` の相対パスは `settings.jsonc` 基準で、`~/` も使える。
 
 | 設定 | 既定値 | 意味 |
 |---|---|---|
 | `backend` | `"zenz"` | `"dictionary"` で辞書評価だけを使う |
 | `model` | 上記ホーム内パス | ローカル GGUF |
-| `model_version` | `"v3"` | `"v3.2"` で右文脈マーカーを利用。対応するモデルに限る |
+| `model_version` | `"v3.2"` | 現在は `"v3.2"` 以降に対応（右文脈マーカーを利用）。古い設定の `"v3"` はエラーにせず無視する |
 | `threads` | `2` | CPU 推論スレッド数、1〜64 |
 | `gpu_layers` | `0` | GPU へ移す層数、0〜999。GPU 対応ビルドが別途必要 |
 | `candidates` | `0` | 1文節に並べる候補の最大数、1〜10000。`0` は上限なしで、探索が見つけた候補をすべて並べる（探索の状態数に上限があるので、無限にはならない）。Windows の候補窓・fcitx5 は10件ずつ表示し、選択に合わせて送る |

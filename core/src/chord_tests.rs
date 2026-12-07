@@ -232,15 +232,16 @@ fn chords_and_sequences_have_no_small_key_limit() {
     let dir = std::env::temp_dir().join(format!("kakiume-chord-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
-        dir.join("settings.lua"),
+        dir.join("romaji.tsv"),
         format!(
-            "return {{romaji = {{[\"{}\"] = \"あ\", [\"{}\"] = \"い\"}}}}",
+            "{}\tあ\n{}\tい\n",
             chord(20),
             "KA".repeat(6) // twelve keys in sequence
         ),
     )
     .unwrap();
-    let settings = config::load(&dir.join("settings.lua"), false).unwrap();
+    std::fs::write(dir.join("settings.jsonc"), "{\"romaji\": \"romaji.tsv\"}").unwrap();
+    let settings = config::load(&dir.join("settings.jsonc"), false).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     let mut c = KakiumeContext::with_settings(Arc::new(settings));
     for key in &letters[..20] {

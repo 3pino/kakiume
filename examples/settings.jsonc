@@ -16,7 +16,7 @@
   ],
   "conversion": {
     "backend": "zenz",
-    "model": "models/zenz-v3-small-Q5_K_M.gguf"
+    "model": "models/zenz-v3.2-small-Q5_K_M.gguf"
   },
   "learning": {
     "enabled": true,

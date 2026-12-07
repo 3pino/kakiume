@@ -575,8 +575,9 @@ fn script_files_are_relative_validated_and_legacy_syntax_is_rejected() {
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("settings.lua");
-    std::fs::write(&path, "return {romaji={},keyevent='keys.lua'}").unwrap();
+    let path = dir.join("settings.jsonc");
+    std::fs::write(dir.join("romaji.tsv"), "# empty\n").unwrap();
+    std::fs::write(&path, "{\"romaji\": \"romaji.tsv\", \"keyevent\": \"keys.lua\"}").unwrap();
     for source in [
         "function keyevent() end",
         "local x=1; function keyevent() insert(tostring(x)); x=x+1 end",
@@ -597,7 +598,7 @@ fn script_files_are_relative_validated_and_legacy_syntax_is_rejected() {
         std::fs::write(dir.join("keys.lua"), source).unwrap();
         assert!(config::load(&path, false).is_err(), "{source}");
     }
-    for source in ["return {macros={}}", "return {romaji='old.lua'}"] {
+    for source in ["{\"romaji\": \"romaji.tsv\", \"macros\": {}}", "{\"romaji\": \"old.lua\"}"] {
         std::fs::write(dir.join("old.lua"), "return {romaji={Q={macro='old'}}}").unwrap();
         std::fs::write(&path, source).unwrap();
         assert!(config::load(&path, false).is_err(), "{source}");

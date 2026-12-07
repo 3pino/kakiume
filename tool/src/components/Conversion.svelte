@@ -25,7 +25,6 @@
   ] as const;
 
   const MODEL_VERSION_OPTIONS = [
-    { value: 'v3', label: 'v3' },
     { value: 'v3.2', label: 'v3.2' },
   ] as const;
 
@@ -238,7 +237,7 @@
               <div class="conv-wide-input">
                 <TextInput
                   bind:value={d.model}
-                  placeholder="省略時: ~/.kakiume/models/zenz-v3-small-Q5_K_M.gguf"
+                  placeholder="省略時: ~/.kakiume/models/zenz-v3.2-small-Q5_K_M.gguf"
                   aria-label="モデルパス"
                 />
               </div>
@@ -247,15 +246,19 @@
 
           <SettingRow
             name="モデル版"
-            description="v3.2 を選ぶと、文節編集時に右文脈マーカーも利用します。"
+            description="現在は v3.2 以降のみ対応しています（右文脈マーカーを利用）。"
           >
             {#snippet control()}
-              <SegmentedButton
-                label="モデル版"
-                options={[...MODEL_VERSION_OPTIONS]}
+              <select
+                class="select conv-select"
+                aria-label="モデル版"
                 value={d.modelVersion}
-                onchange={(v) => (d.modelVersion = v)}
-              />
+                disabled
+              >
+                {#each MODEL_VERSION_OPTIONS as option (option.value)}
+                  <option value={option.value}>{option.label}</option>
+                {/each}
+              </select>
             {/snippet}
           </SettingRow>
 
@@ -445,5 +448,9 @@
     width: 96px;
     height: 32px;
     text-align: right;
+  }
+  .conv-select {
+    width: 96px;
+    height: 32px;
   }
 </style>

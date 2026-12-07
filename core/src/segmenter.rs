@@ -1,7 +1,7 @@
 //! Optional Mozc-style boundary model compiled from the same id.def as the lexicon.
 //! Accepts MSGM v1, the documented segmenter data emitted by JapaneseKeyboard's
 //! Mozc rule compiler. Data is bundled inside a .kdict; the IME needs no extra file.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Segmenter {
     raw: Vec<u8>,
     l_classes: Vec<u16>, // previous token's right ID

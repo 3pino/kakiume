@@ -11,8 +11,9 @@ fn settings(source: &str) -> Result<config::Settings, String> {
             .as_nanos()
     ));
     fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("settings.lua");
-    fs::write(&path, source.replacen("return {", "return {romaji={},", 1)).unwrap();
+    fs::write(dir.join("romaji.tsv"), "# empty\n").unwrap();
+    let path = dir.join("settings.jsonc");
+    fs::write(&path, source.replacen('{', "{\"romaji\": \"romaji.tsv\",", 1)).unwrap();
     let result = config::load(&path, false);
     fs::remove_dir_all(dir).unwrap();
     result
@@ -27,9 +28,9 @@ fn default_underlines_and_color_only_settings() {
         0
     );
     for source in [
-        "return {}",
-        "return {appearance={}}",
-        "return {appearance={preedit={foreground='#123456'}}}",
+        "{}",
+        "{\"appearance\":{}}",
+        "{\"appearance\":{\"preedit\":{\"foreground\":\"#123456\"}}}",
     ] {
         let ctx = KakiumeContext::with_settings(Arc::new(settings(source).unwrap()));
         let input = unsafe { kakiume_get_style(&ctx, 0) };
@@ -52,7 +53,7 @@ fn all_five_underlines_and_explicit_none_are_independent_of_colors() {
         ("bold_wavy", 5),
     ] {
         let ctx = KakiumeContext::with_settings(Arc::new(settings(&format!(
-            "return {{appearance={{preedit={{underline='{name}'}},converting={{underline='none'}}}}}}"
+            "{{\"appearance\":{{\"preedit\":{{\"underline\":\"{name}\"}},\"converting\":{{\"underline\":\"none\"}}}}}}"
         )).unwrap()));
         let input = unsafe { kakiume_get_style(&ctx, 0) };
         let selected = unsafe { kakiume_get_style(&ctx, 1) };
@@ -62,7 +63,7 @@ fn all_five_underlines_and_explicit_none_are_independent_of_colors() {
         assert_eq!(input.has_background, 0);
         let ctx = KakiumeContext::with_settings(Arc::new(
             settings(&format!(
-                "return {{appearance={{converting={{underline='{name}',foreground='#ABCDEF'}}}}}}"
+                "{{\"appearance\":{{\"converting\":{{\"underline\":\"{name}\",\"foreground\":\"#ABCDEF\"}}}}}}"
             ))
             .unwrap(),
         ));
@@ -76,9 +77,9 @@ fn all_five_underlines_and_explicit_none_are_independent_of_colors() {
 #[test]
 fn invalid_underline_values_report_configuration_errors() {
     for field in ["preedit", "converting"] {
-        for value in ["true", "false", "1", "{}", "'SOLID'", "'unknown'", "''"] {
+        for value in ["true", "false", "1", "{}", "\"SOLID\"", "\"unknown\"", "\"\""] {
             let error = settings(&format!(
-                "return {{appearance={{{field}={{underline={value}}}}}}}"
+                "{{\"appearance\":{{\"{field}\":{{\"underline\":{value}}}}}}}"
             ))
             .unwrap_err();
             assert!(

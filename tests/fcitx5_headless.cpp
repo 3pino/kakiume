@@ -48,9 +48,9 @@ int main() {
     stdfs::path tmp = stdfs::temp_directory_path() / ("kakiume-fcitx5-" + std::to_string(getpid()));
     stdfs::create_directories(tmp);
     // Isolated user environment: dictionary-only conversion so results are deterministic.
-    write(tmp / "home/.kakiume/settings.lua",
-          "return {romaji='romaji.tsv', final='final.tsv', dictionaries={{format='mecab-ipadic', path='" + (root / "examples/ipadic-mini").string() +
-          "'}}, conversion={backend='dictionary'}}");
+    write(tmp / "home/.kakiume/settings.jsonc",
+          "{\"romaji\": \"romaji.tsv\", \"final\": \"final.tsv\", \"dictionaries\": [{\"format\": \"mecab-ipadic\", \"path\": \"" + (root / "examples/ipadic-mini").string() +
+          "\"}], \"conversion\": {\"backend\": \"dictionary\"}}");
     stdfs::copy_file(root / "examples/romaji.tsv", tmp / "home/.kakiume/romaji.tsv");
     stdfs::copy_file(root / "examples/final.tsv", tmp / "home/.kakiume/final.tsv");
     for (const char* name : {"testfrontend"})

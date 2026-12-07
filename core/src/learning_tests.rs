@@ -366,6 +366,7 @@ fn learned_guard_vetoes_weak_corrections_only() {
                 prefix: "橋を和".as_bytes().to_vec(),
             },
         ],
+        scores: Vec::new(),
     };
     let guard = |min_margin| Guard {
         bytes: 0..3,
@@ -422,6 +423,7 @@ impl Evaluator for PrefersChopsticks {
                 })
                 .into_iter()
                 .collect(),
+            scores: Vec::new(),
         })
     }
 }
@@ -544,23 +546,28 @@ fn sensitive_fields_and_forgotten_choices_are_not_learned() {
 #[test]
 fn learning_settings_are_strict() {
     let dir = TempFile::new("settings");
-    std::fs::write(dir.0.join("romaji.lua"), "return {romaji={}}").unwrap();
+    std::fs::write(dir.0.join("romaji.tsv"), "# empty\n").unwrap();
     let load = |learning: &str| {
-        let path = dir.0.join("settings.lua");
-        std::fs::write(&path, format!("return {{romaji='romaji.lua', {learning}}}")).unwrap();
+        let path = dir.0.join("settings.jsonc");
+        let body = if learning.is_empty() {
+            "{\"romaji\": \"romaji.tsv\"}".to_owned()
+        } else {
+            format!("{{\"romaji\": \"romaji.tsv\", {learning}}}")
+        };
+        std::fs::write(&path, body).unwrap();
         config::load(&path, false)
     };
     // Unit tests keep history off unless configured.
     assert!(load("").unwrap().learning.is_none());
-    assert!(load("learning={enabled=false}").unwrap().learning.is_none());
-    let settings = load("learning={path='history.tsv', zenz_margin=1.5}").unwrap();
+    assert!(load("\"learning\": {\"enabled\": false}").unwrap().learning.is_none());
+    let settings = load("\"learning\": {\"path\": \"history.tsv\", \"zenz_margin\": 1.5}").unwrap();
     assert!(settings.learning.is_some());
     for invalid in [
-        "learning=true",
-        "learning={enabled='yes'}",
-        "learning={zenz_margin=-1}",
-        "learning={limit=10}",
-        "learning={path=''}",
+        "\"learning\": true",
+        "\"learning\": {\"enabled\": \"yes\"}",
+        "\"learning\": {\"zenz_margin\": -1}",
+        "\"learning\": {\"limit\": 10}",
+        "\"learning\": {\"path\": \"\"}",
     ] {
         assert!(load(invalid).is_err(), "{invalid}");
     }
@@ -572,6 +579,7 @@ impl Evaluator for Agrees {
     fn evaluate(&mut self, _: &str, _: &str, _: &str, _: &str) -> Result<Evaluation, String> {
         Ok(Evaluation {
             disagreements: Vec::new(),
+            scores: Vec::new(),
         })
     }
 }

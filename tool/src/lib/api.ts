@@ -66,7 +66,7 @@ export type SymbolTable = { name: string; current: boolean };
 export type SymbolsFile = { path: string; stamp: string; lines: SymbolLineText[] };
 
 export type ConversionBackend = 'zenz' | 'dictionary';
-export type ConversionModelVersion = 'v3' | 'v3.2';
+export type ConversionModelVersion = 'v3.2';
 export type ConversionOptions = {
   backend: ConversionBackend;
   model: string;

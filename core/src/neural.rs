@@ -42,7 +42,7 @@ impl Default for Options {
         Self {
             backend: Backend::Zenz,
             model: PathBuf::new(),
-            right_context: false,
+            right_context: true,
             inference_limit: 2,
             candidates: usize::MAX,
             threads: 2,
@@ -270,6 +270,15 @@ fn shared_worker(settings: &Arc<Settings>) -> Arc<Worker> {
     worker
 }
 
+/// Confidence of one token in the evaluated draft.
+#[derive(Clone, Debug)]
+pub(crate) struct TokenScore {
+    /// Draft bytes covered by the token.
+    pub span: std::ops::Range<usize>,
+    /// Draft token logit minus best competing token logit: positive when agreed,
+    /// negative when disagreed.
+    pub margin: f32,
+}
 /// A draft token the model would not have written (teacher forcing).
 #[derive(Clone, Debug)]
 pub(crate) struct Disagreement {
@@ -285,6 +294,8 @@ pub(crate) struct Evaluation {
     /// In draft order. Later entries are conditioned on the draft, not on the
     /// earlier corrections, so they stay valid when an earlier one is rejected.
     pub disagreements: Vec<Disagreement>,
+    /// Per-token agreement/disagreement margins across the draft.
+    pub scores: Vec<TokenScore>,
 }
 /// Draft bytes that reproduce learned history. zenz may change them only when
 /// its margin reaches `min_margin`.
@@ -306,6 +317,7 @@ impl Evaluation {
                     prefix,
                 })
                 .collect(),
+            scores: Vec::new(),
         }
     }
     /// The first correction the model is sure enough of: its margin reaches
@@ -352,6 +364,112 @@ fn evaluate(
         evaluator.evaluate(reading, left, right, text)
     }))
     .unwrap_or_else(|_| Err("zenz inference panicked; using dictionary conversion".into()))
+}
+
+const RIGHT_CONTEXT_SUFFIX_MEAN_MIN: f32 = 4.0;
+const RIGHT_CONTEXT_PREFIX_MAX: f32 = 3.0;
+const RIGHT_CONTEXT_MIN_GAP: f32 = 3.0;
+
+// When a left-to-right pass makes no confident correction, check whether a low-confidence
+// prefix is followed by a high-confidence suffix; if so, re-evaluate the prefix with that
+// suffix passed as right context.
+#[allow(clippy::too_many_arguments)]
+fn right_context_correction(
+    evaluator: &mut dyn Evaluator,
+    evaluation: &Evaluation,
+    reading: &str,
+    left: &str,
+    right: &str,
+    draft: &str,
+    pieces: &[search::Piece],
+    prepared: Option<&restructure::Prepared>,
+    reading_base: usize,
+    guards: &[Guard],
+    margin: f32,
+    current: &dyn Fn() -> bool,
+) -> Result<Option<Vec<u8>>, String> {
+    if evaluation.scores.is_empty() || pieces.len() < 2 || !current() {
+        return Ok(None);
+    }
+    let reading_chars = reading.chars().count();
+    let mut best_split: Option<(bool, f32, usize, usize)> = None;
+    let mut split_bytes = 0usize;
+    for k in 1..pieces.len() {
+        split_bytes += pieces[k - 1].text.len();
+        let split_chars = pieces[k].start;
+        if split_chars == 0 || split_chars >= reading_chars || split_bytes == 0 || split_bytes >= draft.len() {
+            continue;
+        }
+        // Do not split inside a BPE token that straddles the piece boundary.
+        if evaluation
+            .scores
+            .iter()
+            .any(|s| s.span.start < split_bytes && split_bytes < s.span.end)
+        {
+            continue;
+        }
+        let mut pref_min = f32::INFINITY;
+        let mut pref_count = 0usize;
+        let mut suff_sum = 0.0f32;
+        let mut suff_count = 0usize;
+        for score in &evaluation.scores {
+            if score.span.end <= split_bytes {
+                pref_min = pref_min.min(score.margin);
+                pref_count += 1;
+            } else if score.span.start >= split_bytes {
+                suff_sum += score.margin;
+                suff_count += 1;
+            }
+        }
+        if pref_count == 0 || suff_count == 0 {
+            continue;
+        }
+        let suff_mean = suff_sum / suff_count as f32;
+        let gap = suff_mean - pref_min;
+        if pref_min > RIGHT_CONTEXT_PREFIX_MAX
+            || suff_mean < RIGHT_CONTEXT_SUFFIX_MEAN_MIN
+            || gap < RIGHT_CONTEXT_MIN_GAP
+        {
+            continue;
+        }
+        let clause = pieces[k].boundary_before
+            && prepared.is_some_and(|p| p.boundary(reading_base + split_chars));
+        let replace = match best_split {
+            None => true,
+            Some((best_clause, best_gap, ..)) => (clause, gap) > (best_clause, best_gap),
+        };
+        if replace {
+            best_split = Some((clause, gap, split_chars, split_bytes));
+        }
+    }
+    let Some((_, _, split_chars, split_bytes)) = best_split else {
+        return Ok(None);
+    };
+    let Some((reading_cut, _)) = reading.char_indices().nth(split_chars) else {
+        return Ok(None);
+    };
+    let sub_reading = &reading[..reading_cut];
+    let sub_draft = &draft[..split_bytes];
+    let sub_right = if right.is_empty() {
+        std::borrow::Cow::Borrowed(&draft[split_bytes..])
+    } else {
+        std::borrow::Cow::Owned(format!("{}{right}", &draft[split_bytes..]))
+    };
+    let prefix_guards: Vec<Guard> = guards
+        .iter()
+        .filter(|g| g.bytes.start < split_bytes)
+        .map(|g| Guard {
+            bytes: g.bytes.start..g.bytes.end.min(split_bytes),
+            min_margin: g.min_margin,
+        })
+        .collect();
+    if !current() {
+        return Ok(None);
+    }
+    let reeval = evaluate(evaluator, sub_reading, left, &sub_right, sub_draft)?;
+    Ok(reeval
+        .correction(&prefix_guards, margin)
+        .map(|prefix| prefix.to_vec()))
 }
 
 fn japanese(reading: &str) -> bool {
@@ -443,12 +561,39 @@ fn run_queue(
                                     Ok(evaluation) => {
                                         let guards =
                                             learning::guards(learned, user, reading, pieces);
-                                        let constraint = match evaluation
+                                        let reading_base = window.as_ref().map_or(0, |w| {
+                                            prepared.len() - w.reading.chars().count()
+                                        });
+                                        let direct = evaluation
                                             .correction(&guards, options.margin)
-                                        {
+                                            .map(ToOwned::to_owned);
+                                        let repair = match direct {
+                                            Some(prefix) => Some(prefix),
+                                            None => match right_context_correction(
+                                                &mut *evaluator,
+                                                &evaluation,
+                                                reading,
+                                                context,
+                                                "",
+                                                draft,
+                                                pieces,
+                                                Some(&prepared),
+                                                reading_base,
+                                                &guards,
+                                                options.margin,
+                                                &current,
+                                            ) {
+                                                Ok(prefix) => prefix,
+                                                Err(error) => {
+                                                    warning = Some(error);
+                                                    None
+                                                }
+                                            },
+                                        };
+                                        let constraint = match repair {
                                             // What precedes the window is kept as it is.
                                             Some(prefix) => {
-                                                Some([before.as_bytes(), prefix].concat())
+                                                Some([before.as_bytes(), &prefix].concat())
                                             }
                                             None if window.as_ref().is_some_and(|w| w.anchored) => {
                                                 Some([before, draft].concat().into_bytes())
@@ -520,15 +665,58 @@ fn run_queue(
                                 evaluate(&mut *evaluator, &reading, &left, &right, &draft);
                             let guards =
                                 focus_guards(learned, user, dict, before, &reading, &draft);
-                            match evaluation
-                                .as_ref()
-                                .map(|e| e.correction(&guards, settings.conversion.margin))
-                            {
-                                Ok(Some(prefix)) => {
+                            let next_prefix = match evaluation {
+                                Ok(ref eval) => match eval
+                                    .correction(&guards, settings.conversion.margin)
+                                {
+                                    Some(prefix) => Some(prefix.to_vec()),
+                                    None => {
+                                        let draft_path = prepared.as_ref().map_or_else(
+                                            || search::exact_path(lexicon, &reading, &draft),
+                                            |input| {
+                                                input
+                                                    .paths(lexicon, 2, Some(draft.as_bytes()))
+                                                    .into_iter()
+                                                    .find(|p| p.text == draft)
+                                            },
+                                        );
+                                        if let Some(ref draft_path) = draft_path {
+                                            match right_context_correction(
+                                                &mut *evaluator,
+                                                eval,
+                                                &reading,
+                                                &left,
+                                                &right,
+                                                &draft,
+                                                &draft_path.pieces,
+                                                prepared.as_ref(),
+                                                0,
+                                                &guards,
+                                                settings.conversion.margin,
+                                                &current,
+                                            ) {
+                                                Ok(prefix) => prefix,
+                                                Err(error) => {
+                                                    warning = Some(error);
+                                                    break;
+                                                }
+                                            }
+                                        } else {
+                                            None
+                                        }
+                                    }
+                                },
+                                Err(error) => {
+                                    warning = Some(error);
+                                    break;
+                                }
+                            };
+                            match next_prefix {
+                                Some(prefix) => {
                                     let path = prepared.as_ref().map_or_else(
-                                        || search::with_prefix(lexicon, &reading, prefix),
+                                        || search::with_prefix(lexicon, &reading, &prefix),
                                         |input| {
-                                            input.paths(lexicon, 2, Some(prefix)).into_iter().next()
+                                            input.paths(lexicon, 2, Some(&prefix)).into_iter().next()
                                         },
                                     );
                                     let Some(path) = path else {
@@ -539,11 +727,7 @@ fn run_queue(
                                     }
                                     draft = path.text;
                                 }
-                                Ok(None) => break,
-                                Err(error) => {
-                                    warning = Some(error.clone());
-                                    break;
-                                }
+                                None => break,
                             }
                         }
                         if warning.is_none() && draft != *first {

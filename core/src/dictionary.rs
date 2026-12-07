@@ -136,6 +136,40 @@ impl Dictionary {
         Ok(dictionary)
     }
 
+    fn push_mozc_row(
+        &mut self,
+        fields: &[&str],
+        size: usize,
+        location: &str,
+    ) -> Result<(), String> {
+        if fields.len() != 5 && !(fields.len() == 6 && fields[5] == "SPELLING_CORRECTION") {
+            return Err(format!("{location}: invalid Mozc dictionary row"));
+        }
+        if fields.len() == 6 {
+            return Ok(()); // Mozc marks these as spelling suggestions.
+        }
+        let left = fields[1]
+            .parse::<usize>()
+            .map_err(|_| format!("{location}: invalid left ID"))?;
+        let right = fields[2]
+            .parse::<usize>()
+            .map_err(|_| format!("{location}: invalid right ID"))?;
+        let cost = fields[3]
+            .parse::<i32>()
+            .map_err(|_| format!("{location}: invalid cost"))?;
+        if fields[0].is_empty() || fields[4].is_empty() || left >= size || right >= size {
+            return Err(format!("{location}: invalid Mozc token"));
+        }
+        self.max_reading = self.max_reading.max(fields[0].len());
+        self.words.entry(fields[0].into()).or_default().push(Word {
+            surface: fields[4].into(),
+            left,
+            right,
+            cost,
+        });
+        Ok(())
+    }
+
     pub fn load_mozc_oss(dir: &Path) -> Result<Self, String> {
         let ids = fs::read_to_string(dir.join("id.def"))
             .map_err(|e| format!("{}: {e}", dir.join("id.def").display()))?;
@@ -181,47 +215,210 @@ impl Dictionary {
             for (number, line) in BufReader::new(file).lines().enumerate() {
                 let line = line.map_err(|e| format!("{}: {e}", path.display()))?;
                 let fields: Vec<_> = line.split('\t').collect();
-                if fields.len() != 5 && !(fields.len() == 6 && fields[5] == "SPELLING_CORRECTION") {
-                    return Err(format!(
-                        "{}:{}: invalid Mozc dictionary row",
-                        path.display(),
-                        number + 1
-                    ));
-                }
-                if fields.len() == 6 {
-                    continue;
-                } // Mozc marks these as spelling suggestions.
-                let left = fields[1]
-                    .parse::<usize>()
-                    .map_err(|_| format!("{}:{}: invalid left ID", path.display(), number + 1))?;
-                let right = fields[2]
-                    .parse::<usize>()
-                    .map_err(|_| format!("{}:{}: invalid right ID", path.display(), number + 1))?;
-                let cost = fields[3]
-                    .parse::<i32>()
-                    .map_err(|_| format!("{}:{}: invalid cost", path.display(), number + 1))?;
-                if fields[0].is_empty() || fields[4].is_empty() || left >= size || right >= size {
-                    return Err(format!(
-                        "{}:{}: invalid Mozc token",
-                        path.display(),
-                        number + 1
-                    ));
-                }
-                dictionary.max_reading = dictionary.max_reading.max(fields[0].len());
-                dictionary
-                    .words
-                    .entry(fields[0].into())
-                    .or_default()
-                    .push(Word {
-                        surface: fields[4].into(),
-                        left,
-                        right,
-                        cost,
-                    });
+                dictionary.push_mozc_row(
+                    &fields,
+                    size,
+                    &format!("{}:{}", path.display(), number + 1),
+                )?;
             }
         }
         dictionary.normalize_words();
         Ok(dictionary)
+    }
+
+    /// Builds a dictionary from Mozc-compatible UTF-8 TSV files using `base` for the connection
+    /// matrix, POS IDs, and segmenter. Accepts 5-column Mozc entries (reading, left, right, cost,
+    /// surface) as the canonical format and 3-4 column user-dictionary subset rows (reading,
+    /// surface, pos[, comment]).
+    pub fn from_mozc_tsv(base: &Dictionary, sources: &[&Path]) -> Result<Self, String> {
+        if base.left_count == 0
+            || base.matrix.is_empty()
+            || !base.matrix.len().is_multiple_of(base.left_count)
+        {
+            return Err("base dictionary has invalid dimensions".into());
+        }
+        let right_count = base.matrix.len() / base.left_count;
+        if sources.is_empty() {
+            return Err("at least one dictionary TSV is required".into());
+        }
+        let default_cost = base.median_word_cost();
+        let mut dictionary = Self {
+            model: base.model,
+            segmenter: base.segmenter.clone(),
+            words: HashMap::new(),
+            matrix: base.matrix.clone(),
+            left_count: base.left_count,
+            max_reading: 0,
+            pos: base.pos,
+        };
+        for &path in sources {
+            let file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            for (number, line) in BufReader::new(file).lines().enumerate() {
+                let raw = line.map_err(|e| format!("{}: {e}", path.display()))?;
+                let line = if number == 0 {
+                    raw.strip_prefix('\u{feff}').unwrap_or(&raw)
+                } else {
+                    raw.as_str()
+                };
+                let trimmed = line.trim();
+                if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!') {
+                    continue;
+                }
+                let location = format!("{}:{}", path.display(), number + 1);
+                let fields: Vec<_> = line.split('\t').collect();
+                if fields.len() >= 5 {
+                    if fields[1].parse::<usize>().is_ok() && fields[2].parse::<usize>().is_ok() {
+                        if dictionary.left_count != right_count {
+                            let left = fields[1]
+                                .parse::<usize>()
+                                .map_err(|_| format!("{location}: invalid left ID"))?;
+                            let right = fields[2]
+                                .parse::<usize>()
+                                .map_err(|_| format!("{location}: invalid right ID"))?;
+                            let cost = fields[3]
+                                .parse::<i32>()
+                                .map_err(|_| format!("{location}: invalid cost"))?;
+                            if fields[0].is_empty()
+                                || fields[4].is_empty()
+                                || left >= dictionary.left_count
+                                || right >= right_count
+                            {
+                                return Err(format!("{location}: invalid Mozc token"));
+                            }
+                            dictionary.max_reading = dictionary.max_reading.max(fields[0].len());
+                            dictionary.words.entry(fields[0].into()).or_default().push(Word {
+                                surface: fields[4].into(),
+                                left,
+                                right,
+                                cost,
+                            });
+                        } else {
+                            dictionary.push_mozc_row(&fields, dictionary.left_count, &location)?;
+                        }
+                        continue;
+                    }
+                }
+                if fields.len() == 3 || fields.len() == 4 {
+                    let reading = fields[0].trim();
+                    let surface = fields[1].trim();
+                    let pos = fields[2].trim();
+                    if reading.is_empty() || surface.is_empty() {
+                        return Err(format!("{location}: empty reading or surface"));
+                    }
+                    let (left, right) = base.pos_ids_for_label(pos);
+                    let cost = if pos == "抑制単語" {
+                        default_cost.saturating_add(5000)
+                    } else {
+                        default_cost
+                    };
+                    dictionary.max_reading = dictionary.max_reading.max(reading.len());
+                    dictionary.words.entry(reading.into()).or_default().push(Word {
+                        surface: surface.into(),
+                        left,
+                        right,
+                        cost,
+                    });
+                } else {
+                    return Err(format!(
+                        "{location}: expected 5 Mozc TSV columns or 3-4 user-dictionary TSV columns"
+                    ));
+                }
+            }
+        }
+        dictionary.normalize_words();
+        Ok(dictionary)
+    }
+
+    fn median_word_cost(&self) -> i32 {
+        cost_distribution(&self.words).map_or(5000, |(median, _)| median.round() as i32)
+    }
+
+    fn pos_ids_for_label(&self, pos: &str) -> (usize, usize) {
+        let class = match pos {
+            "固有名詞" | "組織名" | "商品名" => 1,
+            "人名" | "姓" | "名" => 2,
+            "地名" | "駅名" => 3,
+            "名詞サ変" | "サ変名詞" | "サ変接続" => 4,
+            _ => 0,
+        };
+        let fallback_order = match class {
+            2 | 3 => [Some(class), Some(1), Some(0)],
+            1 | 4 => [Some(class), Some(0), None],
+            _ => [Some(0), None, None],
+        };
+        fallback_order
+            .into_iter()
+            .flatten()
+            .find_map(|c| self.pos_ids(c))
+            .unwrap_or((0, 0))
+    }
+
+    /// Merges entries from `other` into `self`, calibrating `other`'s costs against `self`
+    /// (from overlapping `(reading, surface)` pairs when available, or cost distributions
+    /// otherwise) and keeping the minimum cost on duplicate `(reading, surface, left, right)`.
+    pub fn merge(&mut self, other: &Dictionary) -> Result<(), String> {
+        if self.left_count == 0
+            || self.matrix.is_empty()
+            || !self.matrix.len().is_multiple_of(self.left_count)
+        {
+            return Err("primary dictionary has invalid dimensions".into());
+        }
+        if other.words.is_empty() {
+            return Ok(());
+        }
+        let compatible_ids = other.model == self.model
+            && other.left_count == self.left_count
+            && other.matrix == self.matrix;
+        let left_count = self.left_count;
+        let right_count = self.matrix.len() / self.left_count;
+        let self_pos = self.pos;
+        let default_ids = self_pos[0]
+            .filter(|&(l, r)| l < left_count && r < right_count)
+            .unwrap_or((0, 0));
+        let map_ids = |left: usize, right: usize| -> (usize, usize) {
+            if compatible_ids {
+                return (left, right);
+            }
+            for class in 0..POS_FEATURES.len() {
+                if other.pos_ids(class) == Some((left, right)) {
+                    if let Some(mapped) = self_pos[class] {
+                        if mapped.0 < left_count && mapped.1 < right_count {
+                            return mapped;
+                        }
+                    }
+                }
+            }
+            default_ids
+        };
+        let (scale, offset) = calibrate_cost(self, other);
+        for (reading, words) in &other.words {
+            self.max_reading = self.max_reading.max(reading.len());
+            let target = self.words.entry(reading.clone()).or_default();
+            for word in words {
+                let (left, right) = map_ids(word.left, word.right);
+                let cost = (scale * f64::from(word.cost) + offset)
+                    .round()
+                    .clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32;
+                target.push(Word {
+                    surface: word.surface.clone(),
+                    left,
+                    right,
+                    cost,
+                });
+            }
+        }
+        if compatible_ids {
+            if self.segmenter.is_none() && other.segmenter.is_some() {
+                self.segmenter = other.segmenter.clone();
+            }
+            for class in 0..POS_FEATURES.len() {
+                if self.pos[class].is_none() {
+                    self.pos[class] = other.pos[class];
+                }
+            }
+        }
+        self.normalize_words();
+        Ok(())
     }
 
     pub fn load_ipadic(dir: &Path) -> Result<Self, String> {
@@ -485,8 +682,121 @@ fn mozc_ids(ids: &str) -> Result<(usize, PosTable), String> {
 const MAGIC: &[u8; 8] = b"KAKIDIC\0";
 const VERSION: u32 = 4;
 const SEGMENTER_VERSION: u32 = 3;
-const MAX_FILE: u64 = 256 * 1024 * 1024;
-const MAX_WORDS: u32 = 2_000_000;
+const MAX_FILE: u64 = 512 * 1024 * 1024;
+const MAX_WORDS: u32 = 10_000_000;
+
+fn sorted_median(sorted: &[f64]) -> f64 {
+    let mid = sorted.len() / 2;
+    if sorted.len().is_multiple_of(2) {
+        (sorted[mid - 1] + sorted[mid]) * 0.5
+    } else {
+        sorted[mid]
+    }
+}
+
+fn cost_distribution(words: &HashMap<String, Vec<Word>>) -> Option<(f64, f64)> {
+    let mut costs: Vec<i32> = words
+        .values()
+        .flat_map(|list| list.iter().map(|w| w.cost))
+        .collect();
+    if costs.is_empty() {
+        return None;
+    }
+    costs.sort_unstable();
+    let n = costs.len();
+    let median = if n.is_multiple_of(2) {
+        (f64::from(costs[n / 2 - 1]) + f64::from(costs[n / 2])) * 0.5
+    } else {
+        f64::from(costs[n / 2])
+    };
+    let q1 = f64::from(costs[n / 4]);
+    let q3 = f64::from(costs[(n * 3) / 4]);
+    Some((median, (q3 - q1).max(0.0)))
+}
+
+fn calibrate_cost(base: &Dictionary, extra: &Dictionary) -> (f64, f64) {
+    let mut pairs: Vec<(f64, f64)> = Vec::new();
+    let mut readings: Vec<&String> = extra.words.keys().collect();
+    readings.sort();
+    for reading in readings {
+        let Some(base_words) = base.words.get(reading) else {
+            continue;
+        };
+        let mut extra_min: HashMap<&str, i32> = HashMap::new();
+        for w in &extra.words[reading] {
+            extra_min
+                .entry(w.surface.as_str())
+                .and_modify(|c| *c = (*c).min(w.cost))
+                .or_insert(w.cost);
+        }
+        let mut surfaces: Vec<(&str, i32)> = extra_min.into_iter().collect();
+        surfaces.sort_by_key(|(surface, _)| *surface);
+        for (surface, e_cost) in surfaces {
+            if let Some(b_cost) = base_words
+                .iter()
+                .filter(|w| w.surface == surface)
+                .map(|w| w.cost)
+                .min()
+            {
+                pairs.push((f64::from(e_cost), f64::from(b_cost)));
+            }
+        }
+    }
+    if !pairs.is_empty() {
+        let mut diffs: Vec<f64> = pairs.iter().map(|(x, y)| y - x).collect();
+        let mut abs_diffs: Vec<f64> = diffs.iter().map(|d| d.abs()).collect();
+        diffs.sort_by(f64::total_cmp);
+        abs_diffs.sort_by(f64::total_cmp);
+        if sorted_median(&abs_diffs) < 50.0 && pairs.len() < 8 {
+            return (1.0, 0.0);
+        }
+        if pairs.len() >= 8 {
+            let n = pairs.len() as f64;
+            let mean_x = pairs.iter().map(|(x, _)| *x).sum::<f64>() / n;
+            let mean_y = pairs.iter().map(|(_, y)| *y).sum::<f64>() / n;
+            let mut var_x = 0.0;
+            let mut cov_xy = 0.0;
+            for (x, y) in &pairs {
+                let dx = *x - mean_x;
+                var_x += dx * dx;
+                cov_xy += dx * (*y - mean_y);
+            }
+            if var_x > n {
+                let scale = cov_xy / var_x;
+                if scale.is_finite() && (0.25..=4.0).contains(&scale) {
+                    let offset = mean_y - scale * mean_x;
+                    if (scale - 1.0).abs() < 0.05 && sorted_median(&abs_diffs) < 50.0 {
+                        return (1.0, 0.0);
+                    }
+                    return (scale, offset);
+                }
+            }
+        }
+        let med_diff = sorted_median(&diffs);
+        return if med_diff.abs() < 50.0 {
+            (1.0, 0.0)
+        } else {
+            (1.0, med_diff)
+        };
+    }
+    let (Some((med_b, iqr_b)), Some((med_e, iqr_e))) = (
+        cost_distribution(&base.words),
+        cost_distribution(&extra.words),
+    ) else {
+        return (1.0, 0.0);
+    };
+    if iqr_e > 1.0 && iqr_b > 1.0 {
+        let scale = (iqr_b / iqr_e).clamp(0.25, 4.0);
+        let offset = med_b - scale * med_e;
+        if (scale - 1.0).abs() < 0.05 && offset.abs() < 50.0 {
+            (1.0, 0.0)
+        } else {
+            (scale, offset)
+        }
+    } else {
+        (1.0, med_b - med_e)
+    }
+}
 
 struct Reader<'a> {
     bytes: &'a [u8],
@@ -682,6 +992,10 @@ impl Dictionary {
         for _ in 0..total {
             matrix.push(r.i16()?);
         }
+        let min_payload = u64::from(groups) * 9 + u64::from(count) * 13;
+        if min_payload > (r.bytes.len() - r.offset) as u64 {
+            return Err("truncated dictionary".into());
+        }
         let mut dictionary = Self {
             model,
             segmenter: None,
@@ -700,7 +1014,7 @@ impl Dictionary {
             }
             remaining -= len;
             dictionary.max_reading = dictionary.max_reading.max(reading.len());
-            let mut words = Vec::with_capacity(len as usize);
+            let mut words = Vec::with_capacity((len as usize).min(1024));
             for _ in 0..len {
                 let left = r.u16()? as usize;
                 let right = r.u16()? as usize;
@@ -955,5 +1269,131 @@ mod tests {
             loaded.candidates("かんじ", 9)
         );
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn mozc_test_base() -> Dictionary {
+        let mut dict = Dictionary {
+            model: Model::Mozc,
+            left_count: 3,
+            matrix: vec![0, 5, 5, 10, 0, 0, 10, 0, 0],
+            ..Default::default()
+        };
+        dict.pos[0] = Some((1, 1)); // 名詞 一般
+        dict.pos[1] = Some((2, 2)); // 固有名詞
+        dict.pos[4] = Some((2, 2)); // 名詞サ変
+        for (i, (r, s, cost)) in [
+            ("あ", "亜", 1000),
+            ("い", "胃", 2000),
+            ("う", "鵜", 3000),
+            ("え", "絵", 4000),
+            ("お", "尾", 5000),
+            ("か", "蚊", 6000),
+            ("き", "木", 7000),
+            ("く", "区", 8000),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let _ = i;
+            dict.max_reading = dict.max_reading.max(r.len());
+            dict.words.entry(r.into()).or_default().push(Word {
+                surface: s.into(),
+                left: 1,
+                right: 1,
+                cost,
+            });
+        }
+        dict.normalize_words();
+        dict
+    }
+
+    #[test]
+    fn from_mozc_tsv_keeps_mozc_costs_and_promotes_user_subset_columns() {
+        let dir = std::env::temp_dir().join(format!("kakiume-tsv-dict-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let base = mozc_test_base();
+        let sys_tsv = dir.join("ut.tsv");
+        let user_tsv = dir.join("meme.tsv");
+        fs::write(
+            &sys_tsv,
+            "\u{feff}# header comment\n!Microsoft IME Dictionary Tool\n\n\
+             かきうめ\t1\t1\t3210\t書埋\n\
+             かんじ\t1\t1\t0\t誤変換\tSPELLING_CORRECTION\n",
+        )
+        .unwrap();
+        fs::write(
+            &user_tsv,
+            "ねっとみーむ\tネットミーム\t固有名詞\tメモ\nべんきょう\t勉強\t名詞サ変\n",
+        )
+        .unwrap();
+        let compiled = Dictionary::from_mozc_tsv(&base, &[&sys_tsv, &user_tsv]).unwrap();
+        assert_eq!(compiled.words_of("かきうめ"), vec![("書埋".into(), 1, 1, 3210)]);
+        assert!(compiled.words_of("かんじ").is_empty());
+        assert_eq!(compiled.words_of("ねっとみーむ")[0].0, "ネットミーム");
+        assert_eq!(compiled.words_of("ねっとみーむ")[0].1, 2); // 固有名詞 ID
+        assert_eq!(compiled.words_of("べんきょう")[0].1, 2); // 名詞サ変 ID
+        assert_eq!(compiled.words_of("べんきょう")[0].3, 4500); // median of base [1000..8000]
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn merge_calibrates_overlapping_and_disjoint_cost_scales_and_incompatible_ids() {
+        // 1. Overlapping linear cost scale (extra is 1/10 of base).
+        let mut base = mozc_test_base();
+        let mut scaled = Dictionary {
+            model: Model::Mozc,
+            left_count: 3,
+            matrix: base.matrix.clone(),
+            pos: base.pos,
+            ..Default::default()
+        };
+        for (r, s, cost) in [
+            ("あ", "亜", 100),
+            ("い", "胃", 200),
+            ("う", "鵜", 300),
+            ("え", "絵", 400),
+            ("お", "尾", 500),
+            ("か", "蚊", 600),
+            ("き", "木", 700),
+            ("く", "区", 800),
+            ("しんご", "新語", 250),
+        ] {
+            scaled.max_reading = scaled.max_reading.max(r.len());
+            scaled.words.entry(r.into()).or_default().push(Word {
+                surface: s.into(),
+                left: 1,
+                right: 1,
+                cost,
+            });
+        }
+        // OLS slope = 10 -> clamped to 4.0? Wait: 4.0 max clamp! Check with 2x scale first:
+        // Actually adjust base/extra ratio within 4x (e.g. 2x + 500):
+        scaled.words.values_mut().flatten().for_each(|w| w.cost *= 5); // [500..4000] = 0.5x base!
+        base.merge(&scaled).unwrap();
+        // 1250 * 2 = 2500 (same scale as base [1000..8000])
+        assert_eq!(base.words_of("しんご"), vec![("新語".into(), 1, 1, 2500)]);
+
+        // 2. Disjoint dictionary with flat 0 costs does not overpower normal words.
+        let mut base2 = mozc_test_base();
+        let mut disjoint = Dictionary {
+            model: Model::Ipadic, // Different model/dimensions too!
+            left_count: 1,
+            matrix: vec![0],
+            ..Default::default()
+        };
+        disjoint.words.insert(
+            "あ".into(),
+            vec![Word {
+                surface: "唖".into(),
+                left: 0,
+                right: 0,
+                cost: 0,
+            }],
+        );
+        // Zero overlap with ("あ", "亜") because reading matches "あ", wait - "亜" != "唖"!
+        // Plus disjoint has flat cost 0 -> shifted to base median (4500) so "亜"(1000) still leads!
+        base2.merge(&disjoint).unwrap();
+        assert_eq!(base2.candidates("あ", 5), vec!["亜", "唖", "あ"]);
+        assert_eq!(base2.words_of("あ")[1], ("唖".into(), 1, 1, 4500));
     }
 }

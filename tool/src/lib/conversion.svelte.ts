@@ -13,7 +13,7 @@ export const DEFAULT_CONVERSION_VALUES: Omit<
   'model' | 'modelResolved' | 'modelExists'
 > = {
   backend: 'zenz',
-  modelVersion: 'v3',
+  modelVersion: 'v3.2',
   inferenceLimit: 2,
   candidates: 0,
   threads: 2,

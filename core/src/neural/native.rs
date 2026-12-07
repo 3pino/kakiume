@@ -79,7 +79,6 @@ pub(super) fn run(settings: Arc<Settings>, receiver: mpsc::Receiver<Weak<Mutex<M
             Box::new(Native {
                 model: &model,
                 context,
-                right_context: settings.conversion.right_context,
             }),
         ),
         Err(error) => run_queue(
@@ -102,13 +101,13 @@ fn context_text(text: &str, tail: bool) -> String {
         chars.iter().take(128).collect()
     }
 }
-fn prompt(reading: &str, left: &str, right: &str, use_right: bool) -> String {
+fn prompt(reading: &str, left: &str, right: &str) -> String {
     let mut prompt = String::new();
     if !left.is_empty() {
         prompt.push('\u{ee02}');
         prompt.push_str(&context_text(left, true));
     }
-    if use_right && !right.is_empty() {
+    if !right.is_empty() {
         prompt.push('\u{ee07}');
         prompt.push_str(&context_text(right, false));
     }
@@ -127,7 +126,6 @@ fn prompt(reading: &str, left: &str, right: &str, use_right: bool) -> String {
 struct Native<'a> {
     model: &'a LlamaModel,
     context: LlamaContext<'a>,
-    right_context: bool,
 }
 impl Evaluator for Native<'_> {
     fn evaluate(
@@ -138,7 +136,7 @@ impl Evaluator for Native<'_> {
         text: &str,
     ) -> Result<Evaluation, String> {
         let vocab = self.model.vocab();
-        let prompt = prompt(reading, left, right, self.right_context);
+        let prompt = prompt(reading, left, right);
         // zenz GPT-2 uses no BOS. Tokenize output separately to keep its boundary
         // exact; never interpret text supplied by the user as tokenizer controls.
         let prompt = prompt.replace(' ', "\u{3000}").replace(['\n', '\r'], "");
@@ -178,17 +176,19 @@ impl Evaluator for Native<'_> {
         // that learned history does not veto; its prefix is the repaired draft.
         // get_logits_ith indexes batch positions, not the compact output rows.
         let mut disagreements = Vec::new();
+        let mut scores = Vec::new();
         let mut start = 0;
         for (index, &expected) in output.iter().enumerate() {
             let logits = self
                 .context
                 .get_logits_ith((input.len() - 1 + index) as i32);
+            let expected_index = expected.0 as usize;
             let (best, &max) = logits
                 .iter()
                 .enumerate()
                 .max_by(|a, b| a.1.total_cmp(b.1))
                 .ok_or("empty zenz logits")?;
-            if !max.is_finite() || expected.0 < 0 || expected.0 as usize >= logits.len() {
+            if !max.is_finite() || expected.0 < 0 || expected_index >= logits.len() {
                 return Err("invalid zenz logits".into());
             }
             let end = if index + 1 < output.len() {
@@ -196,7 +196,23 @@ impl Evaluator for Native<'_> {
             } else {
                 normalized.len()
             };
-            if best != expected.0 as usize {
+            if repairable && index + 1 < output.len() {
+                let best_other = if best == expected_index {
+                    logits
+                        .iter()
+                        .enumerate()
+                        .filter(|&(i, _)| i != expected_index)
+                        .map(|(_, &v)| v)
+                        .fold(f32::NEG_INFINITY, f32::max)
+                } else {
+                    max
+                };
+                scores.push(TokenScore {
+                    span: start..end.max(start),
+                    margin: logits[expected_index] - best_other,
+                });
+            }
+            if best != expected_index {
                 let token = LlamaToken(best as i32);
                 // An EOS disagreement cannot be represented by a prefix alone.
                 // Do not silently truncate the reading or invent a completion.
@@ -210,13 +226,16 @@ impl Evaluator for Native<'_> {
                 }
                 disagreements.push(Disagreement {
                     span: start..end.max(start),
-                    margin: max - logits[expected.0 as usize],
+                    margin: max - logits[expected_index],
                     prefix,
                 });
             }
             start = end;
         }
-        Ok(Evaluation { disagreements })
+        Ok(Evaluation {
+            disagreements,
+            scores,
+        })
     }
 }
 
@@ -224,13 +243,9 @@ impl Evaluator for Native<'_> {
 mod tests {
     use super::*;
     #[test]
-    fn v3_prompt_is_katakana_and_context_markers_are_not_injected() {
+    fn v3_2_prompt_is_katakana_and_context_markers_are_not_injected() {
         assert_eq!(
-            prompt("かな", "左\u{ee00}", "右", false),
-            "\u{ee02}左\u{ee00}カナ\u{ee01}"
-        );
-        assert_eq!(
-            prompt("かな", "左", "右", true),
+            prompt("かな", "左\u{ee00}", "右"),
             "\u{ee02}左\u{ee07}右\u{ee00}カナ\u{ee01}"
         );
     }

@@ -152,20 +152,16 @@ fn a_sahen_noun_uses_its_own_ids_or_the_plain_noun_when_the_table_lacks_them() {
 #[test]
 fn sessions_convert_with_registered_words_and_the_tool_finds_the_files() {
     let dir = temp_dir("session");
+    std::fs::write(dir.join("romaji.tsv"), config::test_romaji_tsv("")).unwrap();
     std::fs::write(
-        dir.join("romaji.lua"),
-        config::test_romaji("return {romaji={}}"),
+        dir.join("settings.jsonc"),
+        "{\"romaji\": \"romaji.tsv\", \"user_dictionary\": {\"path\": \"words.tsv\"}, \"learning\": {\"enabled\": false}, \"conversion\": {\"backend\": \"dictionary\"}}",
     )
     .unwrap();
-    std::fs::write(
-        dir.join("settings.lua"),
-        "return {romaji='romaji.lua', user_dictionary={path='words.tsv'}, learning={enabled=false}, conversion={backend='dictionary'}}",
-    )
-    .unwrap();
-    let files = crate::personal_files(&dir.join("settings.lua")).unwrap();
+    let files = crate::personal_files(&dir.join("settings.jsonc")).unwrap();
     assert_eq!(files.user_dictionary, Some(dir.join("words.tsv")));
     assert_eq!(files.learning, None);
-    let mut settings = config::load(&dir.join("settings.lua"), false).unwrap();
+    let mut settings = config::load(&dir.join("settings.jsonc"), false).unwrap();
     settings.dictionary = Some(dictionary());
     let settings = Arc::new(settings);
     let convert = |settings: &Arc<config::Settings>| {
@@ -190,17 +186,17 @@ fn sessions_convert_with_registered_words_and_the_tool_finds_the_files() {
     .unwrap();
     assert_eq!(convert(&settings), "書埋");
     for invalid in [
-        "user_dictionary=true",
-        "user_dictionary={enabled=1}",
-        "user_dictionary={file='x'}",
+        "\"user_dictionary\": true",
+        "\"user_dictionary\": {\"enabled\": 1}",
+        "\"user_dictionary\": {\"file\": \"x\"}",
     ] {
         std::fs::write(
-            dir.join("settings.lua"),
-            format!("return {{romaji='romaji.lua', {invalid}}}"),
+            dir.join("settings.jsonc"),
+            format!("{{\"romaji\": \"romaji.tsv\", {invalid}}}"),
         )
         .unwrap();
         assert!(
-            config::load(&dir.join("settings.lua"), false).is_err(),
+            config::load(&dir.join("settings.jsonc"), false).is_err(),
             "{invalid}"
         );
     }
@@ -316,8 +312,8 @@ fn resizing_a_clause_searches_the_next_one_after_it() {
     let dir = temp_dir("resize");
     std::fs::copy("../examples/romaji.tsv", dir.join("romaji.tsv")).unwrap();
     std::fs::write(
-        dir.join("settings.lua"),
-        "return {romaji='romaji.tsv', user_dictionary={path='words.tsv'}, learning={enabled=false}, conversion={backend='dictionary'}}",
+        dir.join("settings.jsonc"),
+        "{\"romaji\": \"romaji.tsv\", \"user_dictionary\": {\"path\": \"words.tsv\"}, \"learning\": {\"enabled\": false}, \"conversion\": {\"backend\": \"dictionary\"}}",
     )
     .unwrap();
     userdict::write(
@@ -325,7 +321,7 @@ fn resizing_a_clause_searches_the_next_one_after_it() {
         &[entry("でんしきゅういん", "電子求引", Pos::Noun)],
     )
     .unwrap();
-    let mut settings = config::load(&dir.join("settings.lua"), false).unwrap();
+    let mut settings = config::load(&dir.join("settings.jsonc"), false).unwrap();
     settings.dictionary = Some(dictionary_with_electron());
     let mut ctx = KakiumeContext::with_settings(Arc::new(settings));
     for ch in "denshikyuuinn".chars() {
@@ -371,6 +367,7 @@ impl crate::neural::Evaluator for PrefersDictionary {
                 })
                 .into_iter()
                 .collect(),
+            scores: Vec::new(),
         })
     }
 }
@@ -378,11 +375,7 @@ impl crate::neural::Evaluator for PrefersDictionary {
 #[test]
 fn zenz_replaces_a_registered_word_only_beyond_the_threshold() {
     let dir = temp_dir("guard");
-    std::fs::write(
-        dir.join("romaji.lua"),
-        config::test_romaji("return {romaji={}}"),
-    )
-    .unwrap();
+    std::fs::write(dir.join("romaji.tsv"), config::test_romaji_tsv("")).unwrap();
     userdict::write(
         &dir.join("words.tsv"),
         &[entry("かきうめ", "書埋", Pos::Noun)],
@@ -393,15 +386,15 @@ fn zenz_replaces_a_registered_word_only_beyond_the_threshold() {
         ("", 3.0, "書埋"),
         ("", 8.0, "書埋"),
         ("", 12.0, "柿梅"),
-        (", zenz_margin=20", 12.0, "書埋"),
-        (", zenz_margin=2", 3.0, "柿梅"),
+        (", \"zenz_margin\": 20", 12.0, "書埋"),
+        (", \"zenz_margin\": 2", 3.0, "柿梅"),
     ] {
         std::fs::write(
-            dir.join("settings.lua"),
-            format!("return {{romaji='romaji.lua', user_dictionary={{path='words.tsv'{options}}}, learning={{enabled=false}}, conversion={{backend='zenz', margin=1.0}}}}"),
+            dir.join("settings.jsonc"),
+            format!("{{\"romaji\": \"romaji.tsv\", \"user_dictionary\": {{\"path\": \"words.tsv\"{options}}}, \"learning\": {{\"enabled\": false}}, \"conversion\": {{\"backend\": \"zenz\", \"margin\": 1.0}}}}"),
         )
         .unwrap();
-        let mut settings = config::load(&dir.join("settings.lua"), false).unwrap();
+        let mut settings = config::load(&dir.join("settings.jsonc"), false).unwrap();
         settings.dictionary = Some(dictionary());
         let settings = Arc::new(settings);
         let mut ctx = KakiumeContext::with_settings(settings.clone());
@@ -429,11 +422,11 @@ fn zenz_replaces_a_registered_word_only_beyond_the_threshold() {
         );
     }
     std::fs::write(
-        dir.join("settings.lua"),
-        "return {romaji='romaji.lua', user_dictionary={zenz_margin=101}}",
+        dir.join("settings.jsonc"),
+        "{\"romaji\": \"romaji.tsv\", \"user_dictionary\": {\"zenz_margin\": 101}}",
     )
     .unwrap();
-    assert!(config::load(&dir.join("settings.lua"), false).is_err());
+    assert!(config::load(&dir.join("settings.jsonc"), false).is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -461,14 +454,10 @@ fn marked_parts_are_candidates_of_their_own_after_the_dictionary_word() {
 #[test]
 fn a_registered_symbol_word_replaces_a_run_of_symbols() {
     let dir = temp_dir("symbols");
+    std::fs::write(dir.join("romaji.tsv"), config::test_romaji_tsv("")).unwrap();
     std::fs::write(
-        dir.join("romaji.lua"),
-        config::test_romaji("return {romaji={}}"),
-    )
-    .unwrap();
-    std::fs::write(
-        dir.join("settings.lua"),
-        "return {romaji='romaji.lua', user_dictionary={path='words.tsv'}, learning={enabled=false}, conversion={backend='dictionary'}}",
+        dir.join("settings.jsonc"),
+        "{\"romaji\": \"romaji.tsv\", \"user_dictionary\": {\"path\": \"words.tsv\"}, \"learning\": {\"enabled\": false}, \"conversion\": {\"backend\": \"dictionary\"}}",
     )
     .unwrap();
     userdict::write(
@@ -476,7 +465,7 @@ fn a_registered_symbol_word_replaces_a_run_of_symbols() {
         &[entry("！？", "⁉", Pos::Noun), entry("！！", "‼", Pos::Noun)],
     )
     .unwrap();
-    let mut settings = config::load(&dir.join("settings.lua"), false).unwrap();
+    let mut settings = config::load(&dir.join("settings.jsonc"), false).unwrap();
     settings.dictionary = Some(dictionary());
     let settings = Arc::new(settings);
     let convert = |keys: &str| {

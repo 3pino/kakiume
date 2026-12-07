@@ -11,17 +11,13 @@ fn or_readings_with_real_dictionary() {
     let dir = std::env::temp_dir().join(format!("kakiume-real-or-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
-        dir.join("settings.lua"),
-        "return {romaji='romaji.lua',keyevent='keys.lua'}",
+        dir.join("settings.jsonc"),
+        "{\"romaji\": \"romaji.tsv\", \"keyevent\": \"keys.lua\"}",
     )
     .unwrap();
-    std::fs::write(
-        dir.join("romaji.lua"),
-        "return {romaji={Q={alternatives={'かえりたい','かえたい'}}}}",
-    )
-    .unwrap();
+    std::fs::write(dir.join("romaji.tsv"), "Q\tかえりたい|かえたい\n").unwrap();
     std::fs::write(dir.join("keys.lua"), "function keyevent() if key=='W' then insert{alternatives={'かえり','かえ'}}; insert{text='たい',convert=false} else default() end end").unwrap();
-    let mut settings = config::load(&dir.join("settings.lua"), false).unwrap();
+    let mut settings = config::load(&dir.join("settings.jsonc"), false).unwrap();
     settings.dictionary = Some(dict);
     let settings = Arc::new(settings);
     for input in ['q', 'w'] {
@@ -174,11 +170,11 @@ fn temporary_probe_kyuukaku() {
     let src = std::path::Path::new("/mnt/c/Users/san3p/.kakiume");
     let dir = std::env::temp_dir().join(format!("kk-probe-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    for f in ["romaji.lua", "keyevent.lua", "user_dictionary.tsv"] {
+    for f in ["romaji.tsv", "keyevent.lua", "user_dictionary.tsv"] {
         std::fs::copy(src.join(f), dir.join(f)).unwrap();
     }
-    std::fs::write(dir.join("settings.lua"), "return {romaji='romaji.lua',keyevent='keyevent.lua',conversion={backend='zenz',model='/mnt/c/Users/san3p/.kakiume/models/zenz-v3-small-Q5_K_M.gguf',model_version='v3',threads=2,inference_limit=2},dictionaries={{format='kakiume-binary',path='/mnt/c/Users/san3p/.kakiume/mozc.kdict'}},user_dictionary={enabled=true}}").unwrap();
-    let settings = Arc::new(config::load(&dir.join("settings.lua"), true).unwrap());
+    std::fs::write(dir.join("settings.jsonc"), "{\"romaji\":\"romaji.tsv\",\"keyevent\":\"keyevent.lua\",\"conversion\":{\"backend\":\"zenz\",\"model\":\"/mnt/c/Users/san3p/.kakiume/models/zenz-v3.2-small-Q5_K_M.gguf\",\"threads\":2,\"inference_limit\":2},\"dictionaries\":[{\"format\":\"kakiume-binary\",\"path\":\"/mnt/c/Users/san3p/.kakiume/mozc.kdict\"}],\"user_dictionary\":{\"enabled\":true}}").unwrap();
+    let settings = Arc::new(config::load(&dir.join("settings.jsonc"), true).unwrap());
     let probe = KakiumeContext::with_settings(settings.clone());
     let w = settings.user_dictionary.as_ref().unwrap().words();
     let _ = &probe;
