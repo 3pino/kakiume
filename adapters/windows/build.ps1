@@ -1,7 +1,7 @@
 # Run from "x64 Native Tools Command Prompt for VS 2022" (PowerShell inside it).
 # -Arch x86: run from "x86 Native Tools Command Prompt" (or vcvarsall x64_x86) to build the
 # 32-bit DLLs that 32-bit applications (e.g. Office) load. Output: build/windows-x86.
-param([switch]$NoZenz, [ValidateSet('cpu', 'cuda', 'vulkan')][string]$Backend = 'cpu', [ValidateSet('x64', 'x86')][string]$Arch = 'x64')
+param([switch]$NoZenz, [switch]$NoTool, [ValidateSet('cpu', 'cuda', 'vulkan')][string]$Backend = 'cpu', [ValidateSet('x64', 'x86')][string]$Arch = 'x64')
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).ProviderPath
 if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) { throw 'Open an x64 Native Tools Command Prompt for Visual Studio first.' }
@@ -83,6 +83,10 @@ if ($Arch -eq 'x86') {
     # The editor is a separate 64-bit program; the 32-bit DLL starts the one from the x64 build.
     Write-Host "Built: $out\kakiume_tsf.dll"
     Write-Host 'Register with: adapters/windows/register.ps1 -Arch x86'
+    return
+}
+if ($NoTool) {
+    Write-Host "Built: $out (without kakiume-tool)"
     return
 }
 # History and user dictionary editor, started from the taskbar menu.

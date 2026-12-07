@@ -119,35 +119,28 @@ jobs:
             kakiume_*_amd64.deb*
           if-no-files-found: error
 
-  # x64（zenz つき）。build.ps1 が、DLL・ツールのビルドと、C++ の試験まで行う
+  # x64（zenz つき）。build.ps1 -NoTool が、DLL のビルドと C++ の試験を行う（ツールは windows-installer で 1 回だけ作る）
   windows-x64:
     needs: version
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: tool/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: |
-            core
-            tool/src-tauri
+          workspaces: core
           shared-key: release-windows-x64
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
       - name: ビルド
         shell: pwsh
-        run: ./adapters/windows/build.ps1
+        run: ./adapters/windows/build.ps1 -NoTool
       - name: 配布するファイルだけ集める
         shell: pwsh
         run: |
           New-Item -ItemType Directory x64 | Out-Null
-          foreach ($f in 'kakiume_tsf.dll', 'kakiume_core.dll', 'kakiume-dict.exe', 'kakiume-tool.exe') { Copy-Item "build/windows-x64/$f" x64 }
+          foreach ($f in 'kakiume_tsf.dll', 'kakiume_core.dll', 'kakiume-dict.exe') { Copy-Item "build/windows-x64/$f" x64 }
       - uses: actions/upload-artifact@v7
         with:
           name: windows-x64
@@ -214,8 +207,6 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          # ツール本体はここでもう一度ビルドするので、x64 の成果物のものは入れない
-          Remove-Item src-tauri/windows-dist/x64/kakiume-tool.exe
           npm ci
           npx tauri build --bundles nsis --config src-tauri/tauri.windows-release.conf.json
           if ($LASTEXITCODE -ne 0) { throw 'tauri build failed' }
@@ -273,9 +264,14 @@ jobs:
           name: windows-installer
           path: installer
           if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-tool
+          path: tool/src-tauri/target/release/kakiume-tool.exe
+          if-no-files-found: error
 
   windows-package:
-    needs: [version, windows-x64, windows-x86]
+    needs: [version, windows-x64, windows-x86, windows-installer]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -283,6 +279,10 @@ jobs:
         with:
           pattern: windows-x*
           path: parts
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-tool
+          path: parts/windows-tool
       - name: zip にまとめる
         env:
           VERSION: ${{ needs.version.outputs.version }}
@@ -290,6 +290,7 @@ jobs:
           name="kakiume_${VERSION}_windows"
           mkdir -p "$name"
           mv parts/windows-x64 "$name/x64"
+          mv parts/windows-tool/kakiume-tool.exe "$name/x64/"
           mv parts/windows-x86 "$name/x86"
           cp adapters/windows/register.ps1 adapters/windows/register.cmd LICENSE "$name/"
           cat > "$name/README.txt" <<'TEXT'
