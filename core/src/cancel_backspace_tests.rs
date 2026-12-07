@@ -177,7 +177,7 @@ fn deleting_a_kana_keeps_the_romaji_left_before_it() {
     assert_eq!(c.preedit(), "gた");
     assert!(c.execute_command(config::Command::DeleteChar, &mut String::new()));
     assert_eq!(c.preedit(), "g");
-    assert_eq!(c.raw, "g");
+    assert_eq!(config::Chord::tokens_to_string(&c.raw), "g");
     c.handle(&KakiumeKeyEvent {
         kind: TEXT,
         codepoint: 'a' as u32,

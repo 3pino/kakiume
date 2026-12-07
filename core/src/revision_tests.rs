@@ -65,7 +65,7 @@ fn failed_named_sequence_replays_once_and_focus_loss_discards_it() {
         "bindings={}; function keyevent() default(); default() end",
     );
     tap(&mut c, config::ENTER_KEY);
-    tap(&mut c, b'B' as u32);
+    assert_eq!(tap(&mut c, b'B' as u32).preedit, "b");
     assert_eq!(
         c.keyboard
             .forward
@@ -75,8 +75,6 @@ fn failed_named_sequence_replays_once_and_focus_loss_discards_it() {
         vec![
             (KEY_DOWN, config::ENTER_KEY),
             (KEY_UP, config::ENTER_KEY),
-            (KEY_DOWN, b'B' as u32),
-            (KEY_UP, b'B' as u32)
         ]
     );
     c.keyboard.forward.clear();
@@ -84,7 +82,7 @@ fn failed_named_sequence_replays_once_and_focus_loss_discards_it() {
     unsafe {
         kakiume_suspend(&mut c);
     }
-    assert_eq!(tap(&mut c, b'A' as u32).preedit, "a");
+    assert_eq!(tap(&mut c, b'A' as u32).preedit, "ba");
     assert!(c.keyboard.forward.is_empty());
 }
 #[test]
@@ -126,4 +124,41 @@ fn os_modifiers_preserve_stage_order_and_symbol_bindings_have_explicit_priority(
     event(&mut c, KEY_DOWN, config::LSHIFT_KEY);
     tap(&mut c, b'!' as u32);
     assert!(!c.ime_enabled);
+}
+#[test]
+fn unified_token_matching_handles_mixed_and_held_sequences() {
+    // Letter followed by special key (AEnter) and special key followed by letter (EnterA)
+    let mut c = configured(
+        "{AEnter='あ',EnterA='い',KA='か'}",
+        "bindings={}; function keyevent() default() end",
+    );
+    assert_eq!(tap(&mut c, b'A' as u32).preedit, "a");
+    assert_eq!(tap(&mut c, config::ENTER_KEY).preedit, "あ");
+    assert!(c.keyboard.forward.is_empty());
+
+    // Prefix letter (K) stays visible while Enter waits silently for A
+    assert_eq!(tap(&mut c, b'K' as u32).preedit, "あk");
+    assert_eq!(tap(&mut c, config::ENTER_KEY).preedit, "あk");
+    assert_eq!(tap(&mut c, b'A' as u32).preedit, "あkい");
+    assert!(c.keyboard.forward.is_empty());
+
+    // Holding Enter while tapping B forwards Enter to host and handles B as text
+    let mut c = configured(
+        "{EnterA='い'}",
+        "bindings={}; function keyevent() default() end",
+    );
+    event(&mut c, KEY_DOWN, config::ENTER_KEY);
+    assert_eq!(tap(&mut c, b'B' as u32).preedit, "b");
+    event(&mut c, KEY_UP, config::ENTER_KEY);
+    assert_eq!(
+        c.keyboard
+            .forward
+            .iter()
+            .map(|e| (e.kind, e.codepoint))
+            .collect::<Vec<_>>(),
+        vec![
+            (KEY_DOWN, config::ENTER_KEY),
+            (KEY_UP, config::ENTER_KEY),
+        ]
+    );
 }

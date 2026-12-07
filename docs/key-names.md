@@ -57,7 +57,7 @@ Gt	＞
 
 `Space`、`Enter`、`Backspace`、`Escape`、`Up`、`Down`、`Left`、`Right`、`Henkan`、`Muhenkan`、`Intlbackslash`、`Yen`、`Tab`、`Delete`、`Home`、`End`、`Pageup`、`Pagedown`、`Insert`、`F1`～`F24`。
 
-`EnterA` はEnterを離してからAを押す連続入力。特殊キーを含む連続は物理入力で認識する。単独Enterのbindingを外すと、Enterの解放後に次のキーを待てる。`Intlbackslash` は配列から文字を得られない追加キーを表すコード。文字のバックスラッシュには `Backslash` を使う。`Yen` は JIS 配列の「¥」キー（「ろ」キーは `Backslash`。[romaji.md](romaji.md#円記号キーとバックスラッシュキー)）。
+単独Enterのbindingを外すと、Enterの解放後に次のキーを待てる。待機中の特殊キーは未確定文字列には表示されず、一致しないキーが続いた場合はEnterをアプリへ渡してから次のキーを処理する。`Intlbackslash` は配列から文字を得られない追加キーを表すコード。`Yen` は JIS 配列の「¥」キー。
 
 ## 配列と配送
 

@@ -57,6 +57,46 @@ pub struct Chord {
     pub groups: Vec<Vec<u32>>,
 }
 
+impl Chord {
+    pub(crate) fn single(key: u32) -> Self {
+        Self {
+            groups: vec![vec![key]],
+        }
+    }
+    pub(crate) fn single_key(&self) -> Option<u32> {
+        (self.groups.len() == 1 && self.groups[0].len() == 1).then(|| self.groups[0][0])
+    }
+    pub(crate) fn is_single(&self) -> bool {
+        self.single_key().is_some()
+    }
+    pub(crate) fn as_char(&self) -> Option<char> {
+        self.single_key()
+            .filter(|&k| printable(k))
+            .and_then(char::from_u32)
+    }
+    pub(crate) fn to_romaji_char(&self) -> Option<char> {
+        self.as_char().map(|c| c.to_ascii_lowercase())
+    }
+    pub(crate) fn norm_key(key: u32) -> u32 {
+        if key <= 127 && (key as u8).is_ascii_lowercase() {
+            u32::from((key as u8).to_ascii_uppercase())
+        } else {
+            key
+        }
+    }
+    pub(crate) fn tokens_from_str(s: &str) -> Vec<Self> {
+        s.chars()
+            .map(|ch| Self::single(Self::norm_key(u32::from(ch))))
+            .collect()
+    }
+    pub(crate) fn tokens_to_string(tokens: &[Self]) -> String {
+        tokens.iter().filter_map(Self::to_romaji_char).collect()
+    }
+    pub(crate) fn tokens_romaji_text(tokens: &[Self]) -> Option<String> {
+        tokens.iter().map(Self::to_romaji_char).collect()
+    }
+}
+
 // Canonical printable names can be concatenated; side-specific modifiers are explicit.
 pub(crate) const KEY_NAMES: &[(&str, u32)] = &[
     ("Space", 32),
@@ -206,18 +246,16 @@ fn sequential_keys(name: &str) -> Result<Option<Vec<u32>>, String> {
     }
     Ok(Some(keys))
 }
-fn sequential_key(name: &str) -> Result<Option<String>, String> {
-    let Some(keys) = sequential_keys(name)? else {
-        return Ok(None);
-    };
-    if keys.iter().any(|key| !printable(*key)) {
-        return Ok(None);
+pub(crate) fn parse_rule_key(name: &str) -> Result<Vec<Chord>, String> {
+    if name.contains(['+', '>', '|'])
+        || matches!(name, "Shift" | "Ctrl" | "Alt" | "Win")
+    {
+        return parse_chord(name).map(|c| vec![c]);
     }
-    Ok(Some(
-        keys.into_iter()
-            .map(|key| char::from_u32(key).unwrap().to_ascii_lowercase())
-            .collect(),
-    ))
+    let Some(keys) = sequential_keys(name)? else {
+        return Err(format!("invalid key sequence: {name}"));
+    };
+    Ok(keys.into_iter().map(Chord::single).collect())
 }
 
 pub(crate) fn parse_chord(name: &str) -> Result<Chord, String> {
@@ -335,7 +373,7 @@ pub struct KeyScript {
 pub enum RomajiRule {
     Text(TextOutput),
     Output(String),
-    Carry { output: String, pending: String },
+    Carry { output: String, pending: Vec<Chord> },
     Final(String), // Only at the end of the input, when committing (the `final` table).
 }
 
@@ -474,15 +512,13 @@ impl ShiftMode {
 
 #[derive(Default, Debug)]
 pub struct Settings {
-    pub romaji: HashMap<String, RomajiRule>,
+    pub romaji: HashMap<Vec<Chord>, RomajiRule>,
     /// `None`: the key that Shift makes is typed as the layout gives it (`!` for Shift+1).
     pub shift_mode: Option<ShiftMode>,
     /// Groups of symbols that replace each other when converting (`symbols`).
     pub symbols: Vec<Vec<String>>,
     /// Groups of opening/closing pairs that replace each other (`brackets`).
     pub brackets: Vec<Vec<(String, String)>>,
-    pub sequences: HashMap<Vec<u32>, KeyOutput>,
-    pub chords: HashMap<Chord, KeyOutput>,
     pub key_script: Option<KeyScript>,
     pub max_key_len: usize,
     pub bindings: HashMap<(Chord, Context), Command>,
@@ -503,21 +539,30 @@ pub struct Settings {
 }
 
 impl Settings {
-    // Accept a symbol if it starts/completes a romaji rule following any raw suffix.
+    // Accept a token if it starts/completes a romaji rule following any raw suffix.
     // This covers n' as well as user-defined sequences without special casing n.
-    pub fn accepts_symbol(&self, raw: &str, symbol: char) -> bool {
-        if self.romaji.contains_key(&symbol.to_string()) {
+    pub fn accepts_token(&self, raw: &[Chord], token: &Chord) -> bool {
+        if self.romaji.contains_key(std::slice::from_ref(token)) {
             return true;
         }
         let first = raw.len().saturating_sub(self.max_key_len.saturating_sub(1));
-        for start in first..raw.len() {
-            let mut prefix = String::from(&raw[start..]);
-            prefix.push(symbol);
-            if self.romaji.keys().any(|rule| rule.starts_with(&prefix)) {
+        for start in first..=raw.len() {
+            let mut prefix = raw[start..].to_vec();
+            prefix.push(token.clone());
+            if self.has_prefix(&prefix) {
                 return true;
             }
         }
         false
+    }
+
+    pub fn has_prefix(&self, tokens: &[Chord]) -> bool {
+        !tokens.is_empty() && self.romaji.keys().any(|rule| rule.starts_with(tokens))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn romaji_rule(&self, key: &str) -> Option<&RomajiRule> {
+        self.romaji.get(&Chord::tokens_from_str(key))
     }
 
     /// The symbols that replace the one `reading` ends with: its byte length,
@@ -1277,7 +1322,10 @@ pub(crate) fn parse_rule(value: Value, name: &str, key: &str) -> Result<RomajiRu
             {
                 return Err(format!("{name}: invalid pending input for {key:?}: use a shorter lowercase romaji string"));
             }
-            Ok(RomajiRule::Carry { output, pending })
+            Ok(RomajiRule::Carry {
+                output,
+                pending: Chord::tokens_from_str(&pending),
+            })
         }
         _ => Err(format!("{name}: invalid romaji value for {key:?}")),
     }
@@ -1289,58 +1337,27 @@ pub(crate) fn apply_romaji(result: &mut Settings, root: &Table, name: &str) -> R
         _ => return Err(format!("{name}: expected `return {{ romaji = {{...}} }}`")),
     };
     result.romaji.clear();
-    result.chords.clear();
-    result.sequences.clear();
     result.max_key_len = 0;
     let mut seen = HashSet::new();
-    let mut explicit = HashSet::new();
     for entry in map.pairs::<Value, Value>() {
         let (key, value) = entry.map_err(|e| e.to_string())?;
         let Value::String(key) = key else {
             return Err(format!("{name}: romaji keys must be strings"));
         };
         let key = key.to_str().map_err(|e| e.to_string())?.to_owned();
-        let sequential = sequential_key(&key).map_err(|error| format!("{name}: {error}"))?;
-        if let Some(key) = sequential {
-            let rule = parse_rule(value, name, &key)?;
-            if key.len() == 1 {
-                let chord = Chord {
-                    groups: vec![vec![key.as_bytes()[0].to_ascii_uppercase() as u32]],
-                };
-                if !seen.insert(chord.clone()) {
-                    return Err(format!("{name}: duplicate key: {key:?}"));
-                }
-                // Replace an earlier single-key output as well as the sequential map.
-                result.chords.remove(&chord);
-            }
-            explicit.insert(key.clone());
-            result.max_key_len = result.max_key_len.max(key.len());
-            result.romaji.insert(key, rule);
-        } else {
-            let sequence = sequential_keys(&key)?;
-            let output = match parse_rule(value, name, &key)? {
-                RomajiRule::Output(text) => KeyOutput::Text(text.into()),
-                RomajiRule::Text(output) => KeyOutput::Text(output),
-                _ => {
-                    return Err(format!(
-                        "{name}: chords require a string or text rule for {key:?}"
-                    ))
-                }
-            };
-            if let Some(sequence) = sequence {
-                if sequence.len() > 1 {
-                    if result.sequences.insert(sequence, output).is_some() {
-                        return Err("duplicate sequence".into());
-                    }
-                    continue;
-                }
-            }
-            let chord = parse_chord(&key).map_err(|e| format!("{name}: {e}"))?;
-            if !seen.insert(chord.clone()) {
-                return Err(format!("{name}: duplicate key: {key:?}"));
-            }
-            result.chords.insert(chord, output);
+        let tokens = parse_rule_key(&key).map_err(|error| format!("{name}: {error}"))?;
+        let is_chord = tokens.len() == 1 && !tokens[0].is_single();
+        let rule = parse_rule(value, name, &key)?;
+        if is_chord && !matches!(rule, RomajiRule::Output(_) | RomajiRule::Text(_)) {
+            return Err(format!(
+                "{name}: chords require a string or text rule for {key:?}"
+            ));
         }
+        if !seen.insert(tokens.clone()) {
+            return Err(format!("{name}: duplicate key: {key:?}"));
+        }
+        result.max_key_len = result.max_key_len.max(tokens.len());
+        result.romaji.insert(tokens, rule);
     }
     result.shift_mode = match root.get::<Value>("shiftMode").map_err(|e| e.to_string())? {
         Value::Nil => None,
@@ -1372,15 +1389,16 @@ pub(crate) fn apply_final(result: &mut Settings, root: &Table, name: &str) -> Re
             return Err(format!("{name}: final keys must be strings"));
         };
         let key = key.to_str().map_err(|e| e.to_string())?.to_owned();
-        let Some(key) = sequential_key(&key).map_err(|error| format!("{name}: {error}"))? else {
+        let tokens = parse_rule_key(&key).map_err(|error| format!("{name}: {error}"))?;
+        if tokens.iter().any(|c| !c.is_single()) {
             return Err(format!("{name}: final needs a key sequence, not {key:?}"));
-        };
+        }
         let text = rule_string(value, name, &key)?;
-        if result.romaji.contains_key(&key) {
+        if result.romaji.contains_key(&tokens) {
             return Err(format!("{name}: duplicate key: {key:?}"));
         }
-        result.max_key_len = result.max_key_len.max(key.len());
-        result.romaji.insert(key, RomajiRule::Final(text));
+        result.max_key_len = result.max_key_len.max(tokens.len());
+        result.romaji.insert(tokens, RomajiRule::Final(text));
     }
     Ok(())
 }
@@ -2043,14 +2061,15 @@ mod tests {
 
     #[test]
     fn canonical_key_names_and_concatenated_sequences() {
-        assert_eq!(sequential_key("KA").unwrap().as_deref(), Some("ka"));
-        assert_eq!(sequential_key("CommaA").unwrap().as_deref(), Some(",a"));
-        assert_eq!(sequential_key("GtPlusA").unwrap().as_deref(), Some(">+a"));
-        assert_eq!(
-            sequential_key("LbracketRbracket").unwrap().as_deref(),
-            Some("[]")
-        );
-        assert_eq!(sequential_key("AN1N2").unwrap().as_deref(), Some("a12"));
+        let seq_text = |name: &str| {
+            parse_rule_key(name)
+                .map(|tokens| Chord::tokens_romaji_text(&tokens).unwrap_or_default())
+        };
+        assert_eq!(seq_text("KA").unwrap(), "ka");
+        assert_eq!(seq_text("CommaA").unwrap(), ",a");
+        assert_eq!(seq_text("GtPlusA").unwrap(), ">+a");
+        assert_eq!(seq_text("LbracketRbracket").unwrap(), "[]");
+        assert_eq!(seq_text("AN1N2").unwrap(), "a12");
         for (name, code) in KEY_NAMES {
             assert_eq!(key_code(name).unwrap(), *code);
             assert!(name.as_bytes()[0].is_ascii_uppercase());
@@ -2069,8 +2088,8 @@ mod tests {
             }
             let name = key_name(u32::from(symbol));
             assert_eq!(
-                sequential_key(&name).unwrap(),
-                Some((symbol as char).to_string())
+                parse_rule_key(&name).unwrap(),
+                vec![Chord::single(u32::from(symbol))]
             );
             assert_eq!(
                 parse_chord(&name).unwrap().groups,
@@ -2087,7 +2106,7 @@ mod tests {
             "Foo",
             "Comma A",
         ] {
-            assert!(sequential_key(bad).is_err(), "{bad}");
+            assert!(parse_rule_key(bad).is_err(), "{bad}");
         }
         for bad in ["a", "Space+a", "Shift>?", ">", "+", "L>>D", "Gt+gt"] {
             assert!(parse_chord(bad).is_err(), "{bad}");
@@ -2104,9 +2123,18 @@ mod tests {
         let lua = execute_source(b"return {romaji={KA='ka', CommaA='small'}}", "names").unwrap();
         let mut settings = defaults().unwrap();
         apply_romaji(&mut settings, &returned_table(&lua).unwrap(), "names").unwrap();
-        assert_eq!(crate::input::render(",", false, &settings), ",");
-        assert_eq!(crate::input::render(",a", false, &settings), "small");
-        assert_eq!(crate::input::render("ka", false, &settings), "ka");
+        assert_eq!(
+            crate::input::render(&Chord::tokens_from_str(","), false, &settings),
+            ","
+        );
+        assert_eq!(
+            crate::input::render(&Chord::tokens_from_str(",a"), false, &settings),
+            "small"
+        );
+        assert_eq!(
+            crate::input::render(&Chord::tokens_from_str("ka"), false, &settings),
+            "ka"
+        );
     }
 
     #[test]
@@ -2138,15 +2166,15 @@ mod tests {
         }
         fs::write(&path, "return {romaji = 'romaji.tsv'}").unwrap();
         assert_eq!(
-            load_with(&path, false, false).unwrap().romaji["ka"],
-            RomajiRule::Output("か".into())
+            load_with(&path, false, false).unwrap().romaji_rule("ka"),
+            Some(&RomajiRule::Output("か".into()))
         );
         // Without final.tsv there is no end-of-input rule; with it, there is.
-        assert!(!load_with(&path, false, false).unwrap().romaji.contains_key("n"));
+        assert!(load_with(&path, false, false).unwrap().romaji_rule("n").is_none());
         fs::write(&path, "return {romaji = 'romaji.tsv', final = 'final.tsv'}").unwrap();
         assert_eq!(
-            load_with(&path, false, false).unwrap().romaji["n"],
-            RomajiRule::Final("ん".into())
+            load_with(&path, false, false).unwrap().romaji_rule("n"),
+            Some(&RomajiRule::Final("ん".into()))
         );
         fs::remove_dir_all(dir).unwrap();
     }
@@ -2166,8 +2194,8 @@ mod tests {
         )
         .unwrap();
         let settings = load_with(&path, true, false).unwrap();
-        assert_eq!(settings.romaji["ka"], RomajiRule::Output("か".into()));
-        assert_eq!(settings.romaji["n"], RomajiRule::Final("ん".into()));
+        assert_eq!(settings.romaji_rule("ka"), Some(&RomajiRule::Output("か".into())));
+        assert_eq!(settings.romaji_rule("n"), Some(&RomajiRule::Final("ん".into())));
         assert_eq!(settings.conversion.threads, 3);
         assert!(!settings.conversion.english);
         assert_eq!(settings.preedit_style.foreground, Some(0x123456));
@@ -2294,25 +2322,25 @@ mod tests {
         assert!(defaults().unwrap().romaji.is_empty());
         let bundled = test_settings().unwrap();
         assert!(bundled.romaji.len() > 180); // Basic syllables and continuation rules live in Lua.
-        assert_eq!(bundled.romaji["do"], RomajiRule::Output("ど".into()));
-        assert_eq!(bundled.romaji["-"], RomajiRule::Output("ー".into()));
+        assert_eq!(bundled.romaji_rule("do"), Some(&RomajiRule::Output("ど".into())));
+        assert_eq!(bundled.romaji_rule("-"), Some(&RomajiRule::Output("ー".into())));
         assert!(bundled.symbols.contains(&vec!["ー".into(), "－".into()]));
         assert_eq!(bundled.brackets.len(), 2);
-        assert_eq!(bundled.romaji["xtsu"], RomajiRule::Output("っ".into()));
-        assert_eq!(bundled.romaji["n"], RomajiRule::Final("ん".into()));
+        assert_eq!(bundled.romaji_rule("xtsu"), Some(&RomajiRule::Output("っ".into())));
+        assert_eq!(bundled.romaji_rule("n"), Some(&RomajiRule::Final("ん".into())));
         assert_eq!(
-            bundled.romaji["kk"],
-            RomajiRule::Carry {
+            bundled.romaji_rule("kk"),
+            Some(&RomajiRule::Carry {
                 output: "っ".into(),
-                pending: "k".into()
-            }
+                pending: Chord::tokens_from_str("k")
+            })
         );
         assert_eq!(
-            bundled.romaji["nk"],
-            RomajiRule::Carry {
+            bundled.romaji_rule("nk"),
+            Some(&RomajiRule::Carry {
                 output: "ん".into(),
-                pending: "k".into()
-            }
+                pending: Chord::tokens_from_str("k")
+            })
         );
         let dir = env::temp_dir().join(format!(
             "kakiume-test-{}-{:?}",
@@ -2339,19 +2367,19 @@ mod tests {
             );
         }
         let settings = load(&path, false).unwrap();
-        assert_eq!(settings.romaji["ka"], RomajiRule::Output("カ".into()));
-        assert!(!settings.romaji.contains_key("shi"));
-        assert_eq!(settings.romaji["nya"], RomajiRule::Output("にゃ".into()));
-        assert_eq!(settings.romaji["."], RomajiRule::Output("。".into()));
+        assert_eq!(settings.romaji_rule("ka"), Some(&RomajiRule::Output("カ".into())));
+        assert!(settings.romaji_rule("shi").is_none());
+        assert_eq!(settings.romaji_rule("nya"), Some(&RomajiRule::Output("にゃ".into())));
+        assert_eq!(settings.romaji_rule("."), Some(&RomajiRule::Output("。".into())));
         for symbol in ".".chars() {
             assert!(
-                settings.romaji.contains_key(&symbol.to_string()),
+                settings.romaji_rule(&symbol.to_string()).is_some(),
                 "missing {symbol}"
             );
         }
         assert_eq!(
-            settings.chords[&parse_chord("Space+Minus").unwrap()],
-            KeyOutput::from("〜")
+            settings.romaji[&vec![parse_chord("Space+Minus").unwrap()]],
+            RomajiRule::Output("〜".into())
         );
         assert_eq!(
             parse_chord("Ctrl>Period").unwrap().groups[1][0],
@@ -2384,12 +2412,12 @@ mod tests {
         assert_eq!(parse_chord("Henkan").unwrap().groups[0][0], HENKAN_KEY);
         assert!(parse_chord("Ctrl>Hyphen").is_err());
         assert_eq!(
-            settings.chords[&parse_chord("Space+E").unwrap()],
-            KeyOutput::from("き")
+            settings.romaji[&vec![parse_chord("Space+E").unwrap()]],
+            RomajiRule::Output("き".into())
         );
         assert_eq!(
-            settings.chords[&parse_chord("Ctrl>J").unwrap()],
-            KeyOutput::from("じ")
+            settings.romaji[&vec![parse_chord("Ctrl>J").unwrap()]],
+            RomajiRule::Output("じ".into())
         );
         assert!(parse_chord("Space+Space").is_err());
         assert!(parse_chord("Ctrl>Foo").is_err());

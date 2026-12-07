@@ -43,7 +43,7 @@ pub extern "C" fn kakiume_last_error() -> *const c_char {
 
 /// One context per focused input session. All calls must be serialized.
 pub struct KakiumeContext {
-    raw: String,
+    raw: Vec<config::Chord>,
     kana: InputText,
     segments: Vec<ConversionSegment>,
     focused_segment: usize,
@@ -107,7 +107,7 @@ impl KakiumeContext {
             }
         }
         Ok(Self {
-            raw: String::new(),
+            raw: Vec::new(),
             kana: InputText::default(),
             segments: Vec::new(),
             focused_segment: 0,
@@ -149,12 +149,14 @@ impl KakiumeContext {
         if self.in_conversion() {
             commit.push_str(&self.finish());
         }
-        let plain = ch.to_ascii_lowercase();
+        let tok = config::Chord::single(config::Chord::norm_key(key));
         if ch.is_ascii_alphabetic()
-            || (ch.is_ascii() && self.settings.accepts_symbol(&self.raw, plain))
+            || (ch.is_ascii() && self.settings.accepts_token(&self.raw, &tok))
         {
-            self.raw.push(plain);
+            self.raw.push(tok);
+            self.reconcile_pending_sequence();
         } else {
+            self.flush_sequence();
             commit.push_str(&self.finish());
             commit.push(ch);
         }
@@ -456,6 +458,7 @@ pub unsafe extern "C" fn kakiume_suspend(context: *mut KakiumeContext) {
     if !context.is_null() {
         let _ = catch_unwind(AssertUnwindSafe(|| {
             (*context).keyboard.suspend();
+            (*context).discard_pending_sequence();
             (*context).confirm = None;
             (*context).recent_commit = None;
             (*context).pending_conversion = None;

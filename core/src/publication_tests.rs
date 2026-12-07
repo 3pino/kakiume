@@ -370,9 +370,14 @@ fn hiragana_selection_survives_a_late_focus_evaluation() {
 #[test]
 fn ime_off_discards_a_captured_named_sequence_without_host_replay() {
     let mut settings = config::test_settings().unwrap();
-    settings
-        .sequences
-        .insert(vec![config::ENTER_KEY, b'A' as u32], KeyOutput::from("あ"));
+    settings.romaji.insert(
+        vec![
+            config::Chord::single(config::ENTER_KEY),
+            config::Chord::single(b'A' as u32),
+        ],
+        config::RomajiRule::Output("あ".into()),
+    );
+    settings.max_key_len = settings.max_key_len.max(2);
     let mut ctx = KakiumeContext::with_settings(Arc::new(settings));
     command(&mut ctx, config::ENTER_KEY, 0);
     command(&mut ctx, config::MUHENKAN_KEY, 0);

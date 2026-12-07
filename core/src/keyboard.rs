@@ -255,7 +255,7 @@ impl Keyboard {
 
 // Only editor data is rolled back. Lua locals deliberately persist, as with Lua exceptions.
 struct EditorBackup {
-    raw: String,
+    raw: Vec<config::Chord>,
     kana: crate::input::InputText,
     segments: Vec<crate::composition::ConversionSegment>,
     focused: usize,
@@ -569,7 +569,7 @@ impl KakiumeContext {
     }
     // Keys of the `romaji` table's simultaneous-press rules (`A+B`, `Shift>B`).
     fn in_character_chord(&self, key: u32) -> bool {
-        self.settings.chords.keys().any(|c| {
+        self.settings.romaji.keys().flatten().any(|c| {
             c.groups.iter().enumerate().any(|(i, group)| {
                 group.contains(&key) && (i + 1 < c.groups.len() || group.len() > 1)
             })
@@ -742,8 +742,10 @@ impl KakiumeContext {
             executed,
             repeat: s.repeat,
             preedit: self.preedit(),
-            raw: self.raw.clone(),
-            pending: crate::input::render_with_pending(&self.raw, false, &self.settings).1,
+            raw: config::Chord::tokens_to_string(&self.raw),
+            pending: config::Chord::tokens_to_string(
+                &crate::input::render_with_pending(&self.raw, false, &self.settings).1,
+            ),
             context: self.context().name(),
             ime_enabled: self.ime_enabled,
         }
@@ -766,7 +768,8 @@ impl KakiumeContext {
                     if self.in_conversion() {
                         commit.push_str(&self.finish());
                     }
-                    self.raw.push_str(&text);
+                    self.raw.extend(config::Chord::tokens_from_str(&text));
+                    self.reconcile_pending_sequence();
                 }
                 Operation::Insert(output) => self.append_output(&output, commit),
                 Operation::Command(command) => {
@@ -842,6 +845,7 @@ impl KakiumeContext {
         if self.in_conversion() {
             commit.push_str(&self.finish());
         }
+        self.flush_sequence();
         self.kana
             .extend(crate::input::render_input(&self.raw, true, &self.settings));
         self.raw.clear();
@@ -852,8 +856,10 @@ impl KakiumeContext {
     fn flush_typed(&mut self, script: Option<Script>) {
         let (mut rendered, pending) =
             crate::input::render_with_pending(&self.raw, false, &self.settings);
-        for _ in pending.chars() {
-            rendered.pop();
+        for tok in &pending {
+            if tok.to_romaji_char().is_some() {
+                rendered.pop();
+            }
         }
         if rendered.is_empty() {
             return;
@@ -967,12 +973,53 @@ impl KakiumeContext {
             }
             ShiftMode::Fallback => Shifted::As(based),
             ShiftMode::Strict => {
-                if self.settings.chords.keys().any(|chord| based.matches(chord)) {
+                if self.matching_chord(&based).is_some()
+                    || self
+                        .settings
+                        .romaji
+                        .keys()
+                        .flatten()
+                        .any(|chord| based.matches(chord))
+                {
                     Shifted::As(based)
                 } else {
                     Shifted::Swallow
                 }
             }
+        }
+    }
+    fn matching_chord(&self, s: &Stroke) -> Option<config::Chord> {
+        self.settings
+            .romaji
+            .keys()
+            .flatten()
+            .filter(|c| !c.is_single() && s.matches(c))
+            .max_by_key(|c| (c.groups.len(), c.groups.clone()))
+            .cloned()
+    }
+    fn pending_non_printable_suffix(&self) -> Option<usize> {
+        let pending = crate::input::render_with_pending(&self.raw, false, &self.settings).1;
+        let offset = pending.iter().position(|c| c.as_char().is_none())?;
+        Some(self.raw.len() - pending.len() + offset)
+    }
+    fn will_break_sequence(&self, next: &config::Chord) -> bool {
+        let Some(start) = self.pending_non_printable_suffix() else {
+            return false;
+        };
+        let mut candidate = self.raw[start..].to_vec();
+        candidate.push(next.clone());
+        !self.settings.has_prefix(&candidate)
+    }
+    pub(super) fn reconcile_pending_sequence(&mut self) {
+        if self.keyboard.sequence.is_empty() {
+            return;
+        }
+        if let Some(start) = self.pending_non_printable_suffix() {
+            if !self.settings.has_prefix(&self.raw[start..]) {
+                self.flush_sequence();
+            }
+        } else {
+            self.keyboard.sequence.clear();
         }
     }
     fn default_stroke(&mut self, s: &Stroke, commit: &mut String) {
@@ -991,23 +1038,92 @@ impl KakiumeContext {
                 &adjusted
             }
         };
+        let mut fallback_plain = None;
         if s.text.is_none() && self.ime_enabled {
-            let output = self
-                .settings
-                .chords
-                .iter()
-                .filter(|(c, _)| s.matches(c))
-                .max_by_key(|(c, _)| (c.groups.len(), c.groups.clone()))
-                .map(|(_, o)| o.clone());
-            if let Some(output) = output {
-                self.append_output(&output, commit);
+            if let Some(chord) = self.matching_chord(s) {
+                if self.will_break_sequence(&chord) {
+                    self.flush_sequence();
+                }
+                if !self.extends_raw(&chord) {
+                    if self.in_conversion() {
+                        commit.push_str(&self.finish());
+                    }
+                    self.kana
+                        .extend(crate::input::render_input(&self.raw, true, &self.settings));
+                    self.raw.clear();
+                }
+                if let Some(rule) = self.settings.romaji.get(std::slice::from_ref(&chord)) {
+                    let has_longer = self
+                        .settings
+                        .romaji
+                        .keys()
+                        .any(|r| r.len() > 1 && r.starts_with(std::slice::from_ref(&chord)));
+                    if self.raw.is_empty() && !has_longer {
+                        match rule {
+                            crate::config::RomajiRule::Text(t) => {
+                                self.append_output(&crate::config::KeyOutput::Text(t.clone()), commit);
+                                self.keyboard.mark_claimed(s);
+                                return;
+                            }
+                            crate::config::RomajiRule::Output(t) => {
+                                self.append_output(
+                                    &crate::config::KeyOutput::Text(t.clone().into()),
+                                    commit,
+                                );
+                                self.keyboard.mark_claimed(s);
+                                return;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                if self.in_conversion() {
+                    commit.push_str(&self.finish());
+                }
+                self.raw.push(chord);
+                self.reconcile_pending_sequence();
                 self.keyboard.mark_claimed(s);
                 return;
             }
+            if self.settings.shift_mode == Some(ShiftMode::Fallback)
+                && s.mask == config::SHIFT
+                && s.keys.len() == 2
+                && modifier(s.main().event.codepoint) == 0
+            {
+                fallback_plain = Some(s.main().event);
+            }
         }
-        if self.sequence_stroke(s, commit) {
+        if self.ime_enabled
+            && !s.repeat
+            && (fallback_plain.is_some() || (s.keys.len() == 1 && s.mask == 0))
+        {
+            let event = fallback_plain.unwrap_or(s.main().event);
+            let code = config::Chord::norm_key(event.codepoint);
+            let tok = config::Chord::single(code);
+            if self.will_break_sequence(&tok) {
+                self.flush_sequence();
+            }
+            if char::from_u32(code).is_some_and(|c| !c.is_control()) {
+                self.emit_key(code, event.modifiers, commit);
+                self.keyboard.mark_claimed(s);
+                return;
+            }
+            let pending = crate::input::render_with_pending(&self.raw, false, &self.settings).1;
+            if s.text.is_none() && self.settings.accepts_token(&pending, &tok) {
+                if self.in_conversion() {
+                    commit.push_str(&self.finish());
+                }
+                self.raw.push(tok);
+                self.keyboard.sequence.push(s.main().clone());
+                self.reconcile_pending_sequence();
+                self.keyboard.mark_claimed(s);
+                return;
+            }
+            self.flush_sequence();
+            self.forward_stroke(s);
             return;
         }
+        self.flush_sequence();
         let shortcut = s.mask & (config::CTRL | config::ALT | config::WIN) != 0
             && !crate::typing_symbol(s.main().event.codepoint, s.mask);
         let native_main = char::from_u32(s.main().event.codepoint).is_none();
@@ -1039,42 +1155,32 @@ impl KakiumeContext {
         }
         self.keyboard.mark_claimed(s);
     }
-    fn flush_sequence(&mut self) {
+    fn extends_raw(&self, next: &config::Chord) -> bool {
+        let first = self
+            .raw
+            .len()
+            .saturating_sub(self.settings.max_key_len.saturating_sub(1));
+        (first..self.raw.len()).any(|start| {
+            let mut prefix = self.raw[start..].to_vec();
+            prefix.push(next.clone());
+            self.settings.has_prefix(&prefix)
+        })
+    }
+    pub(super) fn discard_pending_sequence(&mut self) {
+        if let Some(start) = self.pending_non_printable_suffix() {
+            let tail = self.raw.split_off(start);
+            self.raw.extend(tail.into_iter().filter(|c| c.as_char().is_some()));
+        }
+        self.keyboard.discard_sequence();
+    }
+    pub(super) fn flush_sequence(&mut self) {
+        if let Some(start) = self.pending_non_printable_suffix() {
+            let tail = self.raw.split_off(start);
+            self.raw.extend(tail.into_iter().filter(|c| c.as_char().is_some()));
+        }
         for press in std::mem::take(&mut self.keyboard.sequence) {
             self.forward_one(&press, true);
         }
-    }
-    fn sequence_stroke(&mut self, s: &Stroke, commit: &mut String) -> bool {
-        if !self.ime_enabled || s.mask != 0 || s.keys.len() != 1 || s.repeat || s.text.is_some() {
-            self.flush_sequence();
-            return false;
-        }
-        let mut codes: Vec<_> = self
-            .keyboard
-            .sequence
-            .iter()
-            .map(|p| p.event.codepoint)
-            .collect();
-        codes.push(s.main().event.codepoint);
-        let matched = self.settings.sequences.get(&codes).cloned();
-        let prefix = self
-            .settings
-            .sequences
-            .keys()
-            .any(|sequence| sequence.starts_with(&codes));
-        if let Some(output) = matched {
-            self.keyboard.sequence.clear();
-            self.append_output(&output, commit);
-        } else if prefix {
-            self.keyboard.sequence.push(s.main().clone());
-        } else if !self.keyboard.sequence.is_empty() {
-            self.flush_sequence();
-            self.forward_one(s.main(), true);
-        } else {
-            return false;
-        }
-        self.keyboard.mark_claimed(s);
-        true
     }
     fn forward_one(&mut self, p: &Press, released: bool) {
         let delivered = self

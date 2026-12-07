@@ -370,7 +370,7 @@ impl KakiumeContext {
     // Deleting a displayed character keeps the earlier romaji as typed, so that
     // "g" left behind by "gta" still combines with the next vowel ("ga" -> が).
     // None when no shorter romaji prefix displays exactly that shortened text.
-    fn raw_without_last_character(&self) -> Option<String> {
+    fn raw_without_last_character(&self) -> Option<Vec<crate::config::Chord>> {
         fn shape(input: &InputText) -> Vec<(&str, bool, bool, bool, &[String])> {
             input
                 .0
@@ -389,15 +389,13 @@ impl KakiumeContext {
         let mut shortened = render_input(&self.raw, false, &self.settings);
         shortened.pop()?;
         let target = shape(&shortened);
-        self.raw
-            .char_indices()
-            .map(|(index, _)| index)
+        (0..self.raw.len())
             .rev()
             .find(|&index| {
                 let prefix = render_input(&self.raw[..index], false, &self.settings);
                 shape(&prefix) == target
             })
-            .map(|index| self.raw[..index].to_owned())
+            .map(|index| self.raw[..index].to_vec())
     }
 
     pub(super) fn selected(&self) -> usize {
@@ -647,6 +645,7 @@ impl KakiumeContext {
                 return None;
             }
             let keys = run.romaji.as_deref()?;
+            let key_tokens = crate::config::Chord::tokens_from_str(keys);
             let (from, to) = (from - (at - len), to - (at - len));
             // Rendering a prefix of the keys must give exactly the text before
             // the cut (so ん, っ and kya are not split in the middle). The
@@ -655,7 +654,7 @@ impl KakiumeContext {
                 let target: String = run.text.chars().take(chars).collect();
                 (0..=keys.len())
                     .rev()
-                    .find(|&i| render(&keys[..i], true, &self.settings) == target)
+                    .find(|&i| render(&key_tokens[..i], true, &self.settings) == target)
             };
             let (i, j) = (cut(from)?, cut(to)?);
             romaji.push_str(&keys[i..j]);
@@ -692,12 +691,14 @@ impl KakiumeContext {
     // The incomplete romaji tail is displayed but never sent to the model.
     pub(super) fn live_input(&self) -> (InputText, String) {
         let (mut rendered, pending) = render_with_pending(&self.raw, false, &self.settings);
-        for _ in pending.chars() {
-            rendered.pop();
+        for tok in &pending {
+            if tok.to_romaji_char().is_some() {
+                rendered.pop();
+            }
         }
         let mut input = self.kana.clone();
         input.extend(rendered);
-        (input, pending)
+        (input, crate::config::Chord::tokens_to_string(&pending))
     }
 
     pub(super) fn preview_text(&self, finalize: bool) -> Option<String> {

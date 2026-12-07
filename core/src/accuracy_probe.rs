@@ -34,6 +34,9 @@ fn accuracy_probe() {
     // The shortest key of every kana the romaji table writes, to type a reading.
     let mut typed: HashMap<String, String> = HashMap::new();
     for (key, rule) in &settings.romaji {
+        let Some(key) = config::Chord::tokens_romaji_text(key) else {
+            continue;
+        };
         let output = match rule {
             config::RomajiRule::Output(text) => text.as_str(),
             config::RomajiRule::Text(output) if output.convert => output.text.as_str(),

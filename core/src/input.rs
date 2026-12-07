@@ -1,5 +1,5 @@
 //! Attributed input and romaji rendering; independent of the conversion backend.
-use crate::config::{KeyOutput, RomajiRule, Settings, TextOutput};
+use crate::config::{Chord, KeyOutput, RomajiRule, Settings, TextOutput};
 
 // Keep provenance, not just the rendered string: identical surfaces can have
 // different conversion policies, and fixed spans must survive cancellation.
@@ -187,22 +187,22 @@ pub(crate) fn with_mark(ch: char, mark: char) -> Option<char> {
     })
 }
 
-pub(crate) fn render(raw: &str, finalize: bool, settings: &Settings) -> String {
+pub(crate) fn render(raw: &[Chord], finalize: bool, settings: &Settings) -> String {
     render_input(raw, finalize, settings).text()
 }
 
-pub(crate) fn render_input(raw: &str, finalize: bool, settings: &Settings) -> InputText {
+pub(crate) fn render_input(raw: &[Chord], finalize: bool, settings: &Settings) -> InputText {
     render_with_pending(raw, finalize, settings).0
 }
 
 pub(crate) fn render_with_pending(
-    raw: &str,
+    raw: &[Chord],
     finalize: bool,
     settings: &Settings,
-) -> (InputText, String) {
+) -> (InputText, Vec<Chord>) {
     let mut out = InputText::default();
-    let mut tail = String::new();
-    let mut pending = raw.to_owned();
+    let mut tail = Vec::new();
+    let mut pending = raw.to_vec();
     while !pending.is_empty() {
         // Use the longest applicable rule. A carry rule emits text, then
         // puts its remainder back in front of the unread input (kk + a -> っ + ka).
@@ -222,14 +222,14 @@ pub(crate) fn render_with_pending(
         let found = find_rule();
         if let Some((len, rule)) = found {
             tail.clear();
-            let key = pending[..len].to_owned();
+            let romaji = Chord::tokens_romaji_text(&pending[..len]);
             match rule {
                 RomajiRule::Text(output) => {
                     out.push_output(output);
                     pending.drain(..len);
                 }
                 RomajiRule::Output(text) | RomajiRule::Final(text) => {
-                    out.push_typed(text, Some(&key));
+                    out.push_typed(text, romaji.as_deref());
                     pending.drain(..len);
                 }
                 RomajiRule::Carry {
@@ -237,16 +237,20 @@ pub(crate) fn render_with_pending(
                     pending: carry,
                 } => {
                     // kk + a: っ comes from the first k; the carried k is read again.
-                    let consumed = key.strip_suffix(carry.as_str()).unwrap_or(&key);
-                    out.push_typed(output, Some(consumed));
-                    pending.replace_range(..len, carry);
+                    let consumed_len = len.saturating_sub(carry.len());
+                    let consumed = Chord::tokens_romaji_text(&pending[..consumed_len]);
+                    out.push_typed(output, consumed.as_deref());
+                    pending.splice(..len, carry.iter().cloned());
                 }
             }
         } else {
             // Keep incomplete/unknown sequences visible and lossless.
-            let ch = pending.remove(0);
-            tail.push(ch);
-            out.push_typed(&ch.to_string(), Some(&ch.to_string()));
+            let tok = pending.remove(0);
+            tail.push(tok.clone());
+            if let Some(ch) = tok.to_romaji_char() {
+                let s = ch.to_string();
+                out.push_typed(&s, Some(&s));
+            }
         }
     }
     (out, tail)

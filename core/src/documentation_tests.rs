@@ -147,7 +147,7 @@ fn the_example_settings_json_loads() {
     let path = fixture.0.join("settings.jsonc");
     fs::copy(source, &path).unwrap();
     let settings = config::load(&path, true).unwrap();
-    assert!(settings.romaji.contains_key("ka") && settings.dictionary.is_some());
+    assert!(settings.romaji_rule("ka").is_some() && settings.dictionary.is_some());
 }
 
 #[test]
@@ -238,7 +238,7 @@ fn final_fences_in_docs_load_as_end_of_input_tables() {
             fs::write(fixture.0.join("settings.lua"), "return {romaji='romaji.tsv', final='doc.tsv'}").unwrap();
             let settings = config::load(&fixture.0.join("settings.lua"), false)
                 .unwrap_or_else(|error| panic!("{name}: {error}\n{source}"));
-            assert!(settings.romaji.contains_key("n"));
+            assert!(settings.romaji_rule("n").is_some());
             count += 1;
         }
     }

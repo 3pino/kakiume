@@ -690,6 +690,7 @@ fn plain(field: &str, separator: Option<char>) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Chord;
     use crate::config::{self, RomajiRule};
 
     fn load(source: &str) -> Result<crate::config::Settings, String> {
@@ -706,33 +707,33 @@ mod tests {
         )
         .unwrap();
         // An empty item of the kept inputs: that key keeps nothing.
-        assert_eq!(settings.romaji["gg"], RomajiRule::Carry { output: "u".into(), pending: "a".into() });
-        assert_eq!(settings.romaji["hh"], RomajiRule::Output("v".into()));
-        assert_eq!(settings.romaji["jj"], RomajiRule::Carry { output: "w".into(), pending: "c".into() });
+        assert_eq!(settings.romaji_rule("gg"), Some(&RomajiRule::Carry { output: "u".into(), pending: Chord::tokens_from_str("a") }));
+        assert_eq!(settings.romaji_rule("hh"), Some(&RomajiRule::Output("v".into())));
+        assert_eq!(settings.romaji_rule("jj"), Some(&RomajiRule::Carry { output: "w".into(), pending: Chord::tokens_from_str("c") }));
         // The 1st item of each field goes with the 1st of the others (no combinations).
-        assert_eq!(settings.romaji.get("kt"), None);
-        assert_eq!(settings.romaji["q"], RomajiRule::Output("x".into()));
-        assert_eq!(settings.romaji["w"], RomajiRule::Output("y".into()));
+        assert_eq!(settings.romaji_rule("kt"), None);
+        assert_eq!(settings.romaji_rule("q"), Some(&RomajiRule::Output("x".into())));
+        assert_eq!(settings.romaji_rule("w"), Some(&RomajiRule::Output("y".into())));
         // One output or one kept input stands for all the keys (`B` is typed text: `b`).
-        assert_eq!(settings.romaji["cc"], RomajiRule::Carry { output: "っ".into(), pending: "b".into() });
-        assert_eq!(settings.romaji["sa"], RomajiRule::Output("さ".into()));
-        assert_eq!(settings.romaji["so"], RomajiRule::Output("そ".into()));
+        assert_eq!(settings.romaji_rule("cc"), Some(&RomajiRule::Carry { output: "っ".into(), pending: Chord::tokens_from_str("b") }));
+        assert_eq!(settings.romaji_rule("sa"), Some(&RomajiRule::Output("さ".into())));
+        assert_eq!(settings.romaji_rule("so"), Some(&RomajiRule::Output("そ".into())));
         assert_eq!(
-            settings.romaji["kk"],
-            RomajiRule::Carry { output: "っ".into(), pending: "k".into() }
+            settings.romaji_rule("kk"),
+            Some(&RomajiRule::Carry { output: "っ".into(), pending: Chord::tokens_from_str("k") })
         );
-        assert_eq!(settings.romaji["tt"], RomajiRule::Carry { output: "っ".into(), pending: "t".into() });
-        assert_eq!(settings.romaji["1"], RomajiRule::Output("1".into()));
-        assert_eq!(settings.romaji["n-"], RomajiRule::Carry { output: "ん".into(), pending: "-".into() });
+        assert_eq!(settings.romaji_rule("tt"), Some(&RomajiRule::Carry { output: "っ".into(), pending: Chord::tokens_from_str("t") }));
+        assert_eq!(settings.romaji_rule("1"), Some(&RomajiRule::Output("1".into())));
+        assert_eq!(settings.romaji_rule("n-"), Some(&RomajiRule::Carry { output: "ん".into(), pending: Chord::tokens_from_str("-") }));
     }
 
     #[test]
     fn spaces_separate_fields_like_tabs_and_comments_are_skipped() {
         let settings = load("# comment\n\n  ka   か  # trailing\n").unwrap();
-        assert_eq!(settings.romaji["ka"], RomajiRule::Output("か".into()));
+        assert_eq!(settings.romaji_rule("ka"), Some(&RomajiRule::Output("か".into())));
         // A # that is the output itself is written \#.
         let settings = load("ka\t\\#\n").unwrap();
-        assert_eq!(settings.romaji["ka"], RomajiRule::Output("#".into()));
+        assert_eq!(settings.romaji_rule("ka"), Some(&RomajiRule::Output("#".into())));
     }
 
     #[test]
@@ -741,8 +742,8 @@ mod tests {
             "l>d\tない\t@fixed\nl>k\t感じ\t@reading=かんじ\nzz\tない\t@convert=false @restruct\nl>r\tかえりたい|かえたい\nzx\t漢字\t@reading=かんじ\n",
         )
         .unwrap();
-        assert_eq!(settings.chords.len(), 3); // zz and zx are key sequences, the others are combinations.
-        assert!(matches!(settings.romaji["zz"], RomajiRule::Text(ref t) if !t.convert && t.merge));
+        assert_eq!(settings.romaji.len(), 5);
+        assert!(matches!(settings.romaji_rule("zz"), Some(RomajiRule::Text(ref t)) if !t.convert && t.merge));
     }
 
     #[test]
@@ -779,7 +780,7 @@ mod tests {
         let document = parse(source, "t.tsv").unwrap();
         assert_eq!(document.lines[2], Line::Heading);
         assert_eq!(document.to_text(), source);
-        assert_eq!(load(source).unwrap().romaji["ka"], RomajiRule::Output("か".into()));
+        assert_eq!(load(source).unwrap().romaji_rule("ka"), Some(&RomajiRule::Output("か".into())));
         assert!(parse_final("[romaji]\nn\tん\n", "f.tsv").is_err());
     }
 
@@ -789,8 +790,8 @@ mod tests {
         let source = "# the end of the input\nn  ん  # trailing\nNMinus\tー\n";
         let lua = config::execute_source(final_to_lua(source, "f.tsv").unwrap().as_bytes(), "f.tsv").unwrap();
         config::apply_final(&mut settings, &config::returned_table(&lua).unwrap(), "f.tsv").unwrap();
-        assert_eq!(settings.romaji["n"], RomajiRule::Final("ん".into()));
-        assert_eq!(settings.romaji["n-"], RomajiRule::Final("ー".into()));
+        assert_eq!(settings.romaji_rule("n"), Some(&RomajiRule::Final("ん".into())));
+        assert_eq!(settings.romaji_rule("n-"), Some(&RomajiRule::Final("ー".into())));
         for (source, expected) in [
             ("n\tん\nN\tん\n", "f.tsv:2: duplicate key"),
             ("n\tん\tk\n", "f.tsv:1: a final.tsv rule takes only"),
@@ -807,12 +808,12 @@ mod tests {
     fn the_shipped_table_loads() {
         let settings = load(include_str!("../../examples/romaji.tsv")).unwrap();
         assert!(settings.romaji.len() > 250, "{}", settings.romaji.len());
-        assert_eq!(settings.romaji["shi"], RomajiRule::Output("し".into()));
-        assert_eq!(settings.romaji["xtsu"], RomajiRule::Output("っ".into()));
-        assert!(!settings.romaji.contains_key("N"));
+        assert_eq!(settings.romaji_rule("shi"), Some(&RomajiRule::Output("し".into())));
+        assert_eq!(settings.romaji_rule("xtsu"), Some(&RomajiRule::Output("っ".into())));
+        assert!(settings.romaji_rule("N").is_none());
         assert_eq!(
-            settings.romaji["kk"],
-            RomajiRule::Carry { output: "っ".into(), pending: "k".into() }
+            settings.romaji_rule("kk"),
+            Some(&RomajiRule::Carry { output: "っ".into(), pending: Chord::tokens_from_str("k") })
         );
     }
 

@@ -214,10 +214,11 @@ fn space_adopts_aligned_segments_and_manual_choice_survives_late_reply() {
 fn every_commit_route_keeps_the_selection_and_discards_old_inference() {
     for route in 0..5 {
         let mut settings = config::test_settings().unwrap();
-        settings.chords.insert(
-            config::parse_chord("Ctrl>B").unwrap(),
-            KeyOutput::from("後"),
+        settings.romaji.insert(
+            vec![config::parse_chord("Ctrl>B").unwrap()],
+            config::RomajiRule::Output("後".into()),
         );
+        settings.max_key_len = settings.max_key_len.max(1);
         let (mut ctx, _) = context_with_settings(settings, None, false);
         text(&mut ctx, "hashiwowataru");
         drain(&mut ctx);

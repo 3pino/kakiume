@@ -189,7 +189,7 @@ fn binding_has_priority_and_exact_modifiers() {
     text(&mut c, "ka"); // custom twice, because TEXT also enters keyevent
     c.raw.clear();
     c.kana.clear();
-    c.raw.push_str("ka");
+    c.raw.extend(config::Chord::tokens_from_str("ka"));
     down(&mut c, b'L' as u32);
     tap(&mut c, b'C' as u32);
     up(&mut c, b'L' as u32);

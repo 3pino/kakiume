@@ -122,7 +122,7 @@ fn fixed_context_with_real_dictionary() {
     let mut settings = config::test_settings().unwrap();
     settings.dictionary = Some(dict);
     settings.romaji.insert(
-        "zz".into(),
+        config::Chord::tokens_from_str("zz"),
         RomajiRule::Text(TextOutput {
             text: "漢字".into(),
             reading: Some("かんじ".into()),
