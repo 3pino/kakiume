@@ -459,7 +459,7 @@ impl KakiumeContext {
             };
             self.dispatch(&s, None, &mut commit);
             self.sync_neural();
-            return self.output(true, commit);
+            return self.finish_output(true, commit);
         }
         if event.kind == KEY_DOWN {
             if let Some(index) = self.keyboard.index(&event) {
@@ -479,7 +479,7 @@ impl KakiumeContext {
                     self.repeat_key(index, event.modifiers, &mut commit);
                 }
                 self.sync_neural();
-                return self.output(captured, commit);
+                return self.finish_output(captured, commit);
             }
             let captured = self.capture(event);
             let ignore = self.ime_enabled && self.settings.ignore.contains(&event.codepoint);
@@ -506,7 +506,7 @@ impl KakiumeContext {
                     p.claimed = true;
                     p.stopped = true;
                 }
-                return self.output(captured, commit);
+                return self.finish_output(captured, commit);
             }
             if self.ime_enabled {
                 let index = self.keyboard.pressed.len() - 1;
@@ -517,10 +517,10 @@ impl KakiumeContext {
                     self.fire_on_press(index, event.modifiers, &mut commit);
                 }
             }
-            return self.output(captured, commit);
+            return self.finish_output(captured, commit);
         }
         let Some(index) = self.keyboard.index(&event) else {
-            return self.output(false, commit);
+            return self.finish_output(false, commit);
         };
         let press = &self.keyboard.pressed[index];
         let captured = !press.passed;
@@ -546,7 +546,7 @@ impl KakiumeContext {
             }
         }
         self.sync_neural();
-        self.output(captured, commit)
+        self.finish_output(captured, commit)
     }
     // `trigger = "press"`: a plain key does not need to wait for its release. Only
     // keys that can never be part of a combination qualify: no binding names them as

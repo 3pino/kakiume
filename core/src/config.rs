@@ -510,15 +510,26 @@ impl ShiftMode {
     }
 }
 
+/// Cursor-placement rule from `[[autocursor]]` (`（c）` -> match `（）`, move left 1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AutocursorRule {
+    pub text: String,
+    pub before: String,
+    pub after: String,
+    pub chars_after: usize,
+}
+
 #[derive(Default, Debug)]
 pub struct Settings {
     pub romaji: HashMap<Vec<Chord>, RomajiRule>,
     /// `None`: the key that Shift makes is typed as the layout gives it (`!` for Shift+1).
     pub shift_mode: Option<ShiftMode>,
-    /// Groups of symbols that replace each other when converting (`symbols`).
+    /// Groups of symbols that replace each other when converting (`[[candidates]]`).
     pub symbols: Vec<Vec<String>>,
-    /// Groups of opening/closing pairs that replace each other (`brackets`).
-    pub brackets: Vec<Vec<(String, String)>>,
+    /// Rules that move the cursor after committing (`[[autocursor]]`).
+    pub autocursor: Vec<AutocursorRule>,
+    /// Compatibility groups of symbols (`[[pairs]]`).
+    pub symbol_pairs: Vec<Vec<String>>,
     pub key_script: Option<KeyScript>,
     pub max_key_len: usize,
     pub bindings: HashMap<(Chord, Context), Command>,
@@ -565,46 +576,170 @@ impl Settings {
         self.romaji.get(&Chord::tokens_from_str(key))
     }
 
-    /// The symbols that replace the one `reading` ends with: its byte length,
-    /// then the symbol itself followed by the rest of its group. The longest
-    /// symbol wins; among equals the first group does. Opening and closing
-    /// brackets of `brackets` form groups of their own, after `symbols`.
-    pub fn symbol_alternatives(&self, reading: &str) -> Option<(usize, Vec<String>)> {
-        let bracket_groups = self.brackets.iter().flat_map(|group| {
-            let mut opens: Vec<&String> = Vec::new();
-            let mut closes: Vec<&String> = Vec::new();
-            for (open, close) in group {
-                if !opens.contains(&open) {
-                    opens.push(open);
+    /// Candidate variants for `reading` from `[[candidates]]` and `[[pairs]]`.
+    /// When `has_japanese` is true, `"ー"`, `"-"`, and `"～"` are left for normal conversion.
+    pub fn symbol_candidates(
+        &self,
+        reading: &str,
+        has_japanese: bool,
+        protect_pair: bool,
+        limit: usize,
+    ) -> Vec<String> {
+        if protect_pair || self.symbols.is_empty() || limit == 0 {
+            return Vec::new();
+        }
+        let matches = self.find_symbol_matches(reading, has_japanese);
+        if matches.is_empty() {
+            return Vec::new();
+        }
+        let mut results = Vec::new();
+        if matches.len() == 1 {
+            let (start, end, choices) = &matches[0];
+            for choice in choices {
+                if results.len() >= limit {
+                    break;
                 }
-                if !closes.contains(&close) {
-                    closes.push(close);
+                results.push(format!("{}{}{}", &reading[..*start], choice, &reading[*end..]));
+            }
+            return results;
+        }
+        let mut chosen: Vec<&str> = Vec::with_capacity(matches.len());
+        let active: Vec<usize> = (0..self.symbol_pairs.len()).collect();
+        self.collect_pair_candidates(reading, &matches, 0, &active, &mut chosen, limit, &mut results);
+        if !results.is_empty() && results[0] != reading {
+            results.retain(|item| item != reading);
+            results.insert(0, reading.to_owned());
+            results.truncate(limit);
+        }
+        results
+    }
+
+    fn find_symbol_matches<'a>(
+        &'a self,
+        reading: &str,
+        has_japanese: bool,
+    ) -> Vec<(usize, usize, Vec<&'a str>)> {
+        let mut matches = Vec::new();
+        let mut pos = 0;
+        while pos < reading.len() {
+            let mut best: Option<&'a str> = None;
+            for group in &self.symbols {
+                for member in group {
+                    if reading[pos..].starts_with(member.as_str())
+                        && best.is_none_or(|old| member.len() > old.len())
+                    {
+                        best = Some(member.as_str());
+                    }
                 }
             }
-            [opens, closes]
-        });
-        let mut best: Option<(&String, Vec<&String>)> = None;
-        let groups = self
-            .symbols
-            .iter()
-            .map(|group| group.iter().collect())
-            .chain(bracket_groups);
-        for group in groups {
-            let group: Vec<&String> = group;
-            for member in &group {
-                let longer = best
-                    .as_ref()
-                    .is_none_or(|(old, _)| member.len() > old.len());
-                if longer && group.len() > 1 && reading.ends_with(member.as_str()) {
-                    best = Some((member, group.clone()));
+            if let Some(sym) = best {
+                if has_japanese && is_japanese_exempt_symbol(sym) {
+                    pos += sym.len();
+                    continue;
+                }
+                let mut choices = vec![sym];
+                for group in &self.symbols {
+                    if group.iter().any(|member| member == sym) {
+                        for member in group {
+                            if !choices.contains(&member.as_str()) {
+                                choices.push(member.as_str());
+                            }
+                        }
+                    }
+                }
+                if choices.len() > 1 {
+                    matches.push((pos, pos + sym.len(), choices));
+                }
+                pos += sym.len();
+            } else {
+                let ch = reading[pos..].chars().next().unwrap();
+                pos += ch.len_utf8();
+            }
+        }
+        matches
+    }
+
+    fn collect_pair_candidates<'a>(
+        &'a self,
+        reading: &str,
+        matches: &[(usize, usize, Vec<&'a str>)],
+        index: usize,
+        active: &[usize],
+        chosen: &mut Vec<&'a str>,
+        limit: usize,
+        results: &mut Vec<String>,
+    ) {
+        if results.len() >= limit {
+            return;
+        }
+        if index == matches.len() {
+            let mut text = String::new();
+            let mut cursor = 0;
+            for (i, (start, end, _)) in matches.iter().enumerate() {
+                text.push_str(&reading[cursor..*start]);
+                text.push_str(chosen[i]);
+                cursor = *end;
+            }
+            text.push_str(&reading[cursor..]);
+            if !results.contains(&text) {
+                results.push(text);
+            }
+            return;
+        }
+        for &choice in &matches[index].2 {
+            let next_active: Vec<usize> = active
+                .iter()
+                .copied()
+                .filter(|&row| self.symbol_pairs[row].iter().any(|s| s == choice))
+                .collect();
+            if next_active.is_empty() {
+                continue;
+            }
+            chosen.push(choice);
+            self.collect_pair_candidates(reading, matches, index + 1, &next_active, chosen, limit, results);
+            chosen.pop();
+            if results.len() >= limit {
+                break;
+            }
+        }
+    }
+
+    /// Number of characters to move left after committing `committed`, from `[[autocursor]]`.
+    pub fn autocursor_offset(&self, committed: &str) -> usize {
+        let mut best: Option<(usize, usize)> = None;
+        for rule in &self.autocursor {
+            if let Some(start) = committed.rfind(&rule.text) {
+                let end = start + rule.text.len();
+                let chars_after = rule.chars_after + committed[end..].chars().count();
+                let better = best.is_none_or(|(best_end, best_after)| {
+                    end > best_end || (end == best_end && chars_after < best_after)
+                });
+                if better {
+                    best = Some((end, chars_after));
                 }
             }
         }
-        let (member, group) = best?;
-        let others = group.into_iter().filter(|other| *other != member);
-        let choices = std::iter::once(member).chain(others).cloned().collect();
-        Some((member.len(), choices))
+        best.map_or(0, |(_, chars_after)| chars_after)
     }
+}
+
+pub(crate) fn contains_japanese(text: &str) -> bool {
+    text.chars().any(|ch| {
+        ('\u{3041}'..='\u{3096}').contains(&ch)
+            || ('\u{309D}'..='\u{309F}').contains(&ch)
+            || ('\u{30A1}'..='\u{30FA}').contains(&ch)
+            || ('\u{30FD}'..='\u{30FF}').contains(&ch)
+            || ('\u{FF66}'..='\u{FF6F}').contains(&ch)
+            || ('\u{FF71}'..='\u{FF9F}').contains(&ch)
+            || ('\u{3400}'..='\u{4DBF}').contains(&ch)
+            || ('\u{4E00}'..='\u{9FFF}').contains(&ch)
+            || ('\u{F900}'..='\u{FAFF}').contains(&ch)
+            || ch == '々'
+    })
+}
+
+fn is_japanese_exempt_symbol(sym: &str) -> bool {
+    matches!(sym, "ー" | "-" | "～")
 }
 
 fn home() -> Result<PathBuf, String> {
@@ -884,6 +1019,16 @@ pub fn migrate_lua_settings(lua: &Path, json: &Path) -> Result<(), String> {
 /// Sets a text field of a `settings.jsonc` (`romaji`, ...) and writes the file back. Only that value
 /// changes: the other fields, the comments and the layout stay as they are.
 pub fn set_setting(path: &Path, field: &str, text: &str) -> Result<(), String> {
+    let quoted = serde_json::Value::String(text.to_owned()).to_string();
+    set_setting_raw(path, field, &quoted)
+}
+
+/// Sets a field of a `settings.jsonc` to `null` (disabling an optional setting like `symbols`).
+pub fn clear_setting(path: &Path, field: &str) -> Result<(), String> {
+    set_setting_raw(path, field, "null")
+}
+
+fn set_setting_raw(path: &Path, field: &str, raw_value: &str) -> Result<(), String> {
     if !is_json(path) {
         return Err(format!("{}: only a settings.jsonc can be changed here", path.display()));
     }
@@ -899,12 +1044,11 @@ pub fn set_setting(path: &Path, field: &str, text: &str) -> Result<(), String> {
     };
     let chars: Vec<char> = original.chars().collect();
     let blank: Vec<char> = blank_jsonc(&original).chars().collect();
-    let quoted = serde_json::Value::String(text.to_owned()).to_string();
     let (found, last_end) = top_level_value(&blank, field);
     let mut out: String;
     if let Some((start, end)) = found {
         out = chars[..start].iter().collect();
-        out.push_str(&quoted);
+        out.push_str(raw_value);
         out.extend(&chars[end..]);
     } else {
         // A new field after the last one (or inside empty braces).
@@ -913,12 +1057,12 @@ pub fn set_setting(path: &Path, field: &str, text: &str) -> Result<(), String> {
         match last_end {
             Some(end) => {
                 out = chars[..end].iter().collect();
-                out.push_str(&format!(",\n  {key}: {quoted}"));
+                out.push_str(&format!(",\n  {key}: {raw_value}"));
                 out.extend(&chars[end..]);
             }
             None => {
                 out = chars[..close].iter().collect();
-                out.push_str(&format!("\n  {key}: {quoted}\n"));
+                out.push_str(&format!("\n  {key}: {raw_value}\n"));
                 out.extend(&chars[close..]);
             }
         }
@@ -979,7 +1123,6 @@ const DEFAULT_ROMAJI: &str = include_str!("../../examples/romaji.tsv");
 #[cfg(test)]
 const DEFAULT_FINAL: &str = include_str!("../../examples/final.tsv");
 
-#[cfg(test)]
 const DEFAULT_SYMBOLS: &str = include_str!("../../examples/symbols.tsv");
 
 #[cfg(test)]
@@ -1109,7 +1252,7 @@ fn load_final(path: &Path, result: &mut Settings) -> Result<(), String> {
     apply_final(result, &returned_table(&lua)?, &name)
 }
 
-// `symbols.tsv`: the groups of symbols and of bracket pairs that replace each other when converting.
+// `symbols.tsv`: candidates, autocursor rules, and pair combinations.
 fn load_symbols(path: &Path, result: &mut Settings) -> Result<(), String> {
     let name = path.display().to_string();
     if !is_tsv(path) {
@@ -1117,16 +1260,21 @@ fn load_symbols(path: &Path, result: &mut Settings) -> Result<(), String> {
     }
     let source = read_text(path)?;
     let lua = execute_source(crate::romaji_tsv::symbols_to_lua(&source, &name)?.as_bytes(), &name)?;
-    let (symbols, brackets) = parse_symbol_groups(&returned_table(&lua)?, &name)?;
+    let (symbols, autocursor, pairs) = parse_symbol_groups(&returned_table(&lua)?, &name)?;
     result.symbols = symbols;
-    result.brackets = brackets;
+    result.autocursor = autocursor;
+    result.symbol_pairs = pairs;
     Ok(())
 }
 
-pub(crate) type SymbolGroups = (Vec<Vec<String>>, Vec<Vec<(String, String)>>);
+pub(crate) type SymbolGroups = (Vec<Vec<String>>, Vec<AutocursorRule>, Vec<Vec<String>>);
 
 pub(crate) fn parse_symbol_groups(root: &Table, name: &str) -> Result<SymbolGroups, String> {
-    Ok((parse_symbols(root, name)?, parse_brackets(root, name)?))
+    Ok((
+        parse_symbols(root, name)?,
+        parse_autocursor(root, name)?,
+        parse_pairs(root, name)?,
+    ))
 }
 
 pub(crate) fn returned_table(lua: &Lua) -> Result<Table, String> {
@@ -1371,7 +1519,8 @@ pub(crate) fn apply_romaji(result: &mut Settings, root: &Table, name: &str) -> R
     };
     apply_final(result, root, name)?;
     result.symbols = parse_symbols(root, name)?;
-    result.brackets = parse_brackets(root, name)?;
+    result.autocursor = parse_autocursor(root, name)?;
+    result.symbol_pairs = parse_pairs(root, name)?;
     Ok(())
 }
 
@@ -1461,30 +1610,85 @@ fn parse_symbols(root: &Table, name: &str) -> Result<Vec<Vec<String>>, String> {
     Ok(groups)
 }
 
-// `brackets = {{{"（", "）"}, {"｟", "｠"}}, ...}`: groups of opening/closing pairs that
-// replace each other when converting.
-fn parse_brackets(root: &Table, name: &str) -> Result<Vec<Vec<(String, String)>>, String> {
-    let list = match root.get::<Value>("brackets").map_err(|e| e.to_string())? {
+// `autocursor = {"（c）", "{C}", ...}`: substring patterns with `c`/`C` cursor marker.
+fn parse_autocursor(root: &Table, name: &str) -> Result<Vec<AutocursorRule>, String> {
+    let list = match root.get::<Value>("autocursor").map_err(|e| e.to_string())? {
         Value::Nil => return Ok(Vec::new()),
         Value::Table(list) => list,
-        _ => return Err(format!("{name}: brackets must be a list of groups")),
+        _ => return Err(format!("{name}: autocursor must be a list of patterns")),
+    };
+    let mut rules = Vec::new();
+    for item in dense_list(list, "autocursor").map_err(|e| format!("{name}: {e}"))? {
+        let pattern = match item {
+            Value::String(s) => s.to_str().map_err(|e| e.to_string())?.to_owned(),
+            _ => return Err(format!("{name}: autocursor entry must be a string")),
+        };
+        let mut cursor_pos: Option<(usize, usize)> = None;
+        for (byte_at, ch) in pattern.char_indices() {
+            if matches!(ch, 'c' | 'C') {
+                if cursor_pos.is_some() {
+                    return Err(format!(
+                        "{name}: autocursor entry must contain one 'c' or 'C': {pattern:?}"
+                    ));
+                }
+                cursor_pos = Some((byte_at, byte_at + ch.len_utf8()));
+            }
+        }
+        let Some((start, end)) = cursor_pos else {
+            return Err(format!(
+                "{name}: autocursor entry must contain 'c' or 'C': {pattern:?}"
+            ));
+        };
+        let before = pattern[..start].to_owned();
+        let after = pattern[end..].to_owned();
+        let text = format!("{before}{after}");
+        if text.is_empty() {
+            return Err(format!(
+                "{name}: autocursor entry needs text around 'c': {pattern:?}"
+            ));
+        }
+        let chars_after = after.chars().count();
+        rules.push(AutocursorRule {
+            text,
+            before,
+            after,
+            chars_after,
+        });
+    }
+    Ok(rules)
+}
+
+// `pairs = {{"（", "）"}, {"。", "、", "！", "？"}, ...}`: symbol combinations allowed together.
+fn parse_pairs(root: &Table, name: &str) -> Result<Vec<Vec<String>>, String> {
+    let list = match root.get::<Value>("pairs").map_err(|e| e.to_string())? {
+        Value::Nil => return Ok(Vec::new()),
+        Value::Table(list) => list,
+        _ => return Err(format!("{name}: pairs must be a list of groups")),
     };
     let mut groups = Vec::new();
-    for group in dense_list(list, "brackets").map_err(|e| format!("{name}: {e}"))? {
-        let Value::Table(group) = group else {
-            return Err(format!("{name}: a brackets group must be a list of pairs"));
+    for group in dense_list(list, "pairs").map_err(|e| format!("{name}: {e}"))? {
+        let Value::Table(table) = group else {
+            return Err(format!("{name}: a pairs group must be a list of symbols"));
         };
-        let mut pairs: Vec<(String, String)> = Vec::new();
-        for pair in dense_list(group, "a brackets group").map_err(|e| format!("{name}: {e}"))? {
-            let pair = string_list(pair, "a bracket pair", name)?;
-            let [open, close] = <[String; 2]>::try_from(pair)
-                .map_err(|_| format!("{name}: a bracket pair must be {{open, close}}"))?;
-            if pairs.contains(&(open.clone(), close.clone())) {
-                return Err(format!("{name}: duplicate bracket pair {open}{close}"));
+        let mut symbols: Vec<String> = Vec::new();
+        for value in dense_list(table, "a pairs group").map_err(|e| format!("{name}: {e}"))? {
+            let text = match value {
+                Value::String(s) => s.to_str().map_err(|e| e.to_string())?.to_owned(),
+                _ => return Err(format!("{name}: invalid symbol in pairs group")),
+            };
+            if text.is_empty() {
+                return Err(format!("{name}: empty symbol in pairs group"));
             }
-            pairs.push((open, close));
+            if !symbols.contains(&text) {
+                symbols.push(text);
+            }
         }
-        groups.push(pairs);
+        if symbols.len() < 2 {
+            return Err(format!(
+                "{name}: a pairs group needs at least 2 symbols: {symbols:?}"
+            ));
+        }
+        groups.push(symbols);
     }
     Ok(groups)
 }
@@ -1758,6 +1962,17 @@ pub fn check_romaji(source: &str, name: &str) -> Result<(), String> {
     apply_romaji(&mut defaults()?, &returned_table(&lua)?, name)
 }
 
+/// Checks the text of a `symbols.tsv` the way loading it would (the tool checks while it edits).
+pub fn check_symbols(source: &str, name: &str) -> Result<(), String> {
+    let lua = execute_source(crate::romaji_tsv::symbols_to_lua(source, name)?.as_bytes(), name)?;
+    parse_symbol_groups(&returned_table(&lua)?, name).map(|_| ())
+}
+
+/// The bundled standard `examples/symbols.tsv` text.
+pub fn default_symbols() -> &'static str {
+    DEFAULT_SYMBOLS
+}
+
 /// Reads only the file locations from settings.jsonc; never loads dictionaries
 /// or models.
 pub fn personal_files(path: &Path) -> Result<PersonalFiles, String> {
@@ -1836,7 +2051,7 @@ pub(crate) fn test_settings() -> Result<Settings, String> {
     apply_final(&mut settings, &returned_table(&lua)?, "test final.tsv")?;
     let source = crate::romaji_tsv::symbols_to_lua(DEFAULT_SYMBOLS, "examples/symbols.tsv")?;
     let lua = execute_source(source.as_bytes(), "test symbols.tsv")?;
-    (settings.symbols, settings.brackets) =
+    (settings.symbols, settings.autocursor, settings.symbol_pairs) =
         parse_symbol_groups(&returned_table(&lua)?, "test symbols.tsv")?;
     Ok(settings)
 }
@@ -2287,22 +2502,42 @@ mod tests {
     }
 
     #[test]
-    fn symbols_and_brackets_offer_their_group_whichever_member_was_typed() {
+    fn symbols_and_pairs_follow_candidates_autocursor_and_japanese_exception() {
         let settings = test_settings().unwrap();
-        let alternatives = |reading: &str| {
-            settings
-                .symbol_alternatives(reading)
-                .map(|(length, choices)| (length, choices.join("")))
+        let candidates = |reading: &str| {
+            settings.symbol_candidates(reading, contains_japanese(reading), false, 20)
         };
-        assert_eq!(alternatives("あ"), None);
-        assert_eq!(alternatives("あ！"), Some((3, "！‼❗".into())));
-        // A member other than the first one is the one that leads.
-        assert_eq!(alternatives("あ‼"), Some((3, "‼！❗".into())));
-        // Brackets alone replace each other by their side, in the order of their group.
-        assert_eq!(alternatives("（"), Some((3, "（｟〘〖".into())));
-        assert_eq!(alternatives("」"), Some((3, "」｣』］】〕〙〗".into())));
-        // A symbol of two groups belongs to the one written first.
-        assert_eq!(alternatives("〘"), Some((3, "〘（｟〖".into())));
+        assert_eq!(candidates("あ"), Vec::<String>::new());
+        assert_eq!(candidates("あ！"), vec!["あ！", "あ‼", "あ❗", "あ!"]);
+        // A member other than the first one leads, followed by the rest in order.
+        assert_eq!(candidates("あ‼"), vec!["あ‼", "あ！", "あ❗", "あ!"]);
+        // Single bracket or symbol expands across every matching candidates group.
+        assert_eq!(candidates("（"), vec!["（", "｟", "〘", "〖", "("]);
+        assert_eq!(candidates("」"), vec!["」", "｣", "』", "］", "】", "〕", "〙", "〗", "]"]);
+        assert_eq!(
+            candidates("〘"),
+            vec!["〘", "（", "｟", "〖", "(", "「", "｢", "『", "［", "【", "〔", "["]
+        );
+        // Multiple symbols are constrained by [[pairs]].
+        assert_eq!(candidates("！？"), vec!["！？", "❗❓", "!?"]);
+        assert_eq!(candidates("（）"), vec!["（）", "｟｠", "〘〙", "〖〗", "()"]);
+        assert_eq!(
+            candidates("「」"),
+            vec!["「」", "｢｣", "『』", "［］", "【】", "〔〕", "〘〙", "〖〗", "[]"]
+        );
+        // "ー", "-", "～" are skipped when the input contains Japanese, while still active alone.
+        assert_eq!(candidates("ー"), vec!["ー", "－", "-"]);
+        assert_eq!(candidates("～"), vec!["～", "~"]);
+        assert_eq!(candidates("あー"), Vec::<String>::new());
+        assert_eq!(candidates("あ～"), Vec::<String>::new());
+        assert_eq!(candidates("あ-"), Vec::<String>::new());
+        assert_eq!(candidates("あー！"), vec!["あー！", "あー‼", "あー❗", "あー!"]);
+        // Autocursor matches substrings without c/C.
+        assert_eq!(settings.autocursor_offset("（）"), 1);
+        assert_eq!(settings.autocursor_offset("あ「」"), 1);
+        assert_eq!(settings.autocursor_offset("{}"), 1);
+        assert_eq!(settings.autocursor_offset("（あ）"), 0);
+
         let lua = execute_source(
             "return {romaji={}, symbols={{'ab', 'a', 'x'}, {'b', 'y'}}}".as_bytes(),
             "longest",
@@ -2312,8 +2547,8 @@ mod tests {
         apply_romaji(&mut custom, &returned_table(&lua).unwrap(), "longest").unwrap();
         // The longest member wins: ab, not b.
         assert_eq!(
-            custom.symbol_alternatives("あab"),
-            Some((2, vec!["ab".to_owned(), "a".to_owned(), "x".to_owned()]))
+            custom.symbol_candidates("あab", true, false, 9),
+            vec!["あab", "あa", "あx"]
         );
     }
 
@@ -2324,8 +2559,9 @@ mod tests {
         assert!(bundled.romaji.len() > 180); // Basic syllables and continuation rules live in Lua.
         assert_eq!(bundled.romaji_rule("do"), Some(&RomajiRule::Output("ど".into())));
         assert_eq!(bundled.romaji_rule("-"), Some(&RomajiRule::Output("ー".into())));
-        assert!(bundled.symbols.contains(&vec!["ー".into(), "－".into()]));
-        assert_eq!(bundled.brackets.len(), 2);
+        assert!(bundled.symbols.contains(&vec!["ー".into(), "－".into(), "-".into()]));
+        assert!(!bundled.autocursor.is_empty());
+        assert!(!bundled.symbol_pairs.is_empty());
         assert_eq!(bundled.romaji_rule("xtsu"), Some(&RomajiRule::Output("っ".into())));
         assert_eq!(bundled.romaji_rule("n"), Some(&RomajiRule::Final("ん".into())));
         assert_eq!(
@@ -2495,14 +2731,14 @@ mod tests {
             ("return {romaji = {}, symbols = {{'！', [3] = '‼'}}}", "dense"),
             ("return {romaji = {}, symbols = {{'！', 5}}}", "invalid romaji value"),
             ("return {romaji = {}, symbols = '！'}", "list of groups"),
-            ("return {romaji = {}, brackets = {{}}}", "non-empty"),
-            ("return {romaji = {}, brackets = {{{'「'}}}}", "{open, close}"),
-            ("return {romaji = {}, brackets = {{{'「', '」', '余'}}}}", "{open, close}"),
-            (
-                "return {romaji = {}, brackets = {{{'「', '」'}, {'「', '」'}}}}",
-                "duplicate bracket pair",
-            ),
-            ("return {romaji = {}, brackets = {'「」'}}", "list of pairs"),
+            ("return {romaji = {}, autocursor = {{}}}", "string"),
+            ("return {romaji = {}, autocursor = {'（）'}}", "contain 'c'"),
+            ("return {romaji = {}, autocursor = {'c'}}", "around 'c'"),
+            ("return {romaji = {}, autocursor = {'（cc）'}}", "one 'c'"),
+            ("return {romaji = {}, autocursor = '（）'}", "list of patterns"),
+            ("return {romaji = {}, pairs = {{}}}", "non-empty"),
+            ("return {romaji = {}, pairs = {{'「'}}}", "at least 2"),
+            ("return {romaji = {}, pairs = {'「」'}}", "list of symbols"),
         ] {
             fs::write(dir.join("romaji.lua"), source).unwrap();
             assert!(load(&path, false).unwrap_err().contains(error), "{source}");

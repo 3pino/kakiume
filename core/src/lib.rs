@@ -12,8 +12,8 @@ mod search;
 mod segmenter;
 pub mod userdict;
 pub use config::{
-    check_romaji, default_path, key_names, migrate_lua_settings, personal_files, set_setting,
-    PersonalFiles,
+    check_romaji, check_symbols, clear_setting, default_path, default_symbols, key_names,
+    migrate_lua_settings, personal_files, set_setting, PersonalFiles,
 };
 pub use dictionary::Dictionary;
 pub use keyboard::ForwardEvent;
@@ -186,6 +186,29 @@ impl KakiumeContext {
             focus_start,
             focus_len,
         }
+    }
+    pub(crate) fn finish_output(&mut self, consumed: bool, commit: String) -> Output {
+        let out = self.output(consumed, commit);
+        if !out.commit.is_empty() && out.preedit.is_empty() {
+            let move_left = self.settings.autocursor_offset(&out.commit);
+            for _ in 0..move_left {
+                self.keyboard.forward.push_back(ForwardEvent {
+                    kind: KEY_DOWN,
+                    codepoint: config::LEFT_KEY,
+                    modifiers: 0,
+                    physical: 0,
+                    base: 0,
+                });
+                self.keyboard.forward.push_back(ForwardEvent {
+                    kind: KEY_UP,
+                    codepoint: config::LEFT_KEY,
+                    modifiers: 0,
+                    physical: 0,
+                    base: 0,
+                });
+            }
+        }
+        out
     }
 }
 impl Default for KakiumeContext {

@@ -8,6 +8,7 @@ mod commands;
 mod ime;
 mod options;
 mod romaji;
+mod symbols;
 
 use commands::Files;
 use tauri::{image::Image, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
@@ -64,6 +65,14 @@ fn main() {
             romaji::romaji_open,
             romaji::romaji_tables,
             romaji::romaji_select,
+            symbols::symbols_load,
+            symbols::symbols_default,
+            symbols::symbols_check,
+            symbols::symbols_save,
+            symbols::symbols_stamp,
+            symbols::symbols_open,
+            symbols::symbols_enable,
+            symbols::symbols_disable,
             ime::reload_ime,
             commands::open_settings,
             commands::open_devtools,

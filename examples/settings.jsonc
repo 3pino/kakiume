@@ -3,7 +3,7 @@
 // パスは、このファイルのあるフォルダーからの相対パス・絶対パス・~/... で書く。
 // 書き方は docs/configuration.md を参照。
 {
-  // 文字変換表（必須）。~/.kakiume に何枚か置いて、kakiume ツールで選べる
+  // 文字変換表（必須）。~/.kakiume に置いておけば、kakiume ツールから選択することも可能。
   "romaji": "romaji.tsv",
   // 入力の末尾だけで使う規則
   "final": "final.tsv",

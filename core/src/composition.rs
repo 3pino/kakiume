@@ -876,55 +876,15 @@ impl KakiumeContext {
     }
 
     pub(super) fn choices(&self, reading: &str, protect_pair: bool, index: usize) -> Vec<String> {
-        let mut candidates = Vec::new();
         let limit = self.settings.conversion.candidates;
-        let brackets = &self.settings.brackets;
-        // The bracket pair the reading ends with, as the innermost match: the
-        // pair itself first, then the other pairs of its group.
-        let matched_pair = brackets
-            .iter()
-            .flat_map(|group| group.iter().map(move |pair| (group, pair)))
-            .filter_map(|(group, (open, close))| {
-                let before_close = reading.strip_suffix(close.as_str())?;
-                let start = before_close.rfind(open.as_str())?;
-                let inside = &before_close[start + open.len()..];
-                // Do not wrap an unmatched or nested bracket in mismatched alternatives.
-                if inside.contains(open.as_str()) || inside.contains(close.as_str()) {
-                    return None;
-                }
-                Some((start, inside, group, (open, close)))
-            })
-            .max_by_key(|(start, ..)| *start);
-        if let Some((start, inside, group, matched)) = matched_pair {
-            let prefix = &reading[..start];
-            candidates.extend(
-                std::iter::once(matched)
-                    .chain(
-                        group
-                            .iter()
-                            .map(|(open, close)| (open, close))
-                            .filter(|pair| *pair != matched),
-                    )
-                    .map(|(open, close)| format!("{prefix}{open}{inside}{close}")),
-            );
-        } else {
-            // If a closing symbol follows an opener, replacing only the closing
-            // half could produce invalid combinations such as 【」.
-            let unmatched_pair = brackets.iter().flatten().any(|(_, close)| {
-                reading.strip_suffix(close.as_str()).is_some_and(|before| {
-                    brackets
-                        .iter()
-                        .flatten()
-                        .any(|(open, _)| before.contains(open.as_str()))
-                })
-            });
-            if !unmatched_pair && !protect_pair {
-                if let Some((length, choices)) = self.settings.symbol_alternatives(reading) {
-                    let prefix = &reading[..reading.len() - length];
-                    candidates.extend(choices.iter().map(|choice| format!("{prefix}{choice}")));
-                }
-            }
-        }
+        let has_japanese = crate::config::contains_japanese(reading)
+            || self
+                .segments
+                .iter()
+                .any(|segment| crate::config::contains_japanese(&segment.reading));
+        let mut candidates =
+            self.settings
+                .symbol_candidates(reading, has_japanese, protect_pair, limit);
         let learned = self.learned();
         let user = self.user_words();
         let before = self.clause_before(index);
@@ -1012,12 +972,13 @@ impl KakiumeContext {
             .collect();
         let protect_pair = self
             .settings
-            .brackets
+            .autocursor
             .iter()
-            .flatten()
-            .any(|(open, close)| {
-                (reading.ends_with(close.as_str()) && before.contains(open.as_str()))
-                    || (reading.ends_with(open.as_str()) && after.contains(close.as_str()))
+            .filter(|rule| !rule.before.is_empty() && !rule.after.is_empty())
+            .any(|rule| {
+                (reading.ends_with(rule.after.as_str()) && before.contains(rule.before.as_str()))
+                    || (reading.ends_with(rule.before.as_str())
+                        && after.contains(rule.after.as_str()))
             });
         let alternatives = &self.segments[index].alternatives;
         let mut candidates = if alternatives.is_empty() {

@@ -17,6 +17,8 @@ pub struct Files {
     pub history: Option<Result<learning::Store, String>>,
     /// The character table chosen on the page since the tool started (`settings.jsonc` has it too).
     romaji_choice: Mutex<Option<PathBuf>>,
+    /// The symbols table enabled/disabled on the page since the tool started.
+    symbols_choice: Mutex<Option<Option<PathBuf>>>,
 }
 
 impl Files {
@@ -41,6 +43,7 @@ impl Files {
             files,
             history,
             romaji_choice: Mutex::new(None),
+            symbols_choice: Mutex::new(None),
         }
     }
 
@@ -70,6 +73,37 @@ impl Files {
         Ok(())
     }
 
+    /// The symbols table now in use, or `None` when disabled.
+    pub fn symbols(&self) -> Option<PathBuf> {
+        if let Some(choice) = self.symbols_choice.lock().ok()?.clone() {
+            return choice;
+        }
+        self.files.as_ref().ok()?.symbols.clone()
+    }
+
+    /// Enables symbol input in `settings.jsonc` (`"symbols": "symbols.tsv"`), creating `symbols.tsv`
+    /// from the bundled standard table when it does not exist yet.
+    pub fn enable_symbols(&self) -> Result<PathBuf, String> {
+        let settings = self.settings_path.as_deref().ok_or("設定ファイルの場所がわかりません")?;
+        let folder = settings.parent().ok_or("設定フォルダーの場所がわかりません")?;
+        let target = folder.join("symbols.tsv");
+        if !target.exists() {
+            std::fs::write(&target, kakiume_core::default_symbols())
+                .map_err(|error| format!("{}: {error}", target.display()))?;
+        }
+        kakiume_core::set_setting(settings, "symbols", "symbols.tsv")?;
+        *self.symbols_choice.lock().map_err(|e| e.to_string())? = Some(Some(target.clone()));
+        Ok(target)
+    }
+
+    /// Disables symbol input in `settings.jsonc` (`"symbols": null`).
+    pub fn disable_symbols(&self) -> Result<(), String> {
+        let settings = self.settings_path.as_deref().ok_or("設定ファイルの場所がわかりません")?;
+        kakiume_core::clear_setting(settings, "symbols")?;
+        *self.symbols_choice.lock().map_err(|e| e.to_string())? = Some(None);
+        Ok(())
+    }
+
     fn user_dictionary(&self) -> Option<&Path> {
         self.files.as_ref().ok()?.user_dictionary.as_deref()
     }
@@ -88,6 +122,7 @@ pub struct Paths {
     learning: Option<String>,
     user_dictionary: Option<String>,
     dictionary: Option<String>,
+    symbols: Option<String>,
     /// Why settings.jsonc could not be read.
     error: Option<String>,
 }
@@ -127,6 +162,7 @@ pub fn start(files: State<Files>) -> Start {
             learning,
             user_dictionary,
             dictionary,
+            symbols: text(files.symbols().as_deref()),
             error,
         },
         pos_labels: userdict::Pos::ALL.iter().map(|pos| pos.label()).collect(),

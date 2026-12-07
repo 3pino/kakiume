@@ -239,16 +239,32 @@ fn default_and_text_keep_romaji_and_symbols() {
     tap(&mut c, b'?' as u32);
     assert_eq!(c.preedit(), "！？");
     tap(&mut c, 32);
-    // Each symbol offers its group; there is no candidate for the pair (⁉ is the user dictionary's job).
-    assert_eq!(c.candidates()[..3], ["！？", "！⁇", "！❓"]);
+    // Pairs restrict multi-symbol candidates to compatible sets.
+    assert_eq!(c.candidates(), ["！？", "❗❓", "!?"]);
     assert!(!c.candidates().contains(&"⁉".into()));
     tap(&mut c, 32);
-    assert_eq!(tap(&mut c, config::ENTER_KEY).commit, "！⁇");
+    assert_eq!(tap(&mut c, config::ENTER_KEY).commit, "❗❓");
     let mut c = KakiumeContext::default();
     tap(&mut c, b'[' as u32);
     tap(&mut c, b']' as u32);
     tap(&mut c, 32);
     assert!(c.candidates().contains(&"【】".into()));
+    // Autocursor moves the caret left into matched brackets on commit.
+    assert_eq!(tap(&mut c, config::ENTER_KEY).commit, "「」");
+    assert_eq!(
+        c.keyboard.forward.iter().map(|e| (e.kind, e.codepoint, e.physical)).collect::<Vec<_>>(),
+        vec![
+            (KEY_DOWN, config::LEFT_KEY, 0),
+            (KEY_UP, config::LEFT_KEY, 0),
+        ]
+    );
+    // Input with Japanese leaves "ー", "-", "～" for normal conversion.
+    let mut c = KakiumeContext::default();
+    tap(&mut c, b'A' as u32);
+    tap(&mut c, b'-' as u32);
+    assert_eq!(c.preedit(), "あー");
+    tap(&mut c, 32);
+    assert!(!c.candidates().contains(&"あ－".into()));
 }
 #[test]
 fn intrinsic_repeat_and_no_extra_release() {

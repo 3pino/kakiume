@@ -3,6 +3,7 @@
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import BookA from '@lucide/svelte/icons/book-a';
+  import Braces from '@lucide/svelte/icons/braces';
   import History from '@lucide/svelte/icons/history';
   import Languages from '@lucide/svelte/icons/languages';
   import Settings from '@lucide/svelte/icons/settings';
@@ -19,6 +20,7 @@
   import { dictionary } from './lib/dictionary.svelte';
   import { loadStart } from './lib/start.svelte';
   import { romaji } from './lib/romaji.svelte';
+  import { symbols } from './lib/symbols.svelte';
   import { ui } from './lib/ui.svelte';
   import { updater } from './lib/updater.svelte';
   import { startUpdateWatch } from './lib/updateWatch';
@@ -27,6 +29,7 @@
   import Register from './components/Register.svelte';
   import RomajiPage from './components/Romaji.svelte';
   import SettingsPage from './components/Settings.svelte';
+  import SymbolsPage from './components/Symbols.svelte';
 
   let start = $state<Start | null>(null);
   let failure = $state<string | null>(null);
@@ -37,6 +40,7 @@
     { id: 'history', label: '学習履歴', icon: History },
     { id: 'dictionary', label: 'ユーザー辞書', icon: BookA },
     { id: 'romaji', label: 'ローマ字表', icon: Languages },
+    { id: 'symbols', label: '記号入力', icon: Braces },
     { id: 'settings', label: '設定', icon: Settings, alert: showUpdateBadge(updater.state) ? UPDATE_BADGE_LABEL : null },
   ]);
 
@@ -79,9 +83,9 @@
     let off: (() => void) | undefined;
     void getCurrentWindow()
       .onCloseRequested((event) => {
-        if (!dictionary.dirty && !romaji.dirty) return;
+        if (!dictionary.dirty && !romaji.dirty && !symbols.dirty) return;
         event.preventDefault();
-        page = dictionary.dirty ? 'dictionary' : 'romaji';
+        page = dictionary.dirty ? 'dictionary' : romaji.dirty ? 'romaji' : 'symbols';
         dictionary.askBeforeClose = true;
       })
       .then((unlisten) => (off = unlisten));
@@ -97,7 +101,10 @@
   });
 
   async function saveAndClose() {
-    const saved = (!dictionary.dirty || (await dictionary.save())) && (!romaji.dirty || (await romaji.save()));
+    const saved =
+      (!dictionary.dirty || (await dictionary.save())) &&
+      (!romaji.dirty || (await romaji.save())) &&
+      (!symbols.dirty || (await symbols.save()));
     if (saved) await api.quit();
     else dictionary.askBeforeClose = false;
   }
@@ -116,6 +123,8 @@
         <Dictionary />
       {:else if page === 'romaji'}
         <RomajiPage />
+      {:else if page === 'symbols'}
+        <SymbolsPage />
       {:else}
         <SettingsPage />
       {/if}
@@ -127,7 +136,7 @@
 {#if dictionary.askBeforeClose}
   <Modal title="未保存の変更" onclose={() => (dictionary.askBeforeClose = false)} width={400}>
     <p class="confirm-message">
-      {[dictionary.dirty ? 'ユーザー辞書' : '', romaji.dirty ? 'ローマ字表' : ''].filter(Boolean).join('と')}の変更が保存されていません。
+      {[dictionary.dirty ? 'ユーザー辞書' : '', romaji.dirty ? 'ローマ字表' : '', symbols.dirty ? '記号入力' : ''].filter(Boolean).join('・')}の変更が保存されていません。
     </p>
     <div class="modal-actions">
       <Button onclick={() => (dictionary.askBeforeClose = false)}>キャンセル</Button>

@@ -9,7 +9,7 @@ Icon=kakiume-tool
 Terminal=false
 Categories=Utility;Settings;
 StartupWMClass=kakiume-tool
-Actions=history;dictionary;romaji;settings;
+Actions=history;dictionary;romaji;symbols;settings;
 
 [Desktop Action history]
 Name=学習履歴...
@@ -22,6 +22,10 @@ Exec=@TOOL@ --page dictionary
 [Desktop Action romaji]
 Name=ローマ字表...
 Exec=@TOOL@ --page romaji
+
+[Desktop Action symbols]
+Name=記号入力...
+Exec=@TOOL@ --page symbols
 
 [Desktop Action settings]
 Name=設定...

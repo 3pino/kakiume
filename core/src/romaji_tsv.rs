@@ -613,78 +613,202 @@ fn lua_string(text: &str) -> String {
 
 // ---- symbols.tsv ----
 
-/// Converts the text of a `symbols.tsv` into the Lua source that `config` reads: `[symbols]` lines are
-/// groups of symbols that replace each other, `[brackets]` lines groups of `open,close` pairs.
-pub(crate) fn symbols_to_lua(source: &str, name: &str) -> Result<String, String> {
+/// Which section of `symbols.tsv` a line belongs to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SymbolSection {
+    #[default]
+    Candidates,
+    Autocursor,
+    Pairs,
+}
+
+impl SymbolSection {
+    pub fn heading(self) -> &'static str {
+        match self {
+            Self::Candidates => "[[candidates]]",
+            Self::Autocursor => "[[autocursor]]",
+            Self::Pairs => "[[pairs]]",
+        }
+    }
+}
+
+/// One line of `symbols.tsv`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SymbolLine {
+    Blank,
+    /// A whole-line `#` comment.
+    Comment(String),
+    /// The `[symbols]` heading.
+    Heading,
+    /// `[[candidates]]`, `[[autocursor]]`, or `[[pairs]]`.
+    Section(SymbolSection),
+    /// A data line of whitespace-separated symbol items.
+    Items {
+        section: SymbolSection,
+        text: String,
+        items: Vec<String>,
+    },
+}
+
+/// Parsed `symbols.tsv` preserving comments, blank lines, and untouched lines.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SymbolsDocument {
+    pub lines: Vec<SymbolLine>,
+}
+
+impl SymbolsDocument {
+    pub fn to_text(&self) -> String {
+        let mut out = String::new();
+        for line in &self.lines {
+            match line {
+                SymbolLine::Blank => {}
+                SymbolLine::Comment(text) | SymbolLine::Items { text, .. } => out.push_str(text),
+                SymbolLine::Heading => out.push_str("[symbols]"),
+                SymbolLine::Section(section) => out.push_str(section.heading()),
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    pub(crate) fn to_lua(&self) -> String {
+        let mut candidates: Vec<String> = Vec::new();
+        let mut autocursor: Vec<String> = Vec::new();
+        let mut pairs: Vec<String> = Vec::new();
+        for line in &self.lines {
+            let SymbolLine::Items { section, items, .. } = line else {
+                continue;
+            };
+            match section {
+                SymbolSection::Candidates => {
+                    candidates.push(list(items.iter().map(|s| lua_string(s))));
+                }
+                SymbolSection::Autocursor => {
+                    for item in items {
+                        autocursor.push(lua_string(item));
+                    }
+                }
+                SymbolSection::Pairs => {
+                    pairs.push(list(items.iter().map(|s| lua_string(s))));
+                }
+            }
+        }
+        let mut out = String::from("return {");
+        if !candidates.is_empty() {
+            let _ = write!(out, "symbols = {},", list(candidates.into_iter()));
+        }
+        if !autocursor.is_empty() {
+            let _ = write!(out, "autocursor = {},", list(autocursor.into_iter()));
+        }
+        if !pairs.is_empty() {
+            let _ = write!(out, "pairs = {},", list(pairs.into_iter()));
+        }
+        out.push('}');
+        out
+    }
+}
+
+/// Formats one item of `symbols.tsv` for writing.
+pub fn escape_symbol(item: &str) -> String {
+    let mut out = String::with_capacity(item.len());
+    let mut chars = item.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            ' ' => out.push_str("\\s"),
+            '\t' => out.push_str("\\t"),
+            '\\' if matches!(chars.peek(), Some('s' | 't' | '\\')) => out.push_str("\\\\"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Reads a `symbols.tsv`.
+pub fn parse_symbols(source: &str, name: &str) -> Result<SymbolsDocument, String> {
     if source.len() > MAX_BYTES {
         return Err(format!("{name}: file exceeds 1 MiB"));
     }
-    let mut symbols: Vec<String> = Vec::new();
-    let mut brackets: Vec<String> = Vec::new();
-    let mut in_brackets = false;
+    let mut document = SymbolsDocument::default();
+    let mut section = SymbolSection::Candidates;
+    let mut has_heading = false;
     for (index, raw) in source.trim_start_matches('\u{feff}').lines().enumerate() {
         let at = |message: String| format!("{name}:{}: {message}", index + 1);
         let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') {
+        if line.is_empty() {
+            document.lines.push(SymbolLine::Blank);
+            continue;
+        }
+        if line.starts_with('#') {
+            document.lines.push(SymbolLine::Comment(line.to_owned()));
+            continue;
+        }
+        if let Some(title) = line.strip_prefix("[[").and_then(|rest| rest.strip_suffix("]]")) {
+            section = match title.trim().to_ascii_lowercase().as_str() {
+                "candidates" => SymbolSection::Candidates,
+                "autocursor" => SymbolSection::Autocursor,
+                "pairs" => SymbolSection::Pairs,
+                other => {
+                    return Err(at(format!(
+                        "unknown section [[{other}]]; use [[candidates]], [[autocursor]], or [[pairs]]"
+                    )));
+                }
+            };
+            document.lines.push(SymbolLine::Section(section));
             continue;
         }
         if let Some(title) = line.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
-            in_brackets = match title.trim().to_ascii_lowercase().as_str() {
-                "symbols" => false,
-                "brackets" => true,
-                other => return Err(at(format!("unknown section [{other}]; use [symbols] or [brackets]"))),
-            };
+            match title.trim().to_ascii_lowercase().as_str() {
+                "symbols" => {
+                    if has_heading {
+                        return Err(at("[symbols] is written once".into()));
+                    }
+                    has_heading = true;
+                    document.lines.push(SymbolLine::Heading);
+                }
+                other => {
+                    return Err(at(format!(
+                        "unknown section [{other}]; use [symbols], [[candidates]], [[autocursor]], or [[pairs]]"
+                    )));
+                }
+            }
             continue;
         }
-        let mut fields = Vec::new();
-        for field in line.split_whitespace() {
-            if field.starts_with('#') {
-                break;
-            }
-            fields.push(field);
-        }
-        if in_brackets {
-            let mut group = Vec::new();
-            for field in fields {
-                let pair = plain(field, Some(',')).map_err(&at)?;
-                let [open, close] = pair.as_slice() else {
-                    return Err(at(format!("a bracket pair is written open,close: {field}")));
-                };
-                group.push(list([lua_string(open), lua_string(close)].into_iter()));
-            }
-            brackets.push(list(group.into_iter()));
-        } else {
-            let mut group = Vec::new();
-            for field in fields {
-                group.push(lua_string(&plain(field, None).map_err(&at)?[0]));
-            }
-            symbols.push(list(group.into_iter()));
-        }
+        let items: Vec<String> = line.split_whitespace().map(unescape_symbol).collect();
+        document.lines.push(SymbolLine::Items {
+            section,
+            text: line.to_owned(),
+            items,
+        });
     }
-    // A file with only one of the two sections is fine.
-    let mut out = String::from("return {");
-    if !symbols.is_empty() {
-        let _ = write!(out, "symbols = {},", list(symbols.into_iter()));
-    }
-    if !brackets.is_empty() {
-        let _ = write!(out, "brackets = {},", list(brackets.into_iter()));
-    }
-    out.push('}');
-    Ok(out)
+    Ok(document)
 }
 
-// A field of symbols.tsv: escapes only (no groups), optionally split at a separator.
-fn plain(field: &str, separator: Option<char>) -> Result<Vec<String>, String> {
-    let mut items = vec![String::new()];
+/// Converts the text of a `symbols.tsv` into the Lua source that `config` reads.
+pub(crate) fn symbols_to_lua(source: &str, name: &str) -> Result<String, String> {
+    Ok(parse_symbols(source, name)?.to_lua())
+}
+
+// A field of symbols.tsv: literal symbols, with only `\s`, `\t`, and `\\` unescaped so a bare `\`
+// (like in `￥ ＼ \`) or `#` works directly without extra escaping.
+fn unescape_symbol(field: &str) -> String {
+    let mut out = String::with_capacity(field.len());
     let mut chars = field.chars();
     while let Some(c) = chars.next() {
-        match c {
-            '\\' => items.last_mut().unwrap().push(escaped(chars.next())?),
-            c if Some(c) == separator => items.push(String::new()),
-            c => items.last_mut().unwrap().push(c),
+        if c == '\\' {
+            match chars.next() {
+                Some('s') => out.push(' '),
+                Some('t') => out.push('\t'),
+                Some('\\') | None => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+            }
+        } else {
+            out.push(c);
         }
     }
-    Ok(items)
+    out
 }
 
 #[cfg(test)]
@@ -846,20 +970,20 @@ mod tests {
     }
 
     #[test]
-    fn symbols_and_brackets() {
-        let lua = symbols_to_lua(
-            "# c\n！ ‼ ❗   # trailing\n[brackets]\n（,） ｟,｠\n\\(,\\) （,）\n",
-            "s.tsv",
-        )
-        .unwrap();
+    fn symbols_sections_and_escaping() {
+        let source = "# c\n[symbols]\n[[candidates]]\n＃\t#\n￥\t＼\t\\\n[[autocursor]]\n（c）\t{C}\n[[pairs]]\n（\t）\n";
+        let lua = symbols_to_lua(source, "s.tsv").unwrap();
         let lua = config::execute_source(lua.as_bytes(), "s.tsv").unwrap();
         let table = config::returned_table(&lua).unwrap();
-        let (symbols, brackets) = config::parse_symbol_groups(&table, "s.tsv").unwrap();
-        assert_eq!(symbols, vec![vec!["！".to_owned(), "‼".into(), "❗".into()]]);
-        assert_eq!(brackets[0][0], ("（".to_owned(), "）".to_owned()));
-        assert_eq!(brackets[1][0], ("(".to_owned(), ")".to_owned()));
+        let (symbols, autocursor, pairs) = config::parse_symbol_groups(&table, "s.tsv").unwrap();
+        assert_eq!(symbols, vec![vec!["＃".to_owned(), "#".into()], vec!["￥".to_owned(), "＼".into(), "\\".into()]]);
+        assert_eq!(autocursor.len(), 2);
+        assert_eq!((autocursor[0].text.as_str(), autocursor[0].chars_after), ("（）", 1));
+        assert_eq!((autocursor[1].text.as_str(), autocursor[1].chars_after), ("{}", 1));
+        assert_eq!(pairs, vec![vec!["（".to_owned(), "）".into()]]);
+        assert_eq!(parse_symbols(source, "s.tsv").unwrap().to_text(), source);
         assert!(symbols_to_lua("！\n", "s.tsv").is_ok()); // the group size is checked by the loader
-        assert!(symbols_to_lua("[brackets]\n「」\n", "s.tsv").unwrap_err().starts_with("s.tsv:2:"));
+        assert!(symbols_to_lua("[[unknown]]\n", "s.tsv").unwrap_err().starts_with("s.tsv:1:"));
         assert!(symbols_to_lua("[romaji]\n", "s.tsv").unwrap_err().contains("unknown section"));
     }
 

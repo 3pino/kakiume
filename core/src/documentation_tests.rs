@@ -258,7 +258,11 @@ fn symbols_fences_in_docs_load_as_symbol_tables() {
             fs::write(fixture.0.join("settings.lua"), "return {romaji='romaji.tsv', symbols='doc.tsv'}").unwrap();
             let settings = config::load(&fixture.0.join("settings.lua"), false)
                 .unwrap_or_else(|error| panic!("{name}: {error}\n{source}"));
-            assert!(!settings.symbols.is_empty() && !settings.brackets.is_empty());
+            assert!(
+                !settings.symbols.is_empty()
+                    && !settings.autocursor.is_empty()
+                    && !settings.symbol_pairs.is_empty()
+            );
             count += 1;
         }
     }

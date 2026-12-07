@@ -1,13 +1,14 @@
 // Rust 側（src-tauri/src/commands.rs）の呼び出し。ファイルを読み書きするのは Rust だけ。
 import { invoke } from '@tauri-apps/api/core';
 
-export type Page = 'history' | 'dictionary' | 'romaji' | 'settings';
+export type Page = 'history' | 'dictionary' | 'romaji' | 'symbols' | 'settings';
 
 export type Paths = {
   settings: string | null;
   learning: string | null;
   userDictionary: string | null;
   dictionary: string | null;
+  symbols: string | null;
   /** settings.jsonc を読めなかった理由 */
   error: string | null;
 };
@@ -53,6 +54,16 @@ export type RomajiTable = { name: string; current: boolean };
 /** キーの名前と、それが表す文字（`At` は `@`） */
 export type KeyName = { name: string; glyph: string | null };
 
+export type SymbolSection = 'candidates' | 'autocursor' | 'pairs';
+export type SymbolLineText = {
+  kind: 'blank' | 'comment' | 'heading' | 'section' | 'items';
+  section: SymbolSection | '';
+  text: string;
+  items: string[];
+  edited: boolean;
+};
+export type SymbolsFile = { path: string; stamp: string; lines: SymbolLineText[] };
+
 export const api = {
   start: () => invoke<Start>('start'),
   /** 学習が無効なら null */
@@ -82,6 +93,15 @@ export const api = {
   romajiTables: () => invoke<RomajiTable[]>('romaji_tables'),
   /** 使う表を切り替える（settings.jsonc の romaji を書き換える）。読み直しは呼び出し側 */
   romajiSelect: (name: string) => invoke<void>('romaji_select', { name }),
+  /** settings.jsonc に symbols がなければ null */
+  symbolsLoad: () => invoke<SymbolsFile | null>('symbols_load'),
+  symbolsDefault: () => invoke<SymbolLineText[]>('symbols_default'),
+  symbolsCheck: (lines: SymbolLineText[]) => invoke<string | null>('symbols_check', { lines }),
+  symbolsSave: (lines: SymbolLineText[]) => invoke<void>('symbols_save', { lines }),
+  symbolsStamp: () => invoke<string | null>('symbols_stamp'),
+  symbolsOpen: () => invoke<void>('symbols_open'),
+  symbolsEnable: () => invoke<void>('symbols_enable'),
+  symbolsDisable: () => invoke<void>('symbols_disable'),
   /**
    * 動いている IME に設定を読み直させる（Linux: fcitx5 の再起動）。`manual`: できなかった（Windows は入力先のアプリを
    * 再起動するしかない）

@@ -5,10 +5,10 @@
 ## 起動
 
 - Windows: タスクバーの入力インジケーター（あ/A）を右クリックし、「学習履歴...」「ユーザー辞書...」「設定...」を選ぶ（[windows.md](windows.md#入力モードの表示とメニュー)）。
-- fcitx5: アプリランチャー・メニューの「kakiume ツール」（右クリックで「学習履歴...」「ユーザー辞書...」「ローマ字表...」「設定...」）から開く（[fcitx5.md](fcitx5.md#入力モードの表示とメニュー)）。
+- fcitx5: アプリランチャー・メニューの「kakiume ツール」（右クリックで「学習履歴...」「ユーザー辞書...」「ローマ字表...」「記号入力...」「設定...」）から開く（[fcitx5.md](fcitx5.md#入力モードの表示とメニュー)）。
 - ツールは 1 つしか開かない。起動済みのときにもう一度起動すると（メニュー・コマンドライン）、新しいウィンドウは作らず、開いているウィンドウを前に出して、求めたページ（`--page`）に切り替える。`--settings` は最初の起動のものを使う。単語登録のウィンドウはこれとは別で、ツールとは独立して開く。
 - キー: 入力中・文節編集中・確定の直後に `Ctrl>F7`（`register_word`）で、語を登録する小さなウィンドウが開く（下記「ユーザー辞書」）。
-- コマンドライン: `kakiume-tool [--page history|dictionary|romaji|settings] [--settings <settings.jsonc>]`。設定ファイルの既定は `~/.kakiume/settings.jsonc`（以前の `settings.json`・`settings.lua` があれば、最初に読むときにこれへ変える。[configuration.md](configuration.md)）。ツールは設定からファイルの場所だけを読み、辞書やモデルは読み込まない。単語登録のウィンドウは `kakiume-tool --register [--reading <ひらがな>] [--surface <表記>] [--settings <settings.jsonc>]`。
+- コマンドライン: `kakiume-tool [--page history|dictionary|romaji|symbols|settings] [--settings <settings.jsonc>]`。設定ファイルの既定は `~/.kakiume/settings.jsonc`（以前の `settings.json`・`settings.lua` があれば、最初に読むときにこれへ変える。[configuration.md](configuration.md)）。ツールは設定からファイルの場所だけを読み、辞書やモデルは読み込まない。単語登録のウィンドウは `kakiume-tool --register [--reading <ひらがな>] [--surface <表記>] [--settings <settings.jsonc>]`。
 
 日本語の表示にはOSのフォントを使う（design-system の `--font`。Windows: Yu Gothic UI／Meiryo、Linux: Noto Sans JP など）。
 
@@ -104,7 +104,11 @@ kakiume-dict add-pos ~/.kakiume/ipadic.kdict /path/to/ipadic-utf8 ~/.kakiume/ipa
 - 編集していない行（コメント・空行を含む）は、書かれていたとおりに残る。編集した行は、セルから書き直す（行末のコメントは残る）。見出しとメモを直したときを除いて、コメントの行（説明）はここでは編集しない。
 - 編集のたびに、IME がファイルを読むときと同じ検査（重複キー・不明なオプションなど）を行い、通らない間は保存できない。保存は、同じフォルダーに一時ファイルを書いて入れ替える（半端なファイルを IME が読まない）。
 - **保存したあとの反映**: Linux は、fcitx5 が設定を起動時に読むので、保存するとツールが fcitx5 を再起動する（KDE Plasma の Wayland では、仮想キーボードを一度オフにしてオンに戻す。それ以外は `fcitx5-remote -r`。fcitx5 が動いていなければ何もしない）。再起動のあいだ、少しのあいだ入力できない。Windows は、入力先のアプリを再起動すると反映される（ツールからはできない）。
-- `final.tsv`（末尾の規則）と `symbols.tsv`（記号・括弧の変換候補）は、まだツールで編集できない。
+- `final.tsv`（末尾の規則）は、まだツールで編集できない。
+
+## 記号入力
+
+`settings.jsonc` の `symbols` に指定した `symbols.tsv`（[romaji.md](romaji.md#symbolstsv)）を編集する。`settings.jsonc` に指定がないときは、「記号入力を有効にする」から標準の `symbols.tsv` を作成して有効にできる（「無効にする」で設定を外せる）。`[[candidates]]`（変換候補）・`[[autocursor]]`（確定後のカーソル位置）・`[[pairs]]`（組み合わせの制約）の 3 つのまとまりごとに、行の追加・削除や各項目の編集ができ、元に戻す・やり直す（Ctrl+Z / Ctrl+Y）・絞り込み・標準に戻す・`tsv を開く` に対応している。保存（Ctrl+S）すると、ローマ字表と同じく検査のうえ一時ファイル経由で書き込み、IME へ反映する。
 
 ## ビルド
 

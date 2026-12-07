@@ -17,7 +17,7 @@
   import { ui } from '../lib/ui.svelte';
   import { updater } from '../lib/updater.svelte';
 
-  const found = paths();
+  const found = $derived(paths());
   const none = '（無効）';
 
   const themeBinding: SettingBinding = {
@@ -59,6 +59,7 @@
         <SettingRow name="設定ファイル" description={found?.settings ?? none} />
         <SettingRow name="学習履歴" description={found?.learning ?? none} />
         <SettingRow name="ユーザー辞書" description={found?.userDictionary ?? none} />
+        <SettingRow name="記号入力" description={found?.symbols ?? none} />
         <SettingRow name="辞書" description={found?.dictionary ?? none} />
         <SettingRow name="設定フォルダー" description="設定・学習履歴・ユーザー辞書の置き場所">
           {#snippet control()}
