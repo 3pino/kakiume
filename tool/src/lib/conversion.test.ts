@@ -90,7 +90,7 @@ describe('変換ページの状態管理', () => {
     );
     expect(api.reloadIme).toHaveBeenCalled();
     expect(conversion.dirty).toBe(false);
-    expect(conversion.notice).toContain('変換設定を保存しました');
+    expect(conversion.notice).toBe('変換設定を保存しました');
   });
 
   it('Mozc 辞書と zenz モデルのインストールで状態が更新される', async () => {

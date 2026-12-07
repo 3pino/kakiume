@@ -89,7 +89,7 @@ describe('記号入力の編集', () => {
     expect(api.symbolsSave).toHaveBeenCalled();
     expect(api.reloadIme).toHaveBeenCalled();
     expect(symbols.dirty).toBe(false);
-    expect(symbols.notice).toContain('保存しました');
+    expect(symbols.notice).toBe('保存しました');
   });
 
   it('無効状態のときは有効化コマンドで有効になる', async () => {

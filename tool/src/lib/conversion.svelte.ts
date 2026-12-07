@@ -1,4 +1,3 @@
-import { osName } from '@3pino/app-kit-web/core/platform';
 import {
   api,
   errorText,
@@ -7,6 +6,7 @@ import {
   type ConversionPageState,
   type ConversionProgress,
 } from './api';
+import { reloadImeNotice } from './reloadIme';
 
 export const DEFAULT_CONVERSION_VALUES: Omit<
   ConversionOptions,
@@ -106,18 +106,6 @@ class ConversionStore {
     this.draft.modelExists = next.options.modelExists;
   }
 
-  private async reloadIme(done: string): Promise<string> {
-    try {
-      const result = await api.reloadIme();
-      if (result === 'done') return `${done}（fcitx5 を再起動して反映しました）`;
-      return osName() === 'windows'
-        ? `${done}（入力先のアプリを再起動すると反映されます）`
-        : `${done}（反映するには fcitx5 を再起動してください）`;
-    } catch (e) {
-      return `${done}（IME の再起動に失敗しました: ${errorText(e)}）`;
-    }
-  }
-
   async load(): Promise<void> {
     try {
       const next = await api.conversionLoad();
@@ -158,7 +146,7 @@ class ConversionStore {
         model: this.draft.model.trim(),
       });
       this.applyState(next);
-      this.notice = await this.reloadIme('変換設定を保存しました');
+      this.notice = await reloadImeNotice('変換設定を保存しました');
       return true;
     } catch (e) {
       this.error = errorText(e);
@@ -177,7 +165,7 @@ class ConversionStore {
     try {
       const next = await api.conversionInstallMozc();
       this.applyState(next, true);
-      this.notice = await this.reloadIme('最新の Mozc 辞書をインストールしました');
+      this.notice = await reloadImeNotice('最新の Mozc 辞書をインストールしました');
       return true;
     } catch (e) {
       this.error = errorText(e);
@@ -197,7 +185,7 @@ class ConversionStore {
     try {
       const next = await api.conversionInstallZenz(variant);
       this.applyState(next, true);
-      this.notice = await this.reloadIme(`zenz (${variant}) をインストールしました`);
+      this.notice = await reloadImeNotice(`zenz (${variant}) をインストールしました`);
       return true;
     } catch (e) {
       this.error = errorText(e);

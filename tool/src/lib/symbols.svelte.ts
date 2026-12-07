@@ -1,6 +1,6 @@
-import { osName } from '@3pino/app-kit-web/core/platform';
 import { api, errorText, type SymbolLineText, type SymbolSection, type SymbolTable } from './api';
 import { matches } from './filter';
+import { reloadImeNotice } from './reloadIme';
 
 export type SymbolLine = SymbolLineText & { key: number };
 
@@ -163,7 +163,7 @@ class SymbolsStore {
     try {
       await api.symbolsSelect(name);
       await this.load();
-      this.notice = await this.reloadIme('表を切り替えました');
+      this.notice = await reloadImeNotice('表を切り替えました');
       return true;
     } catch (e) {
       this.error = errorText(e);
@@ -316,24 +316,12 @@ class SymbolsStore {
     }
   }
 
-  private async reloadIme(done: string): Promise<string> {
-    try {
-      const result = await api.reloadIme();
-      if (result === 'done') return `${done}（fcitx5 を再起動して反映しました）`;
-      return osName() === 'windows'
-        ? `${done}（入力先のアプリを再起動すると反映されます）`
-        : `${done}（反映するには fcitx5 を再起動してください）`;
-    } catch (e) {
-      return `${done}（IME の再起動が失敗しました: ${errorText(e)}）`;
-    }
-  }
-
   async enable(): Promise<boolean> {
     this.saving = true;
     try {
       await api.symbolsEnable();
       await this.load();
-      this.notice = await this.reloadIme('記号入力を有効にしました');
+      this.notice = await reloadImeNotice('記号入力を有効にしました');
       return true;
     } catch (e) {
       this.error = errorText(e);
@@ -356,7 +344,7 @@ class SymbolsStore {
       this.redoStack = [];
       this.lastTag = null;
       this.syncHistory();
-      this.notice = await this.reloadIme('保存しました');
+      this.notice = await reloadImeNotice('保存しました');
       return true;
     } catch (e) {
       this.error = errorText(e);

@@ -310,12 +310,17 @@ describe('ローマ字表の編集', () => {
     romaji.touch(romaji.groups[0].items[0]);
     await romaji.save();
     expect(api.reloadIme).toHaveBeenCalledTimes(1);
-    expect(romaji.notice).toContain('再起動しました');
+    expect(romaji.notice).toBe('保存しました');
     api.reloadIme.mockResolvedValue('manual');
     romaji.groups[0].items[0].outputs[0] = 'さ';
     romaji.touch(romaji.groups[0].items[0]);
     await romaji.save();
-    expect(romaji.notice).toContain('再起動すると反映');
+    expect(romaji.notice).toContain('再起動してください');
+    api.reloadIme.mockRejectedValueOnce(new Error('bus failed'));
+    romaji.groups[0].items[0].outputs[0] = 'サ';
+    romaji.touch(romaji.groups[0].items[0]);
+    await romaji.save();
+    expect(romaji.notice).toContain('再起動に失敗しました');
   });
 
   it('直して元の値に戻すと、変更なしと見なす（保存できない）', () => {

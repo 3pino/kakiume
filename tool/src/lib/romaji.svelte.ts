@@ -1,7 +1,7 @@
-import { osName } from '@3pino/app-kit-web/core/platform';
 import { api, errorText, type KeyName, type LineText, type RomajiTable } from './api';
 import { matches } from './filter';
 import { parseKeys, showToken } from './keys';
+import { reloadImeNotice } from './reloadIme';
 import { addItem, removeItem, setValue, type Field } from './romajiGrid';
 
 /** 表の設定 shiftMode（Shift の扱い。`''` は書いていない） */
@@ -257,7 +257,7 @@ class RomajiStore {
     try {
       await api.romajiSelect(name);
       await this.load();
-      this.notice = await this.reloadIme('表を切り替えました');
+      this.notice = await reloadImeNotice('表を切り替えました');
       return true;
     } catch (e) {
       this.error = errorText(e);
@@ -486,26 +486,13 @@ class RomajiStore {
       await api.romajiSave(plain(this.lines));
       // 書き直した行を読み込み直す（グループは展開されている）
       await this.load();
-      this.notice = '保存しました。fcitx5 を再起動しています…';
-      this.notice = await this.reloadIme('保存しました');
+      this.notice = await reloadImeNotice('保存しました');
       return true;
     } catch (e) {
       this.error = errorText(e);
       return false;
     } finally {
       this.saving = false;
-    }
-  }
-
-  /** 動いている IME に設定を反映させる（Linux は fcitx5 の再起動）。結果を伝える文を返す */
-  private async reloadIme(done: string): Promise<string> {
-    try {
-      if ((await api.reloadIme()) === 'done') return `${done}。fcitx5 を再起動しました。`;
-      return osName() === 'windows'
-        ? `${done}。入力先のアプリを再起動すると反映されます。`
-        : `${done}。fcitx5 を再起動すると反映されます。`;
-    } catch (e) {
-      return `${done}が、fcitx5 を再起動できませんでした: ${errorText(e)}`;
     }
   }
 
