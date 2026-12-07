@@ -62,6 +62,7 @@ export type SymbolLineText = {
   items: string[];
   edited: boolean;
 };
+export type SymbolTable = { name: string; current: boolean };
 export type SymbolsFile = { path: string; stamp: string; lines: SymbolLineText[] };
 
 export const api = {
@@ -100,8 +101,11 @@ export const api = {
   symbolsSave: (lines: SymbolLineText[]) => invoke<void>('symbols_save', { lines }),
   symbolsStamp: () => invoke<string | null>('symbols_stamp'),
   symbolsOpen: () => invoke<void>('symbols_open'),
+  /** 使える記号表（設定フォルダーの .tsv で、記号表として読めるもの） */
+  symbolsTables: () => invoke<SymbolTable[]>('symbols_tables'),
+  /** 使う記号表を切り替える（settings.jsonc の symbols を書き換える）。読み直しは呼び出し側 */
+  symbolsSelect: (name: string) => invoke<void>('symbols_select', { name }),
   symbolsEnable: () => invoke<void>('symbols_enable'),
-  symbolsDisable: () => invoke<void>('symbols_disable'),
   /**
    * 動いている IME に設定を読み直させる（Linux: fcitx5 の再起動）。`manual`: できなかった（Windows は入力先のアプリを
    * 再起動するしかない）

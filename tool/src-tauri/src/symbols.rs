@@ -1,12 +1,12 @@
 //! The symbol input page: `symbols.tsv` as lines across `[[candidates]]`,
 //! `[[autocursor]]`, and `[[pairs]]`. Untouched lines stay verbatim; edited
 //! `items` lines are written back tab-separated using `escape_symbol`.
-use crate::commands::Files;
+use crate::commands::{list_tables, open_text_file, Files, TableChoice};
 use kakiume_core::romaji_tsv::{
     self, escape_symbol, SymbolLine, SymbolSection, SymbolsDocument,
 };
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tauri::State;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -129,15 +129,50 @@ pub fn symbols_stamp(files: State<Files>) -> Option<String> {
     files.symbols().map(|path| stamp(&path))
 }
 
+fn is_symbols_table(text: &str, name: &str) -> bool {
+    let Ok(doc) = romaji_tsv::parse_symbols(text, name) else {
+        return false;
+    };
+    let has_marker = doc
+        .lines
+        .iter()
+        .any(|line| matches!(line, SymbolLine::Heading | SymbolLine::Section(_)));
+    has_marker && kakiume_core::check_symbols(text, name).is_ok()
+}
+
+fn tables(files: &Files) -> Vec<TableChoice> {
+    let current = files.symbols();
+    let current_romaji = files.romaji();
+    let other: Vec<&Path> = files
+        .personal()
+        .into_iter()
+        .flat_map(|found| [&found.learning, &found.user_dictionary, &found.romaji, &found.final_rules])
+        .flatten()
+        .chain(current_romaji.iter())
+        .map(PathBuf::as_path)
+        .collect();
+    list_tables(files.folder(), current.as_deref(), &other, is_symbols_table)
+}
+
 #[tauri::command]
 pub fn symbols_open(files: State<Files>) -> Result<(), String> {
     let path = files.symbols().ok_or(NO_SYMBOLS)?;
-    let result = if cfg!(windows) {
-        std::process::Command::new("notepad.exe").arg(&path).spawn()
-    } else {
-        std::process::Command::new("xdg-open").arg(&path).spawn()
-    };
-    result.map(|_| ()).map_err(|error| format!("{}: {error}", path.display()))
+    open_text_file(&path)
+}
+
+#[tauri::command]
+pub fn symbols_tables(files: State<Files>) -> Vec<TableChoice> {
+    tables(&files)
+}
+
+#[tauri::command]
+pub fn symbols_select(files: State<Files>, name: String) -> Result<(), String> {
+    if !tables(&files).iter().any(|table| table.name == name) {
+        return Err(format!("{name}: 記号表として読めるファイルではありません。"));
+    }
+    let folder = files.folder().ok_or("設定フォルダーがわかりません")?;
+    let path = if Path::new(&name).is_absolute() { PathBuf::from(&name) } else { folder.join(&name) };
+    files.choose_symbols(path, &name)
 }
 
 #[tauri::command]
@@ -180,11 +215,6 @@ pub fn symbols_save(files: State<Files>, lines: Vec<SymbolLineText>) -> Result<(
 pub fn symbols_enable(files: State<Files>) -> Result<(), String> {
     files.enable_symbols()?;
     Ok(())
-}
-
-#[tauri::command]
-pub fn symbols_disable(files: State<Files>) -> Result<(), String> {
-    files.disable_symbols()
 }
 
 fn save(path: &Path, lines: &[SymbolLineText]) -> Result<(), String> {
@@ -235,6 +265,54 @@ mod tests {
         let written = std::fs::read_to_string(&path).unwrap();
         assert_eq!(written, text_of(&lines).unwrap());
         kakiume_core::check_symbols(&written, "symbols.tsv").unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn symbols_table_filter_accepts_symbol_files_and_skips_others() {
+        assert!(is_symbols_table(SOURCE, "symbols.tsv"));
+        assert!(is_symbols_table("[[candidates]]\n！\t‼\n", "alt.tsv"));
+        assert!(!is_symbols_table("[romaji]\nKA\tか\n", "romaji.tsv"));
+        assert!(!is_symbols_table("[final]\nKK\tっ\n", "final.tsv"));
+        assert!(!is_symbols_table("きょう\t今日\t名詞\n", "user_dictionary.tsv"));
+        assert!(!is_symbols_table("[[candidates]]\n！\n", "bad.tsv"));
+    }
+
+    #[test]
+    fn list_tables_discovers_and_switches_symbols_tables() {
+        let dir = std::env::temp_dir().join(format!("kakiume-tool-sym-tables-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let settings = dir.join("settings.jsonc");
+        std::fs::write(&settings, "{\n  \"symbols\": \"symbols.tsv\"\n}\n").unwrap();
+        std::fs::write(dir.join("symbols.tsv"), SOURCE).unwrap();
+        std::fs::write(dir.join("symbols-alt.tsv"), "[[candidates]]\n！\t‼\n").unwrap();
+        std::fs::write(dir.join("romaji.tsv"), "[romaji]\nKA\tか\n").unwrap();
+        std::fs::write(dir.join("notes.tsv"), "きょう\t今日\t名詞\n").unwrap();
+
+        let files = Files::new(crate::options::Options {
+            page: crate::options::Page::Symbols,
+            settings: Some(settings.clone()),
+            register: None,
+        });
+        let found = tables(&files);
+        assert_eq!(
+            found,
+            vec![
+                TableChoice { name: "symbols-alt.tsv".into(), current: false },
+                TableChoice { name: "symbols.tsv".into(), current: true },
+            ]
+        );
+        files.choose_symbols(dir.join("symbols-alt.tsv"), "symbols-alt.tsv").unwrap();
+        let updated = tables(&files);
+        assert_eq!(
+            updated,
+            vec![
+                TableChoice { name: "symbols-alt.tsv".into(), current: true },
+                TableChoice { name: "symbols.tsv".into(), current: false },
+            ]
+        );
+        assert!(std::fs::read_to_string(&settings).unwrap().contains("\"symbols\": \"symbols-alt.tsv\""));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

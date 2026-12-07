@@ -28,8 +28,9 @@ const api = vi.hoisted(() => ({
   symbolsSave: vi.fn(),
   symbolsStamp: vi.fn(),
   symbolsOpen: vi.fn(),
+  symbolsTables: vi.fn(),
+  symbolsSelect: vi.fn(),
   symbolsEnable: vi.fn(),
-  symbolsDisable: vi.fn(),
   reloadIme: vi.fn(),
 }));
 vi.mock('./api', () => ({ api, errorText: (e: unknown) => String(e) }));
@@ -43,8 +44,12 @@ describe('記号入力の編集', () => {
     api.symbolsCheck.mockResolvedValue(null);
     api.symbolsSave.mockResolvedValue(undefined);
     api.symbolsDefault.mockResolvedValue(sample());
+    api.symbolsTables.mockResolvedValue([
+      { name: 'symbols.tsv', current: true },
+      { name: 'symbols-alt.tsv', current: false },
+    ]);
+    api.symbolsSelect.mockResolvedValue(undefined);
     api.symbolsEnable.mockResolvedValue(undefined);
-    api.symbolsDisable.mockResolvedValue(undefined);
     api.reloadIme.mockResolvedValue('done');
     symbols.filter = '';
     await symbols.load();
@@ -96,5 +101,21 @@ describe('記号入力の編集', () => {
     expect(api.symbolsEnable).toHaveBeenCalled();
     expect(symbols.disabled).toBe(false);
     expect(symbols.notice).toContain('記号入力を有効にしました');
+  });
+
+  it('記号表を切り替えると選択・再読み込み・IME 再起動が走る', async () => {
+    expect(symbols.tables).toEqual([
+      { name: 'symbols.tsv', current: true },
+      { name: 'symbols-alt.tsv', current: false },
+    ]);
+    api.symbolsTables.mockResolvedValueOnce([
+      { name: 'symbols.tsv', current: false },
+      { name: 'symbols-alt.tsv', current: true },
+    ]);
+    expect(await symbols.select('symbols-alt.tsv')).toBe(true);
+    expect(api.symbolsSelect).toHaveBeenCalledWith('symbols-alt.tsv');
+    expect(api.symbolsLoad).toHaveBeenCalledTimes(2);
+    expect(api.reloadIme).toHaveBeenCalled();
+    expect(symbols.notice).toContain('表を切り替えました');
   });
 });

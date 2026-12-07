@@ -770,21 +770,9 @@
 {/if}
 
 <style>
-  .tools-spacer {
-    flex: 1;
-  }
   .tools-label {
     color: var(--text-muted);
     font-size: var(--fs-sm);
-  }
-  .table-picker {
-    position: relative;
-  }
-  .table-picker :global(.table-menu) {
-    position: absolute;
-    top: 100%;
-    right: 0;
-    margin-top: 6px;
   }
   .tree {
     flex: 1;
@@ -827,24 +815,6 @@
   }
   .drop-after {
     box-shadow: inset 0 -2px 0 var(--accent);
-  }
-  .memo {
-    display: block;
-    box-sizing: border-box;
-    width: calc(100% - 2 * var(--space-5));
-    margin: var(--space-4) var(--space-5);
-    padding: var(--space-3);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--surface-2);
-    color: var(--text-muted);
-    font: inherit;
-    font-size: var(--fs-sm);
-    resize: vertical;
-  }
-  .memo:focus {
-    border-color: var(--accent);
-    outline: none;
   }
   .tree-heading {
     display: flex;

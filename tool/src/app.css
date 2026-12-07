@@ -243,3 +243,39 @@ textarea,
 .segmented-option {
   white-space: nowrap;
 }
+
+/* ---- ローマ字表・記号入力で共通のツール行・表の切り替え・メモ ---- */
+.tools-spacer {
+  flex: 1;
+}
+.table-picker {
+  position: relative;
+}
+.table-picker .table-menu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 6px;
+}
+.memo {
+  display: block;
+  box-sizing: border-box;
+  width: calc(100% - 2 * var(--space-5));
+  margin: var(--space-4) var(--space-5);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+  resize: vertical;
+}
+.memo::placeholder {
+  color: var(--text-muted);
+  opacity: 0.8;
+}
+.memo:focus {
+  border-color: var(--accent);
+  outline: none;
+}

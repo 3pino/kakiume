@@ -1,18 +1,21 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import Check from '@lucide/svelte/icons/check';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import FilePen from '@lucide/svelte/icons/file-pen';
   import Plus from '@lucide/svelte/icons/plus';
-  import PowerOff from '@lucide/svelte/icons/power-off';
   import Redo2 from '@lucide/svelte/icons/redo-2';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
   import Save from '@lucide/svelte/icons/save';
+  import Table2 from '@lucide/svelte/icons/table-2';
   import Trash2 from '@lucide/svelte/icons/trash-2';
   import Undo2 from '@lucide/svelte/icons/undo-2';
   import X from '@lucide/svelte/icons/x';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import IconButton from '@3pino/ui-kit-web/IconButton.svelte';
+  import Menu from '@3pino/ui-kit-web/Menu.svelte';
+  import MenuItem from '@3pino/ui-kit-web/MenuItem.svelte';
   import PanelBar from '@3pino/ui-kit-web/PanelBar.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
   import TextInput from '@3pino/ui-kit-web/TextInput.svelte';
@@ -48,6 +51,9 @@
       placeholder: '記号',
     },
   ];
+
+  let tableMenu = $state(false);
+  const currentTable = $derived(symbols.tables.find((t) => t.current)?.name ?? '');
 
   const filtering = $derived(symbols.filter.trim() !== '');
   const isClosed = (section: SymbolSection) => !filtering && symbols.closed.has(section);
@@ -114,25 +120,19 @@
     }
   }
 
-  async function disable() {
+  async function chooseTable(name: string) {
+    tableMenu = false;
+    if (name === currentTable) return;
     if (symbols.dirty) {
       const ok = await ui.confirm({
-        title: '記号入力を無効にします',
-        body: '編集中の変更は保存されません。settings.jsonc から記号入力を無効にしますか？',
-        okLabel: '無効にする',
-        danger: true,
-      });
-      if (!ok) return;
-    } else {
-      const ok = await ui.confirm({
-        title: '記号入力を無効にします',
-        body: 'settings.jsonc の symbols 設定を無効にします（symbols.tsv ファイルは消えません）。',
-        okLabel: '無効にする',
+        title: '表を切り替えます',
+        body: '編集中の変更は保存されません。切り替えますか？',
+        okLabel: '切り替える',
         danger: true,
       });
       if (!ok) return;
     }
-    if (await symbols.disable()) {
+    if (await symbols.select(name)) {
       await loadStart();
     }
   }
@@ -192,7 +192,8 @@
           disabled={!symbols.canRedo}
           onclick={() => symbols.redo()}
         />
-        <Button icon={RotateCcw} disabled={!symbols.dirty} onclick={() => symbols.discard()}
+        <Button icon={FilePen} onclick={openExternal}>tsv を開く</Button>
+        <Button icon={RotateCcw} disabled={!symbols.dirty || symbols.saving} onclick={() => symbols.discard()}
           >変更を破棄</Button
         >
         <Button
@@ -225,10 +226,20 @@
           placeholder="絞り込み"
           aria-label="絞り込み"
         />
-        <div class="tools-spacer"></div>
         <Button icon={RotateCcw} onclick={resetToDefault}>標準に戻す</Button>
-        <Button icon={FilePen} onclick={openExternal}>tsv を開く</Button>
-        <Button icon={PowerOff} disabled={symbols.saving} onclick={disable}>無効にする</Button>
+        <div class="tools-spacer"></div>
+        <div class="table-picker">
+          <Button icon={Table2} disabled={symbols.saving} onclick={() => (tableMenu = !tableMenu)}
+            >{currentTable || '表'}<ChevronDown size={14} /></Button
+          >
+          {#if tableMenu}
+            <Menu label="使う記号表" class="table-menu" onclose={() => (tableMenu = false)}>
+              {#each symbols.tables as table (table.name)}
+                <MenuItem icon={table.current ? Check : undefined} onclick={() => void chooseTable(table.name)}>{table.name}</MenuItem>
+              {/each}
+            </Menu>
+          {/if}
+        </div>
       </div>
       {#if symbols.problem || symbols.error || symbols.external}
         <div class="page-notes">
@@ -277,7 +288,7 @@
                 <Button icon={Plus} onclick={() => addRow(sec.id)}>行を追加</Button>
               </div>
               {#if !closed}
-                <p class="sym-hint selectable">{sec.hint}</p>
+                <p class="sym-hint">{sec.hint}</p>
                 {#each rows as line (line.key)}
                   <div class="sym-card">
                     <div class="sym-items">
@@ -333,9 +344,6 @@
 </div>
 
 <style>
-  .tools-spacer {
-    flex: 1;
-  }
   .sym-disabled {
     display: flex;
     flex-direction: column;
@@ -349,24 +357,6 @@
     flex: 1;
     min-height: 0;
     padding-bottom: var(--space-6);
-  }
-  .memo {
-    display: block;
-    box-sizing: border-box;
-    width: calc(100% - 2 * var(--space-5));
-    margin: var(--space-4) var(--space-5);
-    padding: var(--space-3);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--surface-2);
-    color: var(--text-muted);
-    font: inherit;
-    font-size: var(--fs-sm);
-    resize: vertical;
-  }
-  .memo:focus {
-    border-color: var(--accent);
-    outline: none;
   }
   .sym-section {
     margin-top: var(--space-3);

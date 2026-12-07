@@ -1,5 +1,5 @@
 import { osName } from '@3pino/app-kit-web/core/platform';
-import { api, errorText, type SymbolLineText, type SymbolSection } from './api';
+import { api, errorText, type SymbolLineText, type SymbolSection, type SymbolTable } from './api';
 import { matches } from './filter';
 
 export type SymbolLine = SymbolLineText & { key: number };
@@ -59,6 +59,8 @@ class SymbolsStore {
   notice = $state('');
   problem = $state<string | null>(null);
   closed = $state.raw<Set<SymbolSection>>(new Set());
+  /** 使える記号表 */
+  tables = $state.raw<SymbolTable[]>([]);
 
   private checking = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -156,8 +158,24 @@ class SymbolsStore {
     this.closed = next;
   }
 
+  async select(name: string): Promise<boolean> {
+    this.saving = true;
+    try {
+      await api.symbolsSelect(name);
+      await this.load();
+      this.notice = await this.reloadIme('表を切り替えました');
+      return true;
+    } catch (e) {
+      this.error = errorText(e);
+      return false;
+    } finally {
+      this.saving = false;
+    }
+  }
+
   async load(): Promise<void> {
     try {
+      this.tables = await api.symbolsTables();
       const file = await api.symbolsLoad();
       this.disabled = file === null;
       this.path = file?.path ?? null;
@@ -316,21 +334,6 @@ class SymbolsStore {
       await api.symbolsEnable();
       await this.load();
       this.notice = await this.reloadIme('記号入力を有効にしました');
-      return true;
-    } catch (e) {
-      this.error = errorText(e);
-      return false;
-    } finally {
-      this.saving = false;
-    }
-  }
-
-  async disable(): Promise<boolean> {
-    this.saving = true;
-    try {
-      await api.symbolsDisable();
-      await this.load();
-      this.notice = await this.reloadIme('記号入力を無効にしました');
       return true;
     } catch (e) {
       this.error = errorText(e);

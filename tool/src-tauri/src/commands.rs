@@ -84,23 +84,21 @@ impl Files {
     /// Enables symbol input in `settings.jsonc` (`"symbols": "symbols.tsv"`), creating `symbols.tsv`
     /// from the bundled standard table when it does not exist yet.
     pub fn enable_symbols(&self) -> Result<PathBuf, String> {
-        let settings = self.settings_path.as_deref().ok_or("設定ファイルの場所がわかりません")?;
-        let folder = settings.parent().ok_or("設定フォルダーの場所がわかりません")?;
+        let folder = self.folder().ok_or("設定フォルダーの場所がわかりません")?;
         let target = folder.join("symbols.tsv");
         if !target.exists() {
             std::fs::write(&target, kakiume_core::default_symbols())
                 .map_err(|error| format!("{}: {error}", target.display()))?;
         }
-        kakiume_core::set_setting(settings, "symbols", "symbols.tsv")?;
-        *self.symbols_choice.lock().map_err(|e| e.to_string())? = Some(Some(target.clone()));
+        self.choose_symbols(target.clone(), "symbols.tsv")?;
         Ok(target)
     }
 
-    /// Disables symbol input in `settings.jsonc` (`"symbols": null`).
-    pub fn disable_symbols(&self) -> Result<(), String> {
+    /// Writes `settings.jsonc` to name this symbols table, and uses it from now on.
+    pub fn choose_symbols(&self, path: PathBuf, setting: &str) -> Result<(), String> {
         let settings = self.settings_path.as_deref().ok_or("設定ファイルの場所がわかりません")?;
-        kakiume_core::clear_setting(settings, "symbols")?;
-        *self.symbols_choice.lock().map_err(|e| e.to_string())? = Some(None);
+        kakiume_core::set_setting(settings, "symbols", setting)?;
+        *self.symbols_choice.lock().map_err(|e| e.to_string())? = Some(Some(path));
         Ok(())
     }
 
@@ -111,6 +109,61 @@ impl Files {
 
 fn text(path: Option<&Path>) -> Option<String> {
     path.map(|path| path.display().to_string())
+}
+
+/// A `.tsv` table the tool can switch to (shared by the romaji and symbols pages).
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct TableChoice {
+    /// What `settings.jsonc` says for it: the file name (next to `settings.jsonc`) or its path.
+    pub name: String,
+    pub current: bool,
+}
+
+/// Lists `.tsv` files in `folder` that satisfy `is_valid` (excluding `excluded` unless currently in use),
+/// plus `current` at the front if it lives outside `folder`.
+pub fn list_tables(
+    folder: Option<&Path>,
+    current: Option<&Path>,
+    excluded: &[&Path],
+    is_valid: impl Fn(&str, &str) -> bool,
+) -> Vec<TableChoice> {
+    let mut tables = Vec::new();
+    if let Some(folder) = folder {
+        let mut names: Vec<String> = std::fs::read_dir(folder)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.path().extension().is_some_and(|e| e.eq_ignore_ascii_case("tsv")))
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .collect();
+        names.sort();
+        for name in names {
+            let path = folder.join(&name);
+            let in_use = current == Some(path.as_path());
+            if !in_use && excluded.contains(&path.as_path()) {
+                continue;
+            }
+            let reads = std::fs::read_to_string(&path).is_ok_and(|text| is_valid(&text, &name));
+            if !in_use && !reads {
+                continue;
+            }
+            tables.push(TableChoice { name, current: in_use });
+        }
+    }
+    if let Some(path) = current.filter(|_| !tables.iter().any(|table| table.current)) {
+        tables.insert(0, TableChoice { name: path.display().to_string(), current: true });
+    }
+    tables
+}
+
+/// Opens a text file with the desktop's default editor.
+pub fn open_text_file(path: &Path) -> Result<(), String> {
+    let result = if cfg!(windows) {
+        std::process::Command::new("notepad.exe").arg(path).spawn()
+    } else {
+        std::process::Command::new("xdg-open").arg(path).spawn()
+    };
+    result.map(|_| ()).map_err(|error| format!("{}: {error}", path.display()))
 }
 
 // ---- start ----

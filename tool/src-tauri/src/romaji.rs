@@ -4,7 +4,7 @@
 //! writes for all the keys is copied to each); a line it edited is written from its cells, and the items
 //! that are all the same are written as a single one again. A line the page did not touch is written
 //! back as it was. A comment line is the title of the rules after it; the page groups the lines that way.
-use crate::commands::Files;
+use crate::commands::{list_tables, open_text_file, Files, TableChoice};
 use kakiume_core::romaji_tsv::{self, Cells, Document, Line};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -109,69 +109,32 @@ pub fn romaji_stamp(files: State<Files>) -> Option<String> {
 #[tauri::command]
 pub fn romaji_open(files: State<Files>) -> Result<(), String> {
     let path = files.romaji().ok_or(NO_TABLE)?;
-    let result = if cfg!(windows) {
-        std::process::Command::new("notepad.exe").arg(&path).spawn()
-    } else {
-        std::process::Command::new("xdg-open").arg(&path).spawn()
-    };
-    result.map(|_| ()).map_err(|error| format!("{}: {error}", path.display()))
+    open_text_file(&path)
 }
 
 const NO_TABLE: &str = "settings.jsonc に \"romaji\": \"romaji.tsv\" がありません。";
 
-/// A character table the page can switch to.
-#[derive(Serialize)]
-pub struct Table {
-    /// What `settings.jsonc` says for it: the file name (the file is next to `settings.jsonc`) or its path.
-    name: String,
-    current: bool,
-}
-
 /// The character tables: the `.tsv` files next to `settings.jsonc` that read as one (the files the
 /// settings use for something else are left out), and the table in use even if it is elsewhere.
 #[tauri::command]
-pub fn romaji_tables(files: State<Files>) -> Vec<Table> {
+pub fn romaji_tables(files: State<Files>) -> Vec<TableChoice> {
     tables(&files)
 }
 
-fn tables(files: &Files) -> Vec<Table> {
+fn tables(files: &Files) -> Vec<TableChoice> {
     let current = files.romaji();
-    let mut tables = Vec::new();
-    if let Some(folder) = files.folder() {
-        let other: Vec<&Path> = files
-            .personal()
-            .into_iter()
-            .flat_map(|found| [&found.learning, &found.user_dictionary, &found.symbols, &found.final_rules])
-            .flatten()
-            .map(PathBuf::as_path)
-            .collect();
-        let mut names: Vec<String> = std::fs::read_dir(folder)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|entry| entry.path().extension().is_some_and(|e| e.eq_ignore_ascii_case("tsv")))
-            .filter_map(|entry| entry.file_name().into_string().ok())
-            .collect();
-        names.sort();
-        for name in names {
-            let path = folder.join(&name);
-            let in_use = current.as_deref() == Some(path.as_path());
-            if !in_use && other.contains(&path.as_path()) {
-                continue;
-            }
-            // Reads as a table: the check that loading it would make.
-            let reads = std::fs::read_to_string(&path)
-                .is_ok_and(|text| kakiume_core::check_romaji(&text, &name).is_ok());
-            if !in_use && !reads {
-                continue;
-            }
-            tables.push(Table { name, current: in_use });
-        }
-    }
-    if let Some(path) = current.filter(|_| !tables.iter().any(|table| table.current)) {
-        tables.insert(0, Table { name: path.display().to_string(), current: true });
-    }
-    tables
+    let current_symbols = files.symbols();
+    let other: Vec<&Path> = files
+        .personal()
+        .into_iter()
+        .flat_map(|found| [&found.learning, &found.user_dictionary, &found.symbols, &found.final_rules])
+        .flatten()
+        .chain(current_symbols.iter())
+        .map(PathBuf::as_path)
+        .collect();
+    list_tables(files.folder(), current.as_deref(), &other, |text, name| {
+        kakiume_core::check_romaji(text, name).is_ok()
+    })
 }
 
 /// Uses the character table `name` (one of `romaji_tables`): writes it to `settings.jsonc`.

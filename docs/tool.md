@@ -108,7 +108,7 @@ kakiume-dict add-pos ~/.kakiume/ipadic.kdict /path/to/ipadic-utf8 ~/.kakiume/ipa
 
 ## 記号入力
 
-`settings.jsonc` の `symbols` に指定した `symbols.tsv`（[symbols.md](symbols.md)）を編集する。`settings.jsonc` に指定がないときは、「記号入力を有効にする」から標準の `symbols.tsv` を作成して有効にできる（「無効にする」で設定を外せる）。`[[candidates]]`（変換候補）・`[[autocursor]]`（確定後のカーソル位置）・`[[pairs]]`（組み合わせの制約）の 3 つのまとまりごとに、行の追加・削除や各項目の編集ができ、元に戻す・やり直す（Ctrl+Z / Ctrl+Y）・絞り込み・標準に戻す・`tsv を開く` に対応している。保存（Ctrl+S）すると、ローマ字表と同じく検査のうえ一時ファイル経由で書き込み、IME へ反映する。
+`settings.jsonc` の `symbols` に指定した `symbols.tsv`（[symbols.md](symbols.md)）を編集する。`settings.jsonc` に指定がないときは、「記号入力を有効にする」から標準の `symbols.tsv` を作成して有効にできる。ローマ字表と同じく、上のツール行の右のボタンで `settings.jsonc` と同じフォルダーの記号表ファイルを切り替えられ、右上の「tsv を開く」でファイルを既定のプログラムで開ける。`[[candidates]]`（変換候補）・`[[autocursor]]`（確定後のカーソル位置）・`[[pairs]]`（組み合わせの制約）の 3 つのまとまりごとに、行の追加・削除や各項目の編集ができ、元に戻す・やり直す（Ctrl+Z / Ctrl+Y）・絞り込み・標準に戻すに対応している。保存（Ctrl+S）すると、ローマ字表と同じく検査のうえ一時ファイル経由で書き込み、IME へ反映する。
 
 ## ビルド
 
