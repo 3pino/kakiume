@@ -8,7 +8,12 @@ fn settings() -> Arc<Settings> {
             let dir =
                 std::env::temp_dir().join(format!("kakiume-fixed-input-{}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(dir.join("settings.lua"), r#"return {romaji='romaji.lua'}"#).unwrap();
+            std::fs::write(dir.join("symbols.tsv"), crate::default_symbols()).unwrap();
+            std::fs::write(
+                dir.join("settings.lua"),
+                r#"return {romaji='romaji.lua', symbols='symbols.tsv'}"#,
+            )
+            .unwrap();
             std::fs::write(
                 dir.join("romaji.lua"),
                 config::test_romaji(
@@ -343,18 +348,31 @@ fn typing_during_conversion_commits_fixed_surface_and_starts_fresh_input() {
 
 #[test]
 fn fixed_bracket_boundaries_never_offer_a_mismatched_pair() {
-    for input in ["[zz]", "zbka]"] {
-        let mut ctx = context();
-        let original = text(&mut ctx, input).preedit;
-        command(&mut ctx, Command::Convert);
-        command(&mut ctx, Command::FocusNext);
-        for candidate in ctx.candidates() {
-            assert!(!candidate.ends_with('】'));
-            assert!(!candidate.ends_with('』'));
-        }
-        command(&mut ctx, Command::Cancel);
-        assert_eq!(ctx.preedit(), original);
+    // Fixed opening bracket cannot change, so the closing bracket stays paired with it.
+    let mut ctx = context();
+    let original = text(&mut ctx, "zbka]").preedit;
+    command(&mut ctx, Command::Convert);
+    command(&mut ctx, Command::FocusNext);
+    for candidate in ctx.candidates() {
+        assert!(!candidate.ends_with('】'));
+        assert!(!candidate.ends_with('』'));
     }
+    command(&mut ctx, Command::Cancel);
+    assert_eq!(ctx.preedit(), original);
+
+    // Convertible brackets split by a fixed span stay paired by syncing both ends.
+    let mut ctx = context();
+    let original = text(&mut ctx, "[zz]").preedit;
+    command(&mut ctx, Command::Convert);
+    command(&mut ctx, Command::FocusNext);
+    assert!(ctx.candidates().contains(&"】".to_owned()));
+    while ctx.candidates()[ctx.selected()] != "】" {
+        command(&mut ctx, Command::CandidateNext);
+    }
+    assert_eq!(ctx.preedit(), "【ない】");
+    command(&mut ctx, Command::Cancel);
+    assert_eq!(ctx.preedit(), original);
+
     let mut ctx = context();
     text(&mut ctx, "zc"); // Explicit convert=true is the ordinary output path.
     assert_eq!(command(&mut ctx, Command::Convert).preedit, "蚊");

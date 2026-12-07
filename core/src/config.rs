@@ -514,9 +514,29 @@ impl ShiftMode {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AutocursorRule {
     pub text: String,
-    pub before: String,
-    pub after: String,
     pub chars_after: usize,
+}
+
+/// Segment text and mutability passed when resolving `[[pairs]]` across segments.
+#[derive(Clone, Copy)]
+pub struct SymbolSegment<'a> {
+    pub reading: &'a str,
+    pub surface: &'a str,
+    pub fixed: bool,
+}
+
+struct SymbolOccurrence<'a> {
+    segment: usize,
+    start: usize,
+    end: usize,
+    base: &'a str,
+    choices: Vec<&'a str>,
+}
+
+struct SymbolAnalysis<'a> {
+    matches: Vec<SymbolOccurrence<'a>>,
+    component_of: Vec<usize>,
+    component_size: Vec<usize>,
 }
 
 #[derive(Default, Debug)]
@@ -578,58 +598,277 @@ impl Settings {
 
     /// Candidate variants for `reading` from `[[candidates]]` and `[[pairs]]`.
     /// When `has_japanese` is true, `"ー"`, `"-"`, and `"～"` are left for normal conversion.
-    pub fn symbol_candidates(
+    #[cfg(test)]
+    pub fn symbol_candidates(&self, reading: &str, has_japanese: bool, limit: usize) -> Vec<String> {
+        let segment = [SymbolSegment {
+            reading,
+            surface: reading,
+            fixed: false,
+        }];
+        self.symbol_candidates_in(&segment, 0, has_japanese, limit)
+    }
+
+    /// Candidate variants for `segments[target]` constrained by `[[pairs]]` across `segments`.
+    pub fn symbol_candidates_in(
         &self,
-        reading: &str,
+        segments: &[SymbolSegment<'_>],
+        target: usize,
         has_japanese: bool,
-        protect_pair: bool,
         limit: usize,
     ) -> Vec<String> {
-        if protect_pair || self.symbols.is_empty() || limit == 0 {
+        if self.symbols.is_empty()
+            || limit == 0
+            || segments.get(target).is_none_or(|segment| segment.fixed)
+        {
             return Vec::new();
         }
-        let matches = self.find_symbol_matches(reading, has_japanese);
-        if matches.is_empty() {
+        let analysis = self.analyze_symbols(segments, has_japanese);
+        let target_matches: Vec<usize> = analysis
+            .matches
+            .iter()
+            .enumerate()
+            .filter_map(|(i, m)| (m.segment == target).then_some(i))
+            .collect();
+        if !target_matches
+            .iter()
+            .any(|&i| analysis.matches[i].choices.len() > 1)
+        {
             return Vec::new();
         }
-        let mut results = Vec::new();
-        if matches.len() == 1 {
-            let (start, end, choices) = &matches[0];
-            for choice in choices {
-                if results.len() >= limit {
-                    break;
-                }
-                results.push(format!("{}{}{}", &reading[..*start], choice, &reading[*end..]));
+        let mut active: Vec<Option<Vec<usize>>> = vec![None; analysis.component_size.len()];
+        for &i in &target_matches {
+            let comp = analysis.component_of[i];
+            if analysis.component_size[comp] >= 2 && active[comp].is_none() {
+                active[comp] = Some(self.allowed_pair_rows(&analysis, comp, Some(target)));
             }
-            return results;
         }
-        let mut chosen: Vec<&str> = Vec::with_capacity(matches.len());
-        let active: Vec<usize> = (0..self.symbol_pairs.len()).collect();
-        self.collect_pair_candidates(reading, &matches, 0, &active, &mut chosen, limit, &mut results);
-        if !results.is_empty() && results[0] != reading {
-            results.retain(|item| item != reading);
-            results.insert(0, reading.to_owned());
-            results.truncate(limit);
-        }
+        let reading = segments[target].reading;
+        let mut results = Vec::new();
+        let mut chosen: Vec<&str> = Vec::with_capacity(target_matches.len());
+        self.collect_pair_candidates(
+            reading,
+            &analysis,
+            &target_matches,
+            0,
+            &mut active,
+            &mut chosen,
+            limit,
+            &mut results,
+        );
         results
     }
 
-    fn find_symbol_matches<'a>(
-        &'a self,
-        reading: &str,
+    /// Returns `(segment_index, new_surface)` updates for other segments paired with `anchor`.
+    pub fn symbol_pair_updates(
+        &self,
+        segments: &[SymbolSegment<'_>],
+        anchor: usize,
         has_japanese: bool,
-    ) -> Vec<(usize, usize, Vec<&'a str>)> {
-        let mut matches = Vec::new();
-        let mut pos = 0;
-        while pos < reading.len() {
-            let mut best: Option<&'a str> = None;
-            for group in &self.symbols {
-                for member in group {
-                    if reading[pos..].starts_with(member.as_str())
-                        && best.is_none_or(|old| member.len() > old.len())
-                    {
-                        best = Some(member.as_str());
+    ) -> Vec<(usize, String)> {
+        if self.symbols.is_empty() || self.symbol_pairs.is_empty() || anchor >= segments.len() {
+            return Vec::new();
+        }
+        let analysis = self.analyze_symbols(segments, has_japanese);
+        let seg_matches = |seg_idx: usize| -> Vec<usize> {
+            analysis
+                .matches
+                .iter()
+                .enumerate()
+                .filter_map(|(i, m)| (m.segment == seg_idx).then_some(i))
+                .collect()
+        };
+        let anchor_matches = seg_matches(anchor);
+        if !anchor_matches
+            .iter()
+            .any(|&i| analysis.component_size[analysis.component_of[i]] >= 2)
+        {
+            return Vec::new();
+        }
+        let Some((anchor_chosen, _)) = extract_segment_choices(
+            segments[anchor].reading,
+            segments[anchor].surface,
+            &anchor_matches,
+            &analysis.matches,
+        ) else {
+            return Vec::new();
+        };
+
+        let mut chosen_sym: Vec<Option<&str>> = vec![None; analysis.matches.len()];
+        for (&m_idx, &sym) in anchor_matches.iter().zip(&anchor_chosen) {
+            chosen_sym[m_idx] = Some(sym);
+        }
+
+        let mut touched_comps = Vec::new();
+        for &m_idx in &anchor_matches {
+            let comp = analysis.component_of[m_idx];
+            if analysis.component_size[comp] >= 2 && !touched_comps.contains(&comp) {
+                touched_comps.push(comp);
+            }
+        }
+
+        let mut seg_extracted: Vec<Option<Vec<&str>>> = vec![None; segments.len()];
+        for seg_idx in 0..segments.len() {
+            if seg_idx == anchor {
+                continue;
+            }
+            let ms = seg_matches(seg_idx);
+            if !ms
+                .iter()
+                .any(|&m| touched_comps.contains(&analysis.component_of[m]))
+            {
+                continue;
+            }
+            if segments[seg_idx].fixed {
+                for &m in &ms {
+                    chosen_sym[m] = Some(analysis.matches[m].choices[0]);
+                }
+                continue;
+            }
+            if let Some((syms, exact)) = extract_segment_choices(
+                segments[seg_idx].reading,
+                segments[seg_idx].surface,
+                &ms,
+                &analysis.matches,
+            ) {
+                for (&m, &sym) in ms.iter().zip(&syms) {
+                    chosen_sym[m] = Some(sym);
+                }
+                if exact {
+                    seg_extracted[seg_idx] = Some(syms);
+                }
+            }
+        }
+
+        let mut desired: Vec<Option<&str>> = vec![None; analysis.matches.len()];
+        for comp in touched_comps {
+            let valid_rows: Vec<usize> = (0..self.symbol_pairs.len())
+                .filter(|&row_idx| {
+                    let row = &self.symbol_pairs[row_idx];
+                    analysis
+                        .matches
+                        .iter()
+                        .enumerate()
+                        .filter(|&(m, _)| analysis.component_of[m] == comp)
+                        .all(|(m, occ)| {
+                            if occ.segment == anchor {
+                                chosen_sym[m].is_some_and(|sym| row.iter().any(|s| s == sym))
+                            } else {
+                                occ.choices.iter().any(|c| row.iter().any(|s| s == c))
+                            }
+                        })
+                })
+                .collect();
+            let Some(&best_row) = valid_rows.iter().min_by_key(|&&row_idx| {
+                let row = &self.symbol_pairs[row_idx];
+                let mut mismatches = 0usize;
+                let mut rank_sum = 0usize;
+                for (m, occ) in analysis.matches.iter().enumerate() {
+                    if analysis.component_of[m] != comp || occ.segment == anchor {
+                        continue;
                     }
+                    if !chosen_sym[m].is_some_and(|sym| row.iter().any(|s| s == sym)) {
+                        mismatches += 1;
+                    }
+                    rank_sum += occ
+                        .choices
+                        .iter()
+                        .position(|c| row.iter().any(|s| s == c))
+                        .unwrap_or(usize::MAX / 4);
+                }
+                (mismatches, rank_sum)
+            }) else {
+                continue;
+            };
+            let row = &self.symbol_pairs[best_row];
+            for (m, occ) in analysis.matches.iter().enumerate() {
+                if analysis.component_of[m] != comp
+                    || occ.segment == anchor
+                    || segments[occ.segment].fixed
+                {
+                    continue;
+                }
+                if let Some(cur) = chosen_sym[m] {
+                    if row.iter().any(|s| s == cur) {
+                        continue;
+                    }
+                }
+                if let Some(&replacement) = occ.choices.iter().find(|c| row.iter().any(|s| s == *c)) {
+                    desired[m] = Some(replacement);
+                }
+            }
+        }
+
+        let mut updates = Vec::new();
+        for seg_idx in 0..segments.len() {
+            if seg_idx == anchor || segments[seg_idx].fixed {
+                continue;
+            }
+            let ms = seg_matches(seg_idx);
+            if !ms.iter().any(|&m| desired[m].is_some()) {
+                continue;
+            }
+            let seg = segments[seg_idx];
+            let new_surface = if let Some(cur_syms) = &seg_extracted[seg_idx] {
+                let mut text = String::new();
+                let mut cursor = 0;
+                for (&m_idx, &cur) in ms.iter().zip(cur_syms) {
+                    let occ = &analysis.matches[m_idx];
+                    text.push_str(&seg.reading[cursor..occ.start]);
+                    text.push_str(desired[m_idx].unwrap_or(cur));
+                    cursor = occ.end;
+                }
+                text.push_str(&seg.reading[cursor..]);
+                text
+            } else if ms.len() == 1 {
+                let m_idx = ms[0];
+                let occ = &analysis.matches[m_idx];
+                let Some(rep) = desired[m_idx] else {
+                    continue;
+                };
+                if let (Some(old), true) = (chosen_sym[m_idx], occ.end == seg.reading.len()) {
+                    let Some(prefix) = seg.surface.strip_suffix(old) else {
+                        continue;
+                    };
+                    format!("{prefix}{rep}")
+                } else if let (Some(old), true) = (chosen_sym[m_idx], occ.start == 0) {
+                    let Some(suffix) = seg.surface.strip_prefix(old) else {
+                        continue;
+                    };
+                    format!("{rep}{suffix}")
+                } else {
+                    continue;
+                }
+            } else {
+                continue;
+            };
+            if new_surface != seg.surface {
+                updates.push((seg_idx, new_surface));
+            }
+        }
+        updates
+    }
+
+    fn find_symbol_matches_in<'a>(
+        &'a self,
+        segment: usize,
+        text: &str,
+        fixed: bool,
+        has_japanese: bool,
+        out: &mut Vec<SymbolOccurrence<'a>>,
+    ) {
+        let mut pos = 0;
+        while pos < text.len() {
+            let mut best: Option<&'a str> = None;
+            for member in self
+                .symbols
+                .iter()
+                .chain(self.symbol_pairs.iter())
+                .flat_map(|group| group.iter())
+            {
+                if text[pos..].starts_with(member.as_str())
+                    && best.is_none_or(|old| member.len() > old.len())
+                {
+                    best = Some(member.as_str());
                 }
             }
             if let Some(sym) = best {
@@ -638,33 +877,106 @@ impl Settings {
                     continue;
                 }
                 let mut choices = vec![sym];
-                for group in &self.symbols {
-                    if group.iter().any(|member| member == sym) {
-                        for member in group {
-                            if !choices.contains(&member.as_str()) {
-                                choices.push(member.as_str());
+                if !fixed {
+                    for group in &self.symbols {
+                        if group.iter().any(|member| member == sym) {
+                            for member in group {
+                                if !choices.contains(&member.as_str()) {
+                                    choices.push(member.as_str());
+                                }
                             }
                         }
                     }
                 }
-                if choices.len() > 1 {
-                    matches.push((pos, pos + sym.len(), choices));
-                }
+                out.push(SymbolOccurrence {
+                    segment,
+                    start: pos,
+                    end: pos + sym.len(),
+                    base: sym,
+                    choices,
+                });
                 pos += sym.len();
             } else {
-                let ch = reading[pos..].chars().next().unwrap();
+                let ch = text[pos..].chars().next().unwrap();
                 pos += ch.len_utf8();
             }
         }
-        matches
     }
 
+    fn analyze_symbols<'a>(
+        &'a self,
+        segments: &[SymbolSegment<'_>],
+        has_japanese: bool,
+    ) -> SymbolAnalysis<'a> {
+        let mut matches = Vec::new();
+        for (seg_idx, seg) in segments.iter().enumerate() {
+            let text = if seg.fixed { seg.surface } else { seg.reading };
+            self.find_symbol_matches_in(seg_idx, text, seg.fixed, has_japanese, &mut matches);
+        }
+        let n = matches.len();
+        let mut component_of = vec![usize::MAX; n];
+        let mut component_size = Vec::new();
+        for start in 0..n {
+            if component_of[start] != usize::MAX {
+                continue;
+            }
+            let comp = component_size.len();
+            let mut stack = vec![start];
+            component_of[start] = comp;
+            let mut count = 0;
+            while let Some(u) = stack.pop() {
+                count += 1;
+                let base_u = matches[u].base;
+                for v in 0..n {
+                    if component_of[v] == usize::MAX
+                        && self.symbol_pairs.iter().any(|row| {
+                            row.iter().any(|s| s == base_u)
+                                && row.iter().any(|s| s == matches[v].base)
+                        })
+                    {
+                        component_of[v] = comp;
+                        stack.push(v);
+                    }
+                }
+            }
+            component_size.push(count);
+        }
+        SymbolAnalysis {
+            matches,
+            component_of,
+            component_size,
+        }
+    }
+
+    fn allowed_pair_rows(
+        &self,
+        analysis: &SymbolAnalysis<'_>,
+        comp: usize,
+        exclude_segment: Option<usize>,
+    ) -> Vec<usize> {
+        (0..self.symbol_pairs.len())
+            .filter(|&row_idx| {
+                let row = &self.symbol_pairs[row_idx];
+                analysis
+                    .matches
+                    .iter()
+                    .enumerate()
+                    .filter(|&(m, occ)| {
+                        analysis.component_of[m] == comp && Some(occ.segment) != exclude_segment
+                    })
+                    .all(|(_, occ)| occ.choices.iter().any(|c| row.iter().any(|s| s == c)))
+            })
+            .collect()
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn collect_pair_candidates<'a>(
         &'a self,
         reading: &str,
-        matches: &[(usize, usize, Vec<&'a str>)],
+        analysis: &SymbolAnalysis<'a>,
+        target_matches: &[usize],
         index: usize,
-        active: &[usize],
+        active: &mut [Option<Vec<usize>>],
         chosen: &mut Vec<&'a str>,
         limit: usize,
         results: &mut Vec<String>,
@@ -672,13 +984,14 @@ impl Settings {
         if results.len() >= limit {
             return;
         }
-        if index == matches.len() {
+        if index == target_matches.len() {
             let mut text = String::new();
             let mut cursor = 0;
-            for (i, (start, end, _)) in matches.iter().enumerate() {
-                text.push_str(&reading[cursor..*start]);
-                text.push_str(chosen[i]);
-                cursor = *end;
+            for (&m_idx, &sym) in target_matches.iter().zip(chosen.iter()) {
+                let occ = &analysis.matches[m_idx];
+                text.push_str(&reading[cursor..occ.start]);
+                text.push_str(sym);
+                cursor = occ.end;
             }
             text.push_str(&reading[cursor..]);
             if !results.contains(&text) {
@@ -686,22 +999,38 @@ impl Settings {
             }
             return;
         }
-        for &choice in &matches[index].2 {
-            let next_active: Vec<usize> = active
-                .iter()
-                .copied()
-                .filter(|&row| self.symbol_pairs[row].iter().any(|s| s == choice))
-                .collect();
-            if next_active.is_empty() {
-                continue;
+        let m_idx = target_matches[index];
+        let comp = analysis.component_of[m_idx];
+        let saved = active[comp].clone();
+        for &choice in &analysis.matches[m_idx].choices {
+            if let Some(rows) = &saved {
+                let next_rows: Vec<usize> = rows
+                    .iter()
+                    .copied()
+                    .filter(|&row| self.symbol_pairs[row].iter().any(|s| s == choice))
+                    .collect();
+                if next_rows.is_empty() {
+                    continue;
+                }
+                active[comp] = Some(next_rows);
             }
             chosen.push(choice);
-            self.collect_pair_candidates(reading, matches, index + 1, &next_active, chosen, limit, results);
+            self.collect_pair_candidates(
+                reading,
+                analysis,
+                target_matches,
+                index + 1,
+                active,
+                chosen,
+                limit,
+                results,
+            );
             chosen.pop();
             if results.len() >= limit {
                 break;
             }
         }
+        active[comp] = saved;
     }
 
     /// Number of characters to move left after committing `committed`, from `[[autocursor]]`.
@@ -721,6 +1050,77 @@ impl Settings {
         }
         best.map_or(0, |(_, chars_after)| chars_after)
     }
+}
+
+/// Matches the symbols rendered in `surface` against `reading` and `seg_matches`.
+/// Returns `(chosen_symbols, matched_full_reading)`.
+fn extract_segment_choices<'a>(
+    reading: &str,
+    surface: &str,
+    seg_matches: &[usize],
+    matches: &[SymbolOccurrence<'a>],
+) -> Option<(Vec<&'a str>, bool)> {
+    fn walk<'a>(
+        reading: &str,
+        surface: &str,
+        seg_matches: &[usize],
+        matches: &[SymbolOccurrence<'a>],
+        index: usize,
+        r_cursor: usize,
+        s_cursor: usize,
+        chosen: &mut Vec<&'a str>,
+    ) -> bool {
+        if index == seg_matches.len() {
+            return surface[s_cursor..] == reading[r_cursor..];
+        }
+        let occ = &matches[seg_matches[index]];
+        let gap = &reading[r_cursor..occ.start];
+        let Some(rest) = surface[s_cursor..].strip_prefix(gap) else {
+            return false;
+        };
+        let next_s = s_cursor + gap.len();
+        let mut sorted: Vec<&'a str> = occ.choices.clone();
+        sorted.sort_by_key(|c| std::cmp::Reverse(c.len()));
+        for choice in sorted {
+            if rest.starts_with(choice) {
+                chosen.push(choice);
+                if walk(
+                    reading,
+                    surface,
+                    seg_matches,
+                    matches,
+                    index + 1,
+                    occ.end,
+                    next_s + choice.len(),
+                    chosen,
+                ) {
+                    return true;
+                }
+                chosen.pop();
+            }
+        }
+        false
+    }
+
+    let mut chosen = Vec::with_capacity(seg_matches.len());
+    if walk(reading, surface, seg_matches, matches, 0, 0, 0, &mut chosen) {
+        return Some((chosen, true));
+    }
+    if seg_matches.len() == 1 {
+        let occ = &matches[seg_matches[0]];
+        let mut sorted: Vec<&'a str> = occ.choices.clone();
+        sorted.sort_by_key(|c| std::cmp::Reverse(c.len()));
+        if occ.end == reading.len() {
+            if let Some(&choice) = sorted.iter().find(|c| surface.ends_with(**c)) {
+                return Some((vec![choice], false));
+            }
+        } else if occ.start == 0 {
+            if let Some(&choice) = sorted.iter().find(|c| surface.starts_with(**c)) {
+                return Some((vec![choice], false));
+            }
+        }
+    }
+    None
 }
 
 pub(crate) fn contains_japanese(text: &str) -> bool {
@@ -1639,21 +2039,14 @@ fn parse_autocursor(root: &Table, name: &str) -> Result<Vec<AutocursorRule>, Str
                 "{name}: autocursor entry must contain 'c' or 'C': {pattern:?}"
             ));
         };
-        let before = pattern[..start].to_owned();
-        let after = pattern[end..].to_owned();
-        let text = format!("{before}{after}");
+        let text = format!("{}{}", &pattern[..start], &pattern[end..]);
         if text.is_empty() {
             return Err(format!(
                 "{name}: autocursor entry needs text around 'c': {pattern:?}"
             ));
         }
-        let chars_after = after.chars().count();
-        rules.push(AutocursorRule {
-            text,
-            before,
-            after,
-            chars_after,
-        });
+        let chars_after = pattern[end..].chars().count();
+        rules.push(AutocursorRule { text, chars_after });
     }
     Ok(rules)
 }
@@ -2505,7 +2898,7 @@ mod tests {
     fn symbols_and_pairs_follow_candidates_autocursor_and_japanese_exception() {
         let settings = test_settings().unwrap();
         let candidates = |reading: &str| {
-            settings.symbol_candidates(reading, contains_japanese(reading), false, 20)
+            settings.symbol_candidates(reading, contains_japanese(reading), 20)
         };
         assert_eq!(candidates("あ"), Vec::<String>::new());
         assert_eq!(candidates("あ！"), vec!["あ！", "あ‼", "あ❗", "あ!"]);
@@ -2525,6 +2918,9 @@ mod tests {
             candidates("「」"),
             vec!["「」", "｢｣", "『』", "［］", "【】", "〔〕", "〘〙", "〖〗", "[]"]
         );
+        // Independent pair components in the same segment ("「」" + "。") do not block each other.
+        assert!(candidates("「。」").contains(&"『。』".into()));
+        assert!(settings.symbol_candidates("「。」", false, 50).contains(&"【。】".into()));
         // "ー", "-", "～" are skipped when the input contains Japanese, while still active alone.
         assert_eq!(candidates("ー"), vec!["ー", "－", "-"]);
         assert_eq!(candidates("～"), vec!["～", "~"]);
@@ -2547,8 +2943,26 @@ mod tests {
         apply_romaji(&mut custom, &returned_table(&lua).unwrap(), "longest").unwrap();
         // The longest member wins: ab, not b.
         assert_eq!(
-            custom.symbol_candidates("あab", true, false, 9),
+            custom.symbol_candidates("あab", true, 9),
             vec!["あab", "あa", "あx"]
+        );
+
+        // Cross-segment [[pairs]] resolution:
+        // 1. Fixed "「" restricts partner "」" to ["」"].
+        let fixed_open = [
+            SymbolSegment { reading: "「", surface: "「", fixed: true },
+            SymbolSegment { reading: "あ", surface: "あ", fixed: false },
+            SymbolSegment { reading: "」", surface: "」", fixed: false },
+        ];
+        assert_eq!(settings.symbol_candidates_in(&fixed_open, 2, true, 20), vec!["」"]);
+        // 2. Dictionary surface "蚊」" updates its bracket suffix to match "『".
+        let dict_partner = [
+            SymbolSegment { reading: "「", surface: "『", fixed: false },
+            SymbolSegment { reading: "か」", surface: "蚊」", fixed: false },
+        ];
+        assert_eq!(
+            settings.symbol_pair_updates(&dict_partner, 0, true),
+            vec![(1, "蚊』".into())]
         );
     }
 

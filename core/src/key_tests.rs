@@ -1083,3 +1083,80 @@ fn prefix_key_with_os_modifier_is_not_held_back_or_replayed() {
         }
     }
 }
+
+#[test]
+fn symbol_pairs_sync_across_clauses_and_ignore_unrelated_symbols() {
+    let make_dict = || {
+        let mut dict = crate::dictionary::Dictionary::default();
+        dict.left_count = 2;
+        dict.matrix = vec![0; 4];
+        dict.max_reading = 4;
+        for (reading, surface) in [("か", "蚊"), ("と", "と")] {
+            dict.words
+                .entry(reading.into())
+                .or_default()
+                .push(crate::dictionary::Word {
+                    surface: surface.into(),
+                    left: 1,
+                    right: 1,
+                    cost: 1,
+                });
+        }
+        dict
+    };
+
+    // 1. Paired brackets sync across segments while an unrelated "。" stays untouched.
+    let mut c = script_with("function keyevent() default() end", Some(make_dict()));
+    for ch in b"[ka.]" {
+        tap(&mut c, *ch as u32);
+    }
+    assert_eq!(c.preedit(), "「か。」");
+    tap(&mut c, 32);
+    drain_live(&mut c);
+    tap(&mut c, 32);
+    assert_eq!(c.focused_segment, 0);
+    while c.candidates()[c.selected()] != "『" {
+        tap(&mut c, 32);
+    }
+    assert_eq!(c.preedit(), "『蚊。』");
+    while c.segments[c.focused_segment].reading != "」" {
+        c.execute_command(config::Command::FocusNext, &mut String::new());
+    }
+    while c.candidates()[c.selected()] != "】" {
+        tap(&mut c, 32);
+    }
+    assert_eq!(c.preedit(), "【蚊。】");
+    assert_eq!(tap(&mut c, config::ENTER_KEY).commit, "【蚊。】");
+
+    // 2. Repeated pairs in one composition all stay in [[pairs]] together.
+    let mut c = script_with("function keyevent() default() end", Some(make_dict()));
+    for ch in b"[ka]to[ka]" {
+        tap(&mut c, *ch as u32);
+    }
+    tap(&mut c, 32);
+    drain_live(&mut c);
+    tap(&mut c, 32);
+    while c.candidates()[c.selected()] != "『" {
+        tap(&mut c, 32);
+    }
+    assert_eq!(c.preedit(), "『蚊』と『蚊』");
+
+    // 3. Non-bracket punctuation sharing a [[pairs]] row also syncs across segments.
+    let mut c = script_with("function keyevent() default() end", Some(make_dict()));
+    for ch in b"ka,ka." {
+        tap(&mut c, *ch as u32);
+    }
+    tap(&mut c, 32);
+    drain_live(&mut c);
+    while c.segments[c.focused_segment].reading != "、" {
+        c.execute_command(config::Command::FocusNext, &mut String::new());
+    }
+    while c.candidates()[c.selected()] != "，" {
+        tap(&mut c, 32);
+    }
+    assert_eq!(c.preedit(), "蚊，蚊．");
+    while c.candidates()[c.selected()] != "," {
+        tap(&mut c, 32);
+    }
+    assert_eq!(c.preedit(), "蚊,蚊.");
+}

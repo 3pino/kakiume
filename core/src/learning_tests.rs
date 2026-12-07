@@ -601,14 +601,14 @@ fn segment_editing_ranks_a_clause_by_the_selected_previous_clause() {
     drain(&mut ctx);
     let readings: Vec<_> = ctx.segments.iter().map(|s| s.reading.as_str()).collect();
     assert_eq!(readings, ["ちちの", "おもい"]);
-    assert_eq!(ctx.choices("おもい", false, 1)[0], "想い");
+    assert_eq!(ctx.choices("おもい", 1)[0], "想い");
     let milk = ctx.segments[0]
         .candidates
         .iter()
         .position(|candidate| candidate == "乳の")
         .unwrap();
     ctx.segments[0].selected = milk;
-    assert_eq!(ctx.choices("おもい", false, 1)[0], "重い");
+    assert_eq!(ctx.choices("おもい", 1)[0], "重い");
 }
 
 #[test]

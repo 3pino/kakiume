@@ -875,16 +875,68 @@ impl KakiumeContext {
             .then_some(output)
     }
 
-    pub(super) fn choices(&self, reading: &str, protect_pair: bool, index: usize) -> Vec<String> {
-        let limit = self.settings.conversion.candidates;
-        let has_japanese = crate::config::contains_japanese(reading)
+    fn composition_has_japanese(&self, extra_reading: Option<&str>) -> bool {
+        extra_reading.is_some_and(crate::config::contains_japanese)
             || self
                 .segments
                 .iter()
-                .any(|segment| crate::config::contains_japanese(&segment.reading));
+                .any(|segment| crate::config::contains_japanese(&segment.reading))
+    }
+
+    fn symbol_segments<'a>(
+        &'a self,
+        override_reading: Option<(usize, &'a str)>,
+    ) -> Vec<crate::config::SymbolSegment<'a>> {
+        self.segments
+            .iter()
+            .enumerate()
+            .map(|(i, segment)| {
+                let reading = match override_reading {
+                    Some((target, reading)) if target == i => reading,
+                    _ => segment.reading.as_str(),
+                };
+                crate::config::SymbolSegment {
+                    reading,
+                    surface: segment.candidates[segment.selected].as_str(),
+                    fixed: segment.fixed,
+                }
+            })
+            .collect()
+    }
+
+    fn sync_symbol_pairs(&mut self, anchor: usize) {
+        if anchor >= self.segments.len() || self.segments[anchor].fixed {
+            return;
+        }
+        let has_japanese = self.composition_has_japanese(None);
+        let segments = self.symbol_segments(None);
+        let updates = self
+            .settings
+            .symbol_pair_updates(&segments, anchor, has_japanese);
+        for (seg_idx, new_surface) in updates {
+            if let Some(pos) = self.segments[seg_idx]
+                .candidates
+                .iter()
+                .position(|c| c == &new_surface)
+            {
+                if self.segments[seg_idx].selected != pos {
+                    self.segments[seg_idx].selected = pos;
+                    self.segments[seg_idx].manual = true;
+                }
+            } else {
+                self.prefer(seg_idx, new_surface);
+                self.segments[seg_idx].manual = true;
+            }
+        }
+    }
+
+    pub(super) fn choices(&self, reading: &str, index: usize) -> Vec<String> {
+        let limit = self.settings.conversion.candidates;
+        let has_japanese = self.composition_has_japanese(Some(reading));
+        let symbol_segments = self.symbol_segments(Some((index, reading)));
         let mut candidates =
             self.settings
-                .symbol_candidates(reading, has_japanese, protect_pair, limit);
+                .symbol_candidates_in(&symbol_segments, index, has_japanese, limit);
         let learned = self.learned();
         let user = self.user_words();
         let before = self.clause_before(index);
@@ -960,33 +1012,13 @@ impl KakiumeContext {
             return;
         }
         let reading = self.segments[index].reading.clone();
-        // A bracket pair split by a fixed span (or manual segmentation) cannot
-        // be replaced at just one end. Leave those endpoints unchanged.
-        let before: String = self.segments[..index]
-            .iter()
-            .map(|s| s.reading.as_str())
-            .collect();
-        let after: String = self.segments[index + 1..]
-            .iter()
-            .map(|s| s.reading.as_str())
-            .collect();
-        let protect_pair = self
-            .settings
-            .autocursor
-            .iter()
-            .filter(|rule| !rule.before.is_empty() && !rule.after.is_empty())
-            .any(|rule| {
-                (reading.ends_with(rule.after.as_str()) && before.contains(rule.before.as_str()))
-                    || (reading.ends_with(rule.before.as_str())
-                        && after.contains(rule.after.as_str()))
-            });
         let alternatives = &self.segments[index].alternatives;
         let mut candidates = if alternatives.is_empty() {
-            self.choices(&reading, protect_pair, index)
+            self.choices(&reading, index)
         } else {
             let branches: Vec<_> = alternatives
                 .iter()
-                .map(|reading| self.choices(reading, protect_pair, index))
+                .map(|reading| self.choices(reading, index))
                 .collect();
             let mut choices = Vec::new();
             // Interleave ranks, so later readings are not crowded out by the
@@ -1087,6 +1119,17 @@ impl KakiumeContext {
         self.refresh_segment(index);
         if refresh_next {
             self.refresh_segment(index + 1);
+        }
+        let anchors: Vec<usize> = (0..self.segments.len())
+            .filter(|&i| {
+                i != index
+                    && (!refresh_next || i != index + 1)
+                    && !self.segments[i].fixed
+                    && self.segments[i].manual
+            })
+            .collect();
+        for anchor in anchors {
+            self.sync_symbol_pairs(anchor);
         }
     }
 
@@ -1225,6 +1268,9 @@ impl KakiumeContext {
                         segment.candidates.insert(0, head);
                         segment.selected = 0;
                         segment.ranked = true;
+                        if segment.candidates[0] != segment.reading {
+                            self.sync_symbol_pairs(index);
+                        }
                     }
                 }
             }
@@ -1234,6 +1280,7 @@ impl KakiumeContext {
                 let segment = &mut self.segments[self.focused_segment];
                 segment.selected = (segment.selected + 1) % segment.candidates.len();
                 segment.manual = true;
+                self.sync_symbol_pairs(self.focused_segment);
             }
             Command::CandidatePrev
                 if self.in_conversion() && self.segments[self.focused_segment].focusable() =>
@@ -1242,6 +1289,7 @@ impl KakiumeContext {
                 segment.selected =
                     (segment.selected + segment.candidates.len() - 1) % segment.candidates.len();
                 segment.manual = true;
+                self.sync_symbol_pairs(self.focused_segment);
             }
             Command::SegmentShorter if self.in_conversion() => self.resize_segment(false),
             Command::SegmentLonger if self.in_conversion() => self.resize_segment(true),
@@ -1294,6 +1342,7 @@ impl KakiumeContext {
                 );
                 self.prefer(self.focused_segment, kana);
                 self.segments[self.focused_segment].manual = true;
+                self.sync_symbol_pairs(self.focused_segment);
             }
             Command::HalfKatakana
                 if self.in_conversion() && !self.segments[self.focused_segment].fixed =>
@@ -1317,6 +1366,7 @@ impl KakiumeContext {
                 );
                 self.prefer(self.focused_segment, kana);
                 self.segments[self.focused_segment].manual = true;
+                self.sync_symbol_pairs(self.focused_segment);
             }
             Command::Alphabet | Command::HalfAlphabet if self.in_conversion() => {
                 let Some(romaji) = self.segment_romaji(self.focused_segment) else {
@@ -1334,6 +1384,7 @@ impl KakiumeContext {
                 let segment = &mut self.segments[self.focused_segment];
                 segment.manual = true;
                 segment.unlearned = Some(text);
+                self.sync_symbol_pairs(self.focused_segment);
             }
             Command::Katakana
             | Command::Hiragana
