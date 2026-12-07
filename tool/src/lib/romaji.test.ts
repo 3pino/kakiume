@@ -259,10 +259,41 @@ describe('ローマ字表の編集', () => {
     expect(romaji.lines.some((l) => l.text === 'KYA きゃ' || l.text === '# 補足')).toBe(false);
   });
 
-  it('絞り込みでは、合う規則を持つ行だけを出す', () => {
+  it('絞り込みでは、合う規則を持つ行だけを出す（キー名の大小文字・表示文字でも一致する）', async () => {
     romaji.filter = 'BB';
     expect(romaji.visible(romaji.groups[0]).map((l) => l.text)).toEqual(['BB っ B']);
     expect(romaji.visible(romaji.groups[1])).toEqual([]);
+    romaji.filter = 'bb';
+    expect(romaji.visible(romaji.groups[0]).map((l) => l.text)).toEqual(['BB っ B']);
+    romaji.filter = 'sa';
+    expect(romaji.visible(romaji.groups[0]).map((l) => l.text)).toEqual(['SA,SI さ,し']);
+
+    api.romajiLoad.mockResolvedValue({
+      path: '/x',
+      stamp: 'a',
+      lines: [comment('# 記号'), rules('At ＠', ['At'], ['＠']), rules('Shift>Left ←', ['Shift>Left'], ['←'])],
+    });
+    await romaji.load();
+    romaji.filter = '@';
+    expect(romaji.visible(romaji.groups[0]).map((l) => l.text)).toEqual(['At ＠']);
+    romaji.filter = 'shift';
+    expect(romaji.visible(romaji.groups[0]).map((l) => l.text)).toEqual(['Shift>Left ←']);
+  });
+
+  it('行を同じグループ内・別のグループへ並べ替えられ、元に戻せる', () => {
+    const base = romaji.groups[0];
+    const youon = romaji.groups[1];
+    const [first, second] = base.items;
+    expect(romaji.moveLine(first, base, 0)).toBe(false);
+    expect(romaji.moveLine(first, base, 1)).toBe(true);
+    expect(romaji.groups[0].items).toEqual([second, first]);
+    expect(romaji.moveLine(first, youon, 0)).toBe(true);
+    expect(romaji.groups[0].items).toEqual([second]);
+    expect(romaji.groups[1].items.map((l) => l.text)).toEqual(['SA,SI さ,し', 'KYA きゃ']);
+    romaji.undo();
+    expect(romaji.groups[0].items).toEqual([second, first]);
+    romaji.undo();
+    expect(romaji.groups[0].items).toEqual([first, second]);
   });
 
   it('保存は、描画用の印を付けずに行を渡し、保存したら読み直す', async () => {

@@ -2021,6 +2021,8 @@ name = "kakiume-tool"
 version = "0.9.6"
 dependencies = [
  "kakiume_core",
+ "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "tauri",

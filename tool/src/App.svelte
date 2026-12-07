@@ -7,6 +7,7 @@
   import History from '@lucide/svelte/icons/history';
   import Languages from '@lucide/svelte/icons/languages';
   import Settings from '@lucide/svelte/icons/settings';
+  import Sparkles from '@lucide/svelte/icons/sparkles';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Modal from '@3pino/ui-kit-web/Modal.svelte';
   import NavBar, { type NavBarItem } from '@3pino/ui-kit-web/NavBar.svelte';
@@ -17,6 +18,7 @@
   import ConfirmDialog from '@3pino/app-kit-web/shell/ConfirmDialog.svelte';
   import Toasts from '@3pino/app-kit-web/shell/Toasts.svelte';
   import { api, errorText, type Page, type Start } from './lib/api';
+  import { conversion } from './lib/conversion.svelte';
   import { dictionary } from './lib/dictionary.svelte';
   import { loadStart } from './lib/start.svelte';
   import { romaji } from './lib/romaji.svelte';
@@ -24,6 +26,7 @@
   import { ui } from './lib/ui.svelte';
   import { updater } from './lib/updater.svelte';
   import { startUpdateWatch } from './lib/updateWatch';
+  import ConversionPage from './components/Conversion.svelte';
   import Dictionary from './components/Dictionary.svelte';
   import HistoryPage from './components/History.svelte';
   import Register from './components/Register.svelte';
@@ -41,6 +44,7 @@
     { id: 'dictionary', label: 'ユーザー辞書', icon: BookA },
     { id: 'romaji', label: 'ローマ字表', icon: Languages },
     { id: 'symbols', label: '記号入力', icon: Braces },
+    { id: 'conversion', label: '変換', icon: Sparkles },
     { id: 'settings', label: '設定', icon: Settings, alert: showUpdateBadge(updater.state) ? UPDATE_BADGE_LABEL : null },
   ]);
 
@@ -83,9 +87,15 @@
     let off: (() => void) | undefined;
     void getCurrentWindow()
       .onCloseRequested((event) => {
-        if (!dictionary.dirty && !romaji.dirty && !symbols.dirty) return;
+        if (!dictionary.dirty && !romaji.dirty && !symbols.dirty && !conversion.dirty) return;
         event.preventDefault();
-        page = dictionary.dirty ? 'dictionary' : romaji.dirty ? 'romaji' : 'symbols';
+        page = dictionary.dirty
+          ? 'dictionary'
+          : romaji.dirty
+            ? 'romaji'
+            : symbols.dirty
+              ? 'symbols'
+              : 'conversion';
         dictionary.askBeforeClose = true;
       })
       .then((unlisten) => (off = unlisten));
@@ -104,7 +114,8 @@
     const saved =
       (!dictionary.dirty || (await dictionary.save())) &&
       (!romaji.dirty || (await romaji.save())) &&
-      (!symbols.dirty || (await symbols.save()));
+      (!symbols.dirty || (await symbols.save())) &&
+      (!conversion.dirty || (await conversion.save()));
     if (saved) await api.quit();
     else dictionary.askBeforeClose = false;
   }
@@ -125,6 +136,8 @@
         <RomajiPage />
       {:else if page === 'symbols'}
         <SymbolsPage />
+      {:else if page === 'conversion'}
+        <ConversionPage />
       {:else}
         <SettingsPage />
       {/if}
@@ -136,7 +149,12 @@
 {#if dictionary.askBeforeClose}
   <Modal title="未保存の変更" onclose={() => (dictionary.askBeforeClose = false)} width={400}>
     <p class="confirm-message">
-      {[dictionary.dirty ? 'ユーザー辞書' : '', romaji.dirty ? 'ローマ字表' : '', symbols.dirty ? '記号入力' : ''].filter(Boolean).join('・')}の変更が保存されていません。
+      {[
+        dictionary.dirty ? 'ユーザー辞書' : '',
+        romaji.dirty ? 'ローマ字表' : '',
+        symbols.dirty ? '記号入力' : '',
+        conversion.dirty ? '変換' : '',
+      ].filter(Boolean).join('・')}の変更が保存されていません。
     </p>
     <div class="modal-actions">
       <Button onclick={() => (dictionary.askBeforeClose = false)}>キャンセル</Button>

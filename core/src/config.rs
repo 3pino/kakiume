@@ -1428,6 +1428,13 @@ pub fn clear_setting(path: &Path, field: &str) -> Result<(), String> {
     set_setting_raw(path, field, "null")
 }
 
+/// Sets a JSON value on a top-level field of `settings.jsonc`, keeping comments and other fields.
+pub fn set_setting_json(path: &Path, field: &str, value: &serde_json::Value) -> Result<(), String> {
+    let pretty = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
+    let indented = pretty.replace('\n', "\n  ");
+    set_setting_raw(path, field, &indented)
+}
+
 fn set_setting_raw(path: &Path, field: &str, raw_value: &str) -> Result<(), String> {
     if !is_json(path) {
         return Err(format!("{}: only a settings.jsonc can be changed here", path.display()));
@@ -2366,6 +2373,109 @@ pub fn default_symbols() -> &'static str {
     DEFAULT_SYMBOLS
 }
 
+/// Editable conversion settings read from `settings.jsonc` (without loading dictionaries or models).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConversionSettings {
+    pub backend: String,
+    pub model: String,
+    pub model_resolved: PathBuf,
+    pub model_version: String,
+    pub inference_limit: usize,
+    pub candidates: usize,
+    pub threads: i32,
+    pub gpu_layers: u32,
+    pub margin: f64,
+    pub live_window: usize,
+    pub live_context: usize,
+    pub english: bool,
+    pub numbers: bool,
+}
+
+/// Reads the `conversion` section from `settings.jsonc` (falling back to defaults if absent).
+pub fn conversion_settings(path: &Path) -> Result<ConversionSettings, String> {
+    let mut options = defaults()?.conversion;
+    let mut raw_model = None;
+    if path.exists() {
+        let lua = execute(path)?;
+        let settings = returned_table(&lua)?;
+        let base = path.parent().unwrap_or_else(|| Path::new("."));
+        parse_conversion(&mut options, &settings, base)?;
+        if let Ok(Value::Table(table)) = settings.get::<Value>("conversion") {
+            raw_model = field_string(&table, "model")?;
+        }
+    }
+    Ok(ConversionSettings {
+        backend: match options.backend {
+            crate::neural::Backend::Zenz => "zenz".into(),
+            crate::neural::Backend::Dictionary => "dictionary".into(),
+        },
+        model: raw_model.unwrap_or_default(),
+        model_resolved: options.model,
+        model_version: if options.right_context { "v3.2" } else { "v3" }.into(),
+        inference_limit: options.inference_limit,
+        candidates: if options.candidates == usize::MAX { 0 } else { options.candidates },
+        threads: options.threads,
+        gpu_layers: options.gpu_layers,
+        margin: (f64::from(options.margin) * 1000.0).round() / 1000.0,
+        live_window: options.live_window,
+        live_context: options.live_context,
+        english: options.english,
+        numbers: options.numbers,
+    })
+}
+
+/// Validates and writes the `conversion` section to `settings.jsonc`.
+pub fn save_conversion_settings(path: &Path, value: &ConversionSettings) -> Result<(), String> {
+    if !matches!(value.backend.as_str(), "zenz" | "dictionary") {
+        return Err("conversion.backend must be zenz or dictionary".into());
+    }
+    if value.model.contains('\0') {
+        return Err("conversion.model contains NUL".into());
+    }
+    if !matches!(value.model_version.as_str(), "v3" | "v3.2") {
+        return Err("conversion.model_version must be v3 or v3.2".into());
+    }
+    if !(1..=8).contains(&value.inference_limit) {
+        return Err("conversion.inference_limit must be an integer in 1..8".into());
+    }
+    if value.candidates > 10_000 {
+        return Err("conversion.candidates must be an integer in 0..10000".into());
+    }
+    if !(1..=64).contains(&value.threads) {
+        return Err("conversion.threads must be an integer in 1..64".into());
+    }
+    if value.gpu_layers > 999 {
+        return Err("conversion.gpu_layers must be an integer in 0..999".into());
+    }
+    if !value.margin.is_finite() || !(0.0..=100.0).contains(&value.margin) {
+        return Err("conversion.margin must be a number in 0..100".into());
+    }
+    if value.live_window > 400 {
+        return Err("conversion.live_window must be an integer in 0..400".into());
+    }
+    if value.live_context > 128 {
+        return Err("conversion.live_context must be an integer in 0..128".into());
+    }
+    let mut obj = serde_json::Map::new();
+    obj.insert("backend".into(), serde_json::json!(value.backend));
+    let model = value.model.trim();
+    if !model.is_empty() {
+        obj.insert("model".into(), serde_json::json!(model));
+    }
+    obj.insert("model_version".into(), serde_json::json!(value.model_version));
+    obj.insert("threads".into(), serde_json::json!(value.threads));
+    obj.insert("gpu_layers".into(), serde_json::json!(value.gpu_layers));
+    obj.insert("inference_limit".into(), serde_json::json!(value.inference_limit));
+    obj.insert("candidates".into(), serde_json::json!(value.candidates));
+    obj.insert("english".into(), serde_json::json!(value.english));
+    obj.insert("numbers".into(), serde_json::json!(value.numbers));
+    let margin = (value.margin * 1000.0).round() / 1000.0;
+    obj.insert("margin".into(), serde_json::json!(margin));
+    obj.insert("live_window".into(), serde_json::json!(value.live_window));
+    obj.insert("live_context".into(), serde_json::json!(value.live_context));
+    set_setting_json(path, "conversion", &serde_json::Value::Object(obj))
+}
+
 /// Reads only the file locations from settings.jsonc; never loads dictionaries
 /// or models.
 pub fn personal_files(path: &Path) -> Result<PersonalFiles, String> {
@@ -2862,6 +2972,46 @@ mod tests {
         assert_eq!(value["romaji"], "kana.tsv");
         assert_eq!(value["conversion"]["threads"], 3);
         assert!(set_setting(&dir.join("settings.lua"), "romaji", "x").is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn conversion_settings_round_trip_and_validate() {
+        let dir = env::temp_dir().join(format!("kakiume-conv-cfg-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.jsonc");
+        // Missing file returns defaults.
+        let missing = conversion_settings(&path).unwrap();
+        assert_eq!(missing.backend, "zenz");
+        assert_eq!(missing.model, "");
+        assert_eq!(missing.candidates, 0);
+        assert_eq!(missing.threads, 2);
+
+        fs::write(&path, "// note\n{\n  \"romaji\": \"romaji.tsv\",\n}\n").unwrap();
+        let edited = ConversionSettings {
+            backend: "dictionary".into(),
+            model: "models/zenz-v3.2-small-Q5_K_M.gguf".into(),
+            model_resolved: dir.join("models/zenz-v3.2-small-Q5_K_M.gguf"),
+            model_version: "v3.2".into(),
+            inference_limit: 4,
+            candidates: 25,
+            threads: 6,
+            gpu_layers: 12,
+            margin: 1.5,
+            live_window: 30,
+            live_context: 20,
+            english: false,
+            numbers: false,
+        };
+        save_conversion_settings(&path, &edited).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("// note\n{"), "{text}");
+        let reread = conversion_settings(&path).unwrap();
+        assert_eq!(reread, edited);
+
+        let mut bad = edited.clone();
+        bad.threads = 0;
+        assert!(save_conversion_settings(&path, &bad).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 

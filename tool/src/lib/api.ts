@@ -1,7 +1,7 @@
 // Rust 側（src-tauri/src/commands.rs）の呼び出し。ファイルを読み書きするのは Rust だけ。
 import { invoke } from '@tauri-apps/api/core';
 
-export type Page = 'history' | 'dictionary' | 'romaji' | 'symbols' | 'settings';
+export type Page = 'history' | 'dictionary' | 'romaji' | 'symbols' | 'conversion' | 'settings';
 
 export type Paths = {
   settings: string | null;
@@ -65,6 +65,41 @@ export type SymbolLineText = {
 export type SymbolTable = { name: string; current: boolean };
 export type SymbolsFile = { path: string; stamp: string; lines: SymbolLineText[] };
 
+export type ConversionBackend = 'zenz' | 'dictionary';
+export type ConversionModelVersion = 'v3' | 'v3.2';
+export type ConversionOptions = {
+  backend: ConversionBackend;
+  model: string;
+  modelResolved: string;
+  modelExists: boolean;
+  modelVersion: ConversionModelVersion;
+  inferenceLimit: number;
+  candidates: number;
+  threads: number;
+  gpuLayers: number;
+  margin: number;
+  liveWindow: number;
+  liveContext: number;
+  english: boolean;
+  numbers: boolean;
+};
+export type ConversionPageState = {
+  settingsPath: string | null;
+  settingsExists: boolean;
+  editable: boolean;
+  dictionaryPath: string | null;
+  dictionaryExists: boolean;
+  dictionaryHasPos: boolean | null;
+  options: ConversionOptions;
+};
+export type ConversionProgress = {
+  task: 'mozc' | 'zenz';
+  stage: 'download' | 'compile' | 'configure' | 'done';
+  message: string;
+  current: number;
+  total: number | null;
+};
+
 export const api = {
   start: () => invoke<Start>('start'),
   /** 学習が無効なら null */
@@ -106,6 +141,11 @@ export const api = {
   /** 使う記号表を切り替える（settings.jsonc の symbols を書き換える）。読み直しは呼び出し側 */
   symbolsSelect: (name: string) => invoke<void>('symbols_select', { name }),
   symbolsEnable: () => invoke<void>('symbols_enable'),
+  conversionLoad: () => invoke<ConversionPageState>('conversion_load'),
+  conversionSave: (options: ConversionOptions) => invoke<ConversionPageState>('conversion_save', { options }),
+  conversionInstallMozc: () => invoke<ConversionPageState>('conversion_install_mozc'),
+  conversionInstallZenz: (variant: ConversionModelVersion) =>
+    invoke<ConversionPageState>('conversion_install_zenz', { variant }),
   /**
    * 動いている IME に設定を読み直させる（Linux: fcitx5 の再起動）。`manual`: できなかった（Windows は入力先のアプリを
    * 再起動するしかない）

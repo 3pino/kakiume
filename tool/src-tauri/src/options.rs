@@ -1,4 +1,4 @@
-//! The command line: `kakiume-tool [--page history|dictionary|romaji|symbols|settings] [--settings <settings.jsonc>]`
+//! The command line: `kakiume-tool [--page history|dictionary|romaji|symbols|conversion|settings] [--settings <settings.jsonc>]`
 //! and `kakiume-tool --register [--reading <hiragana>] [--surface <text>] [--settings <settings.jsonc>]`.
 use std::path::PathBuf;
 
@@ -8,6 +8,7 @@ pub enum Page {
     Dictionary,
     Romaji,
     Symbols,
+    Conversion,
     Settings,
 }
 impl Page {
@@ -17,6 +18,7 @@ impl Page {
             "dictionary" => Some(Self::Dictionary),
             "romaji" => Some(Self::Romaji),
             "symbols" => Some(Self::Symbols),
+            "conversion" => Some(Self::Conversion),
             "settings" => Some(Self::Settings),
             _ => None,
         }
@@ -27,6 +29,7 @@ impl Page {
             Self::Dictionary => "dictionary",
             Self::Romaji => "romaji",
             Self::Symbols => "symbols",
+            Self::Conversion => "conversion",
             Self::Settings => "settings",
         }
     }
@@ -40,7 +43,7 @@ pub struct Options {
     pub register: Option<(String, String)>,
 }
 
-const USAGE: &str = "usage: kakiume-tool [--page history|dictionary|romaji|symbols|settings] [--settings settings.jsonc]\n       kakiume-tool --register [--reading <hiragana>] [--surface <text>] [--settings settings.jsonc]";
+const USAGE: &str = "usage: kakiume-tool [--page history|dictionary|romaji|symbols|conversion|settings] [--settings settings.jsonc]\n       kakiume-tool --register [--reading <hiragana>] [--surface <text>] [--settings settings.jsonc]";
 
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
     let mut options = Options {
@@ -56,7 +59,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> 
             "--page" => {
                 let name = args.next().ok_or("--page needs a name")?;
                 options.page = Page::parse(&name)
-                    .ok_or("--page must be history, dictionary, romaji, symbols or settings")?;
+                    .ok_or("--page must be history, dictionary, romaji, symbols, conversion or settings")?;
             }
             "--settings" => {
                 options.settings = Some(args.next().ok_or("--settings needs a path")?.into())
@@ -96,6 +99,7 @@ mod tests {
         let options = parse_all(&["--page", "dictionary", "--settings", "/tmp/s.lua"]).unwrap();
         assert_eq!(options.page, Page::Dictionary);
         assert_eq!(options.settings, Some(PathBuf::from("/tmp/s.lua")));
+        assert_eq!(parse_all(&["--page", "conversion"]).unwrap().page, Page::Conversion);
         assert!(parse_all(&["--page", "other"]).is_err());
         assert!(parse_all(&["--page"]).is_err());
     }

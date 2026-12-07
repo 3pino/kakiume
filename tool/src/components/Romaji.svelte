@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
+  import { slide } from 'svelte/transition';
   import Check from '@lucide/svelte/icons/check';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import Table2 from '@lucide/svelte/icons/table-2';
@@ -21,6 +22,7 @@
   import PanelBar from '@3pino/ui-kit-web/PanelBar.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
   import TextInput from '@3pino/ui-kit-web/TextInput.svelte';
+  import { finalPositions } from '@3pino/ui-kit-web/sortable';
   import { parseKeys, showToken } from '../lib/keys';
   import { romaji, titleOf, type Group, type Line, type ShiftMode } from '../lib/romaji.svelte';
   import { api, errorText } from '../lib/api';
@@ -57,6 +59,9 @@
 
   const filtering = $derived(romaji.filter.trim() !== '');
   const isClosed = (key: number) => !filtering && romaji.closed.has(key);
+  const reducedMotion = () =>
+    typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const slideMs = () => (drag || reducedMotion() ? 0 : 180);
 
   // 保存の結果などの知らせは、アプリ内の通知（トースト）で見せる。保存の途中（再起動を待つ間）は出さない
   let toasted = '';
@@ -69,14 +74,15 @@
     }
   });
 
-  // ---- グループの並べ替え: 見出しを押したまま縦に動かす（つまみは無い） ----
-  // 動かしている間は全グループを閉じて（長い規則の列を越えなくてよいように）、離したところへ入れる。Esc でやめる
+  // ---- グループと行の並べ替え: 押したまま縦に動かす（つまみは無い） ----
+  // グループは動かしている間すべて閉じ、周りのグループが滑って空きを作る。Esc でやめる
+  type BlockSpan = { top: number; bottom: number };
   type GroupDrag = {
     group: Group;
     /** 見出しの上端から、押した位置まで */
     grab: number;
-    /** 閉じたあとの見出しの上端（画面の座標）と、そのときのスクロール。測るまで null */
-    layout: { top: number; scroll: number } | null;
+    /** 閉じたあとの見出しの上端（画面の座標）・スクロール・各グループの高さ位置 */
+    layout: { top: number; scroll: number; blocks: BlockSpan[] } | null;
     y: number;
     /** 動かしているブロックの表示のずれ（px） */
     dy: number;
@@ -85,6 +91,7 @@
     closedBefore: Set<number>;
   };
   let drag = $state<GroupDrag | null>(null);
+  let groupSettling = $state(false);
   let press: { group: Group; pointerId: number; x: number; y: number; el: HTMLElement } | null = null;
   let scroller: HTMLElement | undefined = $state();
   let dragTimer: ReturnType<typeof setInterval> | undefined;
@@ -94,18 +101,26 @@
   const draggedIndex = $derived(drag ? romaji.groups.findIndex((g) => g.key === drag!.group.key) : -1);
   /** 見出しのない先頭のグループより前には置けない */
   const firstSlot = $derived(romaji.groups[0]?.title === null ? 1 : 0);
-  /** このブロックの前（あるいは後ろ）に入れるところか */
-  function dropMark(index: number): 'before' | 'after' | null {
-    if (!drag || drag.layout === null || index === draggedIndex) return null;
-    const count = romaji.groups.length;
-    const other = index > draggedIndex ? index - 1 : index;
-    if (other === drag.to) return 'before';
-    const lastOther = draggedIndex === count - 1 ? count - 2 : count - 1;
-    return index === lastOther && drag.to === count - 1 ? 'after' : null;
+  const groupTargets = $derived.by(() => {
+    if (!drag || !drag.layout || draggedIndex < 0) return null;
+    return drag.to === draggedIndex
+      ? null
+      : finalPositions(romaji.groups.length, draggedIndex, drag.to);
+  });
+
+  function groupTransform(index: number): string | undefined {
+    if (!drag) return undefined;
+    if (index === draggedIndex && drag.layout) return `translateY(${drag.dy}px) scale(1.01)`;
+    if (!groupTargets || !drag.layout) return undefined;
+    const to = drag.layout.blocks[groupTargets[index]];
+    const from = drag.layout.blocks[index];
+    if (!to || !from) return undefined;
+    const d = to.top - from.top;
+    return d === 0 ? undefined : `translateY(${d}px)`;
   }
 
   function onHeadingDown(e: PointerEvent, group: Group) {
-    if (e.button !== 0 || filtering || !group.title || drag) return;
+    if (e.button !== 0 || filtering || !group.title || drag || rowDrag) return;
     if ((e.target as Element).closest('[data-nodrag]')) return;
     press = { group, pointerId: e.pointerId, x: e.clientX, y: e.clientY, el: e.currentTarget as HTMLElement };
   }
@@ -141,11 +156,17 @@
     window.getSelection()?.removeAllRanges();
     const closedBefore = romaji.closed;
     const at = romaji.groups.findIndex((g) => g.key === p.group.key);
-    romaji.closed = new Set(romaji.groups.map((g) => g.key));
     drag = { group: p.group, grab, layout: null, y: e.clientY, dy: 0, to: at, closedBefore };
+    romaji.closed = new Set(romaji.groups.map((g) => g.key));
     await tick();
-    if (!drag) return;
-    drag.layout = { top: p.el.getBoundingClientRect().top, scroll: scroller?.scrollTop ?? 0 };
+    if (!drag || !scroller) return;
+    const box = scroller.getBoundingClientRect();
+    const scroll = scroller.scrollTop;
+    const blocks = [...scroller.querySelectorAll<HTMLElement>(':scope > .tree-block')].map((el) => {
+      const r = el.getBoundingClientRect();
+      return { top: r.top - box.top + scroll, bottom: r.bottom - box.top + scroll };
+    });
+    drag.layout = { top: p.el.getBoundingClientRect().top, scroll, blocks };
     refreshDrag();
     dragTimer = setInterval(refreshDrag, 16);
   }
@@ -158,23 +179,227 @@
     else if (drag.y > box.bottom - EDGE) scroller.scrollTop += 14;
     const top = drag.layout.top - (scroller.scrollTop - drag.layout.scroll);
     drag.dy = drag.y - drag.grab - top;
-    const blocks = [...scroller.querySelectorAll<HTMLElement>(':scope > .tree-block')].filter((_, i) => i !== draggedIndex);
-    const above = blocks.filter((b) => {
-      const r = b.getBoundingClientRect();
-      return (r.top + r.bottom) / 2 < drag!.y;
-    }).length;
+    const pointerY = drag.y - box.top + scroller.scrollTop;
+    const above = drag.layout.blocks.filter(
+      (b, i) => i !== draggedIndex && (b.top + b.bottom) / 2 < pointerY,
+    ).length;
     drag.to = Math.max(firstSlot, above);
   }
 
-  function finishDrag(apply: boolean) {
+  async function finishDrag(apply: boolean) {
     clearInterval(dragTimer);
     dragTimer = undefined;
     press = null;
     const d = drag;
     if (!d) return;
+    const oldTop = scroller
+      ?.querySelector<HTMLElement>(`[data-group-key="${d.group.key}"]`)
+      ?.getBoundingClientRect().top;
+    groupSettling = true;
     drag = null;
     romaji.closed = d.closedBefore;
     if (apply) romaji.moveGroup(d.group, d.to);
+    await tick();
+    if (apply && oldTop !== undefined && !reducedMotion()) {
+      const el = scroller?.querySelector<HTMLElement>(`[data-group-key="${d.group.key}"]`);
+      if (el) {
+        const dy = oldTop - el.getBoundingClientRect().top;
+        if (Math.abs(dy) >= 1) {
+          el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], {
+            duration: 200,
+            easing: 'ease-out',
+          });
+        }
+      }
+    }
+    groupSettling = false;
+  }
+
+  // ---- 行の並べ替え ----
+  type OpenGroupLayout = {
+    group: Group;
+    top: number;
+    bottom: number;
+    cards: { key: number; top: number; bottom: number }[];
+  };
+  type RowDrag = {
+    line: Line;
+    fromGroup: Group;
+    fromIndex: number;
+    step: number;
+    grab: number;
+    layoutTop: number;
+    scroll: number;
+    y: number;
+    dy: number;
+    targetGroup: Group;
+    toIndex: number;
+    groups: OpenGroupLayout[];
+  };
+  let rowDrag = $state<RowDrag | null>(null);
+  let rowSettling = $state(false);
+  let rowPress: { line: Line; group: Group; index: number; pointerId: number; x: number; y: number; el: HTMLElement } | null = null;
+  let rowTimer: ReturnType<typeof setInterval> | undefined;
+
+  onDestroy(() => {
+    clearInterval(dragTimer);
+    clearInterval(rowTimer);
+  });
+
+  function onCardDown(e: PointerEvent, line: Line, group: Group, index: number) {
+    if (e.button !== 0 || filtering || drag || rowDrag) return;
+    if ((e.target as Element).closest('input, textarea, select, button')) return;
+    rowPress = { line, group, index, pointerId: e.pointerId, x: e.clientX, y: e.clientY, el: e.currentTarget as HTMLElement };
+  }
+
+  function onCardMove(e: PointerEvent) {
+    if (rowDrag) {
+      rowDrag.y = e.clientY;
+      refreshRowDrag();
+      return;
+    }
+    if (!rowPress || e.pointerId !== rowPress.pointerId) return;
+    const dx = e.clientX - rowPress.x;
+    const dy = e.clientY - rowPress.y;
+    if (Math.hypot(dx, dy) < DRAG_START) return;
+    if (Math.abs(dy) < Math.abs(dx)) {
+      rowPress = null;
+      return;
+    }
+    startRowDrag(e);
+  }
+
+  function startRowDrag(e: PointerEvent) {
+    const p = rowPress;
+    rowPress = null;
+    if (!p || !scroller) return;
+    const cardRect = p.el.getBoundingClientRect();
+    const grab = p.y - cardRect.top;
+    try {
+      p.el.setPointerCapture(p.pointerId);
+    } catch {
+      // 捕まえられないときは外で離すと止まらないことがある
+    }
+    window.getSelection()?.removeAllRanges();
+    const box = scroller.getBoundingClientRect();
+    const scroll = scroller.scrollTop;
+    const groups: OpenGroupLayout[] = [];
+    for (const el of scroller.querySelectorAll<HTMLElement>(':scope > .tree-block[data-group-open="true"]')) {
+      const groupKey = Number(el.dataset.groupKey);
+      const group = romaji.groups.find((g) => g.key === groupKey);
+      if (!group) continue;
+      const r = el.getBoundingClientRect();
+      const cards = [...el.querySelectorAll<HTMLElement>('.line-card[data-line-key]')].map((c) => {
+        const cr = c.getBoundingClientRect();
+        return {
+          key: Number(c.dataset.lineKey),
+          top: cr.top - box.top + scroll,
+          bottom: cr.bottom - box.top + scroll,
+        };
+      });
+      groups.push({ group, top: r.top - box.top + scroll, bottom: r.bottom - box.top + scroll, cards });
+    }
+    const sourceCards = groups.find((g) => g.group.key === p.group.key)?.cards ?? [];
+    let gap = 8;
+    if (sourceCards.length >= 2) {
+      gap = Math.max(0, sourceCards[1].top - sourceCards[0].bottom);
+    }
+    const stepPx = cardRect.height + gap;
+    rowDrag = {
+      line: p.line,
+      fromGroup: p.group,
+      fromIndex: p.index,
+      step: stepPx,
+      grab,
+      layoutTop: cardRect.top,
+      scroll,
+      y: e.clientY,
+      dy: 0,
+      targetGroup: p.group,
+      toIndex: p.index,
+      groups,
+    };
+    refreshRowDrag();
+    rowTimer = setInterval(refreshRowDrag, 16);
+  }
+
+  function refreshRowDrag() {
+    if (!rowDrag || !scroller || rowDrag.groups.length === 0) return;
+    const box = scroller.getBoundingClientRect();
+    if (rowDrag.y < box.top + EDGE) scroller.scrollTop -= 14;
+    else if (rowDrag.y > box.bottom - EDGE) scroller.scrollTop += 14;
+    const currentTop = rowDrag.layoutTop - (scroller.scrollTop - rowDrag.scroll);
+    rowDrag.dy = rowDrag.y - rowDrag.grab - currentTop;
+
+    const pointerY = rowDrag.y - box.top + scroller.scrollTop;
+    let target = rowDrag.groups.find((g) => pointerY >= g.top && pointerY <= g.bottom);
+    if (!target) {
+      if (pointerY < rowDrag.groups[0].top) target = rowDrag.groups[0];
+      else {
+        target = rowDrag.groups.reduce((best, g) => {
+          const dist = Math.min(Math.abs(pointerY - g.top), Math.abs(pointerY - g.bottom));
+          const bestDist = Math.min(Math.abs(pointerY - best.top), Math.abs(pointerY - best.bottom));
+          return dist < bestDist ? g : best;
+        });
+      }
+    }
+    rowDrag.targetGroup = target.group;
+    rowDrag.toIndex = target.cards.filter(
+      (c) => c.key !== rowDrag!.line.key && (c.top + c.bottom) / 2 < pointerY,
+    ).length;
+  }
+
+  async function finishRowDrag(apply: boolean) {
+    clearInterval(rowTimer);
+    rowTimer = undefined;
+    rowPress = null;
+    const d = rowDrag;
+    if (!d) return;
+    const oldTop = scroller
+      ?.querySelector<HTMLElement>(`.line-card[data-line-key="${d.line.key}"]`)
+      ?.getBoundingClientRect().top;
+    rowSettling = true;
+    rowDrag = null;
+    if (apply) romaji.moveLine(d.line, d.targetGroup, d.toIndex);
+    await tick();
+    if (apply && oldTop !== undefined && !reducedMotion()) {
+      const el = scroller?.querySelector<HTMLElement>(`.line-card[data-line-key="${d.line.key}"]`);
+      if (el) {
+        const dy = oldTop - el.getBoundingClientRect().top;
+        if (Math.abs(dy) >= 1) {
+          el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], {
+            duration: 180,
+            easing: 'ease-out',
+          });
+        }
+      }
+    }
+    rowSettling = false;
+  }
+
+  function lineTransform(groupKey: number, line: Line, index: number): string | undefined {
+    if (!rowDrag) return undefined;
+    if (rowDrag.line.key === line.key) return `translateY(${rowDrag.dy}px) scale(1.01)`;
+    if (groupKey === rowDrag.fromGroup.key) {
+      if (rowDrag.targetGroup.key === rowDrag.fromGroup.key) {
+        const from = rowDrag.fromIndex;
+        const to = rowDrag.toIndex;
+        if (from < to && index > from && index <= to) return `translateY(${-rowDrag.step}px)`;
+        if (to < from && index >= to && index < from) return `translateY(${rowDrag.step}px)`;
+      } else if (index > rowDrag.fromIndex) {
+        return `translateY(${-rowDrag.step}px)`;
+      }
+    }
+    return undefined;
+  }
+
+  function lineDropMark(group: Group, index: number): 'before' | 'after' | null {
+    if (!rowDrag || rowDrag.targetGroup.key !== group.key) return null;
+    if (rowDrag.fromGroup.key === group.key) return null;
+    const len = group.items.length;
+    if (rowDrag.toIndex < len && index === rowDrag.toIndex) return 'before';
+    if (rowDrag.toIndex >= len && index === len - 1) return 'after';
+    return null;
   }
 
   /** 「次の入力」を開いている行（行の印）。行全体で入力欄を見せる。空のままフォーカスが行を出たら閉じる */
@@ -576,9 +801,22 @@
   />
 {/snippet}
 
-{#snippet lineView(l: Line)}
+{#snippet lineView(l: Line, group: Group, lineIndex: number)}
   {@const withPendings = pendingShown(l)}
-  <div class="line-card">
+  {@const dropLine = lineDropMark(group, lineIndex)}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class="line-card"
+    class:line-card-dragging={rowDrag?.line.key === l.key}
+    class:drop-before={dropLine === 'before'}
+    class:drop-after={dropLine === 'after'}
+    data-line-key={l.key}
+    style:transform={lineTransform(group.key, l, lineIndex)}
+    onpointerdown={(e) => onCardDown(e, l, group, lineIndex)}
+    onpointermove={onCardMove}
+    onpointerup={() => void finishRowDrag(true)}
+    onpointercancel={() => void finishRowDrag(false)}
+  >
     <div class="card-items">
       {#each l.keys as _, i}
         <div class="card-item">
@@ -598,15 +836,15 @@
 {/snippet}
 
 {#snippet groupView(group: Group, index: number)}
-  {#if !filtering || romaji.visible(group).length > 0}
+  {@const visibleLines = romaji.visible(group)}
+  {#if !filtering || visibleLines.length > 0}
     {@const closed = isClosed(group.key)}
-    {@const dropAt = dropMark(index)}
     <div
       class="tree-block"
       class:tree-block-dragging={drag?.group.key === group.key}
-      class:drop-before={dropAt === 'before'}
-      class:drop-after={dropAt === 'after'}
-      style:transform={drag?.group.key === group.key && drag.layout ? `translateY(${drag.dy}px)` : undefined}
+      data-group-key={group.key}
+      data-group-open={!closed}
+      style:transform={groupTransform(index)}
     >
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
@@ -614,8 +852,8 @@
         data-title={group.title?.key}
         onpointerdown={(e) => onHeadingDown(e, group)}
         onpointermove={onHeadingMove}
-        onpointerup={() => finishDrag(true)}
-        onpointercancel={() => finishDrag(false)}
+        onpointerup={() => void finishDrag(true)}
+        onpointercancel={() => void finishDrag(false)}
       >
         <button class="tree-toggle" onclick={() => romaji.toggle(group.key)} aria-expanded={!closed} aria-label={closed ? '開く' : '閉じる'}>
           {#if closed}<ChevronRight size={15} />{:else}<ChevronDown size={15} />{/if}
@@ -635,17 +873,29 @@
         {/if}
         <span class="tree-count">{group.items.reduce((n, l) => n + l.keys.length, 0)} 規則</span>
         <span class="tree-actions" data-nodrag>
-          <IconButton label="このグループに規則を追加" icon={Plus} iconSize={15} onclick={() => addRule(group)} />
           <IconButton label="このグループを削除" icon={Trash2} iconSize={15} onclick={() => removeGroup(group)} />
         </span>
       </div>
       {#if !closed}
-        {#each group.notes as note (note.key)}
-          <div class="tree-comment selectable">{titleOf(note)}</div>
-        {/each}
-        {#each romaji.visible(group) as l (l.key)}
-          {@render lineView(l)}
-        {/each}
+        <div class="tree-body" transition:slide={{ duration: slideMs() }}>
+          {#each group.notes as note (note.key)}
+            <div class="tree-comment selectable">{titleOf(note)}</div>
+          {/each}
+          {#each visibleLines as l, lineIndex (l.key)}
+            {@render lineView(l, group, lineIndex)}
+          {/each}
+          {#if !filtering}
+            <button
+              type="button"
+              class="tree-add-row"
+              class:drop-empty={rowDrag && rowDrag.targetGroup.key === group.key && group.items.length === 0}
+              onclick={() => addRule(group)}
+            >
+              <Plus size={15} />
+              <span>規則を追加</span>
+            </button>
+          {/if}
+        </div>
       {/if}
     </div>
   {/if}
@@ -653,10 +903,11 @@
 
 <svelte:window
   onkeydowncapture={(e) => {
-    if (drag && e.key === 'Escape') {
+    if ((drag || rowDrag) && e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
-      finishDrag(false);
+      if (drag) void finishDrag(false);
+      if (rowDrag) void finishRowDrag(false);
     }
   }}
 />
@@ -684,7 +935,6 @@
     <div class="page-head">
       <div class="page-tools">
         <TextInput class="filter" bind:value={romaji.filter} placeholder="絞り込み" aria-label="絞り込み" />
-        <Button icon={FolderPlus} onclick={addGroup}>グループを追加</Button>
         <span class="tools-spacer"></span>
         <div class="table-picker">
           <Button icon={Table2} disabled={romaji.saving} onclick={() => (tableMenu = !tableMenu)}
@@ -719,6 +969,8 @@
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <div
           class="tree-scroll scroll"
+          class:tree-settling={groupSettling}
+          class:row-settling={rowSettling}
           bind:this={scroller}
           role="grid"
           tabindex="-1"
@@ -756,6 +1008,12 @@
           {/each}
           {#if romaji.loaded && romaji.ruleCount === 0}
             <p class="empty">規則はまだありません。</p>
+          {/if}
+          {#if !filtering}
+            <button type="button" class="tree-add-group" onclick={addGroup}>
+              <FolderPlus size={16} />
+              <span>グループを追加</span>
+            </button>
           {/if}
         </div>
       </div>
@@ -799,6 +1057,13 @@
     cursor: grab;
     touch-action: pan-x;
   }
+  .tree-block {
+    transition: transform 180ms ease;
+  }
+  .tree-block-dragging,
+  .tree-settling .tree-block {
+    transition: none;
+  }
   .tree-block-dragging {
     position: relative;
     z-index: 2;
@@ -815,6 +1080,42 @@
   }
   .drop-after {
     box-shadow: inset 0 -2px 0 var(--accent);
+  }
+  .tree-body {
+    overflow: hidden;
+  }
+  .tree-add-row,
+  .tree-add-group {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    width: calc(100% - var(--space-5) * 2);
+    margin: var(--space-2) var(--space-5);
+    padding: var(--space-2) var(--space-4);
+    border: 1px dashed var(--border);
+    border-radius: var(--radius);
+    background: none;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: var(--fs-sm);
+    cursor: pointer;
+    transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+  }
+  .tree-add-group {
+    margin-top: var(--space-4);
+    padding: var(--space-3) var(--space-4);
+    font-size: var(--fs-base);
+  }
+  .tree-add-row:hover,
+  .tree-add-row:focus-visible,
+  .tree-add-group:hover,
+  .tree-add-group:focus-visible,
+  .drop-empty {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: var(--surface-2);
+    outline: none;
   }
   .tree-heading {
     display: flex;
@@ -883,6 +1184,27 @@
     padding: var(--space-3);
     border: 1px solid var(--border);
     border-radius: var(--radius);
+    cursor: grab;
+    touch-action: pan-x;
+    transition: transform 180ms ease;
+  }
+  .line-card-dragging,
+  .row-settling .line-card {
+    transition: none;
+  }
+  .line-card-dragging {
+    position: relative;
+    z-index: 2;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    opacity: 0.95;
+    cursor: grabbing;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tree-block,
+    .line-card {
+      transition: none;
+    }
   }
   .card-items {
     display: flex;

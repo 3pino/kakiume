@@ -19,6 +19,8 @@ pub struct Files {
     romaji_choice: Mutex<Option<PathBuf>>,
     /// The symbols table enabled/disabled on the page since the tool started.
     symbols_choice: Mutex<Option<Option<PathBuf>>>,
+    /// The compiled dictionary configured on the conversion page since the tool started.
+    dictionary_choice: Mutex<Option<PathBuf>>,
 }
 
 impl Files {
@@ -44,6 +46,7 @@ impl Files {
             history,
             romaji_choice: Mutex::new(None),
             symbols_choice: Mutex::new(None),
+            dictionary_choice: Mutex::new(None),
         }
     }
 
@@ -99,6 +102,26 @@ impl Files {
         let settings = self.settings_path.as_deref().ok_or("設定ファイルの場所がわかりません")?;
         kakiume_core::set_setting(settings, "symbols", setting)?;
         *self.symbols_choice.lock().map_err(|e| e.to_string())? = Some(Some(path));
+        Ok(())
+    }
+
+    /// The compiled dictionary now configured, if any.
+    pub fn dictionary(&self) -> Option<PathBuf> {
+        if let Some(choice) = self.dictionary_choice.lock().ok()?.clone() {
+            return Some(choice);
+        }
+        self.files.as_ref().ok()?.dictionary.clone()
+    }
+
+    /// Writes `settings.jsonc` to configure a compiled `kakiume-binary` dictionary, and remembers it.
+    pub fn choose_dictionary(&self, path: PathBuf, setting: &str) -> Result<(), String> {
+        let settings = self.settings_path.as_deref().ok_or("設定ファイルの場所がわかりません")?;
+        kakiume_core::set_setting_json(
+            settings,
+            "dictionaries",
+            &serde_json::json!([{ "format": "kakiume-binary", "path": setting }]),
+        )?;
+        *self.dictionary_choice.lock().map_err(|e| e.to_string())? = Some(path);
         Ok(())
     }
 
@@ -198,14 +221,13 @@ pub struct Start {
 
 #[tauri::command]
 pub fn start(files: State<Files>) -> Start {
-    let (learning, user_dictionary, dictionary, error) = match &files.files {
+    let (learning, user_dictionary, error) = match &files.files {
         Ok(found) => (
             text(found.learning.as_deref()),
             text(found.user_dictionary.as_deref()),
-            text(found.dictionary.as_deref()),
             None,
         ),
-        Err(error) => (None, None, None, Some(error.clone())),
+        Err(error) => (None, None, Some(error.clone())),
     };
     Start {
         page: files.options.page.name(),
@@ -214,7 +236,7 @@ pub fn start(files: State<Files>) -> Start {
             settings: text(files.settings_path.as_deref()),
             learning,
             user_dictionary,
-            dictionary,
+            dictionary: text(files.dictionary().as_deref()),
             symbols: text(files.symbols().as_deref()),
             error,
         },
@@ -443,7 +465,7 @@ pub fn dictionary_register(files: State<Files>, word: Word) -> Result<(), String
 /// Reads only a header, but it is a file read, so it runs off the UI thread.
 #[tauri::command]
 pub async fn dictionary_has_pos(files: State<'_, Files>) -> Result<Option<bool>, String> {
-    let Some(path) = files.files.as_ref().ok().and_then(|files| files.dictionary.clone()) else {
+    let Some(path) = files.dictionary() else {
         return Ok(None);
     };
     Dictionary::compiled_has_pos(&path).map(Some)

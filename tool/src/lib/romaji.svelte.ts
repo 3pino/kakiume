@@ -1,6 +1,7 @@
 import { osName } from '@3pino/app-kit-web/core/platform';
 import { api, errorText, type KeyName, type LineText, type RomajiTable } from './api';
 import { matches } from './filter';
+import { parseKeys, showToken } from './keys';
 import { addItem, removeItem, setValue, type Field } from './romajiGrid';
 
 /** 表の設定 shiftMode（Shift の扱い。`''` は書いていない） */
@@ -227,10 +228,22 @@ class RomajiStore {
 
   ruleCount = $derived(this.lines.reduce((n, l) => n + (l.kind === 'rules' ? l.keys.length : 0), 0));
 
+  private keySearchTexts(text: string): string[] {
+    const out = [text];
+    const parsed = parseKeys(text);
+    if (!parsed) return out;
+    const shown = parsed.tokens.map((t) => showToken(t, this.names));
+    out.push(shown.map((token, i) => (i === 0 ? '' : parsed.seps[i - 1]) + token).join(''));
+    out.push(...parsed.tokens, ...shown);
+    return out;
+  }
+
   /** 絞り込みに合う規則の行 */
   visible(group: Group): Line[] {
     if (this.filter.trim() === '') return group.items;
-    return group.items.filter((l) => matches(this.filter, [...l.keys, ...l.outputs, ...l.pendings]));
+    return group.items.filter((l) =>
+      matches(this.filter, [...l.keys.flatMap((k) => this.keySearchTexts(k)), ...l.outputs, ...l.pendings]),
+    );
   }
 
   /** 使える文字変換表 */
@@ -375,6 +388,28 @@ class RomajiStore {
       i < spans.length - 1 && span.at(-1)?.kind !== 'blank' ? [...span, line(textLine('blank'))] : span,
     );
     this.lines = [...this.lines.slice(0, starts[0]), ...joined];
+    this.schedule();
+    return true;
+  }
+
+  /** 規則の行を、`toGroup` の `to` 番目（取り除いたあとの規則の位置）に動かす */
+  moveLine(l: Line, toGroup: Group, to: number): boolean {
+    const remaining = toGroup.items.filter((item) => item !== l);
+    const clamped = Math.max(0, Math.min(remaining.length, to));
+    const currentIndex = toGroup.items.indexOf(l);
+    if (currentIndex === clamped) return false;
+    if (this.lines.indexOf(l) < 0) return false;
+    this.checkpoint();
+    this.lines = this.lines.filter((other) => other !== l);
+    let insertAt: number;
+    if (clamped < remaining.length) {
+      insertAt = this.lines.indexOf(remaining[clamped]);
+    } else {
+      const anchor = remaining.at(-1) ?? toGroup.notes.at(-1) ?? toGroup.title;
+      insertAt = anchor ? this.lines.indexOf(anchor) + 1 : this.lines.length;
+    }
+    if (insertAt < 0) insertAt = this.lines.length;
+    this.lines.splice(insertAt, 0, l);
     this.schedule();
     return true;
   }

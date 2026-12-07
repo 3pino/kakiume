@@ -5,6 +5,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod conversion;
 mod ime;
 mod options;
 mod romaji;
@@ -74,6 +75,10 @@ fn main() {
             symbols::symbols_tables,
             symbols::symbols_select,
             symbols::symbols_enable,
+            conversion::conversion_load,
+            conversion::conversion_save,
+            conversion::conversion_install_mozc,
+            conversion::conversion_install_zenz,
             ime::reload_ime,
             commands::open_settings,
             commands::open_devtools,

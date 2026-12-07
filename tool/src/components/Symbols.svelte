@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { slide } from 'svelte/transition';
   import Check from '@lucide/svelte/icons/check';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -22,6 +23,15 @@
   import { api, errorText, type SymbolSection } from '../lib/api';
   import { loadStart } from '../lib/start.svelte';
   import { symbols, type SymbolLine } from '../lib/symbols.svelte';
+  import {
+    SYMBOLS_MEMO,
+    atInputEdge,
+    moveSymbol,
+    stepSymbol,
+    symbolCellId,
+    type SymbolCellRef,
+    type SymbolDirection,
+  } from '../lib/symbolsNav';
   import { ui } from '../lib/ui.svelte';
 
   const SECTIONS: {
@@ -57,6 +67,85 @@
 
   const filtering = $derived(symbols.filter.trim() !== '');
   const isClosed = (section: SymbolSection) => !filtering && symbols.closed.has(section);
+  const slideMs = () =>
+    typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 180;
+
+  const navRows = $derived<SymbolCellRef[][]>([
+    ...(symbols.hasMemo ? [[SYMBOLS_MEMO]] : []),
+    ...SECTIONS.flatMap((sec) => {
+      const list = symbols.rowsOf(sec.id);
+      if (isClosed(sec.id) || (filtering && list.length === 0)) return [];
+      return list.map((line) => line.items.map((_, idx): SymbolCellRef => ({ kind: 'item', row: line.key, idx })));
+    }),
+  ]);
+
+  const DIRECTIONS: Record<string, SymbolDirection> = {
+    ArrowLeft: 'left',
+    ArrowRight: 'right',
+    ArrowUp: 'up',
+    ArrowDown: 'down',
+  };
+
+  async function focusSymbol(target: SymbolCellRef) {
+    await tick();
+    const el =
+      target.kind === 'memo'
+        ? document.querySelector<HTMLElement>('[data-sym-memo]')
+        : document.querySelector<HTMLElement>(
+            `[data-sym-row="${target.row}"][data-sym-idx="${target.idx}"]`,
+          );
+    el?.focus({ preventScroll: true });
+    if (el instanceof HTMLInputElement) el.select();
+    el?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  const onInputFocus = (e: FocusEvent & { currentTarget: HTMLInputElement }) => e.currentTarget.select();
+  const onInputMouseDown = (e: MouseEvent & { currentTarget: HTMLInputElement }) => {
+    if (document.activeElement === e.currentTarget) return;
+    e.preventDefault();
+    e.currentTarget.focus();
+  };
+
+  function onGridKey(e: KeyboardEvent) {
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.isComposing || e.keyCode === 229) return;
+    const target = e.target;
+    if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) return;
+    const direction = DIRECTIONS[e.key];
+    if (target instanceof HTMLTextAreaElement && target.hasAttribute('data-sym-memo')) {
+      const leaving =
+        direction === 'up'
+          ? !target.value.slice(0, target.selectionStart).includes('\n')
+          : direction === 'down' && !target.value.slice(target.selectionEnd).includes('\n');
+      if (!leaving) return;
+      const to = moveSymbol(navRows, SYMBOLS_MEMO, direction);
+      if (symbolCellId(to) !== symbolCellId(SYMBOLS_MEMO)) {
+        e.preventDefault();
+        void focusSymbol(to);
+      }
+      return;
+    }
+    if (!(target instanceof HTMLInputElement) || !target.dataset.symRow) return;
+    const at: SymbolCellRef = {
+      kind: 'item',
+      row: Number(target.dataset.symRow),
+      idx: Number(target.dataset.symIdx),
+    };
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void focusSymbol(stepSymbol(navRows, at, e.shiftKey ? -1 : 1));
+      return;
+    }
+    if (!direction) return;
+    if (direction === 'left' || direction === 'right') {
+      if (!atInputEdge(target.selectionStart, target.selectionEnd, target.value.length, direction)) return;
+    }
+    const to = moveSymbol(navRows, at, direction);
+    if (symbolCellId(to) !== symbolCellId(at)) {
+      e.preventDefault();
+      void focusSymbol(to);
+    }
+  }
 
   let toasted = '';
   $effect(() => {
@@ -258,10 +347,12 @@
     </div>
 
     <div class="page-body">
-      <div class="sym-scroll scroll">
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="sym-scroll scroll" onkeydown={onGridKey}>
         {#if symbols.hasMemo}
           <textarea
             class="memo"
+            data-sym-memo
             rows={Math.min(6, Math.max(2, symbols.memo.split('\n').length))}
             bind:value={symbols.memo}
             placeholder="メモ（ファイル先頭のコメント）"
@@ -288,52 +379,56 @@
                 <Button icon={Plus} onclick={() => addRow(sec.id)}>行を追加</Button>
               </div>
               {#if !closed}
-                <p class="sym-hint">{sec.hint}</p>
-                {#each rows as line (line.key)}
-                  <div class="sym-card">
-                    <div class="sym-items">
-                      {#each line.items as item, idx}
-                        <div class="sym-chip" class:sym-chip-wide={sec.wide}>
-                          <input
-                            class="input sym-input"
-                            data-sym-row={line.key}
-                            data-sym-idx={idx}
-                            value={item}
-                            placeholder={sec.placeholder}
-                            aria-label={`${sec.title} ${idx + 1}`}
-                            autocomplete="off"
-                            spellcheck="false"
-                            oninput={(e) => symbols.setItem(line, idx, e.currentTarget.value)}
-                          />
-                          <button
-                            type="button"
-                            class="sym-del"
-                            title="この項目を削除"
-                            aria-label="この項目を削除"
-                            onclick={() => symbols.removeItem(line, idx)}
-                          >
-                            <X size={12} />
-                          </button>
-                        </div>
-                      {/each}
+                <div class="sym-body" transition:slide={{ duration: slideMs() }}>
+                  <p class="sym-hint">{sec.hint}</p>
+                  {#each rows as line (line.key)}
+                    <div class="sym-card">
+                      <div class="sym-items">
+                        {#each line.items as item, idx}
+                          <div class="sym-chip" class:sym-chip-wide={sec.wide}>
+                            <input
+                              class="input sym-input"
+                              data-sym-row={line.key}
+                              data-sym-idx={idx}
+                              value={item}
+                              placeholder={sec.placeholder}
+                              aria-label={`${sec.title} ${idx + 1}`}
+                              autocomplete="off"
+                              spellcheck="false"
+                              onfocus={onInputFocus}
+                              onmousedown={onInputMouseDown}
+                              oninput={(e) => symbols.setItem(line, idx, e.currentTarget.value)}
+                            />
+                            <button
+                              type="button"
+                              class="sym-del"
+                              title="この項目を削除"
+                              aria-label="この項目を削除"
+                              onclick={() => symbols.removeItem(line, idx)}
+                            >
+                              <X size={12} />
+                            </button>
+                          </div>
+                        {/each}
+                        <IconButton
+                          label="項目を足す"
+                          icon={Plus}
+                          iconSize={15}
+                          onclick={() => addItem(line)}
+                        />
+                      </div>
                       <IconButton
-                        label="項目を足す"
-                        icon={Plus}
+                        label="この行を削除"
+                        icon={Trash2}
                         iconSize={15}
-                        onclick={() => addItem(line)}
+                        onclick={() => symbols.removeRow(line)}
                       />
                     </div>
-                    <IconButton
-                      label="この行を削除"
-                      icon={Trash2}
-                      iconSize={15}
-                      onclick={() => symbols.removeRow(line)}
-                    />
-                  </div>
-                {/each}
-                {#if rows.length === 0}
-                  <p class="sym-empty">行はまだありません。</p>
-                {/if}
+                  {/each}
+                  {#if rows.length === 0}
+                    <p class="sym-empty">行はまだありません。</p>
+                  {/if}
+                </div>
               {/if}
             </div>
           {/if}
@@ -360,6 +455,9 @@
   }
   .sym-section {
     margin-top: var(--space-3);
+  }
+  .sym-body {
+    overflow: hidden;
   }
   .sym-heading {
     display: flex;

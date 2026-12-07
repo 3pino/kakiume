@@ -12,8 +12,9 @@ mod search;
 mod segmenter;
 pub mod userdict;
 pub use config::{
-    check_romaji, check_symbols, clear_setting, default_path, default_symbols, key_names,
-    migrate_lua_settings, personal_files, set_setting, PersonalFiles,
+    check_romaji, check_symbols, clear_setting, conversion_settings, default_path,
+    default_symbols, key_names, migrate_lua_settings, personal_files, save_conversion_settings,
+    set_setting, set_setting_json, ConversionSettings, PersonalFiles,
 };
 pub use dictionary::Dictionary;
 pub use keyboard::ForwardEvent;
