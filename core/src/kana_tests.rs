@@ -125,11 +125,19 @@ fn the_yen_key_and_the_backslash_key_are_two_keys() {
 }
 
 #[test]
-fn without_a_rule_for_yen_the_yen_key_is_the_backslash_key() {
+fn without_a_rule_for_yen_the_yen_key_is_not_the_backslash_key() {
     let table = TABLE.replace("Yen\tー\n", "");
     let mut c = context(&table, "fallback");
     tap(&mut c, config::YEN_KEY, 0, false);
-    assert_eq!(c.preedit(), "ろ");
+    assert_eq!(c.preedit(), "");
+    assert_eq!(
+        c.keyboard
+            .forward
+            .iter()
+            .map(|e| (e.kind, e.codepoint))
+            .collect::<Vec<_>>(),
+        vec![(KEY_DOWN, config::YEN_KEY), (KEY_UP, config::YEN_KEY)]
+    );
 }
 
 #[test]

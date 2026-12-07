@@ -30,7 +30,7 @@ cmake --install build/fcitx5 --prefix ~/.local       # root 不要
 
 ## 動作
 
-- fcitx5 のキーイベント（押下・解放）を `kakiume_handle_physical_key` へ渡す。物理トークンは X キーコード。キーシンボルを [key-names.md](key-names.md) のコードへ変換する（英字は大文字、記号は配列解決後の文字、円記号は `Backslash`）。変換できないキー（デッドキー・CapsLock 等）はコアへ渡さずアプリに任せる。
+- fcitx5 のキーイベント（押下・解放）を `kakiume_handle_physical_key` へ渡す。物理トークンは X キーコード。キーシンボルを [key-names.md](key-names.md) のコードへ変換する（英字は大文字、記号は配列解決後の文字、円記号は `Yen`）。変換できないキー（デッドキー・CapsLock 等）はコアへ渡さずアプリに任せる。
 - コアが消費したキーだけ fcitx5 へ「処理済み」を返す。コアは通常のキー押下を解放まで保留することがあり、その場合は解放時に `kakiume_take_forward_event` の再送を `forwardKey` でアプリへ返す（fcitx5 は再送を IME へ再配送しない）。
 - 確定文字列は `commitString`、未確定文字列は `clientPreedit`（非対応クライアントでは UI 側 preedit）。フォーカス文節は `HighLight`＋`Underline`、ほかは `Underline`。preedit のカーソルは変換中はフォーカス文節の先頭、入力中は末尾に置く。クライアントは候補窓をカーソル位置に出すので、候補窓がフォーカス文節の下に来る（対応はクライアントの IM モジュールに依存）。
 - 候補はフォーカス文節の候補を 10 件ずつのページで表示し（数は `conversion.candidates`、既定 50 件まで）、選択位置はコアの値に合わせる。選択はコアのキー操作（Space・↑↓ 等）で行う。

@@ -477,8 +477,6 @@ pub struct Settings {
     pub romaji: HashMap<String, RomajiRule>,
     /// `None`: the key that Shift makes is typed as the layout gives it (`!` for Shift+1).
     pub shift_mode: Option<ShiftMode>,
-    /// The table has a rule for the yen key; if not, that key types `\` like the backslash key.
-    pub yen_key: bool,
     /// Groups of symbols that replace each other when converting (`symbols`).
     pub symbols: Vec<Vec<String>>,
     /// Groups of opening/closing pairs that replace each other (`brackets`).
@@ -1354,11 +1352,6 @@ pub(crate) fn apply_romaji(result: &mut Settings, root: &Table, name: &str) -> R
         }
         _ => return Err(format!("{name}: shiftMode must be a string")),
     };
-    result.yen_key = result
-        .chords
-        .keys()
-        .any(|chord| chord.groups.iter().flatten().any(|key| *key == YEN_KEY))
-        || result.sequences.keys().any(|keys| keys.contains(&YEN_KEY));
     apply_final(result, root, name)?;
     result.symbols = parse_symbols(root, name)?;
     result.brackets = parse_brackets(root, name)?;

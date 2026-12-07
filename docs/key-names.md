@@ -25,9 +25,9 @@ Gt	＞
 ## 英字・数字・修飾キー
 
 - 英字：`A`～`Z`。名前の大文字はShift入力を意味しない。
-- 数字：`N0`～`N9`。`romaji.tsv` でも `N1	１` のように書く（名前の外の数字 `1` も `N1`）。
+- 数字：`N0`～`N9`。
 - OS修飾キー：`Shift`、`Ctrl`、`Alt`、`Win`。単独指定も可能。組み合わせは `Shift>Left`、`Ctrl>Shift>J` のように押下順で書く。
-- 左右の名前：`LShift` / `RShift`、`LCtrl` / `RCtrl`、`LAlt` / `RAlt`、`LWin` / `RWin`。`LShift>Left` 等のbindingsでは左右を区別して照合する。
+- 左右の区別: `LShift` / `RShift`、`LCtrl` / `RCtrl`、`LAlt` / `RAlt`、`LWin` / `RWin`。`LShift>Left` 等のbindingsでは左右を区別して照合する。
 - `key` と `modifiers` では標準修飾キーを統合し、`modifierslr` では左右を区別する。集合の参照例は `modifiers.Shift`、`modifierslr.LShift`。
 
 ## 記号名
@@ -61,7 +61,7 @@ Gt	＞
 
 ## 配列と配送
 
-記号名は配列に応じた入力文字を表す。USのShift+2は `At`、JISでは `Dquote`。Windowsは押下時の物理トークンと文字を保持し、Shiftや配列が変わっても同じ押下の解放を追跡する。「¥」キーは `Yen`。表に `Yen` の規則がないときは `Backslash` として扱う。
+記号名は配列に応じた入力文字を表す。USのShift+2は `At`、JISでは `Dquote`。Windowsは押下時の物理トークンと文字を保持し、Shiftや配列が変わっても同じ押下の解放を追跡する。「¥」キーは `Yen`（「ろ」キーは `Backslash` で、両者は区別される）。
 
 標準の文字表は [`examples/romaji.tsv`](../examples/romaji.tsv)（`romaji.tsv` では英小文字と1桁の数字をそのまま書ける。`ka` = `KA`、`1` = `N1`。[romaji.md](romaji.md#romajitsv)）、キー制御は [`examples/keyevent.lua`](../examples/keyevent.lua)。`LbracketRbracket` のようにキー名を連ねると、そのキーの連続を表す。記号の変換候補（`symbols`）と括弧の組（`brackets`）は、キーではなく表記で書く（[romaji.md](romaji.md)）。
 

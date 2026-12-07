@@ -323,7 +323,7 @@ impl KakiumeContext {
         }
         self.capture(ForwardEvent {
             kind: event.kind,
-            codepoint: self.key_code(event.codepoint),
+            codepoint: event.codepoint,
             modifiers: event.modifiers,
             physical: 0,
             base: 0,
@@ -414,18 +414,7 @@ impl KakiumeContext {
             base: 0,
         })
     }
-    // The yen key is the backslash key unless the table has a rule for it.
-    fn key_code(&self, code: u32) -> u32 {
-        if code == config::YEN_KEY && !self.settings.yen_key {
-            return u32::from(b'\\');
-        }
-        code
-    }
     pub(super) fn handle_physical(&mut self, mut event: ForwardEvent) -> Output {
-        event.codepoint = self.key_code(event.codepoint);
-        if event.base == config::YEN_KEY {
-            event.base = self.key_code(event.base);
-        }
         if event.kind == KEY_UP {
             if let Some(index) = self.keyboard.index(&event) {
                 event.codepoint = self.keyboard.pressed[index].event.codepoint;

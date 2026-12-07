@@ -77,7 +77,7 @@ Exclam,Question	！,？
 Minus,Tilde,Underscore	ー,～,＿
 Quote,Dquote,Backquote	’,”,｀
 Lparen,Rparen,Lt,Gt,Lbracket,Rbracket,Lbrace,Rbrace	（,）,＜,＞,「,」,｛,｝
-Slash,Backslash,Pipe	／,￥,｜
+Slash,Backslash,Yen,Pipe	／,￥,￥,｜
 Colon,Semicolon	：,；
 Plus,Asterisk,Equal	＋,＊,＝
 Percent	％
