@@ -363,7 +363,7 @@ impl KakiumeContext {
             && !segment.manual
             && !segment.ranked
             && segment.alternatives.is_empty()
-            && self.settings.dictionary.is_some()
+            && self.settings.has_dictionary()
             && self.settings.conversion.backend == neural::Backend::Zenz
     }
 
@@ -500,7 +500,7 @@ impl KakiumeContext {
                         .map(|segment| segment.candidates[segment.selected].as_str())
                         .collect();
                     let reading = kana_text(&surface, true);
-                    let dict = self.settings.dictionary.as_ref();
+                    let dict = self.settings.dictionary();
                     for (reading, surface, learn) in
                         learning::katakana_words(dict, &reading, &surface)
                     {
@@ -603,7 +603,7 @@ impl KakiumeContext {
         };
         self.discard();
         if let Some(store) = &self.settings.learning {
-            if let Err(error) = store.learn(self.settings.dictionary.as_ref(), &clauses) {
+            if let Err(error) = store.learn(self.settings.dictionary(), &clauses) {
                 last_error(&error);
             }
         }
@@ -734,7 +734,7 @@ impl KakiumeContext {
         }) {
             self.pending_conversion = None;
         }
-        let task = if !self.ime_enabled || self.settings.dictionary.is_none() {
+        let task = if !self.ime_enabled || !self.settings.has_dictionary() {
             None
         } else if self.in_conversion() {
             let segment = &self.segments[self.focused_segment];
@@ -774,7 +774,7 @@ impl KakiumeContext {
             return;
         }
         if let Some(source) = &segment.source {
-            let prepared = restructure::Prepared::new(source, self.settings.dictionary.as_ref());
+            let prepared = restructure::Prepared::new(source, self.settings.wait_dictionary());
             if !prepared.accepts(0, prepared.len(), &text) {
                 return;
             }
@@ -802,17 +802,14 @@ impl KakiumeContext {
                 if input != self.live_input().0 {
                     return None;
                 }
+                let dict = self.settings.wait_dictionary();
                 let mut segments = Vec::new();
                 for part in runs {
                     let Some(path) = part.path else {
-                        segments.push(source_segment(
-                            part.input,
-                            self.settings.dictionary.as_ref(),
-                        ));
+                        segments.push(source_segment(part.input, dict));
                         continue;
                     };
-                    let prepared =
-                        restructure::Prepared::new(&part.input, self.settings.dictionary.as_ref());
+                    let prepared = restructure::Prepared::new(&part.input, dict);
                     let mut clauses: Vec<(usize, usize, String)> = Vec::new();
                     for piece in path.pieces {
                         // No clause ends inside fixed text or text inserted with split = false.
@@ -830,7 +827,7 @@ impl KakiumeContext {
                         let source = prepared
                             .slice(start, end)
                             .expect("dictionary path respects protected reading boundaries");
-                        let mut segment = source_segment(source, self.settings.dictionary.as_ref());
+                        let mut segment = source_segment(source, dict);
                         segment.candidates = vec![text];
                         segments.push(segment);
                     }
@@ -940,7 +937,7 @@ impl KakiumeContext {
         let learned = self.learned();
         let user = self.user_words();
         let before = self.clause_before(index);
-        let dictionary = self.settings.dictionary.as_ref().map_or_else(
+        let dictionary = self.settings.wait_dictionary().map_or_else(
             || vec![reading.to_owned()],
             |dict| {
                 let lexicon = search::Lexicon {
@@ -978,14 +975,15 @@ impl KakiumeContext {
 
     pub(super) fn refresh_segment(&mut self, index: usize) {
         if let Some(source) = &self.segments[index].source {
-            let prepared = restructure::Prepared::new(source, self.settings.dictionary.as_ref());
+            let dict = self.settings.wait_dictionary();
+            let prepared = restructure::Prepared::new(source, dict);
             let learned = self.learned();
             let user = self.user_words();
             let before = self.clause_before(index);
             let candidates = if self.segments[index].fixed {
                 vec![prepared.literal().to_owned()]
             } else {
-                self.settings.dictionary.as_ref().map_or_else(
+                dict.map_or_else(
                     || vec![prepared.literal().to_owned()],
                     |dict| {
                         let lexicon = search::Lexicon {
@@ -1066,7 +1064,7 @@ impl KakiumeContext {
         let Some(current) = self.segments[index].editable_source() else {
             return;
         };
-        let dict = self.settings.dictionary.as_ref();
+        let dict = self.settings.wait_dictionary();
         let prepared = restructure::Prepared::new(&current, dict);
         // The clause after the resized one is searched with the resized clause
         // as its context (registered words and learned pairs), so it is
@@ -1152,7 +1150,7 @@ impl KakiumeContext {
     // The input is one clause when it is rewritten while typing, however the conversion split it:
     // only text that may not join its neighbours (fixed text) stays apart.
     fn merge_clauses(&mut self) {
-        let dict = self.settings.dictionary.as_ref();
+        let dict = self.settings.wait_dictionary();
         let mut merged: Vec<ConversionSegment> = Vec::new();
         let mut open: Option<InputText> = None;
         for segment in std::mem::take(&mut self.segments) {
@@ -1221,7 +1219,7 @@ impl KakiumeContext {
                         .live_preview
                         .as_ref()
                         .is_some_and(|preview| preview.input == input);
-                if !ready && self.settings.dictionary.is_some() {
+                if !ready && self.settings.has_dictionary() {
                     // Finalize the incomplete tail, then await this exact revision
                     // asynchronously. Never block TSF or construct fallback clauses.
                     self.kana = input.clone();
@@ -1242,9 +1240,10 @@ impl KakiumeContext {
                 let adopting = !restore && preview.is_some();
                 self.segments = preview.map_or_else(
                     || {
+                        let dict = self.settings.wait_dictionary();
                         restructure::groups(input)
                             .into_iter()
-                            .map(|group| source_segment(group, self.settings.dictionary.as_ref()))
+                            .map(|group| source_segment(group, dict))
                             .collect()
                     },
                     |preview| preview.segments,
@@ -1318,7 +1317,10 @@ impl KakiumeContext {
                 self.discard();
                 self.ime_enabled = false;
             }
-            Command::ImeOn if !self.ime_enabled && !self.in_conversion() => self.ime_enabled = true,
+            Command::ImeOn if !self.ime_enabled && !self.in_conversion() => {
+                self.ime_enabled = true;
+                self.settings.preload_async();
+            }
             Command::Katakana | Command::Hiragana
                 if self.in_conversion() && !self.segments[self.focused_segment].fixed =>
             {

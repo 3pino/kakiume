@@ -6,15 +6,16 @@ use kakiume_core::{learning, userdict, Dictionary, PersonalFiles};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use tauri::State;
 
 pub struct Files {
     pub options: Options,
     pub settings_path: Option<PathBuf>,
     pub files: Result<PersonalFiles, String>,
-    /// The history journal; `None` when learning is disabled.
-    pub history: Option<Result<learning::Store, String>>,
+    /// The history journal path and lazily-opened store (`None` when learning is disabled).
+    learning_path: Option<PathBuf>,
+    history: OnceLock<Option<Result<learning::Store, String>>>,
     /// The character table chosen on the page since the tool started (`settings.jsonc` has it too).
     romaji_choice: Mutex<Option<PathBuf>>,
     /// The symbols table enabled/disabled on the page since the tool started.
@@ -33,17 +34,14 @@ impl Files {
             .as_deref()
             .ok_or_else(|| "cannot find the home directory".to_owned())
             .and_then(kakiume_core::personal_files);
-        // The margin only matters for conversion, never for editing.
-        let history = files
-            .as_ref()
-            .ok()
-            .and_then(|files| files.learning.clone())
-            .map(|path| learning::Store::open(path, 0.0));
+        // Defer reading learning.tsv until a history command runs, so UI starts immediately.
+        let learning_path = files.as_ref().ok().and_then(|files| files.learning.clone());
         Self {
             options,
             settings_path,
             files,
-            history,
+            learning_path,
+            history: OnceLock::new(),
             romaji_choice: Mutex::new(None),
             symbols_choice: Mutex::new(None),
             dictionary_choice: Mutex::new(None),
@@ -168,17 +166,21 @@ impl Files {
         list
     }
 
+    /// The primary compiled dictionary now available from a precomputed list (`mozc.kdict` preferred).
+    fn pick_primary(dicts: &[PathBuf]) -> Option<PathBuf> {
+        dicts
+            .iter()
+            .find(|p| p.file_name().is_some_and(|n| n == "mozc.kdict"))
+            .cloned()
+            .or_else(|| dicts.first().cloned())
+    }
+
     /// The primary compiled dictionary now available, if any (`mozc.kdict` preferred).
     pub fn dictionary(&self) -> Option<PathBuf> {
         if let Some(choice) = self.dictionary_choice.lock().ok()?.clone() {
             return Some(choice);
         }
-        let dicts = self.dictionaries();
-        dicts
-            .iter()
-            .find(|p| p.file_name().is_some_and(|n| n == "mozc.kdict"))
-            .cloned()
-            .or_else(|| dicts.into_iter().next())
+        Self::pick_primary(&self.dictionaries())
     }
 
     /// Remembers a newly installed dictionary path in memory for this session.
@@ -293,6 +295,13 @@ pub fn start(files: State<Files>) -> Start {
         ),
         Err(error) => (None, None, Some(error.clone())),
     };
+    let dictionaries = files.dictionaries();
+    let dictionary = files
+        .dictionary_choice
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .or_else(|| Files::pick_primary(&dictionaries));
     Start {
         page: files.options.page.name(),
         register: files.options.register.clone().map(|(reading, surface)| Register { reading, surface }),
@@ -300,9 +309,8 @@ pub fn start(files: State<Files>) -> Start {
             settings: text(files.settings_path.as_deref()),
             learning,
             user_dictionary,
-            dictionary: text(files.dictionary().as_deref()),
-            dictionaries: files
-                .dictionaries()
+            dictionary: text(dictionary.as_deref()),
+            dictionaries: dictionaries
                 .iter()
                 .map(|p| p.display().to_string())
                 .collect(),
@@ -377,7 +385,13 @@ pub struct History {
 }
 
 fn history(files: &Files) -> Result<Option<&learning::Store>, String> {
-    match &files.history {
+    let loaded = files.history.get_or_init(|| {
+        files
+            .learning_path
+            .clone()
+            .map(|path| learning::Store::open(path, 0.0))
+    });
+    match loaded {
         None => Ok(None),
         Some(Err(error)) => Err(error.clone()),
         Some(Ok(store)) => Ok(Some(store)),
@@ -652,5 +666,28 @@ mod tests {
         save(&path, &words[..1]).unwrap();
         assert_eq!(userdict::read(&path).unwrap().0.len(), 1);
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn files_new_defers_reading_learning_history_until_requested() {
+        let dir = std::env::temp_dir().join(format!("kakiume-tool-lazy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let settings = dir.join("settings.jsonc");
+        std::fs::write(&settings, "{\"learning\": {\"enabled\": true, \"path\": \"learning.tsv\"}}")
+            .unwrap();
+        let opts = Options {
+            page: crate::options::Page::History,
+            settings: Some(settings),
+            register: None,
+        };
+        let files = Files::new(opts);
+        assert!(files.history.get().is_none());
+        // Writing a record after `Files::new` proves the file is opened lazily on demand.
+        let store = learning::Store::open(dir.join("learning.tsv"), 0.0).unwrap();
+        store.set_paused(true).unwrap();
+        let loaded = history(&files).unwrap().unwrap();
+        assert!(loaded.paused());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

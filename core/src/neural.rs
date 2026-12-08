@@ -382,6 +382,8 @@ fn run_queue(
         };
         let current = || mailbox.lock().expect("mailbox").revision == revision;
         let mut warning = None;
+        // Wait for lazy dictionary/history/user-dictionary startup on the worker thread.
+        let dict = settings.wait_dictionary();
         // One history snapshot per task: draft, guards and repairs agree.
         let learned = settings.learning.as_ref().map(|store| store.index());
         let learned = learned.as_deref();
@@ -395,11 +397,11 @@ fn run_queue(
                     if !current() {
                         break;
                     }
-                    let prepared = restructure::Prepared::new(&input, settings.dictionary.as_ref());
+                    let prepared = restructure::Prepared::new(&input, dict);
                     let path = if input.0.iter().all(|run| {
                         run.alternatives.is_empty() && (!run.fixed || run.split || run.merge)
                     }) {
-                        settings.dictionary.as_ref().and_then(|dict| {
+                        dict.and_then(|dict| {
                             let lexicon = search::Lexicon {
                                 dict,
                                 learned,
@@ -498,12 +500,10 @@ fn run_queue(
                 // dictionary order, so the cost does not grow with their number.
                 let mut result = candidates.clone();
                 if settings.conversion.backend == Backend::Zenz && japanese(&reading) {
-                    if let (Some(dict), Some(first)) =
-                        (settings.dictionary.as_ref(), candidates.first())
-                    {
-                        let prepared = source.as_ref().map(|input| {
-                            restructure::Prepared::new(input, settings.dictionary.as_ref())
-                        });
+                    if let (Some(dict), Some(first)) = (dict, candidates.first()) {
+                        let prepared = source
+                            .as_ref()
+                            .map(|input| restructure::Prepared::new(input, Some(dict)));
                         let before = before.as_ref().map(|(r, s)| (r.as_str(), s.as_str()));
                         let lexicon = search::Lexicon {
                             dict,

@@ -3,7 +3,7 @@
 #[path = "dictionary_extras.rs"]
 mod extras;
 use crate::segmenter::Segmenter;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -110,19 +110,43 @@ fn hiragana(reading: &str) -> String {
         .collect()
 }
 
+fn normalize_bucket(words: &mut Vec<Word>) {
+    words.sort_unstable_by(|a, b| {
+        (&a.surface, a.left, a.right, a.cost).cmp(&(&b.surface, b.left, b.right, b.cost))
+    });
+    words.dedup_by(|next, first| {
+        next.surface == first.surface && next.left == first.left && next.right == first.right
+    });
+}
+
+fn contains_latin(text: &str) -> bool {
+    text.chars().any(|ch| {
+        ch.is_ascii_alphabetic() || ('Ａ'..='Ｚ').contains(&ch) || ('ａ'..='ｚ').contains(&ch)
+    })
+}
+
+fn contains_digit(text: &str) -> bool {
+    text.chars()
+        .any(|ch| ch.is_ascii_digit() || ('０'..='９').contains(&ch))
+}
+
+fn keep_surface(
+    reading_latin: bool,
+    reading_digit: bool,
+    surface: &str,
+    english: bool,
+    numbers: bool,
+) -> bool {
+    (english || reading_latin || !contains_latin(surface))
+        && (numbers || reading_digit || !contains_digit(surface))
+}
+
 impl Dictionary {
     // Lattice arcs with the same surface and context IDs differ only in word cost.
     // Normalize once at import/load time instead of rebuilding this map for every query.
     fn normalize_words(&mut self) {
         for words in self.words.values_mut() {
-            words.sort_unstable_by(|a, b| {
-                (&a.surface, a.left, a.right, a.cost).cmp(&(&b.surface, b.left, b.right, b.cost))
-            });
-            words.dedup_by(|next, first| {
-                next.surface == first.surface
-                    && next.left == first.left
-                    && next.right == first.right
-            });
+            normalize_bucket(words);
         }
     }
 
@@ -347,6 +371,94 @@ impl Dictionary {
             .unwrap_or((0, 0))
     }
 
+    pub(crate) fn finish_merged(&mut self, dirty: HashSet<String>) {
+        for reading in dirty {
+            if let Some(words) = self.words.get_mut(&reading) {
+                normalize_bucket(words);
+            }
+        }
+    }
+
+    pub(crate) fn merge_owned(
+        &mut self,
+        mut other: Dictionary,
+        dirty: &mut HashSet<String>,
+    ) -> Result<(), String> {
+        if self.left_count == 0
+            || self.matrix.is_empty()
+            || !self.matrix.len().is_multiple_of(self.left_count)
+        {
+            return Err("primary dictionary has invalid dimensions".into());
+        }
+        if other.words.is_empty() {
+            return Ok(());
+        }
+        let compatible_ids = other.model == self.model
+            && other.left_count == self.left_count
+            && other.matrix == self.matrix;
+        let left_count = self.left_count;
+        let right_count = self.matrix.len() / self.left_count;
+        let self_pos = self.pos;
+        let other_pos = other.pos;
+        let map_ids = |left: usize, right: usize| -> (usize, usize) {
+            if compatible_ids {
+                return (left, right);
+            }
+            for class in 0..POS_FEATURES.len() {
+                if other_pos[class] == Some((left, right)) {
+                    if let Some(mapped) = self_pos[class] {
+                        if mapped.0 < left_count && mapped.1 < right_count {
+                            return mapped;
+                        }
+                    }
+                }
+            }
+            self_pos[0]
+                .filter(|&(l, r)| l < left_count && r < right_count)
+                .unwrap_or((0, 0))
+        };
+        let (scale, offset) = if compatible_ids {
+            (1.0, 0.0)
+        } else {
+            calibrate_cost(self, &other)
+        };
+        for (reading, mut words) in other.words.drain() {
+            self.max_reading = self.max_reading.max(reading.len());
+            if !compatible_ids {
+                for word in &mut words {
+                    let (left, right) = map_ids(word.left, word.right);
+                    word.left = left;
+                    word.right = right;
+                    word.cost = (scale * f64::from(word.cost) + offset)
+                        .round()
+                        .clamp(f64::from(i32::MIN), f64::from(i32::MAX))
+                        as i32;
+                }
+            }
+            match self.words.get_mut(&reading) {
+                Some(target) => {
+                    target.extend(words);
+                    dirty.insert(reading);
+                }
+                None => {
+                    normalize_bucket(&mut words);
+                    self.words.insert(reading, words);
+                }
+            }
+        }
+        if compatible_ids {
+            if self.segmenter.is_none() && other.segmenter.is_some() {
+                self.segmenter = other.segmenter.take();
+            }
+            for class in 0..POS_FEATURES.len() {
+                if self.pos[class].is_none() {
+                    self.pos[class] = other_pos[class];
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Merges entries from `other` into `self`, calibrating `other`'s costs against `self`
     /// (from overlapping `(reading, surface)` pairs when available, or cost distributions
     /// otherwise) and keeping the minimum cost on duplicate `(reading, surface, left, right)`.
@@ -404,6 +516,7 @@ impl Dictionary {
                     cost,
                 });
             }
+            normalize_bucket(target);
         }
         if compatible_ids {
             if self.segmenter.is_none() && other.segmenter.is_some() {
@@ -415,7 +528,6 @@ impl Dictionary {
                 }
             }
         }
-        self.normalize_words();
         Ok(())
     }
 
@@ -611,16 +723,11 @@ impl Dictionary {
         if english && numbers {
             return;
         }
-        let latin = |ch: char| {
-            ch.is_ascii_alphabetic() || ('Ａ'..='Ｚ').contains(&ch) || ('ａ'..='ｚ').contains(&ch)
-        };
-        let digit = |ch: char| ch.is_ascii_digit() || ('０'..='９').contains(&ch);
         self.words.retain(|reading, words| {
-            let reading_latin = reading.chars().any(latin);
-            let reading_digit = reading.chars().any(digit);
+            let reading_latin = !english && contains_latin(reading);
+            let reading_digit = !numbers && contains_digit(reading);
             words.retain(|word| {
-                (english || reading_latin || !word.surface.chars().any(latin))
-                    && (numbers || reading_digit || !word.surface.chars().any(digit))
+                keep_surface(reading_latin, reading_digit, &word.surface, english, numbers)
             });
             !words.is_empty()
         });
@@ -816,21 +923,21 @@ impl<'a> Reader<'a> {
     fn u16(&mut self) -> Result<u16, String> {
         Ok(u16::from_le_bytes(self.take(2)?.try_into().unwrap()))
     }
-    fn i16(&mut self) -> Result<i16, String> {
-        Ok(i16::from_le_bytes(self.take(2)?.try_into().unwrap()))
-    }
     fn u32(&mut self) -> Result<u32, String> {
         Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
     }
     fn i32(&mut self) -> Result<i32, String> {
         Ok(i32::from_le_bytes(self.take(4)?.try_into().unwrap()))
     }
-    fn text(&mut self) -> Result<String, String> {
+    fn text_str(&mut self) -> Result<&'a str, String> {
         let len = self.u32()? as usize;
         if len == 0 || len > 4096 {
             return Err("invalid dictionary string length".into());
         }
-        String::from_utf8(self.take(len)?.to_vec()).map_err(|_| "invalid dictionary UTF-8".into())
+        std::str::from_utf8(self.take(len)?).map_err(|_| "invalid dictionary UTF-8".into())
+    }
+    fn text(&mut self) -> Result<String, String> {
+        self.text_str().map(str::to_owned)
     }
 }
 fn put_text(bytes: &mut Vec<u8>, text: &str) -> Result<(), String> {
@@ -939,94 +1046,216 @@ impl Dictionary {
     }
 
     pub fn load_compiled(path: &Path) -> Result<Self, String> {
-        let size = fs::metadata(path)
-            .map_err(|e| format!("{}: {e}", path.display()))?
-            .len();
-        if size > MAX_FILE {
-            return Err(format!("{}: compiled dictionary too large", path.display()));
-        }
-        let source = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        if source.len() as u64 > MAX_FILE {
-            return Err("compiled dictionary too large".into());
-        }
-        Self::decode(&source).map_err(|e| format!("{}: {e}", path.display()))
+        Self::load_compiled_filtered(path, true, true)
     }
+
+    pub(crate) fn load_compiled_filtered(
+        path: &Path,
+        english: bool,
+        numbers: bool,
+    ) -> Result<Self, String> {
+        let source = read_compiled_bytes(path)?;
+        Self::decode_filtered(&source, english, numbers)
+            .map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// Streams `path` directly into `self`, avoiding duplicate matrix/segmenter parsing and
+    /// intermediate allocations when `path` shares `self`'s connection matrix.
+    pub(crate) fn merge_compiled_filtered(
+        &mut self,
+        path: &Path,
+        english: bool,
+        numbers: bool,
+        dirty: &mut HashSet<String>,
+    ) -> Result<(), String> {
+        if self.left_count == 0
+            || self.matrix.is_empty()
+            || !self.matrix.len().is_multiple_of(self.left_count)
+        {
+            return Err("primary dictionary has invalid dimensions".into());
+        }
+        let source = read_compiled_bytes(path)?;
+        let res = (|| -> Result<(), String> {
+            let mut r = Reader {
+                bytes: &source,
+                offset: 0,
+            };
+            let hdr = read_compiled_header(&mut r)?;
+            let matrix_bytes = r.take(hdr.total * 2)?;
+            let self_right = self.matrix.len() / self.left_count;
+            let compatible = hdr.model == self.model
+                && hdr.left_count == self.left_count
+                && hdr.right_count == self_right
+                && matrix_bytes
+                    .chunks_exact(2)
+                    .zip(&self.matrix)
+                    .all(|(b, &m)| i16::from_le_bytes([b[0], b[1]]) == m);
+            if !compatible {
+                let other = Self::decode_filtered(&source, english, numbers)?;
+                return self.merge_owned(other, dirty);
+            }
+            let min_payload = u64::from(hdr.groups) * 9 + u64::from(hdr.count) * 13;
+            if min_payload > (r.bytes.len() - r.offset) as u64 {
+                return Err("truncated dictionary".into());
+            }
+            let mut remaining = hdr.count;
+            for _ in 0..hdr.groups {
+                let reading = r.text_str()?;
+                let len = r.u32()?;
+                if len == 0 || len > remaining {
+                    return Err("invalid dictionary group count".into());
+                }
+                remaining -= len;
+                let reading_latin = !english && contains_latin(reading);
+                let reading_digit = !numbers && contains_digit(reading);
+                if let Some(target) = self.words.get_mut(reading) {
+                    let mut pushed = false;
+                    for _ in 0..len {
+                        let left = r.u16()? as usize;
+                        let right = r.u16()? as usize;
+                        let cost = r.i32()?;
+                        if left >= hdr.left_count || right >= hdr.right_count {
+                            return Err("invalid dictionary context id".into());
+                        }
+                        let surface = r.text_str()?;
+                        if keep_surface(reading_latin, reading_digit, surface, english, numbers) {
+                            target.push(Word {
+                                surface: surface.to_owned(),
+                                left,
+                                right,
+                                cost,
+                            });
+                            pushed = true;
+                        }
+                    }
+                    if pushed {
+                        self.max_reading = self.max_reading.max(reading.len());
+                        dirty.insert(reading.to_owned());
+                    }
+                } else {
+                    let mut words = Vec::with_capacity((len as usize).min(1024));
+                    for _ in 0..len {
+                        let left = r.u16()? as usize;
+                        let right = r.u16()? as usize;
+                        let cost = r.i32()?;
+                        if left >= hdr.left_count || right >= hdr.right_count {
+                            return Err("invalid dictionary context id".into());
+                        }
+                        let surface = r.text_str()?;
+                        if keep_surface(reading_latin, reading_digit, surface, english, numbers) {
+                            words.push(Word {
+                                surface: surface.to_owned(),
+                                left,
+                                right,
+                                cost,
+                            });
+                        }
+                    }
+                    if !words.is_empty() {
+                        normalize_bucket(&mut words);
+                        self.max_reading = self.max_reading.max(reading.len());
+                        self.words.insert(reading.to_owned(), words);
+                    }
+                }
+            }
+            if remaining != 0 {
+                return Err("invalid dictionary word count".into());
+            }
+            if hdr.version >= SEGMENTER_VERSION {
+                let size = r.u32()? as usize;
+                if size > 0 || hdr.version == SEGMENTER_VERSION {
+                    if hdr.model != Model::Mozc {
+                        return Err("segmenter requires Mozc model".into());
+                    }
+                    let raw = r.take(size)?;
+                    if self.segmenter.is_none() {
+                        self.segmenter = Some(Segmenter::parse(raw.to_vec(), hdr.left_count)?);
+                    }
+                }
+            }
+            if hdr.version >= VERSION {
+                let mut extra_pos = Default::default();
+                read_pos_table(&mut r, hdr.left_count, hdr.right_count, &mut extra_pos)?;
+                for class in 0..POS_FEATURES.len() {
+                    if self.pos[class].is_none() {
+                        self.pos[class] = extra_pos[class];
+                    }
+                }
+            }
+            if r.offset != source.len() {
+                return Err("invalid dictionary size".into());
+            }
+            Ok(())
+        })();
+        res.map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    #[cfg(test)]
     fn decode(source: &[u8]) -> Result<Self, String> {
+        Self::decode_filtered(source, true, true)
+    }
+
+    fn decode_filtered(source: &[u8], english: bool, numbers: bool) -> Result<Self, String> {
         let mut r = Reader {
             bytes: source,
             offset: 0,
         };
-        if r.take(8)? != MAGIC {
-            return Err("invalid dictionary magic".into());
-        }
-        let version = r.u32()?;
-        let model = match version {
-            1 => Model::Ipadic, // Existing IPADIC .kdict files remain usable.
-            2 | SEGMENTER_VERSION | VERSION => match r.u32()? {
-                0 => Model::Ipadic,
-                1 => Model::Mozc,
-                _ => return Err("unsupported dictionary model".into()),
-            },
-            _ => return Err("unsupported dictionary version".into()),
-        };
-        let left_count = r.u32()? as usize;
-        let right_count = r.u32()? as usize;
-        let total = left_count
-            .checked_mul(right_count)
-            .ok_or("dictionary dimensions overflow")?;
-        if total == 0
-            || total > 10_000_000
-            || left_count > u16::MAX as usize
-            || right_count > u16::MAX as usize
-        {
-            return Err("invalid dictionary dimensions".into());
-        }
-        let groups = r.u32()?;
-        let count = r.u32()?;
-        if groups > count || count > MAX_WORDS {
-            return Err("invalid dictionary word count".into());
-        }
-        let mut matrix = Vec::with_capacity(total);
-        for _ in 0..total {
-            matrix.push(r.i16()?);
-        }
-        let min_payload = u64::from(groups) * 9 + u64::from(count) * 13;
+        let hdr = read_compiled_header(&mut r)?;
+        let matrix: Vec<i16> = r
+            .take(hdr.total * 2)?
+            .chunks_exact(2)
+            .map(|b| i16::from_le_bytes([b[0], b[1]]))
+            .collect();
+        let min_payload = u64::from(hdr.groups) * 9 + u64::from(hdr.count) * 13;
         if min_payload > (r.bytes.len() - r.offset) as u64 {
             return Err("truncated dictionary".into());
         }
         let mut dictionary = Self {
-            model,
+            model: hdr.model,
             segmenter: None,
-            words: HashMap::new(),
+            words: HashMap::with_capacity(hdr.groups as usize),
             matrix,
-            left_count,
+            left_count: hdr.left_count,
             max_reading: 0,
             pos: Default::default(),
         };
-        let mut remaining = count;
-        for _ in 0..groups {
+        let mut remaining = hdr.count;
+        for _ in 0..hdr.groups {
             let reading = r.text()?;
             let len = r.u32()?;
             if len == 0 || len > remaining {
                 return Err("invalid dictionary group count".into());
             }
             remaining -= len;
-            dictionary.max_reading = dictionary.max_reading.max(reading.len());
+            let reading_latin = !english && contains_latin(&reading);
+            let reading_digit = !numbers && contains_digit(&reading);
             let mut words = Vec::with_capacity((len as usize).min(1024));
             for _ in 0..len {
                 let left = r.u16()? as usize;
                 let right = r.u16()? as usize;
                 let cost = r.i32()?;
-                if left >= left_count || right >= right_count {
+                if left >= hdr.left_count || right >= hdr.right_count {
                     return Err("invalid dictionary context id".into());
                 }
-                words.push(Word {
-                    surface: r.text()?,
-                    left,
-                    right,
-                    cost,
-                });
+                let surface = r.text_str()?;
+                if keep_surface(reading_latin, reading_digit, surface, english, numbers) {
+                    words.push(Word {
+                        surface: surface.to_owned(),
+                        left,
+                        right,
+                        cost,
+                    });
+                }
             }
+            let reading_len = reading.len();
+            if words.is_empty() {
+                if dictionary.words.contains_key(&reading) {
+                    return Err("duplicate dictionary reading".into());
+                }
+                continue;
+            }
+            normalize_bucket(&mut words);
+            dictionary.max_reading = dictionary.max_reading.max(reading_len);
             if dictionary.words.insert(reading, words).is_some() {
                 return Err("duplicate dictionary reading".into());
             }
@@ -1034,41 +1263,116 @@ impl Dictionary {
         if remaining != 0 {
             return Err("invalid dictionary word count".into());
         }
-        if version >= SEGMENTER_VERSION {
+        if hdr.version >= SEGMENTER_VERSION {
             let size = r.u32()? as usize;
-            if size > 0 || version == SEGMENTER_VERSION {
-                if model != Model::Mozc {
+            if size > 0 || hdr.version == SEGMENTER_VERSION {
+                if hdr.model != Model::Mozc {
                     return Err("segmenter requires Mozc model".into());
                 }
                 let raw = r.take(size)?.to_vec();
-                dictionary.segmenter = Some(Segmenter::parse(raw, left_count)?);
+                dictionary.segmenter = Some(Segmenter::parse(raw, hdr.left_count)?);
             }
         }
-        if version >= VERSION {
-            let count = r.u32()? as usize;
-            if count > POS_FEATURES.len() {
-                return Err("invalid part-of-speech table".into());
-            }
-            for _ in 0..count {
-                let class = r.u32()? as usize;
-                let left = r.u16()? as usize;
-                let right = r.u16()? as usize;
-                if class >= POS_FEATURES.len()
-                    || dictionary.pos[class].is_some()
-                    || left >= left_count
-                    || right >= right_count
-                {
-                    return Err("invalid part-of-speech table".into());
-                }
-                dictionary.pos[class] = Some((left, right));
-            }
+        if hdr.version >= VERSION {
+            read_pos_table(&mut r, hdr.left_count, hdr.right_count, &mut dictionary.pos)?;
         }
         if r.offset != source.len() {
             return Err("invalid dictionary size".into());
         }
-        dictionary.normalize_words();
         Ok(dictionary)
     }
+}
+
+struct CompiledHeader {
+    version: u32,
+    model: Model,
+    left_count: usize,
+    right_count: usize,
+    total: usize,
+    groups: u32,
+    count: u32,
+}
+
+fn read_compiled_bytes(path: &Path) -> Result<Vec<u8>, String> {
+    let size = fs::metadata(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?
+        .len();
+    if size > MAX_FILE {
+        return Err(format!("{}: compiled dictionary too large", path.display()));
+    }
+    let source = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if source.len() as u64 > MAX_FILE {
+        return Err("compiled dictionary too large".into());
+    }
+    Ok(source)
+}
+
+fn read_compiled_header(r: &mut Reader<'_>) -> Result<CompiledHeader, String> {
+    if r.take(8)? != MAGIC {
+        return Err("invalid dictionary magic".into());
+    }
+    let version = r.u32()?;
+    let model = match version {
+        1 => Model::Ipadic, // Existing IPADIC .kdict files remain usable.
+        2 | SEGMENTER_VERSION | VERSION => match r.u32()? {
+            0 => Model::Ipadic,
+            1 => Model::Mozc,
+            _ => return Err("unsupported dictionary model".into()),
+        },
+        _ => return Err("unsupported dictionary version".into()),
+    };
+    let left_count = r.u32()? as usize;
+    let right_count = r.u32()? as usize;
+    let total = left_count
+        .checked_mul(right_count)
+        .ok_or("dictionary dimensions overflow")?;
+    if total == 0
+        || total > 10_000_000
+        || left_count > u16::MAX as usize
+        || right_count > u16::MAX as usize
+    {
+        return Err("invalid dictionary dimensions".into());
+    }
+    let groups = r.u32()?;
+    let count = r.u32()?;
+    if groups > count || count > MAX_WORDS {
+        return Err("invalid dictionary word count".into());
+    }
+    Ok(CompiledHeader {
+        version,
+        model,
+        left_count,
+        right_count,
+        total,
+        groups,
+        count,
+    })
+}
+
+fn read_pos_table(
+    r: &mut Reader<'_>,
+    left_count: usize,
+    right_count: usize,
+    pos: &mut PosTable,
+) -> Result<(), String> {
+    let count = r.u32()? as usize;
+    if count > POS_FEATURES.len() {
+        return Err("invalid part-of-speech table".into());
+    }
+    for _ in 0..count {
+        let class = r.u32()? as usize;
+        let left = r.u16()? as usize;
+        let right = r.u16()? as usize;
+        if class >= POS_FEATURES.len()
+            || pos[class].is_some()
+            || left >= left_count
+            || right >= right_count
+        {
+            return Err("invalid part-of-speech table".into());
+        }
+        pos[class] = Some((left, right));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -760,14 +760,19 @@ impl State {
 impl Store {
     /// Reads the journal if it exists; the file is created on the first commit.
     pub fn open(path: PathBuf, zenz_margin: f32) -> Result<Self, String> {
-        let store = Self {
+        let store = Self::open_lazy(path, zenz_margin);
+        store.sync(&mut store.lock())?;
+        Ok(store)
+    }
+
+    /// Defers reading the journal until the first `refresh`, query, or commit.
+    pub(crate) fn open_lazy(path: PathBuf, zenz_margin: f32) -> Self {
+        Self {
             path: Some(path),
             zenz_margin,
             min_length: 1,
             state: Mutex::default(),
-        };
-        store.sync(&mut store.lock())?;
-        Ok(store)
+        }
     }
 
     /// Does not learn readings shorter than `min_length` characters.

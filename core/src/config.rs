@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 
 pub const SHIFT: u32 = 1;
 pub const CTRL: u32 = 2;
@@ -560,6 +560,7 @@ pub struct Settings {
     /// Plain keys run when pressed instead of when released (`trigger = "press"`).
     pub trigger_on_press: bool,
     pub dictionary: Option<Dictionary>,
+    pub(crate) dictionary_loader: Option<Arc<LazyDictionary>>,
     pub conversion: crate::neural::Options,
     /// Conversion history shared by every context using these settings.
     pub learning: Option<Arc<crate::learning::Store>>,
@@ -569,7 +570,139 @@ pub struct Settings {
     pub converting_style: Style,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DictFormat {
+    Binary,
+    Ipadic,
+}
+
+#[derive(Clone, Debug, Default)]
+struct DictPlan {
+    sources: Vec<(DictFormat, PathBuf)>,
+    english: bool,
+    numbers: bool,
+}
+
+impl DictPlan {
+    fn load(&self) -> Result<Option<Dictionary>, String> {
+        let mut primary: Option<Dictionary> = None;
+        let mut dirty = HashSet::new();
+        for (format, path) in &self.sources {
+            match (&mut primary, format) {
+                (None, DictFormat::Binary) => {
+                    primary = Some(Dictionary::load_compiled_filtered(
+                        path,
+                        self.english,
+                        self.numbers,
+                    )?);
+                }
+                (None, DictFormat::Ipadic) => {
+                    let mut dict = Dictionary::load_ipadic(path)?;
+                    dict.restrict_scripts(self.english, self.numbers);
+                    primary = Some(dict);
+                }
+                (Some(base), DictFormat::Binary) => {
+                    base.merge_compiled_filtered(path, self.english, self.numbers, &mut dirty)?;
+                }
+                (Some(base), DictFormat::Ipadic) => {
+                    let mut dict = Dictionary::load_ipadic(path)?;
+                    dict.restrict_scripts(self.english, self.numbers);
+                    base.merge_owned(dict, &mut dirty)?;
+                }
+            }
+        }
+        if let Some(base) = primary.as_mut() {
+            base.finish_merged(dirty);
+        }
+        Ok(primary)
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct LazyDictionary {
+    plan: DictPlan,
+    learning: Option<Arc<crate::learning::Store>>,
+    user_dictionary: Option<Arc<crate::userdict::Store>>,
+    loaded: OnceLock<Result<Option<Dictionary>, String>>,
+    started: AtomicBool,
+}
+
+impl LazyDictionary {
+    fn load_now(&self) -> &Result<Option<Dictionary>, String> {
+        self.started.store(true, Ordering::Release);
+        self.loaded.get_or_init(|| {
+            let res = self.plan.load();
+            let dict = res.as_ref().ok().and_then(Option::as_ref);
+            if let Some(store) = &self.learning {
+                let _ = store.refresh();
+            }
+            if let Some(store) = &self.user_dictionary {
+                let _ = store.refresh(dict);
+            }
+            res
+        })
+    }
+}
+
 impl Settings {
+    pub(crate) fn has_dictionary(&self) -> bool {
+        self.dictionary.is_some()
+            || self
+                .dictionary_loader
+                .as_ref()
+                .is_some_and(|l| !l.plan.sources.is_empty())
+    }
+
+    pub(crate) fn dictionary_ready(&self) -> bool {
+        self.dictionary.is_some()
+            || self
+                .dictionary_loader
+                .as_ref()
+                .is_none_or(|l| l.loaded.get().is_some())
+    }
+
+    pub(crate) fn dictionary(&self) -> Option<&Dictionary> {
+        if let Some(dict) = self.dictionary.as_ref() {
+            return Some(dict);
+        }
+        self.dictionary_loader
+            .as_ref()?
+            .loaded
+            .get()?
+            .as_ref()
+            .ok()?
+            .as_ref()
+    }
+
+    pub(crate) fn wait_dictionary(&self) -> Option<&Dictionary> {
+        if let Some(dict) = self.dictionary.as_ref() {
+            return Some(dict);
+        }
+        let res = self.dictionary_loader.as_ref()?.load_now();
+        if let Err(err) = res {
+            crate::last_error(err);
+        }
+        res.as_ref().ok()?.as_ref()
+    }
+
+    pub(crate) fn preload_async(&self) {
+        if self.dictionary.is_some() {
+            return;
+        }
+        let Some(loader) = self.dictionary_loader.as_ref() else {
+            return;
+        };
+        if loader.loaded.get().is_some() || loader.started.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let loader = Arc::clone(loader);
+        let _ = std::thread::Builder::new()
+            .name("kakiume-dict-load".into())
+            .spawn(move || {
+                let _ = loader.load_now();
+            });
+    }
+
     // Accept a token if it starts/completes a romaji rule following any raw suffix.
     // This covers n' as well as user-defined sequences without special casing n.
     pub fn accepts_token(&self, raw: &[Chord], token: &Chord) -> bool {
@@ -2121,12 +2254,17 @@ fn parse_conversion(
 fn parse_learning(
     settings: &Table,
     base: &Path,
+    lazy: bool,
 ) -> Result<Option<Arc<crate::learning::Store>>, String> {
     let Some((path, zenz_margin, min_length)) = learning_options(settings, base)? else {
         return Ok(None);
     };
-    crate::learning::Store::open(path, zenz_margin)
-        .map(|store| Some(Arc::new(store.with_min_length(min_length))))
+    let store = if lazy {
+        crate::learning::Store::open_lazy(path, zenz_margin)
+    } else {
+        crate::learning::Store::open(path, zenz_margin)?
+    };
+    Ok(Some(Arc::new(store.with_min_length(min_length))))
 }
 
 /// The history file, `zenz_margin` and `min_length`; `None` when learning is off.
@@ -2769,6 +2907,18 @@ pub(crate) fn test_settings() -> Result<Settings, String> {
 }
 
 pub fn load(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
+    load_with_options(path, missing_is_default, false)
+}
+
+pub(crate) fn load_light(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
+    load_with_options(path, missing_is_default, true)
+}
+
+fn load_with_options(
+    path: &Path,
+    missing_is_default: bool,
+    lazy: bool,
+) -> Result<Settings, String> {
     let mut result = defaults()?;
     if missing_is_default {
         match fs::metadata(path) {
@@ -2830,19 +2980,16 @@ pub fn load(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
         }
         _ => return Err("appearance must be a table".into()),
     }
+    parse_conversion(&mut result.conversion, &settings, base)?;
     let disabled = parse_disabled_dictionaries(&settings)?;
-    let mut primary: Option<Dictionary> = None;
-    let mut loaded_paths: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+    let mut sources: Vec<(DictFormat, PathBuf)> = Vec::new();
+    let mut loaded_paths: HashSet<PathBuf> = HashSet::new();
     for dict_path in folder_dictionaries(base)? {
         if dictionary_is_disabled(&dict_path, base, &disabled) {
             continue;
         }
-        let dictionary = Dictionary::load_compiled(&dict_path)?;
-        loaded_paths.insert(fs::canonicalize(&dict_path).unwrap_or(dict_path));
-        match &mut primary {
-            None => primary = Some(dictionary),
-            Some(base_dict) => base_dict.merge(&dictionary)?,
-        }
+        loaded_paths.insert(fs::canonicalize(&dict_path).unwrap_or_else(|_| dict_path.clone()));
+        sources.push((DictFormat::Binary, dict_path));
     }
     match settings
         .get::<Value>("dictionaries")
@@ -2860,33 +3007,63 @@ pub fn load(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
                     continue;
                 }
                 let key = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-                if loaded_paths.contains(&key) {
+                if !loaded_paths.insert(key) {
                     continue;
                 }
-                let dictionary = match format.as_str() {
-                    "mecab-ipadic" => Dictionary::load_ipadic(&path)?,
-                    "kakiume-binary" => Dictionary::load_compiled(&path)?,
+                let kind = match format.as_str() {
+                    "mecab-ipadic" => DictFormat::Ipadic,
+                    "kakiume-binary" => DictFormat::Binary,
                     _ => return Err("dictionaries: unsupported format".into()),
                 };
-                loaded_paths.insert(key);
-                match &mut primary {
-                    None => primary = Some(dictionary),
-                    Some(base_dict) => base_dict.merge(&dictionary)?,
+                if lazy {
+                    if kind == DictFormat::Ipadic {
+                        let matrix_path = path.join("matrix.def");
+                        if !matrix_path.exists() {
+                            return Err(format!(
+                                "{}: matrix.def not found (UTF-8 matrix.def required)",
+                                matrix_path.display()
+                            ));
+                        }
+                    } else {
+                        fs::metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                    }
                 }
+                sources.push((kind, path));
             }
         }
         _ => return Err("dictionaries must be a list".into()),
     }
-    result.dictionary = primary;
-    parse_conversion(&mut result.conversion, &settings, base)?;
-    if let Some(dictionary) = result.dictionary.as_mut() {
-        dictionary.restrict_scripts(result.conversion.english, result.conversion.numbers);
+    // Load `mozc.kdict` first regardless of whether it came from `dictionaries/` or `settings.jsonc`.
+    if let Some(idx) = sources
+        .iter()
+        .position(|(_, p)| p.file_name().is_some_and(|n| n == "mozc.kdict"))
+    {
+        if idx > 0 {
+            let mozc = sources.remove(idx);
+            sources.insert(0, mozc);
+        }
     }
-    result.learning = parse_learning(&settings, base)?;
+    let plan = DictPlan {
+        sources,
+        english: result.conversion.english,
+        numbers: result.conversion.numbers,
+    };
+    result.learning = parse_learning(&settings, base, lazy)?;
     result.user_dictionary = user_dictionary_options(&settings, base)?.map(|(path, margin)| {
         // Problems are reported when a session refreshes it; input still works.
         Arc::new(crate::userdict::Store::new(path, margin))
     });
+    if lazy {
+        result.dictionary_loader = Some(Arc::new(LazyDictionary {
+            plan,
+            learning: result.learning.clone(),
+            user_dictionary: result.user_dictionary.clone(),
+            loaded: OnceLock::new(),
+            started: AtomicBool::new(false),
+        }));
+    } else {
+        result.dictionary = plan.load()?;
+    }
     reject_macros(&settings)?;
     if let Some(file) = field_string(&settings, "keyevent")? {
         let file = resolve(&file, base)?;
@@ -3631,6 +3808,77 @@ mod tests {
         assert!(load(&path, false)
             .unwrap_err()
             .contains("instruction limit"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn load_light_defers_dictionaries_and_streaming_merge_matches_full_load() {
+        use super::*;
+        let dir = env::temp_dir().join(format!("kakiume-light-{}", std::process::id()));
+        let dict_dir = dir.join("dictionaries");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dict_dir).unwrap();
+        fs::write(dir.join("romaji.tsv"), "k\tか\n").unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/ipadic-mini");
+        Dictionary::load_ipadic(&fixture)
+            .unwrap()
+            .write_compiled(&dir.join("mozc.kdict"))
+            .unwrap();
+        let mut extra = Dictionary::load_ipadic(&fixture).unwrap();
+        extra.words.insert(
+            "かんじ".into(),
+            vec![
+                crate::dictionary::Word {
+                    surface: "漢字".into(),
+                    left: 1,
+                    right: 1,
+                    cost: 1,
+                },
+                crate::dictionary::Word {
+                    surface: "ASCIIword".into(),
+                    left: 1,
+                    right: 1,
+                    cost: 2,
+                },
+            ],
+        );
+        extra.write_compiled(&dict_dir.join("a-extra.kdict")).unwrap();
+        let path = dir.join("settings.jsonc");
+        fs::write(
+            &path,
+            "{\"romaji\": \"romaji.tsv\", \"conversion\": {\"english\": false}, \
+             \"dictionaries\": [{\"format\": \"kakiume-binary\", \"path\": \"mozc.kdict\"}]}",
+        )
+        .unwrap();
+
+        let sync_loaded = load(&path, false).unwrap();
+        let sync_dict = sync_loaded.dictionary.as_ref().unwrap();
+        assert_eq!(sync_dict.candidates("かんじ", 9)[0], "漢字");
+        assert!(
+            !sync_dict
+                .candidates("かんじ", 20)
+                .iter()
+                .any(|c| c == "ASCIIword"),
+            "english=false must filter Latin surfaces during load/merge"
+        );
+
+        let light = Arc::new(load_light(&path, false).unwrap());
+        assert!(light.has_dictionary());
+        assert!(!light.dictionary_ready());
+        assert!(light.dictionary().is_none());
+
+        // Starting a context and immediately setting IME off (Windows Activate/session pattern)
+        // must not read any dictionary or history files.
+        let mut ctx = crate::KakiumeContext::try_with_settings(light.clone()).unwrap();
+        ctx.set_ime_enabled(false);
+        assert!(!light.dictionary_ready());
+
+        // Enabling IME triggers background dictionary loading cleanly.
+        ctx.set_ime_enabled(true);
+        let dict = light.wait_dictionary().unwrap();
+        assert!(light.dictionary_ready());
+        assert_eq!(dict.candidates("かんじ", 9), sync_dict.candidates("かんじ", 9));
+
         fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -415,6 +415,9 @@ impl KakiumeContext {
         })
     }
     pub(super) fn handle_physical(&mut self, mut event: ForwardEvent) -> Output {
+        if self.ime_enabled {
+            self.settings.preload_async();
+        }
         if event.kind == KEY_UP {
             if let Some(index) = self.keyboard.index(&event) {
                 event.codepoint = self.keyboard.pressed[index].event.codepoint;

@@ -97,16 +97,18 @@ impl KakiumeContext {
         {
             return Err("keyevent trigger must be deterministic across input contexts".into());
         }
-        if let Some(store) = &settings.learning {
-            // A new session picks up history committed in other processes.
-            if let Err(error) = store.refresh() {
-                last_error(&error);
+        if settings.dictionary_ready() {
+            if let Some(store) = &settings.learning {
+                // A new session picks up history committed in other processes.
+                if let Err(error) = store.refresh() {
+                    last_error(&error);
+                }
             }
-        }
-        if let Some(store) = &settings.user_dictionary {
-            // ... and words registered with the tool since the last session.
-            if let Err(error) = store.refresh(settings.dictionary.as_ref()) {
-                last_error(&error);
+            if let Some(store) = &settings.user_dictionary {
+                // ... and words registered with the tool since the last session.
+                if let Err(error) = store.refresh(settings.dictionary()) {
+                    last_error(&error);
+                }
             }
         }
         Ok(Self {
@@ -173,6 +175,9 @@ impl KakiumeContext {
             }
             self.ime_enabled = enabled;
             self.confirm = None;
+        }
+        if enabled {
+            self.settings.preload_async();
         }
         self.output(true, commit)
     }
@@ -344,7 +349,7 @@ pub extern "C" fn kakiume_context_create() -> *mut KakiumeContext {
     catch_unwind(|| {
         let settings = DEFAULT_SETTINGS.get_or_init(|| {
             config::default_path()
-                .and_then(|p| config::load(&p, true))
+                .and_then(|p| config::load_light(&p, true))
                 .map(Arc::new)
         });
         create(settings.as_ref().map(Arc::clone).map_err(Clone::clone))
