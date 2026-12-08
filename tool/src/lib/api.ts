@@ -83,6 +83,15 @@ export type ConversionOptions = {
   english: boolean;
   numbers: boolean;
 };
+export type ExtraDictionary = {
+  id: string;
+  name: string;
+  description: string;
+  settingPath: string;
+  resolvedPath: string;
+  installed: boolean;
+  enabled: boolean;
+};
 export type ConversionPageState = {
   settingsPath: string | null;
   settingsExists: boolean;
@@ -90,10 +99,11 @@ export type ConversionPageState = {
   dictionaryPath: string | null;
   dictionaryExists: boolean;
   dictionaryHasPos: boolean | null;
+  extraDictionaries: ExtraDictionary[];
   options: ConversionOptions;
 };
 export type ConversionProgress = {
-  task: 'mozc' | 'zenz';
+  task: string;
   stage: 'download' | 'compile' | 'configure' | 'done';
   message: string;
   current: number;
@@ -144,6 +154,10 @@ export const api = {
   conversionLoad: () => invoke<ConversionPageState>('conversion_load'),
   conversionSave: (options: ConversionOptions) => invoke<ConversionPageState>('conversion_save', { options }),
   conversionInstallMozc: () => invoke<ConversionPageState>('conversion_install_mozc'),
+  conversionInstallExtraDictionary: (id: string) =>
+    invoke<ConversionPageState>('conversion_install_extra_dictionary', { id }),
+  conversionRemoveExtraDictionary: (id: string) =>
+    invoke<ConversionPageState>('conversion_remove_extra_dictionary', { id }),
   conversionInstallZenz: (variant: ConversionModelVersion) =>
     invoke<ConversionPageState>('conversion_install_zenz', { variant }),
   /**

@@ -12,9 +12,10 @@ mod search;
 mod segmenter;
 pub mod userdict;
 pub use config::{
-    check_romaji, check_symbols, clear_setting, conversion_settings, default_path,
-    default_symbols, key_names, personal_files, save_conversion_settings,
-    set_setting, set_setting_json, upsert_binary_dictionary, ConversionSettings, PersonalFiles,
+    add_binary_dictionary, check_romaji, check_symbols, clear_setting,
+    configured_binary_dictionaries, conversion_settings, default_path, default_symbols, key_names,
+    personal_files, remove_binary_dictionary, save_conversion_settings, set_setting,
+    set_setting_json, upsert_binary_dictionary, ConversionSettings, PersonalFiles,
 };
 pub use dictionary::Dictionary;
 pub use keyboard::ForwardEvent;

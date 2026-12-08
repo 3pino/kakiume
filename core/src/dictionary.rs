@@ -139,7 +139,9 @@ impl Dictionary {
     fn push_mozc_row(
         &mut self,
         fields: &[&str],
-        size: usize,
+        left_count: usize,
+        right_count: usize,
+        default_zero_ids: Option<(usize, usize)>,
         location: &str,
     ) -> Result<(), String> {
         if fields.len() != 5 && !(fields.len() == 6 && fields[5] == "SPELLING_CORRECTION") {
@@ -148,16 +150,22 @@ impl Dictionary {
         if fields.len() == 6 {
             return Ok(()); // Mozc marks these as spelling suggestions.
         }
-        let left = fields[1]
+        let mut left = fields[1]
             .parse::<usize>()
             .map_err(|_| format!("{location}: invalid left ID"))?;
-        let right = fields[2]
+        let mut right = fields[2]
             .parse::<usize>()
             .map_err(|_| format!("{location}: invalid right ID"))?;
         let cost = fields[3]
             .parse::<i32>()
             .map_err(|_| format!("{location}: invalid cost"))?;
-        if fields[0].is_empty() || fields[4].is_empty() || left >= size || right >= size {
+        if (left, right) == (0, 0) {
+            if let Some((dl, dr)) = default_zero_ids {
+                left = dl;
+                right = dr;
+            }
+        }
+        if fields[0].is_empty() || fields[4].is_empty() || left >= left_count || right >= right_count {
             return Err(format!("{location}: invalid Mozc token"));
         }
         self.max_reading = self.max_reading.max(fields[0].len());
@@ -218,6 +226,8 @@ impl Dictionary {
                 dictionary.push_mozc_row(
                     &fields,
                     size,
+                    size,
+                    None,
                     &format!("{}:{}", path.display(), number + 1),
                 )?;
             }
@@ -242,6 +252,7 @@ impl Dictionary {
             return Err("at least one dictionary TSV is required".into());
         }
         let default_cost = base.median_word_cost();
+        let default_noun_ids = base.pos_ids_for_label("名詞");
         let mut dictionary = Self {
             model: base.model,
             segmenter: base.segmenter.clone(),
@@ -268,33 +279,13 @@ impl Dictionary {
                 let fields: Vec<_> = line.split('\t').collect();
                 if fields.len() >= 5 {
                     if fields[1].parse::<usize>().is_ok() && fields[2].parse::<usize>().is_ok() {
-                        if dictionary.left_count != right_count {
-                            let left = fields[1]
-                                .parse::<usize>()
-                                .map_err(|_| format!("{location}: invalid left ID"))?;
-                            let right = fields[2]
-                                .parse::<usize>()
-                                .map_err(|_| format!("{location}: invalid right ID"))?;
-                            let cost = fields[3]
-                                .parse::<i32>()
-                                .map_err(|_| format!("{location}: invalid cost"))?;
-                            if fields[0].is_empty()
-                                || fields[4].is_empty()
-                                || left >= dictionary.left_count
-                                || right >= right_count
-                            {
-                                return Err(format!("{location}: invalid Mozc token"));
-                            }
-                            dictionary.max_reading = dictionary.max_reading.max(fields[0].len());
-                            dictionary.words.entry(fields[0].into()).or_default().push(Word {
-                                surface: fields[4].into(),
-                                left,
-                                right,
-                                cost,
-                            });
-                        } else {
-                            dictionary.push_mozc_row(&fields, dictionary.left_count, &location)?;
-                        }
+                        dictionary.push_mozc_row(
+                            &fields,
+                            dictionary.left_count,
+                            right_count,
+                            Some(default_noun_ids),
+                            &location,
+                        )?;
                         continue;
                     }
                 }
@@ -390,7 +381,11 @@ impl Dictionary {
             }
             default_ids
         };
-        let (scale, offset) = calibrate_cost(self, other);
+        let (scale, offset) = if compatible_ids {
+            (1.0, 0.0)
+        } else {
+            calibrate_cost(self, other)
+        };
         for (reading, words) in &other.words {
             self.max_reading = self.max_reading.max(reading.len());
             let target = self.words.entry(reading.clone()).or_default();
@@ -1318,6 +1313,7 @@ mod tests {
             &sys_tsv,
             "\u{feff}# header comment\n!Microsoft IME Dictionary Tool\n\n\
              かきうめ\t1\t1\t3210\t書埋\n\
+             ゆーてぃー\t0000\t0000\t8000\tUT単語\n\
              かんじ\t1\t1\t0\t誤変換\tSPELLING_CORRECTION\n",
         )
         .unwrap();
@@ -1328,6 +1324,7 @@ mod tests {
         .unwrap();
         let compiled = Dictionary::from_mozc_tsv(&base, &[&sys_tsv, &user_tsv]).unwrap();
         assert_eq!(compiled.words_of("かきうめ"), vec![("書埋".into(), 1, 1, 3210)]);
+        assert_eq!(compiled.words_of("ゆーてぃー"), vec![("UT単語".into(), 1, 1, 8000)]);
         assert!(compiled.words_of("かんじ").is_empty());
         assert_eq!(compiled.words_of("ねっとみーむ")[0].0, "ネットミーム");
         assert_eq!(compiled.words_of("ねっとみーむ")[0].1, 2); // 固有名詞 ID
@@ -1338,12 +1335,12 @@ mod tests {
 
     #[test]
     fn merge_calibrates_overlapping_and_disjoint_cost_scales_and_incompatible_ids() {
-        // 1. Overlapping linear cost scale (extra is 1/10 of base).
+        // 1. Overlapping linear cost scale (extra is half of base and uses a distinct matrix).
         let mut base = mozc_test_base();
         let mut scaled = Dictionary {
             model: Model::Mozc,
             left_count: 3,
-            matrix: base.matrix.clone(),
+            matrix: vec![0; 9],
             pos: base.pos,
             ..Default::default()
         };

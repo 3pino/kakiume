@@ -77,7 +77,7 @@ class ConversionStore {
   draft = $state<ConversionOptions | null>(null);
   loaded = $state(false);
   saving = $state(false);
-  installing = $state<'mozc' | 'zenz' | null>(null);
+  installing = $state<string | null>(null);
   progress = $state<ConversionProgress | null>(null);
   error = $state<string | null>(null);
   notice = $state('');
@@ -187,6 +187,46 @@ class ConversionStore {
       const next = await api.conversionInstallZenz(variant);
       this.applyState(next, true);
       this.notice = await reloadImeNotice(`zenz (${variant}) をインストールしました`);
+      return true;
+    } catch (e) {
+      this.error = errorText(e);
+      return false;
+    } finally {
+      this.installing = null;
+      this.progress = null;
+    }
+  }
+
+  async installExtraDictionary(id: string, name: string): Promise<boolean> {
+    if (this.installing || this.saving) return false;
+    this.installing = id;
+    this.progress = null;
+    this.error = null;
+    this.notice = '';
+    try {
+      const next = await api.conversionInstallExtraDictionary(id);
+      this.applyState(next, true);
+      this.notice = await reloadImeNotice(`${name} をインストールしました`);
+      return true;
+    } catch (e) {
+      this.error = errorText(e);
+      return false;
+    } finally {
+      this.installing = null;
+      this.progress = null;
+    }
+  }
+
+  async removeExtraDictionary(id: string, name: string): Promise<boolean> {
+    if (this.installing || this.saving) return false;
+    this.installing = id;
+    this.progress = null;
+    this.error = null;
+    this.notice = '';
+    try {
+      const next = await api.conversionRemoveExtraDictionary(id);
+      this.applyState(next, true);
+      this.notice = await reloadImeNotice(`${name} を削除しました`);
       return true;
     } catch (e) {
       this.error = errorText(e);

@@ -2376,38 +2376,85 @@ pub fn save_conversion_settings(path: &Path, value: &ConversionSettings) -> Resu
     set_setting_json(path, "conversion", &serde_json::Value::Object(obj))
 }
 
+fn read_dictionary_entries(path: &Path) -> Result<Vec<serde_json::Value>, String> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let name = path.display().to_string();
+    let source = fs::read(path).map_err(|e| format!("{name}: {e}"))?;
+    let json = parse_jsonc(&source, &name)?;
+    Ok(json
+        .get("dictionaries")
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+        .unwrap_or_default())
+}
+
+fn binary_entry_path(entry: &serde_json::Value) -> Option<&str> {
+    if entry.get("format").and_then(serde_json::Value::as_str) != Some("kakiume-binary") {
+        return None;
+    }
+    entry.get("path").and_then(serde_json::Value::as_str)
+}
+
+fn normalized_rel(path: &str) -> String {
+    path.replace('\\', "/")
+}
+
+/// Returns the configured `kakiume-binary` dictionary `path` strings in `settings.jsonc`.
+pub fn configured_binary_dictionaries(path: &Path) -> Result<Vec<String>, String> {
+    Ok(read_dictionary_entries(path)?
+        .iter()
+        .filter_map(|e| binary_entry_path(e).map(str::to_owned))
+        .collect())
+}
+
 /// Adds or updates a primary `kakiume-binary` dictionary entry in `settings.jsonc`,
 /// keeping any additional dictionaries intact.
 pub fn upsert_binary_dictionary(path: &Path, setting: &str) -> Result<(), String> {
-    let name = path.display().to_string();
-    let mut entries: Vec<serde_json::Value> = Vec::new();
-    if path.exists() {
-        let source = fs::read(path).map_err(|e| format!("{name}: {e}"))?;
-        let json = parse_jsonc(&source, &name)?;
-        if let Some(list) = json.get("dictionaries").and_then(serde_json::Value::as_array) {
-            for entry in list {
-                let is_mozc = entry
-                    .get("format")
-                    .and_then(serde_json::Value::as_str)
-                    == Some("kakiume-binary")
-                    && entry.get("path").and_then(serde_json::Value::as_str).is_some_and(|p| {
-                        p == setting
-                            || Path::new(p)
-                                .file_name()
-                                .and_then(|n| n.to_str())
-                                == Path::new(setting).file_name().and_then(|n| n.to_str())
-                    });
-                if !is_mozc {
-                    entries.push(entry.clone());
-                }
-            }
-        }
-    }
+    let target_name = Path::new(setting).file_name().and_then(|n| n.to_str());
+    let mut entries: Vec<serde_json::Value> = read_dictionary_entries(path)?
+        .into_iter()
+        .filter(|entry| {
+            !binary_entry_path(entry).is_some_and(|p| {
+                normalized_rel(p) == normalized_rel(setting)
+                    || Path::new(p).file_name().and_then(|n| n.to_str()) == target_name
+            })
+        })
+        .collect();
     entries.insert(
         0,
         serde_json::json!({ "format": "kakiume-binary", "path": setting }),
     );
     set_setting_json(path, "dictionaries", &serde_json::Value::Array(entries))
+}
+
+/// Appends a `kakiume-binary` entry to `dictionaries` in `settings.jsonc` unless already present.
+pub fn add_binary_dictionary(path: &Path, setting: &str) -> Result<(), String> {
+    let want = normalized_rel(setting);
+    let mut entries = read_dictionary_entries(path)?;
+    if !entries
+        .iter()
+        .any(|entry| binary_entry_path(entry).is_some_and(|p| normalized_rel(p) == want))
+    {
+        entries.push(serde_json::json!({ "format": "kakiume-binary", "path": setting }));
+        set_setting_json(path, "dictionaries", &serde_json::Value::Array(entries))?;
+    }
+    Ok(())
+}
+
+/// Removes matching `kakiume-binary` entries from `dictionaries` in `settings.jsonc`.
+pub fn remove_binary_dictionary(path: &Path, setting: &str) -> Result<(), String> {
+    if !path.exists() {
+        return Ok(());
+    }
+    let want = normalized_rel(setting);
+    let entries = read_dictionary_entries(path)?;
+    let next: Vec<_> = entries
+        .into_iter()
+        .filter(|entry| !binary_entry_path(entry).is_some_and(|p| normalized_rel(p) == want))
+        .collect();
+    set_setting_json(path, "dictionaries", &serde_json::Value::Array(next))
 }
 
 /// Reads only the file locations from settings.jsonc; never loads dictionaries
@@ -3332,6 +3379,16 @@ mod tests {
         assert_eq!(merged.candidates("かんじ", 9)[0], "漢字");
         assert_eq!(merged.candidates("みーむ", 9)[0], "ミーム");
         upsert_binary_dictionary(&path, "mini.kdict").unwrap();
+        add_binary_dictionary(&path, "dicts/ut-basic.kdict").unwrap();
+        add_binary_dictionary(&path, "dicts/ut-basic.kdict").unwrap();
+        assert_eq!(
+            configured_binary_dictionaries(&path).unwrap(),
+            vec!["mini.kdict", "extra.kdict", "dicts/ut-basic.kdict"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        );
+        remove_binary_dictionary(&path, "dicts/ut-basic.kdict").unwrap();
         let json = parse_jsonc(&fs::read(&path).unwrap(), "upsert").unwrap();
         assert_eq!(json["dictionaries"].as_array().unwrap().len(), 2);
         assert_eq!(json["dictionaries"][0]["path"], "mini.kdict");

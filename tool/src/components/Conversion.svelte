@@ -4,6 +4,7 @@
   import Download from '@lucide/svelte/icons/download';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
   import Save from '@lucide/svelte/icons/save';
+  import Trash2 from '@lucide/svelte/icons/trash-2';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import PanelBar from '@3pino/ui-kit-web/PanelBar.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
@@ -73,6 +74,37 @@
     if (await conversion.installZenz('v3.2')) {
       await loadStart();
     }
+  }
+
+  async function installExtraDictionary(id: string, name: string) {
+    if (await conversion.installExtraDictionary(id, name)) {
+      await loadStart();
+    }
+  }
+
+  async function removeExtraDictionary(id: string, name: string) {
+    if (await conversion.removeExtraDictionary(id, name)) {
+      await loadStart();
+    }
+  }
+
+  function extraDictionaryDescription(dict: {
+    description: string;
+    installed: boolean;
+    enabled: boolean;
+    settingPath: string;
+    resolvedPath: string;
+  }): string {
+    if (dict.installed && dict.enabled) {
+      return `${dict.description}（導入・適用済み: ${dict.settingPath}）`;
+    }
+    if (dict.installed) {
+      return `${dict.description}（ファイルあり・settings.jsonc 未登録: ${dict.resolvedPath}）`;
+    }
+    if (dict.enabled) {
+      return `${dict.description}（ファイルが見つかりません: ${dict.resolvedPath}）`;
+    }
+    return dict.description;
   }
 
   function progressPercent(p: ConversionProgress): number | null {
@@ -188,6 +220,63 @@
           {/snippet}
         </SettingRow>
 
+        {#if (conversion.page?.extraDictionaries?.length ?? 0) > 0}
+          <div class="conv-subblock">
+            <div class="conv-subhead">
+              <div class="conv-subhead-title">追加辞書</div>
+              <div class="conv-subhead-desc">
+                {#if conversion.page?.dictionaryExists}
+                  Mozc 辞書（mozc.kdict）を土台にコンパイルし、settings.jsonc の dictionaries に追加します。
+                {:else}
+                  先に上の「Mozc 最新辞書」をインストールすると、UT 辞書などの追加辞書を導入できます。
+                {/if}
+              </div>
+            </div>
+            <div class="conv-sublist">
+              {#each conversion.page?.extraDictionaries ?? [] as dict (dict.id)}
+                <SettingRow
+                  name={dict.name}
+                  description={extraDictionaryDescription(dict)}
+                  class="conv-subrow"
+                >
+                  {#snippet control()}
+                    <div class="conv-subrow-actions">
+                      <Button
+                        icon={Download}
+                        disabled={
+                          !conversion.page?.editable ||
+                          !conversion.page?.dictionaryExists ||
+                          !!conversion.installing ||
+                          conversion.saving
+                        }
+                        onclick={() => installExtraDictionary(dict.id, dict.name)}
+                      >
+                        {conversion.installing === dict.id
+                          ? '導入中…'
+                          : dict.installed && dict.enabled
+                            ? '再取得'
+                            : dict.installed
+                              ? '更新して有効化'
+                              : 'インストール'}
+                      </Button>
+                      {#if dict.installed || dict.enabled}
+                        <Button
+                          variant="ghost"
+                          icon={Trash2}
+                          disabled={!conversion.page?.editable || !!conversion.installing || conversion.saving}
+                          onclick={() => removeExtraDictionary(dict.id, dict.name)}
+                        >
+                          削除
+                        </Button>
+                      {/if}
+                    </div>
+                  {/snippet}
+                </SettingRow>
+              {/each}
+            </div>
+          </div>
+        {/if}
+
         {#if conversion.installing}
           <div class="conv-progress-box">
             <div class="conv-progress-text">
@@ -195,7 +284,9 @@
                 ? formatProgress(conversion.progress)
                 : conversion.installing === 'mozc'
                   ? 'Mozc 辞書の準備中…'
-                  : 'zenz モデルの準備中…'}
+                  : conversion.installing === 'zenz'
+                    ? 'zenz モデルの準備中…'
+                    : '追加辞書の準備中…'}
             </div>
             {#if conversion.progress && progressPercent(conversion.progress) !== null}
               <progress
@@ -452,5 +543,31 @@
   .conv-select {
     width: 96px;
     height: 32px;
+  }
+  .conv-subblock {
+    margin: var(--space-2) 0 var(--space-1);
+    padding: var(--space-3) var(--space-4);
+    border-left: 2px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  .conv-subhead-title {
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-bold);
+  }
+  .conv-subhead-desc {
+    font-size: var(--fs-xs);
+    color: var(--text-muted);
+    margin-top: 2px;
+  }
+  .conv-sublist {
+    display: flex;
+    flex-direction: column;
+  }
+  .conv-subrow-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
   }
 </style>

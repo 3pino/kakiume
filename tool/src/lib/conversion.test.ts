@@ -8,6 +8,17 @@ const sampleState = (overrides: Partial<ConversionPageState> = {}): ConversionPa
   dictionaryPath: null,
   dictionaryExists: false,
   dictionaryHasPos: null,
+  extraDictionaries: [
+    {
+      id: 'ut-basic',
+      name: 'UT 辞書（基本: Wikipedia・人名・地名）',
+      description: 'mozcdic-ut の Wikipedia・人名・地名・郵便番号データを追加します（utuhiro78）。',
+      settingPath: 'dicts/ut-basic.kdict',
+      resolvedPath: '/home/u/.kakiume/dicts/ut-basic.kdict',
+      installed: false,
+      enabled: false,
+    },
+  ],
   options: {
     backend: 'zenz',
     model: '',
@@ -31,6 +42,8 @@ const api = vi.hoisted(() => ({
   conversionLoad: vi.fn(),
   conversionSave: vi.fn(),
   conversionInstallMozc: vi.fn(),
+  conversionInstallExtraDictionary: vi.fn(),
+  conversionRemoveExtraDictionary: vi.fn(),
   conversionInstallZenz: vi.fn(),
   reloadIme: vi.fn(),
 }));
@@ -45,6 +58,27 @@ describe('変換ページの状態管理', () => {
       sampleState({ options: { ...sampleState().options, ...opts } }),
     );
     api.conversionInstallMozc.mockResolvedValue(
+      sampleState({
+        dictionaryPath: '/home/u/.kakiume/mozc.kdict',
+        dictionaryExists: true,
+        dictionaryHasPos: true,
+      }),
+    );
+    api.conversionInstallExtraDictionary.mockResolvedValue(
+      sampleState({
+        dictionaryPath: '/home/u/.kakiume/mozc.kdict',
+        dictionaryExists: true,
+        dictionaryHasPos: true,
+        extraDictionaries: [
+          {
+            ...sampleState().extraDictionaries[0],
+            installed: true,
+            enabled: true,
+          },
+        ],
+      }),
+    );
+    api.conversionRemoveExtraDictionary.mockResolvedValue(
       sampleState({
         dictionaryPath: '/home/u/.kakiume/mozc.kdict',
         dictionaryExists: true,
@@ -103,5 +137,23 @@ describe('変換ページの状態管理', () => {
     expect(conversion.draft?.modelVersion).toBe('v3.2');
     expect(conversion.page?.options.modelExists).toBe(true);
     expect(conversion.notice).toContain('zenz (v3.2)');
+  });
+
+  it('追加辞書のインストールと削除で状態と通知が更新される', async () => {
+    expect(
+      await conversion.installExtraDictionary('ut-basic', 'UT 辞書（基本: Wikipedia・人名・地名）'),
+    ).toBe(true);
+    expect(api.conversionInstallExtraDictionary).toHaveBeenCalledWith('ut-basic');
+    expect(conversion.page?.extraDictionaries[0].installed).toBe(true);
+    expect(conversion.page?.extraDictionaries[0].enabled).toBe(true);
+    expect(conversion.notice).toContain('UT 辞書');
+
+    expect(
+      await conversion.removeExtraDictionary('ut-basic', 'UT 辞書（基本: Wikipedia・人名・地名）'),
+    ).toBe(true);
+    expect(api.conversionRemoveExtraDictionary).toHaveBeenCalledWith('ut-basic');
+    expect(conversion.page?.extraDictionaries[0].installed).toBe(false);
+    expect(conversion.page?.extraDictionaries[0].enabled).toBe(false);
+    expect(conversion.notice).toContain('削除しました');
   });
 });
