@@ -240,8 +240,8 @@ impl Dictionary {
 
     /// Builds a dictionary from Mozc-compatible UTF-8 TSV files using `base` for the connection
     /// matrix, POS IDs, and segmenter. Accepts 5-column Mozc entries (reading, left, right, cost,
-    /// surface) as the canonical format and 3-4 column user-dictionary subset rows (reading,
-    /// surface, pos[, comment]).
+    /// surface) as the canonical format and 3+ column user-dictionary subset rows (reading,
+    /// surface, pos[, comment...]).
     pub fn from_mozc_tsv(base: &Dictionary, sources: &[&Path]) -> Result<Self, String> {
         if base.left_count == 0
             || base.matrix.is_empty()
@@ -291,13 +291,14 @@ impl Dictionary {
                         continue;
                     }
                 }
-                if fields.len() == 3 || fields.len() == 4 {
-                    let reading = fields[0].trim();
+                if fields.len() >= 3 {
+                    let raw_reading = fields[0].trim();
                     let surface = fields[1].trim();
                     let pos = fields[2].trim();
-                    if reading.is_empty() || surface.is_empty() {
+                    if raw_reading.is_empty() || surface.is_empty() {
                         return Err(format!("{location}: empty reading or surface"));
                     }
+                    let reading = hiragana(raw_reading);
                     let (left, right) = base.pos_ids_for_label(pos);
                     let cost = if pos == "抑制単語" {
                         default_cost.saturating_add(5000)
@@ -313,7 +314,7 @@ impl Dictionary {
                     });
                 } else {
                     return Err(format!(
-                        "{location}: expected 5 Mozc TSV columns or 3-4 user-dictionary TSV columns"
+                        "{location}: expected 5 Mozc TSV columns or 3+ user-dictionary TSV columns"
                     ));
                 }
             }
@@ -1321,7 +1322,10 @@ mod tests {
         .unwrap();
         fs::write(
             &user_tsv,
-            "ねっとみーむ\tネットミーム\t固有名詞\tメモ\nべんきょう\t勉強\t名詞サ変\n",
+            "ねっとみーむ\tネットミーム\t固有名詞\tメモ\n\
+             べんきょう\t勉強\t名詞サ変\n\
+             よろしこ\tよろしくお\t顔文字\t挨拶ちかんかいわい\t痴漢界隈\t名詞\t界隈名\n\
+             イキスギ\t逝き過ぎ\t感動詞\tネット用語\n",
         )
         .unwrap();
         let compiled = Dictionary::from_mozc_tsv(&base, &[&sys_tsv, &user_tsv]).unwrap();
@@ -1332,6 +1336,12 @@ mod tests {
         assert_eq!(compiled.words_of("ねっとみーむ")[0].1, 2); // 固有名詞 ID
         assert_eq!(compiled.words_of("べんきょう")[0].1, 2); // 名詞サ変 ID
         assert_eq!(compiled.words_of("べんきょう")[0].3, 4500); // median of base [1000..8000]
+        assert_eq!(compiled.words_of("よろしこ")[0].0, "よろしくお");
+        assert_eq!(compiled.words_of("いきすぎ")[0].0, "逝き過ぎ");
+
+        let bad_tsv = dir.join("bad.tsv");
+        fs::write(&bad_tsv, "only_two\tcolumns\n").unwrap();
+        assert!(Dictionary::from_mozc_tsv(&base, &[&bad_tsv]).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 
