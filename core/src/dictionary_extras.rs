@@ -164,14 +164,18 @@ impl Dictionary {
             if line.trim().is_empty() || line.starts_with('#') {
                 continue;
             }
-            let Some((raw_reading, kanjis)) = line.split_once('\t') else {
+            let Some((raw_reading, rest)) = line.split_once('\t') else {
                 continue;
             };
             let cleaned_reading = raw_reading.trim().strip_suffix("(表外)").unwrap_or(raw_reading);
             let Some(reading) = normalize_kana_reading(cleaned_reading) else {
                 continue;
             };
-            for (rank, kanji) in kanjis.split_whitespace().enumerate() {
+            let kanjis = rest.split('\t').next().unwrap_or("");
+            // Mozc's single_kanji.tsv concatenates all kanji for a reading without spaces.
+            let mut buf = [0u8; 4];
+            for (rank, ch) in kanjis.chars().filter(|c| !c.is_whitespace()).enumerate() {
+                let kanji = ch.encode_utf8(&mut buf);
                 let cost = (8500i32 + (rank as i32) * 25).min(16_000);
                 push_word(&mut dict, reading.clone(), kanji, left, right, cost);
             }
@@ -550,11 +554,12 @@ mod tests {
         let base = base_mozc();
         let sk = Dictionary::from_mozc_single_kanji(
             &base,
-            "# header\nあ\t亜 唖\nはｎ\t判\nびん(表外)\t民\n",
+            "# header\nあ\t亜唖𠮟\nはｎ\t判\nびん(表外)\t民\n",
         )
         .unwrap();
         assert_eq!(sk.words_of("あ")[0], ("亜".into(), 1, 1, 8500));
         assert_eq!(sk.words_of("あ")[1], ("唖".into(), 1, 1, 8525));
+        assert_eq!(sk.words_of("あ")[2], ("𠮟".into(), 1, 1, 8550));
         assert!(sk.words_of("はｎ").is_empty());
         assert_eq!(sk.words_of("びん")[0].0, "民");
 
