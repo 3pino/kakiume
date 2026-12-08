@@ -34,8 +34,12 @@ impl Fixture {
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/ipadic-mini"),
         )
         .unwrap();
+        fs::create_dir_all(path.join("dictionaries")).unwrap();
         for name in ["mozc.kdict", "ipadic.kdict"] {
             dictionary.write_compiled(&path.join(name)).unwrap();
+            dictionary
+                .write_compiled(&path.join("dictionaries").join(name))
+                .unwrap();
         }
         for name in ["keyevent.lua", "mykeys.lua"] {
             fs::write(path.join(name), "function keyevent() default() end").unwrap();

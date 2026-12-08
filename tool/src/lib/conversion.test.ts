@@ -13,12 +13,13 @@ const sampleState = (overrides: Partial<ConversionPageState> = {}): ConversionPa
       id: 'ut-basic',
       name: 'UT 辞書（基本: Wikipedia・人名・地名）',
       description: 'mozcdic-ut の Wikipedia・人名・地名・郵便番号データを追加します（utuhiro78）。',
-      settingPath: 'dicts/ut-basic.kdict',
-      resolvedPath: '/home/u/.kakiume/dicts/ut-basic.kdict',
+      relativePath: 'dictionaries/ut-basic.kdict',
+      resolvedPath: '/home/u/.kakiume/dictionaries/ut-basic.kdict',
       installed: false,
       enabled: false,
     },
   ],
+  customDictionaries: [],
   options: {
     backend: 'zenz',
     model: '',
@@ -44,6 +45,7 @@ const api = vi.hoisted(() => ({
   conversionInstallMozc: vi.fn(),
   conversionInstallExtraDictionary: vi.fn(),
   conversionRemoveExtraDictionary: vi.fn(),
+  conversionSetDictionaryEnabled: vi.fn(),
   conversionInstallZenz: vi.fn(),
   reloadIme: vi.fn(),
 }));
@@ -59,14 +61,14 @@ describe('変換ページの状態管理', () => {
     );
     api.conversionInstallMozc.mockResolvedValue(
       sampleState({
-        dictionaryPath: '/home/u/.kakiume/mozc.kdict',
+        dictionaryPath: '/home/u/.kakiume/dictionaries/mozc.kdict',
         dictionaryExists: true,
         dictionaryHasPos: true,
       }),
     );
     api.conversionInstallExtraDictionary.mockResolvedValue(
       sampleState({
-        dictionaryPath: '/home/u/.kakiume/mozc.kdict',
+        dictionaryPath: '/home/u/.kakiume/dictionaries/mozc.kdict',
         dictionaryExists: true,
         dictionaryHasPos: true,
         extraDictionaries: [
@@ -78,9 +80,23 @@ describe('変換ページの状態管理', () => {
         ],
       }),
     );
+    api.conversionSetDictionaryEnabled.mockImplementation(async (_target, enabled) =>
+      sampleState({
+        dictionaryPath: '/home/u/.kakiume/dictionaries/mozc.kdict',
+        dictionaryExists: true,
+        dictionaryHasPos: true,
+        extraDictionaries: [
+          {
+            ...sampleState().extraDictionaries[0],
+            installed: true,
+            enabled,
+          },
+        ],
+      }),
+    );
     api.conversionRemoveExtraDictionary.mockResolvedValue(
       sampleState({
-        dictionaryPath: '/home/u/.kakiume/mozc.kdict',
+        dictionaryPath: '/home/u/.kakiume/dictionaries/mozc.kdict',
         dictionaryExists: true,
         dictionaryHasPos: true,
       }),
@@ -139,7 +155,7 @@ describe('変換ページの状態管理', () => {
     expect(conversion.notice).toContain('zenz (v3.2)');
   });
 
-  it('追加辞書のインストールと削除で状態と通知が更新される', async () => {
+  it('追加辞書のインストールと ON/OFF 切り替えと削除で状態と通知が更新される', async () => {
     expect(
       await conversion.installExtraDictionary('ut-basic', 'UT 辞書（基本: Wikipedia・人名・地名）'),
     ).toBe(true);
@@ -149,11 +165,39 @@ describe('変換ページの状態管理', () => {
     expect(conversion.notice).toContain('UT 辞書');
 
     expect(
+      await conversion.setDictionaryEnabled(
+        'dictionaries/ut-basic.kdict',
+        'UT 辞書（基本: Wikipedia・人名・地名）',
+        false,
+      ),
+    ).toBe(true);
+    expect(api.conversionSetDictionaryEnabled).toHaveBeenCalledWith('dictionaries/ut-basic.kdict', false);
+    expect(conversion.page?.extraDictionaries[0].enabled).toBe(false);
+    expect(conversion.notice).toContain('無効');
+
+    expect(
+      await conversion.setDictionaryEnabled(
+        'dictionaries/ut-basic.kdict',
+        'UT 辞書（基本: Wikipedia・人名・地名）',
+        true,
+      ),
+    ).toBe(true);
+    expect(conversion.page?.extraDictionaries[0].enabled).toBe(true);
+    expect(conversion.notice).toContain('有効');
+
+    expect(
       await conversion.removeExtraDictionary('ut-basic', 'UT 辞書（基本: Wikipedia・人名・地名）'),
     ).toBe(true);
     expect(api.conversionRemoveExtraDictionary).toHaveBeenCalledWith('ut-basic');
     expect(conversion.page?.extraDictionaries[0].installed).toBe(false);
-    expect(conversion.page?.extraDictionaries[0].enabled).toBe(false);
     expect(conversion.notice).toContain('削除しました');
+  });
+
+  it('編集中の変更がある状態で load(true) しても下書きが消えない', async () => {
+    conversion.draft!.threads = 6;
+    expect(conversion.dirty).toBe(true);
+    await conversion.load(true);
+    expect(conversion.draft!.threads).toBe(6);
+    expect(conversion.dirty).toBe(true);
   });
 });

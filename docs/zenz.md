@@ -14,7 +14,7 @@
 ```json
 {
   "romaji": "romaji.tsv",
-  "dictionaries": [{ "format": "kakiume-binary", "path": "mozc.kdict" }],
+  "dictionaries": [{ "format": "kakiume-binary", "path": "dictionaries/mozc.kdict" }],
   "conversion": {
     "backend": "zenz",
     "model": "models/zenz-v3.2-small-Q5_K_M.gguf",

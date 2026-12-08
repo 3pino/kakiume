@@ -8,6 +8,8 @@ export type Paths = {
   learning: string | null;
   userDictionary: string | null;
   dictionary: string | null;
+  dictionaries: string[];
+  dictionariesDir: string | null;
   symbols: string | null;
   /** settings.jsonc を読めなかった理由 */
   error: string | null;
@@ -87,9 +89,15 @@ export type ExtraDictionary = {
   id: string;
   name: string;
   description: string;
-  settingPath: string;
+  relativePath: string;
   resolvedPath: string;
   installed: boolean;
+  enabled: boolean;
+};
+export type CustomDictionary = {
+  name: string;
+  relativePath: string;
+  resolvedPath: string;
   enabled: boolean;
 };
 export type ConversionPageState = {
@@ -100,6 +108,7 @@ export type ConversionPageState = {
   dictionaryExists: boolean;
   dictionaryHasPos: boolean | null;
   extraDictionaries: ExtraDictionary[];
+  customDictionaries?: CustomDictionary[];
   options: ConversionOptions;
 };
 export type ConversionProgress = {
@@ -158,6 +167,8 @@ export const api = {
     invoke<ConversionPageState>('conversion_install_extra_dictionary', { id }),
   conversionRemoveExtraDictionary: (id: string) =>
     invoke<ConversionPageState>('conversion_remove_extra_dictionary', { id }),
+  conversionSetDictionaryEnabled: (target: string, enabled: boolean) =>
+    invoke<ConversionPageState>('conversion_set_dictionary_enabled', { target, enabled }),
   conversionInstallZenz: (variant: ConversionModelVersion) =>
     invoke<ConversionPageState>('conversion_install_zenz', { variant }),
   /**

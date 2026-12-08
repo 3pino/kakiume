@@ -2246,8 +2246,10 @@ pub struct PersonalFiles {
     pub learning: Option<PathBuf>,
     /// User dictionary, unless disabled.
     pub user_dictionary: Option<PathBuf>,
-    /// The compiled dictionary (`kakiume-binary`), if one is configured.
+    /// Primary compiled dictionary (`kakiume-binary`), if present.
     pub dictionary: Option<PathBuf>,
+    /// All active dictionaries discovered in `dictionaries/` and configured in settings.jsonc.
+    pub dictionaries: Vec<PathBuf>,
     /// The character table (`romaji.tsv`).
     pub romaji: Option<PathBuf>,
     /// The symbol and bracket groups (`symbols.tsv`), if configured.
@@ -2450,11 +2452,158 @@ pub fn remove_binary_dictionary(path: &Path, setting: &str) -> Result<(), String
     }
     let want = normalized_rel(setting);
     let entries = read_dictionary_entries(path)?;
+    let before = entries.len();
     let next: Vec<_> = entries
         .into_iter()
         .filter(|entry| !binary_entry_path(entry).is_some_and(|p| normalized_rel(p) == want))
         .collect();
+    if next.len() == before {
+        return Ok(());
+    }
     set_setting_json(path, "dictionaries", &serde_json::Value::Array(next))
+}
+
+fn entry_matches_disabled(candidate: &Path, base: &Path, item: &str) -> bool {
+    let want = normalized_rel(item.trim());
+    if want.is_empty() {
+        return false;
+    }
+    let rel = candidate
+        .strip_prefix(base)
+        .ok()
+        .and_then(|p| p.to_str())
+        .map(normalized_rel);
+    let file_name = candidate.file_name().and_then(|n| n.to_str());
+    let full = candidate.to_str().map(normalized_rel);
+    rel.as_deref() == Some(want.as_str())
+        || file_name == Some(want.as_str())
+        || full.as_deref() == Some(want.as_str())
+}
+
+/// Returns whether a dictionary `candidate` path is listed in `disabled_dictionaries`.
+pub fn dictionary_is_disabled(candidate: &Path, base: &Path, disabled: &[String]) -> bool {
+    disabled
+        .iter()
+        .any(|item| entry_matches_disabled(candidate, base, item))
+}
+
+fn disabled_key(setting: &str) -> String {
+    let norm = normalized_rel(setting.trim());
+    Path::new(&norm)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|_| norm.starts_with("dictionaries/") || !norm.contains('/'))
+        .map(str::to_owned)
+        .unwrap_or(norm)
+}
+
+/// Returns the list of disabled dictionary filenames/paths from `settings.jsonc`.
+pub fn disabled_dictionaries(path: &Path) -> Result<Vec<String>, String> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let name = path.display().to_string();
+    let source = fs::read(path).map_err(|e| format!("{name}: {e}"))?;
+    let json = parse_jsonc(&source, &name)?;
+    match json.get("disabled_dictionaries") {
+        None | Some(serde_json::Value::Null) => Ok(Vec::new()),
+        Some(serde_json::Value::Array(items)) => items
+            .iter()
+            .map(|v| {
+                v.as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| "disabled_dictionaries entries must be strings".to_owned())
+            })
+            .collect(),
+        _ => Err("disabled_dictionaries must be a list".into()),
+    }
+}
+
+/// Enables or disables a dictionary in `settings.jsonc` via `disabled_dictionaries`.
+pub fn set_dictionary_enabled(path: &Path, setting: &str, enabled: bool) -> Result<(), String> {
+    if !path.exists() {
+        return Err(format!("{}: settings.jsonc does not exist", path.display()));
+    }
+    let key = disabled_key(setting);
+    if key.is_empty() {
+        return Err("dictionary name must not be empty".into());
+    }
+    let want_norm = normalized_rel(setting.trim());
+    let matches_entry = |existing: &str| {
+        let ex_norm = normalized_rel(existing.trim());
+        ex_norm == key || ex_norm == want_norm || disabled_key(&ex_norm) == key
+    };
+    let mut list = disabled_dictionaries(path)?;
+    if enabled {
+        let before = list.len();
+        list.retain(|item| !matches_entry(item));
+        if list.len() == before {
+            return Ok(());
+        }
+    } else if !list.iter().any(|item| matches_entry(item)) {
+        list.push(key);
+    } else {
+        return Ok(());
+    }
+    set_setting_json(
+        path,
+        "disabled_dictionaries",
+        &serde_json::Value::Array(list.into_iter().map(serde_json::Value::String).collect()),
+    )
+}
+
+fn parse_disabled_dictionaries(settings: &Table) -> Result<Vec<String>, String> {
+    match settings
+        .get::<Value>("disabled_dictionaries")
+        .map_err(|e| e.to_string())?
+    {
+        Value::Nil => Ok(Vec::new()),
+        Value::Table(t) => {
+            let mut out = Vec::new();
+            for item in t.sequence_values::<Value>() {
+                match item.map_err(|e| e.to_string())? {
+                    Value::String(s) => out.push(s.to_str().map_err(|e| e.to_string())?.to_owned()),
+                    _ => return Err("disabled_dictionaries entries must be strings".into()),
+                }
+            }
+            Ok(out)
+        }
+        _ => Err("disabled_dictionaries must be a list".into()),
+    }
+}
+
+/// Returns all `.kdict` files in `base.join("dictionaries")`, ordered with
+/// `mozc.kdict` first (if present) followed by remaining files sorted by name.
+pub fn folder_dictionaries(base: &Path) -> Result<Vec<PathBuf>, String> {
+    let dir = base.join("dictionaries");
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+    if !dir.is_dir() {
+        return Err(format!("{}: must be a directory", dir.display()));
+    }
+    let mut files: Vec<PathBuf> = fs::read_dir(&dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path.file_name().and_then(|n| n.to_str()).is_some_and(|name| {
+                    !name.starts_with('.')
+                        && path
+                            .extension()
+                            .is_some_and(|e| e.eq_ignore_ascii_case("kdict"))
+                })
+        })
+        .collect();
+    files.sort_by(|a, b| {
+        let a_name = a.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let b_name = b.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let a_mozc = a_name == "mozc.kdict";
+        let b_mozc = b_name == "mozc.kdict";
+        b_mozc.cmp(&a_mozc).then_with(|| a_name.cmp(b_name))
+    });
+    Ok(files)
 }
 
 /// Reads only the file locations from settings.jsonc; never loads dictionaries
@@ -2463,7 +2612,15 @@ pub fn personal_files(path: &Path) -> Result<PersonalFiles, String> {
     let lua = execute(path)?;
     let settings = returned_table(&lua)?;
     let base = path.parent().unwrap_or_else(|| Path::new("."));
-    let mut dictionary = None;
+    let disabled = parse_disabled_dictionaries(&settings)?;
+    let mut dictionaries: Vec<PathBuf> = folder_dictionaries(base)?
+        .into_iter()
+        .filter(|p| !dictionary_is_disabled(p, base, &disabled))
+        .collect();
+    let mut seen: std::collections::HashSet<PathBuf> = dictionaries
+        .iter()
+        .map(|p| fs::canonicalize(p).unwrap_or_else(|_| p.clone()))
+        .collect();
     if let Value::Table(list) = settings
         .get::<Value>("dictionaries")
         .map_err(|e| e.to_string())?
@@ -2472,17 +2629,22 @@ pub fn personal_files(path: &Path) -> Result<PersonalFiles, String> {
             if field_string(&item, "format")?.as_deref() == Some("kakiume-binary") {
                 if let Some(file) = field_string(&item, "path")? {
                     let resolved = resolve(&file, base)?;
-                    let is_mozc = resolved.file_name().is_some_and(|n| n == "mozc.kdict");
-                    if dictionary.is_none() || is_mozc {
-                        dictionary = Some(resolved);
+                    if dictionary_is_disabled(&resolved, base, &disabled) {
+                        continue;
                     }
-                    if is_mozc {
-                        break;
+                    let key = fs::canonicalize(&resolved).unwrap_or_else(|_| resolved.clone());
+                    if seen.insert(key) {
+                        dictionaries.push(resolved);
                     }
                 }
             }
         }
     }
+    let dictionary = dictionaries
+        .iter()
+        .find(|p| p.file_name().is_some_and(|n| n == "mozc.kdict"))
+        .cloned()
+        .or_else(|| dictionaries.first().cloned());
     let path_of = |field: &str| -> Result<Option<PathBuf>, String> {
         field_string(&settings, field)
             .ok()
@@ -2494,6 +2656,7 @@ pub fn personal_files(path: &Path) -> Result<PersonalFiles, String> {
         learning: learning_options(&settings, base)?.map(|(path, ..)| path),
         user_dictionary: user_dictionary_options(&settings, base)?.map(|(path, _)| path),
         dictionary,
+        dictionaries,
         romaji: path_of("romaji")?,
         symbols: path_of("symbols")?,
         final_rules: path_of("final")?,
@@ -2667,33 +2830,54 @@ pub fn load(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
         }
         _ => return Err("appearance must be a table".into()),
     }
+    let disabled = parse_disabled_dictionaries(&settings)?;
+    let mut primary: Option<Dictionary> = None;
+    let mut loaded_paths: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+    for dict_path in folder_dictionaries(base)? {
+        if dictionary_is_disabled(&dict_path, base, &disabled) {
+            continue;
+        }
+        let dictionary = Dictionary::load_compiled(&dict_path)?;
+        loaded_paths.insert(fs::canonicalize(&dict_path).unwrap_or(dict_path));
+        match &mut primary {
+            None => primary = Some(dictionary),
+            Some(base_dict) => base_dict.merge(&dictionary)?,
+        }
+    }
     match settings
         .get::<Value>("dictionaries")
         .map_err(|e| e.to_string())?
     {
         Value::Nil => (),
         Value::Table(t) => {
-            let mut primary: Option<Dictionary> = None;
             for item in t.sequence_values::<Table>() {
                 let item = item.map_err(|e| e.to_string())?;
                 let format =
                     field_string(&item, "format")?.ok_or("dictionaries: missing format")?;
                 let path = field_string(&item, "path")?.ok_or("dictionaries: missing path")?;
                 let path = resolve(&path, base)?;
+                if dictionary_is_disabled(&path, base, &disabled) {
+                    continue;
+                }
+                let key = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+                if loaded_paths.contains(&key) {
+                    continue;
+                }
                 let dictionary = match format.as_str() {
                     "mecab-ipadic" => Dictionary::load_ipadic(&path)?,
                     "kakiume-binary" => Dictionary::load_compiled(&path)?,
                     _ => return Err("dictionaries: unsupported format".into()),
                 };
+                loaded_paths.insert(key);
                 match &mut primary {
                     None => primary = Some(dictionary),
                     Some(base_dict) => base_dict.merge(&dictionary)?,
                 }
             }
-            result.dictionary = primary;
         }
         _ => return Err("dictionaries must be a list".into()),
     }
+    result.dictionary = primary;
     parse_conversion(&mut result.conversion, &settings, base)?;
     if let Some(dictionary) = result.dictionary.as_mut() {
         dictionary.restrict_scripts(result.conversion.english, result.conversion.numbers);
@@ -3393,6 +3577,55 @@ mod tests {
         assert_eq!(json["dictionaries"].as_array().unwrap().len(), 2);
         assert_eq!(json["dictionaries"][0]["path"], "mini.kdict");
         assert_eq!(json["dictionaries"][1]["path"], "extra.kdict");
+        // All *.kdict files inside `dictionaries/` are auto-loaded (with mozc.kdict first).
+        let dict_dir = dir.join("dictionaries");
+        fs::create_dir_all(&dict_dir).unwrap();
+        Dictionary::load_ipadic(&fixture)
+            .unwrap()
+            .write_compiled(&dict_dir.join("mozc.kdict"))
+            .unwrap();
+        extra_dict
+            .write_compiled(&dict_dir.join("a-extra.kdict"))
+            .unwrap();
+        fs::write(dict_dir.join(".tmp.kdict"), "not a dictionary").unwrap();
+        fs::write(&path, "{\"romaji\": \"empty.tsv\"}").unwrap();
+        let auto_loaded = load(&path, false).unwrap().dictionary.unwrap();
+        assert_eq!(auto_loaded.candidates("かんじ", 9)[0], "漢字");
+        assert_eq!(auto_loaded.candidates("みーむ", 9)[0], "ミーム");
+        let pf = personal_files(&path).unwrap();
+        assert_eq!(
+            pf.dictionaries,
+            vec![dict_dir.join("mozc.kdict"), dict_dir.join("a-extra.kdict")]
+        );
+        assert_eq!(pf.dictionary, Some(dict_dir.join("mozc.kdict")));
+        // Explicitly listing an already auto-loaded file in `dictionaries` does not duplicate it.
+        fs::write(
+            &path,
+            "{\"romaji\": \"empty.tsv\", \"dictionaries\": [{\"format\": \"kakiume-binary\", \"path\": \"dictionaries/a-extra.kdict\"}]}",
+        )
+        .unwrap();
+        let dedup = load(&path, false).unwrap().dictionary.unwrap();
+        assert_eq!(dedup.words["みーむ"].len(), 1);
+        assert_eq!(dedup.candidates("みーむ", 9), vec!["ミーム", "みーむ"]);
+        // Disabling a dictionary via `disabled_dictionaries` skips it in both `load` and `personal_files`.
+        set_dictionary_enabled(&path, "dictionaries/a-extra.kdict", false).unwrap();
+        assert_eq!(
+            disabled_dictionaries(&path).unwrap(),
+            vec!["a-extra.kdict".to_owned()]
+        );
+        let with_disabled = load(&path, false).unwrap().dictionary.unwrap();
+        assert!(!with_disabled.words.contains_key("みーむ"));
+        assert_eq!(with_disabled.candidates("かんじ", 9)[0], "漢字");
+        assert_eq!(
+            personal_files(&path).unwrap().dictionaries,
+            vec![dict_dir.join("mozc.kdict")]
+        );
+        set_dictionary_enabled(&path, "a-extra.kdict", true).unwrap();
+        assert!(disabled_dictionaries(&path).unwrap().is_empty());
+        assert_eq!(
+            personal_files(&path).unwrap().dictionaries,
+            vec![dict_dir.join("mozc.kdict"), dict_dir.join("a-extra.kdict")]
+        );
         fs::write(dir.join("loop.lua"), "while true do end").unwrap();
         fs::write(&path, "{\"romaji\": \"empty.tsv\", \"keyevent\": \"loop.lua\"}").unwrap();
         assert!(load(&path, false)

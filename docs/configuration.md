@@ -55,7 +55,7 @@ bindings（キーの割り当て）は制御スクリプトに書く。標準値
 ```json
 {
   "dictionaries": [
-    { "format": "kakiume-binary", "path": "ipadic.kdict" }
+    { "format": "kakiume-binary", "path": "dictionaries/ipadic.kdict" }
   ],
   "appearance": {
     "preedit": { "foreground": "#202020", "background": "#FFF2B3", "underline": "solid" },
@@ -64,10 +64,10 @@ bindings（キーの割り当て）は制御スクリプトに書く。標準値
 }
 ```
 
-（`dictionaries` は、事前コンパイル済みの `kakiume-binary` を推奨。）
+（`settings.jsonc` と同じフォルダーの `dictionaries/` 内に `.kdict` を置くと自動ですべて読み込む。`mozc.kdict` があれば先頭の土台になり、残りはファイル名順に統合する。特定の辞書を一時的に無効化したい場合は `"disabled_dictionaries": ["ut-neologd.kdict"]` のようにファイル名または相対パスを指定する。`dictionaries` 配列は `mecab-ipadic` やフォルダー外の辞書を追加で指定したいときに使う。）
 
-- `kakiume-binary` は後述のCLIで生成する移植可能なバージョン付きバイナリ。`dictionaries` 配列に複数の `.kdict` を並べると先頭を基準にして順番に統合する（後続の辞書は重複語をもとにコスト尺度を自動調整する。Mozc OSS辞書とIPADICは異なる品詞体系だが名詞IDなどへフォールバックして統合でき、Mozc OSSモデルどうしの併用を推奨）。`mecab-ipadic` を指定すると起動時にCSVを直接読み込む。IPADICの入力はディレクトリ内の `*.csv`（13列）と `matrix.def`。**CSVはUTF-8が必要**。`examples/ipadic-mini/` は接続確認用の極小CSV。ライブ結果を引き継ぐ場合は辞書経路から文節を区切る（`docs/zenz.md`）。辞書なしでもかな候補を表示する。コスト順のため、頻度・文脈を反映した自然な順位はまだ保証されない。読みと同じひらがなの表記も他の経路と同じコスト順で並ぶ（「そもそも」「やはり」のように、ひらがなが最も低コストならそれが第1候補）。辞書の経路として現れない場合だけ末尾に付ける。
-- `dictionaries`、`conversion`、`learning`、`user_dictionary`、`appearance` は **`settings.jsonc` の直下**に指定する。`romaji.tsv` に書いても反映されない。色は `#RRGGBB`。色を省略するとOS標準色を使う。下線は色と独立して指定でき、色を無視するアプリでも対応していれば下線を表示する。OS／入力先アプリが表示属性を無視・簡略化する場合があり、すべてのアプリで同じ見た目になる保証はない。fcitx5アダプターは色・下線種別を適用しない（[fcitx5.md](fcitx5.md)）。
+- `kakiume-binary` は後述のCLIや kakiume ツールで生成する移植可能なバージョン付きバイナリ。`dictionaries/` 内の `.kdict` や `dictionaries` 配列に複数ある場合は先頭を基準にして順番に統合する（後続の辞書は重複語をもとにコスト尺度を自動調整する。Mozc OSS辞書とIPADICは異なる品詞体系だが名詞IDなどへフォールバックして統合でき、Mozc OSSモデルどうしの併用を推奨）。`mecab-ipadic` を指定すると起動時にCSVを直接読み込む。IPADICの入力はディレクトリ内の `*.csv`（13列）と `matrix.def`。**CSVはUTF-8が必要**。`examples/ipadic-mini/` は接続確認用の極小CSV。ライブ結果を引き継ぐ場合は辞書経路から文節を区切る（`docs/zenz.md`）。辞書なしでもかな候補を表示する。コスト順のため、頻度・文脈を反映した自然な順位はまだ保証されない。読みと同じひらがなの表記も他の経路と同じコスト順で並ぶ（「そもそも」「やはり」のように、ひらがなが最も低コストならそれが第1候補）。辞書の経路として現れない場合だけ末尾に付ける。
+- `dictionaries`、`disabled_dictionaries`、`conversion`、`learning`、`user_dictionary`、`appearance` は **`settings.jsonc` の直下**に指定する。`romaji.tsv` に書いても反映されない。色は `#RRGGBB`。色を省略するとOS標準色を使う。下線は色と独立して指定でき、色を無視するアプリでも対応していれば下線を表示する。OS／入力先アプリが表示属性を無視・簡略化する場合があり、すべてのアプリで同じ見た目になる保証はない。fcitx5アダプターは色・下線種別を適用しない（[fcitx5.md](fcitx5.md)）。
 
 ### 下線
 
@@ -155,17 +155,18 @@ WindowsはTSFの `lsStyle`（実線・点線・波線）と `fBoldLine`（太さ
 
 ### 辞書の事前コンパイル
 
-Mozc OSSの `src/data/dictionary_oss/`（`dictionary00.txt`～`dictionary09.txt`、`id.def`、`connection_single_column.txt`）を入手した場合は、**同じ版のファイルを揃えて**コンパイルできる。Mozc OSSはGoogle日本語入力の非公開辞書とは異なり、語彙の多くはIPADIC由来。UT辞書・医歯薬・各種IMEテキスト辞書など Mozc 互換の TSV（5列の `読み\t左ID\t右ID\tコスト\t表記`、または 3〜4列の `読み\t表記\t品詞[\tコメント]`）は、`mozc.kdict` または Mozc OSS ディレクトリを基準にして `compile-tsv` で `.kdict` へ変換し、`settings.jsonc` の `dictionaries` に並べて併用できる（SudachiDict 形式や n-gram は未実装）。
+Mozc OSSの `src/data/dictionary_oss/`（`dictionary00.txt`～`dictionary09.txt`、`id.def`、`connection_single_column.txt`）を入手した場合は、**同じ版のファイルを揃えて**コンパイルできる。Mozc OSSはGoogle日本語入力の非公開辞書とは異なり、語彙の多くはIPADIC由来。UT辞書・医歯薬・各種IMEテキスト辞書など Mozc 互換の TSV（5列の `読み\t左ID\t右ID\tコスト\t表記`、または 3〜4列の `読み\t表記\t品詞[\tコメント]`）は、`dictionaries/mozc.kdict` または Mozc OSS ディレクトリを基準にして `compile-tsv` で `.kdict` へ変換し、`~/.kakiume/dictionaries/` へ置くと自動で併用できる（SudachiDict 形式や n-gram は未実装）。
 
 ```sh
-cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- compile-mozc /path/to/mozc/src/data/dictionary_oss ~/.kakiume/mozc.kdict
+mkdir -p ~/.kakiume/dictionaries
+cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- compile-mozc /path/to/mozc/src/data/dictionary_oss ~/.kakiume/dictionaries/mozc.kdict
 # 追加の Mozc 互換 TSV（UT辞書や IME ユーザー辞書 TSV）を .kdict へ変換:
-cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- compile-tsv ~/.kakiume/mozc.kdict ~/.kakiume/ut.kdict /path/to/mozcdic-ut.txt
+cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- compile-tsv ~/.kakiume/dictionaries/mozc.kdict ~/.kakiume/dictionaries/ut.kdict /path/to/mozcdic-ut.txt
 # 境界モデルがある場合は辞書と同じ id.def 由来の segmenter.dat を間に指定する:
-cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- compile-mozc /path/to/mozc/src/data/dictionary_oss /path/to/segmenter.dat ~/.kakiume/mozc.kdict
-cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- query ~/.kakiume/mozc.kdict きょうはいいてんきですね
+cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- compile-mozc /path/to/mozc/src/data/dictionary_oss /path/to/segmenter.dat ~/.kakiume/dictionaries/mozc.kdict
+cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- query ~/.kakiume/dictionaries/mozc.kdict きょうはいいてんきですね
 # 読みの3文字目の後に境界を固定して検索:
-cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- query-boundary ~/.kakiume/mozc.kdict きょうはいいてんきですね 3
+cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- query-boundary ~/.kakiume/dictionaries/mozc.kdict きょうはいいてんきですね 3
 ```
 
 `segmenter.dat` は [JapaneseKeyboard](https://github.com/KazumaProject/JapaneseKeyboard) がMozcの `boundary.def` / `segmenter.def` と `id.def` から生成している MSGM v1形式。**辞書の `id.def` と生成元の `id.def` が一致することを確認する**（サイズだけでは判別できない）。同梱すると境界フラグに応じて単語の接頭・接尾ペナルティを加える。全文変換の候補列挙は前向きDP＋後ろ向きA*で行い、かな候補を最後に残す。Spaceで最新のライブ結果の区切りを引き継ぎ、未到着なら結果を待って文節編集へ入る。`Shift>Left` でフォーカス中の文節を1文字縮めて右側を別文節に分割し、`Shift>Right` で右隣の文節から1文字取り込む（1文字文節を取り込むと結合）。読みと固定表記の対応が不明な内部では分割せず、対応の取れるまとまりを移動する。`Left` / `Right` は文節間のフォーカス移動。Space / ↑ / ↓ は**フォーカス中の文節の候補だけ**を選ぶ。`Henkan` は同文節をカタカナ候補に切り替え、Enterで全文を確定する。候補窓はフォーカス中の文節の候補だけを表示する。未確定文字列では対象文節に `appearance.converting`、それ以外の文節に `appearance.preedit` の色を使う（入力先アプリがTSFの表示属性に対応する場合）。変更していない文節の選択は維持し、拡縮した文節は再検索する。Escapeで全文を変換前に戻す。境界をまたぐ辞書語は使わない。辞書に一致する固定語を含む範囲では通常文節間も接続コストとMozc境界ペナルティを含めて評価する。それ以外は各文節の独立検索で、文節間の連接コストは共有しない。文節境界をMozcの許可フラグで厳密に制限する処理も未実装。ライブ結果の辞書経路から自動分割する。既存の辞書（v1〜v3）も読み込める。現在の形式（v4）はユーザー辞書用の品詞表を含む。古い辞書には `kakiume-dict add-pos` で追加できる（[tool.md](tool.md#辞書の品詞表)）。`settings.jsonc` の `dictionaries` を `[{"format": "kakiume-binary", "path": "mozc.kdict"}]` に変更してアプリを再起動する。Windowsでも `build/windows-x64/kakiume-dict.exe compile-mozc <Mozc辞書フォルダー> [segmenter.dat] <出力.kdict>` が使える。元データと参照実装のライセンス表記を確認し、生成ファイルと共に管理すること。

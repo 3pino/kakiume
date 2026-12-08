@@ -11,9 +11,7 @@
   "symbols": "symbols.tsv",
   // キー制御スクリプト（Lua。省略すると同梱版）
   "keyevent": "keyevent.lua",
-  "dictionaries": [
-    { "format": "kakiume-binary", "path": "mozc.kdict" }
-  ],
+  // 辞書（*.kdict）は dictionaries/ フォルダー内のものを自動で読み込みます
   "conversion": {
     "backend": "zenz",
     "model": "models/zenz-v3.2-small-Q5_K_M.gguf"

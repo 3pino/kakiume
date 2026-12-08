@@ -80,6 +80,7 @@ fn main() {
             conversion::conversion_install_mozc,
             conversion::conversion_install_extra_dictionary,
             conversion::conversion_remove_extra_dictionary,
+            conversion::conversion_set_dictionary_enabled,
             conversion::conversion_install_zenz,
             ime::reload_ime,
             commands::open_settings,

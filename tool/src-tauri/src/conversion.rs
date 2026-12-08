@@ -1,11 +1,13 @@
 //! Conversion settings editor and one-click installers for the Mozc OSS dictionary, additional dictionaries, and zenz GGUF model.
 use crate::commands::Files;
 use kakiume_core::{
-    add_binary_dictionary, configured_binary_dictionaries, conversion_settings,
-    remove_binary_dictionary, save_conversion_settings, ConversionSettings, Dictionary,
+    conversion_settings, dictionary_is_disabled, disabled_dictionaries, folder_dictionaries,
+    remove_binary_dictionary, save_conversion_settings, set_dictionary_enabled, ConversionSettings,
+    Dictionary,
 };
 use serde::{Deserialize, Serialize};
-use std::io::Write;
+use std::collections::HashSet;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -92,41 +94,165 @@ impl Drop for TempPath {
     }
 }
 
+#[derive(Clone, Copy)]
+enum SourceFormat {
+    Plain,
+    Bzip2,
+    Gzip,
+    ZipCsv {
+        entry_suffix: &'static str,
+        shift_jis: bool,
+    },
+}
+
+#[derive(Clone, Copy)]
+enum SourceUrl {
+    Static(&'static str),
+    MozcRepo(&'static str),
+    NaistWpdm {
+        page: &'static str,
+        fallback: &'static str,
+    },
+}
+
+#[derive(Clone, Copy)]
+enum DictBuilder {
+    MozcTsv,
+    MozcSingleKanji,
+    MozcEmoji,
+    MozcEmoticon,
+    MozcSymbol,
+    MozcReadingCorrection,
+    KampoCsv,
+    MedicalCsv,
+    JmdictEnglish,
+}
+
 struct ExtraDictSource {
     filename: &'static str,
-    url: &'static str,
-    bzip2: bool,
+    url: SourceUrl,
+    format: SourceFormat,
 }
 
 struct ExtraDictPreset {
     id: &'static str,
     name: &'static str,
     description: &'static str,
-    setting_path: &'static str,
+    relative_path: &'static str,
+    builder: DictBuilder,
     sources: &'static [ExtraDictSource],
 }
 
 const EXTRA_DICTIONARIES: &[ExtraDictPreset] = &[
     ExtraDictPreset {
+        id: "mozc-single-kanji",
+        name: "単漢字辞書（Mozc）",
+        description: "Mozc 公式の単漢字データを追加します（google/mozc）。",
+        relative_path: "dictionaries/mozc-single-kanji.kdict",
+        builder: DictBuilder::MozcSingleKanji,
+        sources: &[ExtraDictSource {
+            filename: "single_kanji.tsv",
+            url: SourceUrl::MozcRepo("src/data/single_kanji/single_kanji.tsv"),
+            format: SourceFormat::Plain,
+        }],
+    },
+    ExtraDictPreset {
+        id: "mozc-emoji",
+        name: "絵文字辞書（Mozc）",
+        description: "Mozc 公式の絵文字・Unicode 読みデータを追加します（google/mozc）。",
+        relative_path: "dictionaries/mozc-emoji.kdict",
+        builder: DictBuilder::MozcEmoji,
+        sources: &[
+            ExtraDictSource {
+                filename: "emoji_data.tsv",
+                url: SourceUrl::MozcRepo("src/data/emoji/emoji_data.tsv"),
+                format: SourceFormat::Plain,
+            },
+            ExtraDictSource {
+                filename: "manual_emoji_data.tsv",
+                url: SourceUrl::MozcRepo("src/data/emoji/manual_emoji_data.tsv"),
+                format: SourceFormat::Plain,
+            },
+        ],
+    },
+    ExtraDictPreset {
+        id: "mozc-emoticon",
+        name: "顔文字辞書（Mozc）",
+        description: "Mozc 公式の顔文字データを追加します（google/mozc）。",
+        relative_path: "dictionaries/mozc-emoticon.kdict",
+        builder: DictBuilder::MozcEmoticon,
+        sources: &[ExtraDictSource {
+            filename: "emoticon.tsv",
+            url: SourceUrl::MozcRepo("src/data/emoticon/emoticon.tsv"),
+            format: SourceFormat::Plain,
+        }],
+    },
+    ExtraDictPreset {
+        id: "mozc-symbol",
+        name: "記号辞書（Mozc）",
+        description: "Mozc 公式の各種記号データを追加します（google/mozc）。",
+        relative_path: "dictionaries/mozc-symbol.kdict",
+        builder: DictBuilder::MozcSymbol,
+        sources: &[ExtraDictSource {
+            filename: "symbol.tsv",
+            url: SourceUrl::MozcRepo("src/data/symbol/symbol.tsv"),
+            format: SourceFormat::Plain,
+        }],
+    },
+    ExtraDictPreset {
+        id: "mozc-reading-correction",
+        name: "読み修正辞書（Mozc）",
+        description: "「ふいんき→雰囲気」「いちよう→一応」等の誤読補正を追加します（google/mozc）。",
+        relative_path: "dictionaries/mozc-reading-correction.kdict",
+        builder: DictBuilder::MozcReadingCorrection,
+        sources: &[ExtraDictSource {
+            filename: "reading_correction.tsv",
+            url: SourceUrl::MozcRepo("src/data/dictionary_oss/reading_correction.tsv"),
+            format: SourceFormat::Plain,
+        }],
+    },
+    ExtraDictPreset {
+        id: "english-reading",
+        name: "英語読み辞書（JMdict + CMUdict）",
+        description: "「あっぷる→apple」「さーばー→server」等の英語表記読みを追加します（EDRDG / CMUdict）。",
+        relative_path: "dictionaries/english-reading.kdict",
+        builder: DictBuilder::JmdictEnglish,
+        sources: &[
+            ExtraDictSource {
+                filename: "JMdict_e.xml",
+                url: SourceUrl::Static("https://www.edrdg.org/pub/Nihongo/JMdict_e.gz"),
+                format: SourceFormat::Gzip,
+            },
+            ExtraDictSource {
+                filename: "cmudict.dict",
+                url: SourceUrl::Static(
+                    "https://raw.githubusercontent.com/cmusphinx/cmudict/master/cmudict.dict",
+                ),
+                format: SourceFormat::Plain,
+            },
+        ],
+    },
+    ExtraDictPreset {
         id: "ut-basic",
         name: "UT 辞書（基本: Wikipedia・人名・地名）",
         description: "mozcdic-ut の Wikipedia・人名・地名・郵便番号データを追加します（utuhiro78）。",
-        setting_path: "dicts/ut-basic.kdict",
+        relative_path: "dictionaries/ut-basic.kdict",
+        builder: DictBuilder::MozcTsv,
         sources: &[
             ExtraDictSource {
                 filename: "mozcdic-ut-personal-names.txt",
-                url: "https://raw.githubusercontent.com/utuhiro78/mozcdic-ut-personal-names/main/mozcdic-ut-personal-names.txt.bz2",
-                bzip2: true,
+                url: SourceUrl::Static("https://raw.githubusercontent.com/utuhiro78/mozcdic-ut-personal-names/main/mozcdic-ut-personal-names.txt.bz2"),
+                format: SourceFormat::Bzip2,
             },
             ExtraDictSource {
                 filename: "mozcdic-ut-place-names.txt",
-                url: "https://raw.githubusercontent.com/utuhiro78/mozcdic-ut-place-names/main/mozcdic-ut-place-names.txt.bz2",
-                bzip2: true,
+                url: SourceUrl::Static("https://raw.githubusercontent.com/utuhiro78/mozcdic-ut-place-names/main/mozcdic-ut-place-names.txt.bz2"),
+                format: SourceFormat::Bzip2,
             },
             ExtraDictSource {
                 filename: "mozcdic-ut-jawiki.txt",
-                url: "https://raw.githubusercontent.com/utuhiro78/mozcdic-ut-jawiki/main/mozcdic-ut-jawiki.txt.bz2",
-                bzip2: true,
+                url: SourceUrl::Static("https://raw.githubusercontent.com/utuhiro78/mozcdic-ut-jawiki/main/mozcdic-ut-jawiki.txt.bz2"),
+                format: SourceFormat::Bzip2,
             },
         ],
     },
@@ -134,44 +260,107 @@ const EXTRA_DICTIONARIES: &[ExtraDictPreset] = &[
         id: "ut-sudachidict",
         name: "UT 辞書（SudachiDict）",
         description: "SudachiDict ベースの現代語彙・固有名詞を追加します（mozcdic-ut-sudachidict）。",
-        setting_path: "dicts/ut-sudachidict.kdict",
+        relative_path: "dictionaries/ut-sudachidict.kdict",
+        builder: DictBuilder::MozcTsv,
         sources: &[ExtraDictSource {
             filename: "mozcdic-ut-sudachidict.txt",
-            url: "https://raw.githubusercontent.com/utuhiro78/mozcdic-ut-sudachidict/main/mozcdic-ut-sudachidict.txt.bz2",
-            bzip2: true,
+            url: SourceUrl::Static("https://raw.githubusercontent.com/utuhiro78/mozcdic-ut-sudachidict/main/mozcdic-ut-sudachidict.txt.bz2"),
+            format: SourceFormat::Bzip2,
         }],
     },
     ExtraDictPreset {
         id: "ut-neologd",
         name: "UT 辞書（NEologd）",
         description: "Web 由来の新語・固有名詞を追加します（mozcdic-ut-neologd）。",
-        setting_path: "dicts/ut-neologd.kdict",
+        relative_path: "dictionaries/ut-neologd.kdict",
+        builder: DictBuilder::MozcTsv,
         sources: &[ExtraDictSource {
             filename: "mozcdic-ut-neologd.txt",
-            url: "https://raw.githubusercontent.com/utuhiro78/mozcdic-ut-neologd/main/mozcdic-ut-neologd.txt.bz2",
-            bzip2: true,
+            url: SourceUrl::Static("https://raw.githubusercontent.com/utuhiro78/mozcdic-ut-neologd/main/mozcdic-ut-neologd.txt.bz2"),
+            format: SourceFormat::Bzip2,
         }],
     },
     ExtraDictPreset {
         id: "ut-general",
         name: "UT 辞書（SKK・EDICT2・Canna）",
         description: "SKK-JISYO・EDICT2・alt-cannadic 由来の語彙を追加します（utuhiro78）。",
-        setting_path: "dicts/ut-general.kdict",
+        relative_path: "dictionaries/ut-general.kdict",
+        builder: DictBuilder::MozcTsv,
         sources: &[
             ExtraDictSource {
                 filename: "mozcdic-ut-skk-jisyo.txt",
-                url: "https://raw.githubusercontent.com/utuhiro78/mozcdic-ut-skk-jisyo/main/mozcdic-ut-skk-jisyo.txt.bz2",
-                bzip2: true,
+                url: SourceUrl::Static("https://raw.githubusercontent.com/utuhiro78/mozcdic-ut-skk-jisyo/main/mozcdic-ut-skk-jisyo.txt.bz2"),
+                format: SourceFormat::Bzip2,
             },
             ExtraDictSource {
                 filename: "mozcdic-ut-edict2.txt",
-                url: "https://raw.githubusercontent.com/utuhiro78/mozcdic-ut-edict2/main/mozcdic-ut-edict2.txt.bz2",
-                bzip2: true,
+                url: SourceUrl::Static("https://raw.githubusercontent.com/utuhiro78/mozcdic-ut-edict2/main/mozcdic-ut-edict2.txt.bz2"),
+                format: SourceFormat::Bzip2,
             },
             ExtraDictSource {
                 filename: "mozcdic-ut-alt-cannadic.txt",
-                url: "https://raw.githubusercontent.com/utuhiro78/mozcdic-ut-alt-cannadic/main/mozcdic-ut-alt-cannadic.txt.bz2",
-                bzip2: true,
+                url: SourceUrl::Static("https://raw.githubusercontent.com/utuhiro78/mozcdic-ut-alt-cannadic/main/mozcdic-ut-alt-cannadic.txt.bz2"),
+                format: SourceFormat::Bzip2,
+            },
+        ],
+    },
+    ExtraDictPreset {
+        id: "kampo",
+        name: "漢方・生薬辞書（KNApSAcK KAMPO）",
+        description: "漢方処方・生薬名を追加します（NBDC KNApSAcK KAMPO、CC BY-SA 2.1 JP）。",
+        relative_path: "dictionaries/kampo.kdict",
+        builder: DictBuilder::KampoCsv,
+        sources: &[
+            ExtraDictSource {
+                filename: "knapsack_kampo_core.csv",
+                url: SourceUrl::Static(
+                    "https://dbarchive.biosciencedbc.jp/data/knapsack-kampo/LATEST/knapsack_kampo_core.zip",
+                ),
+                format: SourceFormat::ZipCsv {
+                    entry_suffix: "knapsack_kampo_core.csv",
+                    shift_jis: true,
+                },
+            },
+            ExtraDictSource {
+                filename: "knapsack_kampo_syoyaku.csv",
+                url: SourceUrl::Static(
+                    "https://dbarchive.biosciencedbc.jp/data/knapsack-kampo/LATEST/knapsack_kampo_syoyaku.zip",
+                ),
+                format: SourceFormat::ZipCsv {
+                    entry_suffix: "knapsack_kampo_syoyaku.csv",
+                    shift_jis: true,
+                },
+            },
+        ],
+    },
+    ExtraDictPreset {
+        id: "medical",
+        name: "医療・医薬品辞書（万病・百薬）",
+        description: "NAIST 万病辞書・百薬辞書の病名・医薬品名を追加します（CC BY 4.0）。",
+        relative_path: "dictionaries/medical.kdict",
+        builder: DictBuilder::MedicalCsv,
+        sources: &[
+            ExtraDictSource {
+                filename: "MANBYO_20210602.csv",
+                url: SourceUrl::NaistWpdm {
+                    page: "https://sociocom.naist.jp/download/manbyo_202106/",
+                    fallback: "https://sociocom.naist.jp/download/manbyo_202106/?wpdmdl=3284",
+                },
+                format: SourceFormat::ZipCsv {
+                    entry_suffix: "MANBYO_20210602.csv",
+                    shift_jis: false,
+                },
+            },
+            ExtraDictSource {
+                filename: "HYAKUYAKU_20210706.csv",
+                url: SourceUrl::NaistWpdm {
+                    page: "https://sociocom.naist.jp/download/hyakuyaku_202107/",
+                    fallback: "https://sociocom.naist.jp/download/hyakuyaku_202107/?wpdmdl=3443",
+                },
+                format: SourceFormat::ZipCsv {
+                    entry_suffix: "HYAKUYAKU_20210706.csv",
+                    shift_jis: false,
+                },
             },
         ],
     },
@@ -179,11 +368,12 @@ const EXTRA_DICTIONARIES: &[ExtraDictPreset] = &[
         id: "ime-memes",
         name: "インターネットミーム・サブカル辞書",
         description: "ネットスラング・サブカル用語を追加します（maebahesioru/ime-dictionaries）。",
-        setting_path: "dicts/ime-memes.kdict",
+        relative_path: "dictionaries/ime-memes.kdict",
+        builder: DictBuilder::MozcTsv,
         sources: &[ExtraDictSource {
             filename: "all_ime_dictionary.txt",
-            url: "https://raw.githubusercontent.com/maebahesioru/ime-dictionaries/main/all_ime_dictionary.txt",
-            bzip2: false,
+            url: SourceUrl::Static("https://raw.githubusercontent.com/maebahesioru/ime-dictionaries/main/all_ime_dictionary.txt"),
+            format: SourceFormat::Plain,
         }],
     },
 ];
@@ -272,9 +462,18 @@ pub struct ExtraDictionaryDto {
     pub id: String,
     pub name: String,
     pub description: String,
-    pub setting_path: String,
+    pub relative_path: String,
     pub resolved_path: String,
     pub installed: bool,
+    pub enabled: bool,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomDictionaryDto {
+    pub name: String,
+    pub relative_path: String,
+    pub resolved_path: String,
     pub enabled: bool,
 }
 
@@ -288,6 +487,7 @@ pub struct ConversionPageState {
     pub dictionary_exists: bool,
     pub dictionary_has_pos: Option<bool>,
     pub extra_dictionaries: Vec<ExtraDictionaryDto>,
+    pub custom_dictionaries: Vec<CustomDictionaryDto>,
     pub options: ConversionOptionsDto,
 }
 
@@ -317,34 +517,68 @@ fn build_state(files: &Files) -> Result<ConversionPageState, String> {
     let settings_exists = settings_path.exists();
     let editable = is_editable_json(settings_path);
     let options = ConversionOptionsDto::from(conversion_settings(settings_path)?);
-    let dictionary = files.dictionary();
+    let folder = files.folder();
+    let disabled = disabled_dictionaries(settings_path).unwrap_or_default();
+    let base_mozc = folder
+        .map(|dir| dir.join("dictionaries/mozc.kdict"))
+        .filter(|p| p.is_file());
+    let dictionary = base_mozc.or_else(|| files.dictionary());
     let dictionary_exists = dictionary.as_deref().is_some_and(Path::exists);
     let dictionary_has_pos = match dictionary.as_deref() {
         Some(path) if path.is_file() => Dictionary::compiled_has_pos(path).ok(),
         _ => None,
     };
-    let folder = files.folder();
-    let configured = configured_binary_dictionaries(settings_path).unwrap_or_default();
+    let mut known_paths: HashSet<PathBuf> = HashSet::new();
     let extra_dictionaries = EXTRA_DICTIONARIES
         .iter()
         .map(|preset| {
-            let resolved = folder.map(|dir| dir.join(preset.setting_path));
+            let resolved = folder.map(|dir| dir.join(preset.relative_path));
+            if let Some(path) = resolved.as_ref() {
+                known_paths.insert(path.clone());
+            }
             let installed = resolved.as_deref().is_some_and(Path::is_file);
-            let want = preset.setting_path.replace('\\', "/");
-            let enabled = configured.iter().any(|p| p.replace('\\', "/") == want);
+            let enabled = installed
+                && folder.zip(resolved.as_deref()).is_some_and(|(dir, path)| {
+                    !dictionary_is_disabled(path, dir, &disabled)
+                });
             ExtraDictionaryDto {
                 id: preset.id.into(),
                 name: preset.name.into(),
                 description: preset.description.into(),
-                setting_path: preset.setting_path.into(),
+                relative_path: preset.relative_path.into(),
                 resolved_path: resolved
                     .map(|p| p.display().to_string())
-                    .unwrap_or_else(|| preset.setting_path.into()),
+                    .unwrap_or_else(|| preset.relative_path.into()),
                 installed,
                 enabled,
             }
         })
         .collect();
+    let custom_dictionaries = folder
+        .and_then(|dir| {
+            let dicts = folder_dictionaries(dir).ok()?;
+            Some(
+                dicts
+                    .into_iter()
+                    .filter(|path| {
+                        !known_paths.contains(path)
+                            && !path.file_name().is_some_and(|n| n == "mozc.kdict")
+                    })
+                    .filter_map(|path| {
+                        let name = path.file_name()?.to_str()?.to_owned();
+                        let relative_path = format!("dictionaries/{name}");
+                        let enabled = !dictionary_is_disabled(&path, dir, &disabled);
+                        Some(CustomDictionaryDto {
+                            name,
+                            relative_path,
+                            resolved_path: path.display().to_string(),
+                            enabled,
+                        })
+                    })
+                    .collect(),
+            )
+        })
+        .unwrap_or_default();
     Ok(ConversionPageState {
         settings_path: Some(settings_path.display().to_string()),
         settings_exists,
@@ -353,6 +587,7 @@ fn build_state(files: &Files) -> Result<ConversionPageState, String> {
         dictionary_exists,
         dictionary_has_pos,
         extra_dictionaries,
+        custom_dictionaries,
         options,
     })
 }
@@ -389,9 +624,12 @@ pub fn conversion_save(files: State<Files>, options: ConversionOptionsDto) -> Re
     build_state(&files)
 }
 
-async fn resolve_mozc_ref(client: &reqwest::Client) -> String {
+async fn resolve_mozc_ref_for(client: &reqwest::Client, repo_path: &str) -> String {
+    let url = format!(
+        "https://api.github.com/repos/google/mozc/commits?sha=master&path={repo_path}&per_page=1"
+    );
     let Ok(resp) = client
-        .get("https://api.github.com/repos/google/mozc/commits?sha=master&path=src/data/dictionary_oss&per_page=1")
+        .get(&url)
         .timeout(Duration::from_secs(15))
         .send()
         .await
@@ -414,6 +652,151 @@ async fn resolve_mozc_ref(client: &reqwest::Client) -> String {
         .filter(|sha| sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit()))
         .map(str::to_owned)
         .unwrap_or_else(|| "master".into())
+}
+
+async fn resolve_mozc_ref(client: &reqwest::Client) -> String {
+    resolve_mozc_ref_for(client, "src/data/dictionary_oss").await
+}
+
+fn extract_wpdm_download_url(html: &str) -> Option<String> {
+    let marker = "data-downloadurl=\"";
+    let start = html.find(marker)? + marker.len();
+    let end = html[start..].find('"')? + start;
+    let raw = html[start..end].replace("&amp;", "&");
+    raw.starts_with("https://").then_some(raw)
+}
+
+async fn resolve_source_url(
+    client: &reqwest::Client,
+    mozc_ref: &mut Option<String>,
+    url: SourceUrl,
+) -> String {
+    match url {
+        SourceUrl::Static(u) => u.into(),
+        SourceUrl::MozcRepo(rel) => {
+            let r = match mozc_ref {
+                Some(existing) => existing.clone(),
+                None => {
+                    let resolved = resolve_mozc_ref_for(client, "src/data").await;
+                    *mozc_ref = Some(resolved.clone());
+                    resolved
+                }
+            };
+            format!("https://raw.githubusercontent.com/google/mozc/{r}/{rel}")
+        }
+        SourceUrl::NaistWpdm { page, fallback } => {
+            let Ok(resp) = client.get(page).timeout(Duration::from_secs(20)).send().await else {
+                return fallback.into();
+            };
+            if !resp.status().is_success() {
+                return fallback.into();
+            }
+            let Ok(html) = resp.text().await else {
+                return fallback.into();
+            };
+            extract_wpdm_download_url(&html).unwrap_or_else(|| fallback.into())
+        }
+    }
+}
+
+fn decode_shift_jis(bytes: &[u8]) -> String {
+    let (decoded, _, _) = encoding_rs::SHIFT_JIS.decode(bytes);
+    decoded.into_owned()
+}
+
+fn extract_source_to_utf8(raw_path: &Path, format: SourceFormat, txt_path: &Path) -> Result<(), String> {
+    match format {
+        SourceFormat::Plain => Ok(()),
+        SourceFormat::Bzip2 => {
+            let src = std::fs::File::open(raw_path)
+                .map_err(|e| format!("{}: {e}", raw_path.display()))?;
+            let mut reader = bzip2_rs::DecoderReader::new(std::io::BufReader::new(src));
+            let mut dst = std::fs::File::create(txt_path)
+                .map_err(|e| format!("{}: {e}", txt_path.display()))?;
+            std::io::copy(&mut reader, &mut dst)
+                .map_err(|e| format!("{} の展開に失敗しました: {e}", raw_path.display()))?;
+            Ok(())
+        }
+        SourceFormat::Gzip => {
+            let src = std::fs::File::open(raw_path)
+                .map_err(|e| format!("{}: {e}", raw_path.display()))?;
+            let mut decoder = flate2::read::GzDecoder::new(std::io::BufReader::new(src));
+            let mut dst = std::fs::File::create(txt_path)
+                .map_err(|e| format!("{}: {e}", txt_path.display()))?;
+            std::io::copy(&mut decoder, &mut dst)
+                .map_err(|e| format!("{} の gzip 展開に失敗しました: {e}", raw_path.display()))?;
+            Ok(())
+        }
+        SourceFormat::ZipCsv {
+            entry_suffix,
+            shift_jis,
+        } => {
+            let file = std::fs::File::open(raw_path)
+                .map_err(|e| format!("{}: {e}", raw_path.display()))?;
+            let mut archive = zip::ZipArchive::new(file)
+                .map_err(|e| format!("{} の ZIP 読み込みに失敗しました: {e}", raw_path.display()))?;
+            let index = (0..archive.len())
+                .find(|&i| {
+                    archive.by_index(i).is_ok_and(|entry| {
+                        let Ok(name) = entry.name() else {
+                            return false;
+                        };
+                        !name.starts_with("__MACOSX") && name.ends_with(entry_suffix)
+                    })
+                })
+                .ok_or_else(|| format!("ZIP 内に {entry_suffix} が見つかりません"))?;
+            let mut entry = archive.by_index(index).map_err(|e| e.to_string())?;
+            let mut raw_bytes = Vec::new();
+            entry
+                .read_to_end(&mut raw_bytes)
+                .map_err(|e| format!("{entry_suffix} の展開に失敗しました: {e}"))?;
+            if shift_jis {
+                let text = decode_shift_jis(&raw_bytes);
+                std::fs::write(txt_path, text.as_bytes())
+                    .map_err(|e| format!("{}: {e}", txt_path.display()))?;
+            } else {
+                std::fs::write(txt_path, &raw_bytes)
+                    .map_err(|e| format!("{}: {e}", txt_path.display()))?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn compile_extra_preset(builder: DictBuilder, base: &Dictionary, paths: &[PathBuf]) -> Result<Dictionary, String> {
+    let read = |path: &Path| -> Result<String, String> {
+        std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
+    };
+    match builder {
+        DictBuilder::MozcTsv => {
+            let refs: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+            Dictionary::from_mozc_tsv(base, &refs)
+        }
+        DictBuilder::MozcSingleKanji => Dictionary::from_mozc_single_kanji(base, &read(&paths[0])?),
+        DictBuilder::MozcEmoji => {
+            let texts: Vec<String> = paths.iter().map(|p| read(p)).collect::<Result<_, _>>()?;
+            let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+            Dictionary::from_mozc_emoji(base, &refs)
+        }
+        DictBuilder::MozcEmoticon => Dictionary::from_mozc_emoticon(base, &read(&paths[0])?),
+        DictBuilder::MozcSymbol => Dictionary::from_mozc_symbol(base, &read(&paths[0])?),
+        DictBuilder::MozcReadingCorrection => {
+            Dictionary::from_mozc_reading_correction(base, &read(&paths[0])?)
+        }
+        DictBuilder::KampoCsv => {
+            let texts: Vec<String> = paths.iter().map(|p| read(p)).collect::<Result<_, _>>()?;
+            let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+            Dictionary::from_kampo_csv(base, &refs)
+        }
+        DictBuilder::MedicalCsv => {
+            let texts: Vec<String> = paths.iter().map(|p| read(p)).collect::<Result<_, _>>()?;
+            let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+            Dictionary::from_medical_csv(base, &refs)
+        }
+        DictBuilder::JmdictEnglish => {
+            Dictionary::from_jmdict_english_readings(base, &read(&paths[0])?, &read(&paths[1])?)
+        }
+    }
 }
 
 #[tauri::command]
@@ -495,8 +878,10 @@ pub async fn conversion_install_mozc(
         },
     );
 
-    let target = folder.join("mozc.kdict");
-    let tmp_kdict_path = folder.join(format!(".mozc.kdict.tmp.{}", std::process::id()));
+    let dict_dir = folder.join("dictionaries");
+    std::fs::create_dir_all(&dict_dir).map_err(|e| format!("{}: {e}", dict_dir.display()))?;
+    let target = dict_dir.join("mozc.kdict");
+    let tmp_kdict_path = dict_dir.join(format!(".mozc.kdict.tmp.{}", std::process::id()));
     let mut tmp_kdict_guard = TempPath::file(tmp_kdict_path.clone());
     let src_dir = tmp_dir_path.clone();
     let out_file = tmp_kdict_path.clone();
@@ -516,13 +901,16 @@ pub async fn conversion_install_mozc(
         ConversionProgress {
             task: "mozc".into(),
             stage: "configure",
-            message: "settings.jsonc を更新しています…".into(),
+            message: "設定を整えています…".into(),
             current: MOZC_FILES.len() as u64,
             total: Some(MOZC_FILES.len() as u64),
         },
     );
 
-    files.choose_dictionary(target, "mozc.kdict")?;
+    // Clean any legacy explicit entries pointing to old/duplicate mozc.kdict paths.
+    remove_binary_dictionary(&settings_path, "mozc.kdict")?;
+    remove_binary_dictionary(&settings_path, "dictionaries/mozc.kdict")?;
+    files.remember_dictionary(target)?;
     build_state(&files)
 }
 
@@ -544,10 +932,12 @@ pub async fn conversion_install_extra_dictionary(
         .folder()
         .ok_or("設定フォルダーの場所がわかりません")?
         .to_path_buf();
-    let base_path = files
-        .dictionary()
-        .filter(|p| p.is_file())
-        .ok_or("土台となる Mozc 辞書が見つかりません。先に上の「Mozc 最新辞書」をインストールしてください。")?;
+    let base_path = folder
+        .join("dictionaries/mozc.kdict")
+        .is_file()
+        .then(|| folder.join("dictionaries/mozc.kdict"))
+        .or_else(|| files.dictionary().filter(|p| p.is_file()))
+        .ok_or("土台となる Mozc 辞書が見つかりません。先に「変換」ページの「Mozc 最新辞書」をインストールしてください。")?;
 
     let client = http_client()?;
     let tmp_dir_path = folder.join(format!(".extra-dict-tmp-{}-{}", preset.id, std::process::id()));
@@ -555,7 +945,8 @@ pub async fn conversion_install_extra_dictionary(
         .map_err(|e| format!("{}: {e}", tmp_dir_path.display()))?;
     let _tmp_dir_guard = TempPath::dir(tmp_dir_path.clone());
 
-    let mut source_files: Vec<(PathBuf, bool, PathBuf)> = Vec::with_capacity(preset.sources.len());
+    let mut source_files: Vec<(PathBuf, SourceFormat, PathBuf)> = Vec::with_capacity(preset.sources.len());
+    let mut mozc_ref: Option<String> = None;
     let total_sources = preset.sources.len() as u64;
     for (idx, source) in preset.sources.iter().enumerate() {
         emit_progress(
@@ -573,8 +964,9 @@ pub async fn conversion_install_extra_dictionary(
                 total: Some(total_sources),
             },
         );
+        let url = resolve_source_url(&client, &mut mozc_ref, source.url).await;
         let mut resp = client
-            .get(source.url)
+            .get(&url)
             .timeout(Duration::from_secs(300))
             .send()
             .await
@@ -587,10 +979,11 @@ pub async fn conversion_install_extra_dictionary(
             ));
         }
         let content_total = resp.content_length();
-        let download_path = if source.bzip2 {
-            tmp_dir_path.join(format!("{}.bz2", source.filename))
-        } else {
-            tmp_dir_path.join(source.filename)
+        let download_path = match source.format {
+            SourceFormat::Plain => tmp_dir_path.join(source.filename),
+            SourceFormat::Bzip2 => tmp_dir_path.join(format!("{}.bz2", source.filename)),
+            SourceFormat::Gzip => tmp_dir_path.join(format!("{}.gz", source.filename)),
+            SourceFormat::ZipCsv { .. } => tmp_dir_path.join(format!("{}.zip", source.filename)),
         };
         let txt_path = tmp_dir_path.join(source.filename);
         let mut out = std::fs::File::create(&download_path)
@@ -642,7 +1035,7 @@ pub async fn conversion_install_extra_dictionary(
         }
         out.flush()
             .map_err(|e| format!("{}: {e}", download_path.display()))?;
-        source_files.push((download_path, source.bzip2, txt_path));
+        source_files.push((download_path, source.format, txt_path));
     }
 
     emit_progress(
@@ -656,30 +1049,23 @@ pub async fn conversion_install_extra_dictionary(
         },
     );
 
-    let target = folder.join(preset.setting_path);
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-    }
-    let tmp_kdict_path = folder.join(format!(".{}.kdict.tmp.{}", preset.id, std::process::id()));
+    let target = folder.join(preset.relative_path);
+    let dict_dir = target
+        .parent()
+        .ok_or("辞書フォルダーの場所がわかりません")?;
+    std::fs::create_dir_all(dict_dir).map_err(|e| format!("{}: {e}", dict_dir.display()))?;
+    let tmp_kdict_path = dict_dir.join(format!(".{}.kdict.tmp.{}", preset.id, std::process::id()));
     let mut tmp_kdict_guard = TempPath::file(tmp_kdict_path.clone());
     let out_file = tmp_kdict_path.clone();
+    let builder = preset.builder;
     tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
-        let mut tsv_paths = Vec::with_capacity(source_files.len());
-        for (raw_path, is_bz2, txt_path) in source_files {
-            if is_bz2 {
-                let src = std::fs::File::open(&raw_path)
-                    .map_err(|e| format!("{}: {e}", raw_path.display()))?;
-                let mut reader = bzip2_rs::DecoderReader::new(std::io::BufReader::new(src));
-                let mut dst = std::fs::File::create(&txt_path)
-                    .map_err(|e| format!("{}: {e}", txt_path.display()))?;
-                std::io::copy(&mut reader, &mut dst)
-                    .map_err(|e| format!("{} の展開に失敗しました: {e}", raw_path.display()))?;
-            }
-            tsv_paths.push(txt_path);
+        let mut extracted_paths = Vec::with_capacity(source_files.len());
+        for (raw_path, format, txt_path) in source_files {
+            extract_source_to_utf8(&raw_path, format, &txt_path)?;
+            extracted_paths.push(txt_path);
         }
         let base = Dictionary::load_compiled(&base_path)?;
-        let path_refs: Vec<&Path> = tsv_paths.iter().map(PathBuf::as_path).collect();
-        let compiled = Dictionary::from_mozc_tsv(&base, &path_refs)?;
+        let compiled = compile_extra_preset(builder, &base, &extracted_paths)?;
         compiled.write_compiled(&out_file)
     })
     .await
@@ -689,18 +1075,10 @@ pub async fn conversion_install_extra_dictionary(
         .map_err(|e| format!("{}: {e}", target.display()))?;
     tmp_kdict_guard.persist();
 
-    emit_progress(
-        &app,
-        ConversionProgress {
-            task: preset.id.into(),
-            stage: "configure",
-            message: "settings.jsonc に追加しています…".into(),
-            current: total_sources,
-            total: Some(total_sources),
-        },
-    );
-
-    add_binary_dictionary(&settings_path, preset.setting_path)?;
+    let legacy_path = format!("dicts/{}.kdict", preset.id);
+    remove_binary_dictionary(&settings_path, &legacy_path)?;
+    remove_binary_dictionary(&settings_path, preset.relative_path)?;
+    set_dictionary_enabled(&settings_path, preset.relative_path, true)?;
     build_state(&files)
 }
 
@@ -716,13 +1094,34 @@ pub fn conversion_remove_extra_dictionary(
         .as_deref()
         .ok_or("設定ファイルの場所がわかりません")?;
     ensure_settings_jsonc(settings_path)?;
-    remove_binary_dictionary(settings_path, preset.setting_path)?;
+    let legacy_path = format!("dicts/{}.kdict", preset.id);
+    remove_binary_dictionary(settings_path, &legacy_path)?;
+    remove_binary_dictionary(settings_path, preset.relative_path)?;
+    set_dictionary_enabled(settings_path, preset.relative_path, true)?;
     if let Some(folder) = files.folder() {
-        let target = folder.join(preset.setting_path);
-        if target.exists() {
-            std::fs::remove_file(&target).map_err(|e| format!("{}: {e}", target.display()))?;
+        for rel in [preset.relative_path, legacy_path.as_str()] {
+            let target = folder.join(rel);
+            if target.exists() {
+                std::fs::remove_file(&target).map_err(|e| format!("{}: {e}", target.display()))?;
+            }
         }
     }
+    build_state(&files)
+}
+
+#[tauri::command]
+pub fn conversion_set_dictionary_enabled(
+    files: State<Files>,
+    target: String,
+    enabled: bool,
+) -> Result<ConversionPageState, String> {
+    let _guard = InstallGuard::acquire()?;
+    let settings_path = files
+        .settings_path
+        .as_deref()
+        .ok_or("設定ファイルの場所がわかりません")?;
+    ensure_settings_jsonc(settings_path)?;
+    set_dictionary_enabled(settings_path, &target, enabled)?;
     build_state(&files)
 }
 
@@ -878,18 +1277,17 @@ mod tests {
         assert_eq!(reloaded.options.threads, 4);
         assert!(!reloaded.options.english);
 
-        let dict = dir.join("mozc.kdict");
+        let dict = dir.join("dictionaries/mozc.kdict");
+        std::fs::create_dir_all(dict.parent().unwrap()).unwrap();
         std::fs::write(&dict, "dummy").unwrap();
-        files.choose_dictionary(dict.clone(), "mozc.kdict").unwrap();
+        files.remember_dictionary(dict.clone()).unwrap();
         let after_dict = build_state(&files).unwrap();
         assert_eq!(after_dict.dictionary_path.as_deref(), Some(dict.to_string_lossy().as_ref()));
         assert!(after_dict.dictionary_exists);
-        assert!(after_dict.extra_dictionaries.iter().all(|d| !d.installed && !d.enabled));
+        assert!(after_dict.extra_dictionaries.iter().all(|d| !d.installed));
 
-        let extra_path = dir.join("dicts/ut-basic.kdict");
-        std::fs::create_dir_all(extra_path.parent().unwrap()).unwrap();
+        let extra_path = dir.join("dictionaries/ut-basic.kdict");
         std::fs::write(&extra_path, "dummy-extra").unwrap();
-        add_binary_dictionary(&settings, "dicts/ut-basic.kdict").unwrap();
         let with_extra = build_state(&files).unwrap();
         let ut_basic = with_extra
             .extra_dictionaries
@@ -899,14 +1297,30 @@ mod tests {
         assert!(ut_basic.installed);
         assert!(ut_basic.enabled);
 
-        remove_binary_dictionary(&settings, "dicts/ut-basic.kdict").unwrap();
+        set_dictionary_enabled(&settings, "dictionaries/ut-basic.kdict", false).unwrap();
+        let disabled_state = build_state(&files).unwrap();
+        let ut_basic_disabled = disabled_state
+            .extra_dictionaries
+            .iter()
+            .find(|d| d.id == "ut-basic")
+            .unwrap();
+        assert!(ut_basic_disabled.installed);
+        assert!(!ut_basic_disabled.enabled);
+
+        std::fs::write(dir.join("dictionaries/custom.kdict"), "dummy-custom").unwrap();
+        let with_custom = build_state(&files).unwrap();
+        assert_eq!(with_custom.custom_dictionaries.len(), 1);
+        assert_eq!(with_custom.custom_dictionaries[0].name, "custom.kdict");
+        assert!(with_custom.custom_dictionaries[0].enabled);
+
+        std::fs::remove_file(&extra_path).unwrap();
         let after_remove = build_state(&files).unwrap();
         let ut_basic_removed = after_remove
             .extra_dictionaries
             .iter()
             .find(|d| d.id == "ut-basic")
             .unwrap();
-        assert!(ut_basic_removed.installed);
+        assert!(!ut_basic_removed.installed);
         assert!(!ut_basic_removed.enabled);
 
         std::fs::remove_dir_all(&dir).unwrap();
@@ -925,11 +1339,50 @@ mod tests {
         let mut paths = std::collections::HashSet::new();
         for preset in EXTRA_DICTIONARIES {
             assert!(ids.insert(preset.id));
-            assert!(paths.insert(preset.setting_path));
+            assert!(paths.insert(preset.relative_path));
             assert!(!preset.sources.is_empty());
             assert!(extra_dictionary(preset.id).is_ok());
         }
         assert!(extra_dictionary("unknown").is_err());
+    }
+
+    #[test]
+    fn extract_source_handles_gzip_and_shift_jis_zip() {
+        use flate2::write::GzEncoder;
+        use flate2::Compression;
+        let dir = std::env::temp_dir().join(format!("kakiume-extract-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let gz_path = dir.join("sample.gz");
+        let gz_out = dir.join("sample.xml");
+        let mut encoder = GzEncoder::new(std::fs::File::create(&gz_path).unwrap(), Compression::default());
+        encoder.write_all(b"<JMdict/>").unwrap();
+        encoder.finish().unwrap();
+        extract_source_to_utf8(&gz_path, SourceFormat::Gzip, &gz_out).unwrap();
+        assert_eq!(std::fs::read_to_string(&gz_out).unwrap(), "<JMdict/>");
+
+        let zip_path = dir.join("kampo.zip");
+        let zip_out = dir.join("kampo.csv");
+        let (sjis, _, _) = encoding_rs::SHIFT_JIS.encode("漢方名,読み\n安中散,アンチュウサン\n");
+        let mut zw = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+        zw.start_file("sub/knapsack_kampo_core.csv", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zw.write_all(&sjis).unwrap();
+        zw.finish().unwrap();
+        extract_source_to_utf8(
+            &zip_path,
+            SourceFormat::ZipCsv {
+                entry_suffix: "knapsack_kampo_core.csv",
+                shift_jis: true,
+            },
+            &zip_out,
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&zip_out).unwrap(),
+            "漢方名,読み\n安中散,アンチュウサン\n"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

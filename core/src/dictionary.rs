@@ -1,5 +1,7 @@
 //! Offline IPADIC/Mozc dictionary import and portable .kdict serialization.
 //! The shared reading-based search is implemented in search.rs.
+#[path = "dictionary_extras.rs"]
+mod extras;
 use crate::segmenter::Segmenter;
 use std::collections::HashMap;
 use std::fs;

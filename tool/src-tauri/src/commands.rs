@@ -105,18 +105,84 @@ impl Files {
         Ok(())
     }
 
-    /// The compiled dictionary now configured, if any.
+    /// The dictionaries directory (`<settings_dir>/dictionaries`), if known.
+    pub fn dictionaries_dir(&self) -> Option<PathBuf> {
+        Some(self.folder()?.join("dictionaries"))
+    }
+
+    /// All active compiled/configured dictionaries currently visible (prioritizing `dictionaries/*.kdict`).
+    pub fn dictionaries(&self) -> Vec<PathBuf> {
+        let disabled = self
+            .settings_path
+            .as_deref()
+            .and_then(|p| kakiume_core::disabled_dictionaries(p).ok())
+            .unwrap_or_default();
+        let mut list = self
+            .folder()
+            .and_then(|dir| {
+                let mut files = kakiume_core::folder_dictionaries(dir).ok()?;
+                files.retain(|p| !kakiume_core::dictionary_is_disabled(p, dir, &disabled));
+                Some(files)
+            })
+            .unwrap_or_default();
+        let mut seen: HashSet<PathBuf> = list
+            .iter()
+            .map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone()))
+            .collect();
+        let has_mozc = list
+            .iter()
+            .any(|p| p.file_name().is_some_and(|n| n == "mozc.kdict"));
+        if let Ok(guard) = self.dictionary_choice.lock() {
+            if let Some(choice) = guard.as_ref() {
+                let is_disabled = self
+                    .folder()
+                    .is_some_and(|dir| kakiume_core::dictionary_is_disabled(choice, dir, &disabled));
+                if !is_disabled {
+                    let key = std::fs::canonicalize(choice).unwrap_or_else(|_| choice.clone());
+                    if seen.insert(key) {
+                        list.insert(0, choice.clone());
+                    }
+                }
+            }
+        }
+        if let Ok(found) = &self.files {
+            for path in &found.dictionaries {
+                if self
+                    .folder()
+                    .is_some_and(|dir| kakiume_core::dictionary_is_disabled(path, dir, &disabled))
+                {
+                    continue;
+                }
+                if has_mozc
+                    && path.file_name().is_some_and(|n| n == "mozc.kdict")
+                    && !path.exists()
+                {
+                    continue;
+                }
+                let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+                if seen.insert(key) {
+                    list.push(path.clone());
+                }
+            }
+        }
+        list
+    }
+
+    /// The primary compiled dictionary now available, if any (`mozc.kdict` preferred).
     pub fn dictionary(&self) -> Option<PathBuf> {
         if let Some(choice) = self.dictionary_choice.lock().ok()?.clone() {
             return Some(choice);
         }
-        self.files.as_ref().ok()?.dictionary.clone()
+        let dicts = self.dictionaries();
+        dicts
+            .iter()
+            .find(|p| p.file_name().is_some_and(|n| n == "mozc.kdict"))
+            .cloned()
+            .or_else(|| dicts.into_iter().next())
     }
 
-    /// Writes `settings.jsonc` to configure a compiled `kakiume-binary` dictionary, and remembers it.
-    pub fn choose_dictionary(&self, path: PathBuf, setting: &str) -> Result<(), String> {
-        let settings = self.settings_path.as_deref().ok_or("設定ファイルの場所がわかりません")?;
-        kakiume_core::upsert_binary_dictionary(settings, setting)?;
+    /// Remembers a newly installed dictionary path in memory for this session.
+    pub fn remember_dictionary(&self, path: PathBuf) -> Result<(), String> {
         *self.dictionary_choice.lock().map_err(|e| e.to_string())? = Some(path);
         Ok(())
     }
@@ -194,6 +260,8 @@ pub struct Paths {
     learning: Option<String>,
     user_dictionary: Option<String>,
     dictionary: Option<String>,
+    dictionaries: Vec<String>,
+    dictionaries_dir: Option<String>,
     symbols: Option<String>,
     /// Why settings.jsonc could not be read.
     error: Option<String>,
@@ -233,6 +301,12 @@ pub fn start(files: State<Files>) -> Start {
             learning,
             user_dictionary,
             dictionary: text(files.dictionary().as_deref()),
+            dictionaries: files
+                .dictionaries()
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect(),
+            dictionaries_dir: text(files.dictionaries_dir().as_deref()),
             symbols: text(files.symbols().as_deref()),
             error,
         },

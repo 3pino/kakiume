@@ -72,6 +72,21 @@ export function validateConversion(o: ConversionOptions | null): string | null {
   return null;
 }
 
+export function progressPercent(p: ConversionProgress): number | null {
+  if (!p.total || p.total <= 0) return null;
+  return Math.min(100, Math.round((p.current / p.total) * 100));
+}
+
+export function formatProgress(p: ConversionProgress): string {
+  if (p.task === 'zenz' && p.total && p.total > 1024 * 1024) {
+    const doneMb = (p.current / (1024 * 1024)).toFixed(1);
+    const totalMb = (p.total / (1024 * 1024)).toFixed(1);
+    const pct = progressPercent(p);
+    return `${p.message} ${pct ?? 0}% (${doneMb} / ${totalMb} MB)`;
+  }
+  return p.message;
+}
+
 class ConversionStore {
   page = $state<ConversionPageState | null>(null);
   draft = $state<ConversionOptions | null>(null);
@@ -106,10 +121,10 @@ class ConversionStore {
     this.draft.modelExists = next.options.modelExists;
   }
 
-  async load(): Promise<void> {
+  async load(preserveDraft = false): Promise<void> {
     try {
       const next = await api.conversionLoad();
-      this.applyState(next);
+      this.applyState(next, preserveDraft);
       this.error = null;
       this.notice = '';
     } catch (e) {
@@ -234,6 +249,24 @@ class ConversionStore {
     } finally {
       this.installing = null;
       this.progress = null;
+    }
+  }
+
+  async setDictionaryEnabled(target: string, name: string, enabled: boolean): Promise<boolean> {
+    if (this.installing || this.saving) return false;
+    this.saving = true;
+    this.error = null;
+    this.notice = '';
+    try {
+      const next = await api.conversionSetDictionaryEnabled(target, enabled);
+      this.applyState(next, true);
+      this.notice = await reloadImeNotice(`${name} を${enabled ? '有効' : '無効'}にしました`);
+      return true;
+    } catch (e) {
+      this.error = errorText(e);
+      return false;
+    } finally {
+      this.saving = false;
     }
   }
 }
