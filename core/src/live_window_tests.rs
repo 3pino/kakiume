@@ -31,7 +31,6 @@ impl Evaluator for Recorder {
                     margin: 10.0,
                     prefix: "阿".as_bytes().to_vec(),
                 }],
-                scores: Vec::new(),
             });
         }
         Ok(Evaluation::default())

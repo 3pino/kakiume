@@ -176,7 +176,6 @@ impl Evaluator for Native<'_> {
         // that learned history does not veto; its prefix is the repaired draft.
         // get_logits_ith indexes batch positions, not the compact output rows.
         let mut disagreements = Vec::new();
-        let mut scores = Vec::new();
         let mut start = 0;
         for (index, &expected) in output.iter().enumerate() {
             let logits = self
@@ -196,22 +195,6 @@ impl Evaluator for Native<'_> {
             } else {
                 normalized.len()
             };
-            if repairable && index + 1 < output.len() {
-                let best_other = if best == expected_index {
-                    logits
-                        .iter()
-                        .enumerate()
-                        .filter(|&(i, _)| i != expected_index)
-                        .map(|(_, &v)| v)
-                        .fold(f32::NEG_INFINITY, f32::max)
-                } else {
-                    max
-                };
-                scores.push(TokenScore {
-                    span: start..end.max(start),
-                    margin: logits[expected_index] - best_other,
-                });
-            }
             if best != expected_index {
                 let token = LlamaToken(best as i32);
                 // An EOS disagreement cannot be represented by a prefix alone.
@@ -232,10 +215,7 @@ impl Evaluator for Native<'_> {
             }
             start = end;
         }
-        Ok(Evaluation {
-            disagreements,
-            scores,
-        })
+        Ok(Evaluation { disagreements })
     }
 }
 

@@ -367,7 +367,6 @@ impl crate::neural::Evaluator for PrefersDictionary {
                 })
                 .into_iter()
                 .collect(),
-            scores: Vec::new(),
         })
     }
 }

@@ -366,7 +366,6 @@ fn learned_guard_vetoes_weak_corrections_only() {
                 prefix: "橋を和".as_bytes().to_vec(),
             },
         ],
-        scores: Vec::new(),
     };
     let guard = |min_margin| Guard {
         bytes: 0..3,
@@ -423,7 +422,6 @@ impl Evaluator for PrefersChopsticks {
                 })
                 .into_iter()
                 .collect(),
-            scores: Vec::new(),
         })
     }
 }
@@ -579,7 +577,6 @@ impl Evaluator for Agrees {
     fn evaluate(&mut self, _: &str, _: &str, _: &str, _: &str) -> Result<Evaluation, String> {
         Ok(Evaluation {
             disagreements: Vec::new(),
-            scores: Vec::new(),
         })
     }
 }
