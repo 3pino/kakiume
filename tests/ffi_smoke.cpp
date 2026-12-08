@@ -10,7 +10,6 @@
 #include <vector>
 
 // The settings name romaji.tsv, which main() writes next to them.
-static constexpr const char* romaji = "romaji='romaji.tsv',final='final.tsv'";
 static constexpr const char* romaji_table = "a あ\nka か\nko こ\nnn ん\nni に\nchi ち\nha は\nnj ん j\nji じ\n";
 static constexpr const char* final_table = "n ん\n";
 // Release-order recognition: the bundled script's bindings with trigger = "release".
@@ -51,9 +50,9 @@ static void underlines(const std::filesystem::path& dir) {
     assert(kakiume_get_style(nullptr,0).underline == KAKIUME_UNDERLINE_NONE);
     const char* names[]={"none","solid","dotted","bold","wavy","bold_wavy"};
     for(uint8_t i=0;i<6;++i) {
-        std::ofstream(dir/"underline.lua") << "return {romaji='romaji.tsv',appearance={preedit={underline='" << names[i]
-            << "'},converting={underline='" << names[5-i] << "'}}}";
-        auto path=(dir/"underline.lua").u8string(); auto c=kakiume_context_create_with_settings(path.c_str()); assert(c);
+        std::ofstream(dir/"underline.jsonc") << "{\"romaji\":\"romaji.tsv\",\"appearance\":{\"preedit\":{\"underline\":\"" << names[i]
+            << "\"},\"converting\":{\"underline\":\"" << names[5-i] << "\"}}}";
+        auto path=(dir/"underline.jsonc").u8string(); auto c=kakiume_context_create_with_settings(path.c_str()); assert(c);
         auto a=kakiume_get_style(c,0),b=kakiume_get_style(c,1);
         assert(a.underline==i && b.underline==5-i && !a.has_background && !a.has_foreground);
         kakiume_context_destroy(c);
