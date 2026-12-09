@@ -624,6 +624,7 @@ impl DictPlan {
         }
         if let Some(base) = primary.as_mut() {
             base.finish_merged(dirty);
+            base.ensure_default_mozc_segmenter();
         }
         Ok(primary)
     }

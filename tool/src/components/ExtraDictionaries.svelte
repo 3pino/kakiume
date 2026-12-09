@@ -31,9 +31,8 @@
       return `${dict.description}（保存後に削除予定）`;
     }
     if (!dict.installed) return dict.description;
-    const enabled = conversion.effectiveEnabled(dict.relativePath, dict.enabled);
-    const pendingTag = dict.relativePath in conversion.pendingEnabled ? '・変更あり' : '';
-    return `${dict.description}（導入済み・${enabled ? '有効' : '無効'}${pendingTag}: ${dict.resolvedPath}）`;
+    const pendingTag = dict.relativePath in conversion.pendingEnabled ? '変更あり・' : '';
+    return `${dict.description}（${pendingTag}${dict.resolvedPath}）`;
   }
 </script>
 
@@ -86,10 +85,6 @@
       {/if}
 
       <Section title="追加辞書（dictionaries/）">
-        <p class="section-note">
-          インストール・再取得・削除・有効／無効の切り替えは、右上の「保存」を押すと反映されます。
-        </p>
-
         {#each conversion.page?.extraDictionaries ?? [] as dict (dict.id)}
           {@const action = conversion.pendingExtraAction(dict.id)}
           {@const willExist = conversion.effectiveExtraInstalled(dict)}
@@ -139,13 +134,13 @@
                   </Button>
                 {:else if dict.installed}
                   <Button
-                    variant="ghost"
+                    variant="danger"
                     icon={Trash2}
+                    label="削除"
+                    title="削除"
                     disabled={!conversion.page?.editable || !!conversion.installing || conversion.saving}
                     onclick={() => conversion.stageExtraAction(dict, 'remove')}
-                  >
-                    削除
-                  </Button>
+                  />
                 {/if}
               </div>
             {/snippet}
@@ -186,11 +181,6 @@
     flex-direction: column;
     gap: var(--space-2);
     margin-bottom: var(--space-4);
-  }
-  .section-note {
-    margin: 0 0 var(--space-2);
-    font-size: var(--fs-xs);
-    color: var(--text-muted);
   }
   .extra-dict-actions {
     display: flex;

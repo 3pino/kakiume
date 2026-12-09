@@ -14,19 +14,22 @@ use tauri::{AppHandle, Emitter, State};
 
 const PROGRESS_EVENT: &str = "kakiume://conversion-progress";
 
-const MOZC_FILES: [&str; 12] = [
-    "id.def",
-    "connection_single_column.txt",
-    "dictionary00.txt",
-    "dictionary01.txt",
-    "dictionary02.txt",
-    "dictionary03.txt",
-    "dictionary04.txt",
-    "dictionary05.txt",
-    "dictionary06.txt",
-    "dictionary07.txt",
-    "dictionary08.txt",
-    "dictionary09.txt",
+const MOZC_FILES: [(&str, &str); 15] = [
+    ("dictionary_oss", "id.def"),
+    ("dictionary_oss", "connection_single_column.txt"),
+    ("dictionary_oss", "dictionary00.txt"),
+    ("dictionary_oss", "dictionary01.txt"),
+    ("dictionary_oss", "dictionary02.txt"),
+    ("dictionary_oss", "dictionary03.txt"),
+    ("dictionary_oss", "dictionary04.txt"),
+    ("dictionary_oss", "dictionary05.txt"),
+    ("dictionary_oss", "dictionary06.txt"),
+    ("dictionary_oss", "dictionary07.txt"),
+    ("dictionary_oss", "dictionary08.txt"),
+    ("dictionary_oss", "dictionary09.txt"),
+    ("rules", "special_pos.def"),
+    ("rules", "segmenter.def"),
+    ("rules", "boundary.def"),
 ];
 
 struct ZenzVariant {
@@ -850,7 +853,7 @@ pub async fn conversion_install_mozc(
         .map_err(|e| format!("{}: {e}", tmp_dir_path.display()))?;
     let _tmp_dir_guard = TempPath::dir(tmp_dir_path.clone());
 
-    for (idx, name) in MOZC_FILES.iter().enumerate() {
+    for (idx, (subdir, name)) in MOZC_FILES.iter().enumerate() {
         emit_progress(
             &app,
             ConversionProgress {
@@ -862,7 +865,7 @@ pub async fn conversion_install_mozc(
             },
         );
         let url = format!(
-            "https://raw.githubusercontent.com/google/mozc/{git_ref}/src/data/dictionary_oss/{name}"
+            "https://raw.githubusercontent.com/google/mozc/{git_ref}/src/data/{subdir}/{name}"
         );
         let resp = client
             .get(&url)
@@ -900,7 +903,7 @@ pub async fn conversion_install_mozc(
     let src_dir = tmp_dir_path.clone();
     let out_file = tmp_kdict_path.clone();
     tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
-        let dictionary = Dictionary::load_mozc_oss(&src_dir)?;
+        let dictionary = Dictionary::load_mozc_oss_with_rules(&src_dir)?;
         dictionary.write_compiled(&out_file)
     })
     .await

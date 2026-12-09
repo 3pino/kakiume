@@ -73,7 +73,7 @@
         {#if dictionary.loaded && dictionary.visible.length === 0}
           <p class="empty">{dictionary.filter ? '一致する語がありません。' : '語はまだ登録されていません。'}</p>
         {:else}
-          <VirtualList bind:this={list} items={dictionary.visible} rowHeight={44} key={(r) => r.key}>
+          <VirtualList bind:this={list} items={dictionary.visible} rowHeight={34} key={(r) => r.key}>
             {#snippet row(r)}
               {@const bad = dictionary.problems.has(r.key)}
               <div class="table-row dictionary-columns" data-key={r.key}>
@@ -83,7 +83,7 @@
                   {#each posLabels() as label}<option value={label}>{label}</option>{/each}
                 </select>
                 <input class="input" bind:value={r.word.comment} oninput={() => dictionary.check()} aria-label="コメント" />
-                <IconButton label="この語を削除" icon={X} iconSize={15} onclick={() => dictionary.remove(r.key)} />
+                <IconButton label="この語を削除" icon={X} iconSize={14} onclick={() => dictionary.remove(r.key)} />
               </div>
             {/snippet}
           </VirtualList>
@@ -95,6 +95,40 @@
 
 <style>
   :global(.dictionary-columns) {
-    grid-template-columns: minmax(0, 3fr) minmax(0, 3fr) 120px minmax(0, 3fr) 36px;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 3fr) 120px minmax(0, 3fr) 30px;
+    column-gap: var(--space-2);
+  }
+  :global(.table-head.dictionary-columns > span) {
+    padding-left: var(--space-2);
+  }
+  .dictionary-columns .input,
+  .dictionary-columns .select {
+    height: 28px;
+    padding-left: var(--space-2);
+    padding-right: var(--space-2);
+    border-color: transparent;
+    background-color: transparent;
+  }
+  .dictionary-columns .select {
+    padding-right: 26px;
+    background-position:
+      calc(100% - 14px) 50%,
+      calc(100% - 9px) 50%;
+  }
+  .dictionary-columns .input:hover,
+  .dictionary-columns .select:hover {
+    border-color: var(--border);
+  }
+  .dictionary-columns .input:focus,
+  .dictionary-columns .select:focus {
+    border-color: var(--border-focus);
+    background-color: var(--field-focus-bg);
+  }
+  .dictionary-columns .input[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  :global(.dictionary-columns .icon-btn) {
+    width: 26px;
+    height: 26px;
   }
 </style>

@@ -177,6 +177,29 @@ impl Dictionary {
         Ok(dictionary)
     }
 
+    /// Mozc OSS sources plus `special_pos.def`, `segmenter.def`, and `boundary.def` in `dir`.
+    pub fn load_mozc_oss_with_rules(dir: &Path) -> Result<Self, String> {
+        let mut dictionary = Self::load_mozc_oss(dir)?;
+        let read = |name: &str| {
+            let path = dir.join(name);
+            fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+        };
+        let segmenter = Segmenter::compile_mozc_rules(
+            &read("id.def")?,
+            &read("special_pos.def")?,
+            &read("segmenter.def")?,
+            &read("boundary.def")?,
+        )?;
+        dictionary.segmenter = Some(segmenter);
+        Ok(dictionary)
+    }
+
+    pub(crate) fn ensure_default_mozc_segmenter(&mut self) {
+        if self.model == Model::Mozc && self.segmenter.is_none() {
+            self.segmenter = Segmenter::mozc_default(self.left_count);
+        }
+    }
+
     fn push_mozc_row(
         &mut self,
         fields: &[&str],

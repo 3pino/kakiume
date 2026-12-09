@@ -57,10 +57,10 @@
         {#if history.loaded && history.visible.length === 0}
           <p class="empty">{history.filter ? '一致する履歴がありません。' : '履歴はまだありません。'}</p>
         {:else}
-          <VirtualList items={history.visible} rowHeight={40} key={(commit) => commit.id}>
+          <VirtualList items={history.visible} rowHeight={28} key={(commit) => commit.id}>
             {#snippet row(commit)}
               <div class="table-row history-columns">
-                <IconButton label="この確定が教えた内容を削除" icon={X} iconSize={15} onclick={() => history.forget(commit.id)} />
+                <IconButton label="この確定が教えた内容を削除" icon={X} iconSize={14} onclick={() => history.forget(commit.id)} />
                 <span class="cell-text selectable" title={details(commit)}
                   >{#each commit.parts as part}<span class:cell-manual={part.manual}>{part.surface}</span>{/each}</span
                 >
@@ -76,6 +76,11 @@
 
 <style>
   :global(.history-columns) {
-    grid-template-columns: 36px minmax(0, 3fr) minmax(0, 2fr);
+    grid-template-columns: 30px minmax(0, 3fr) minmax(0, 2fr);
+    column-gap: var(--space-3);
+  }
+  :global(.history-columns .icon-btn) {
+    width: 24px;
+    height: 24px;
   }
 </style>

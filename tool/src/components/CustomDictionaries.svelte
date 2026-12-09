@@ -79,12 +79,10 @@
     }
     if (row.pendingAdd) {
       const label = row.existsOnDisk ? '上書き予定' : '追加予定';
-      const enabled = conversion.effectiveEnabled(row.relativePath, true, true);
-      return `保存後に${label}（${row.pendingAdd.entries} 語・${enabled ? '有効' : '無効'}）`;
+      return `保存後に${label}（${row.pendingAdd.entries} 語）`;
     }
-    const enabled = conversion.effectiveEnabled(row.relativePath, row.serverEnabled);
-    const pendingTag = row.relativePath in conversion.pendingEnabled ? '・変更あり' : '';
-    return `${enabled ? '有効' : '無効'}${pendingTag}: ${row.resolvedPath}`;
+    const pendingTag = row.relativePath in conversion.pendingEnabled ? '変更あり: ' : '';
+    return `${pendingTag}${row.resolvedPath}`;
   }
 
   onMount(() => {
@@ -276,15 +274,24 @@
                     >
                       削除を取り消す
                     </Button>
-                  {:else}
+                  {:else if row.pendingAdd}
                     <Button
                       variant="ghost"
-                      icon={row.pendingAdd ? Undo2 : Trash2}
+                      icon={Undo2}
                       disabled={!conversion.page?.editable || conversion.saving || !!conversion.installing}
                       onclick={() => conversion.stageCustomRemove(row.name, row.existsOnDisk)}
                     >
-                      {row.pendingAdd ? (row.existsOnDisk ? '上書き取消' : '追加取消') : '削除'}
+                      {row.existsOnDisk ? '上書き取消' : '追加取消'}
                     </Button>
+                  {:else}
+                    <Button
+                      variant="danger"
+                      icon={Trash2}
+                      label="削除"
+                      title="削除"
+                      disabled={!conversion.page?.editable || conversion.saving || !!conversion.installing}
+                      onclick={() => conversion.stageCustomRemove(row.name, row.existsOnDisk)}
+                    />
                   {/if}
                 </div>
               {/snippet}
