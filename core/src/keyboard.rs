@@ -795,7 +795,9 @@ impl KakiumeContext {
         // Off-state input uses its binding table and host delivery only. This
         // also covers the entire activation stroke: no Lua hooks run on it.
         if !self.ime_enabled {
-            if binding.is_some() && binding != Some(Command::ImeOff) {
+            if binding.is_some()
+                && !matches!(binding, Some(Command::ImeOff | Command::ImeToggle))
+            {
                 self.flush_sequence();
             }
             let executed = binding.is_some_and(|c| self.execute_command(c, commit));
@@ -811,7 +813,9 @@ impl KakiumeContext {
         let mut runtime = self.key_runtime.take().expect("non-reentrant key dispatch");
         let run = (|| -> Result<bool, String> {
             runtime.begin()?;
-            if binding.is_some() && binding != Some(Command::ImeOff) {
+            if binding.is_some()
+                && !matches!(binding, Some(Command::ImeOff | Command::ImeToggle))
+            {
                 self.flush_sequence();
             }
             self.call_script(&mut runtime, "before_bindings", s, binding, false, commit)?;

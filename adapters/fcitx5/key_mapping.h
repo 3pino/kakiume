@@ -50,6 +50,7 @@ static inline uint32_t kakiume_key_code(fcitx::KeySym sym) {
     case FcitxKey_Page_Up: case FcitxKey_KP_Page_Up: return KAKIUME_KEY_PAGEUP;
     case FcitxKey_Page_Down: case FcitxKey_KP_Page_Down: return KAKIUME_KEY_PAGEDOWN;
     case FcitxKey_Insert: case FcitxKey_KP_Insert: return KAKIUME_KEY_INSERT;
+    case FcitxKey_Zenkaku_Hankaku: case FcitxKey_Zenkaku: case FcitxKey_Hankaku: return KAKIUME_KEY_ZENHAN;
     case FcitxKey_Shift_L: return KAKIUME_KEY_LSHIFT;
     case FcitxKey_Shift_R: return KAKIUME_KEY_RSHIFT;
     case FcitxKey_Control_L: return KAKIUME_KEY_LCTRL;
@@ -152,6 +153,7 @@ static inline fcitx::Key kakiume_virtual_key(uint32_t code, uint32_t mods) {
     case KAKIUME_KEY_PAGEUP: sym = FcitxKey_Page_Up; keycode = 112; break;
     case KAKIUME_KEY_PAGEDOWN: sym = FcitxKey_Page_Down; keycode = 117; break;
     case KAKIUME_KEY_INSERT: sym = FcitxKey_Insert; keycode = 118; break;
+    case KAKIUME_KEY_ZENHAN: sym = FcitxKey_Zenkaku_Hankaku; keycode = 49; break;
     default:
         if (code >= KAKIUME_KEY_F1 && code < KAKIUME_KEY_F1 + 24)
             sym = static_cast<fcitx::KeySym>(FcitxKey_F1 + (code - KAKIUME_KEY_F1));

@@ -130,6 +130,9 @@ const SPECIAL: Record<string, string> = {
   ' ': 'Space',
   Convert: 'Henkan',
   NonConvert: 'Muhenkan',
+  ZenkakuHankaku: 'Zenhan',
+  Hankaku: 'Zenhan',
+  Zenkaku: 'Zenhan',
 };
 
 /** 修飾キー（Shift・Ctrl・Alt・Win）の名前。修飾キーでなければ null */

@@ -2,7 +2,7 @@
 -- 通常の文字変換表は romaji.tsv。制御用の関数は入力コンテキストごとに保持される。
 bindings = {
     input = {
-        Space = "convert", Muhenkan = "ime_off",
+        Space = "convert", Muhenkan = "ime_off", Zenhan = "ime_toggle",
         Enter = "commit", Backspace = "delete_char", Escape = "delete_all",
         -- 直前に学習した確定を、確認のうえ削除する。
         ["Ctrl>Delete"] = "forget_last",
@@ -11,10 +11,10 @@ bindings = {
         -- 入力中も、読みの表記を切り替える（入力全体を固定表記にする）。
         F6 = "hiragana", F7 = "katakana", F8 = "half_katakana", F9 = "alphabet", F10 = "half_alphabet",
     },
-    imeoff = {Henkan = "ime_on"},
+    imeoff = {Henkan = "ime_on", Zenhan = "ime_toggle"},
     conversion = {
         Space = "candidate_next", Down = "candidate_next", Up = "candidate_prev",
-        Henkan = "katakana", Left = "focus_prev", Right = "focus_next",
+        Henkan = "katakana", Zenhan = "ime_toggle", Left = "focus_prev", Right = "focus_next",
         ["Shift>Left"] = "segment_shorter", ["Shift>Right"] = "segment_longer",
         Enter = "commit", Escape = "cancel", Backspace = "cancel",
         ["Ctrl>Delete"] = "forget_candidate",

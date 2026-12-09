@@ -64,7 +64,7 @@ bindings（キーの割り当て）は制御スクリプトに書く。標準値
 }
 ```
 
-（`settings.jsonc` と同じフォルダーの `dictionaries/` 内に `.kdict` を置くと自動ですべて読み込む。`mozc.kdict` があれば先頭の土台になり、残りはファイル名順に統合する。特定の辞書を一時的に無効化したい場合は `"disabled_dictionaries": ["ut-neologd.kdict"]` のようにファイル名または相対パスを指定する。`dictionaries` 配列は `mecab-ipadic` やフォルダー外の辞書を追加で指定したいときに使う。）
+（`settings.jsonc` と同じフォルダーの `dictionaries/` 内に `.kdict` を、また `custom-dictionaries/` 内に `.tsv`（2列の `読み\t表記`、3列以上のユーザー辞書形式、5列の Mozc TSV 形式、UTF-8）を置くと自動ですべて読み込む。`mozc.kdict` があれば先頭の土台になり、残りはファイル名順に統合する。特定の辞書を一時的に無効化したい場合は `"disabled_dictionaries": ["ut-neologd.kdict", "custom-dictionaries/my.tsv"]` のようにファイル名または相対パスを指定する。`dictionaries` 配列は `mecab-ipadic` やフォルダー外の辞書を追加で指定したいときに使う。）
 
 - `kakiume-binary` は後述のCLIや kakiume ツールで生成する移植可能なバージョン付きバイナリ。`dictionaries/` 内の `.kdict` や `dictionaries` 配列に複数ある場合は先頭を基準にして順番に統合する（後続の辞書は重複語をもとにコスト尺度を自動調整する。Mozc OSS辞書とIPADICは異なる品詞体系だが名詞IDなどへフォールバックして統合でき、Mozc OSSモデルどうしの併用を推奨）。`mecab-ipadic` を指定すると起動時にCSVを直接読み込む。IPADICの入力はディレクトリ内の `*.csv`（13列）と `matrix.def`。**CSVはUTF-8が必要**。`examples/ipadic-mini/` は接続確認用の極小CSV。ライブ結果を引き継ぐ場合は辞書経路から文節を区切る（`docs/zenz.md`）。辞書なしでもかな候補を表示する。コスト順のため、頻度・文脈を反映した自然な順位はまだ保証されない。読みと同じひらがなの表記も他の経路と同じコスト順で並ぶ（「そもそも」「やはり」のように、ひらがなが最も低コストならそれが第1候補）。辞書の経路として現れない場合だけ末尾に付ける。
 - `dictionaries`、`disabled_dictionaries`、`conversion`、`learning`、`user_dictionary`、`appearance` は **`settings.jsonc` の直下**に指定する。`romaji.tsv` に書いても反映されない。色は `#RRGGBB`。色を省略するとOS標準色を使う。下線は色と独立して指定でき、色を無視するアプリでも対応していれば下線を表示する。OS／入力先アプリが表示属性を無視・簡略化する場合があり、すべてのアプリで同じ見た目になる保証はない。fcitx5アダプターは色・下線種別を適用しない（[fcitx5.md](fcitx5.md)）。

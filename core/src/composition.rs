@@ -1517,13 +1517,22 @@ impl KakiumeContext {
                 }
                 self.discard();
             }
-            Command::ImeOff if self.ime_enabled && !self.in_conversion() => {
+            Command::ImeOff if self.ime_enabled => {
                 self.discard();
                 self.ime_enabled = false;
             }
             Command::ImeOn if !self.ime_enabled && !self.in_conversion() => {
                 self.ime_enabled = true;
                 self.settings.preload_async();
+            }
+            Command::ImeToggle => {
+                if self.ime_enabled {
+                    self.discard();
+                    self.ime_enabled = false;
+                } else if !self.in_conversion() {
+                    self.ime_enabled = true;
+                    self.settings.preload_async();
+                }
             }
             Command::Katakana | Command::Hiragana
                 if self.in_conversion() && !self.segments[self.focused_segment].fixed =>

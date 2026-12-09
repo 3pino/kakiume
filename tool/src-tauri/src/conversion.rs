@@ -1,12 +1,11 @@
 //! Conversion settings editor and one-click installers for the Mozc OSS dictionary, additional dictionaries, and zenz GGUF model.
-use crate::commands::Files;
+use crate::commands::{open_path_in_os, Files};
 use kakiume_core::{
-    conversion_settings, dictionary_is_disabled, disabled_dictionaries, folder_dictionaries,
+    conversion_settings, dictionary_is_disabled, disabled_dictionaries, folder_custom_dictionaries,
     remove_binary_dictionary, save_conversion_settings, set_dictionary_enabled, ConversionSettings,
     Dictionary,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -477,6 +476,21 @@ pub struct CustomDictionaryDto {
     pub enabled: bool,
 }
 
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomTsvInput {
+    pub path: Option<String>,
+    pub name: Option<String>,
+    pub content: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomTsvInfo {
+    pub name: String,
+    pub entries: usize,
+}
+
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ConversionPageState {
@@ -486,6 +500,7 @@ pub struct ConversionPageState {
     pub dictionary_path: Option<String>,
     pub dictionary_exists: bool,
     pub dictionary_has_pos: Option<bool>,
+    pub custom_dictionaries_dir: Option<String>,
     pub extra_dictionaries: Vec<ExtraDictionaryDto>,
     pub custom_dictionaries: Vec<CustomDictionaryDto>,
     pub options: ConversionOptionsDto,
@@ -528,14 +543,10 @@ fn build_state(files: &Files) -> Result<ConversionPageState, String> {
         Some(path) if path.is_file() => Dictionary::compiled_has_pos(path).ok(),
         _ => None,
     };
-    let mut known_paths: HashSet<PathBuf> = HashSet::new();
     let extra_dictionaries = EXTRA_DICTIONARIES
         .iter()
         .map(|preset| {
             let resolved = folder.map(|dir| dir.join(preset.relative_path));
-            if let Some(path) = resolved.as_ref() {
-                known_paths.insert(path.clone());
-            }
             let installed = resolved.as_deref().is_some_and(Path::is_file);
             let enabled = installed
                 && folder.zip(resolved.as_deref()).is_some_and(|(dir, path)| {
@@ -554,19 +565,21 @@ fn build_state(files: &Files) -> Result<ConversionPageState, String> {
             }
         })
         .collect();
+    let custom_dir = folder.map(|dir| dir.join("custom-dictionaries"));
+    if let Some(dir) = custom_dir.as_deref() {
+        if folder.is_some_and(Path::exists) && !dir.exists() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+    }
     let custom_dictionaries = folder
         .and_then(|dir| {
-            let dicts = folder_dictionaries(dir).ok()?;
+            let dicts = folder_custom_dictionaries(dir).ok()?;
             Some(
                 dicts
                     .into_iter()
-                    .filter(|path| {
-                        !known_paths.contains(path)
-                            && !path.file_name().is_some_and(|n| n == "mozc.kdict")
-                    })
                     .filter_map(|path| {
                         let name = path.file_name()?.to_str()?.to_owned();
-                        let relative_path = format!("dictionaries/{name}");
+                        let relative_path = format!("custom-dictionaries/{name}");
                         let enabled = !dictionary_is_disabled(&path, dir, &disabled);
                         Some(CustomDictionaryDto {
                             name,
@@ -586,6 +599,7 @@ fn build_state(files: &Files) -> Result<ConversionPageState, String> {
         dictionary_path: dictionary.map(|p| p.display().to_string()),
         dictionary_exists,
         dictionary_has_pos,
+        custom_dictionaries_dir: custom_dir.map(|p| p.display().to_string()),
         extra_dictionaries,
         custom_dictionaries,
         options,
@@ -1125,6 +1139,117 @@ pub fn conversion_set_dictionary_enabled(
     build_state(&files)
 }
 
+fn sanitize_custom_tsv_name(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('.')
+        || trimmed.contains(['/', '\\', '\0'])
+        || trimmed == ".."
+    {
+        return Err(format!("不正なファイル名です: {raw:?}"));
+    }
+    if !Path::new(trimmed)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("tsv"))
+    {
+        return Err(format!("{trimmed}: .tsv ファイルのみ追加できます"));
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn read_custom_tsv_input(input: &CustomTsvInput) -> Result<(String, String, usize), String> {
+    let (name, text) = match (&input.path, &input.content) {
+        (Some(raw_path), _) => {
+            let src = Path::new(raw_path);
+            let fallback_name = src
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or_else(|| format!("{raw_path}: ファイル名を取得できません"))?;
+            let name = sanitize_custom_tsv_name(input.name.as_deref().unwrap_or(fallback_name))?;
+            if !src.is_file() {
+                return Err(format!("{}: ファイルが見つかりません", src.display()));
+            }
+            let bytes = std::fs::read(src).map_err(|e| format!("{}: {e}", src.display()))?;
+            let text = String::from_utf8(bytes)
+                .map_err(|_| format!("{name}: UTF-8 として読み込めません"))?;
+            (name, text)
+        }
+        (None, Some(content)) => {
+            let raw_name = input
+                .name
+                .as_deref()
+                .ok_or("ファイル名を指定してください")?;
+            let name = sanitize_custom_tsv_name(raw_name)?;
+            (name, content.clone())
+        }
+        (None, None) => return Err("ファイルの内容またはパスが必要です".into()),
+    };
+    let entries = Dictionary::validate_custom_tsv_str(&name, &text)?;
+    Ok((name, text, entries))
+}
+
+#[tauri::command]
+pub fn conversion_validate_custom_tsv(input: CustomTsvInput) -> Result<CustomTsvInfo, String> {
+    let (name, _, entries) = read_custom_tsv_input(&input)?;
+    Ok(CustomTsvInfo { name, entries })
+}
+
+#[tauri::command]
+pub fn conversion_save_custom_dictionaries(
+    files: State<Files>,
+    adds: Vec<CustomTsvInput>,
+    removals: Vec<String>,
+) -> Result<ConversionPageState, String> {
+    let _guard = InstallGuard::acquire()?;
+    let settings_path = files
+        .settings_path
+        .as_deref()
+        .ok_or("設定ファイルの場所がわかりません")?;
+    ensure_settings_jsonc(settings_path)?;
+    let folder = files.folder().ok_or("設定フォルダーの場所がわかりません")?;
+    let custom_dir = folder.join("custom-dictionaries");
+    std::fs::create_dir_all(&custom_dir).map_err(|e| format!("{}: {e}", custom_dir.display()))?;
+
+    let mut validated_adds = Vec::with_capacity(adds.len());
+    for item in &adds {
+        let (name, text, _) = read_custom_tsv_input(item)?;
+        validated_adds.push((name, text));
+    }
+    let mut sanitized_removals = Vec::with_capacity(removals.len());
+    for name in &removals {
+        sanitized_removals.push(sanitize_custom_tsv_name(name)?);
+    }
+
+    for (name, text) in validated_adds {
+        let target = custom_dir.join(&name);
+        let tmp = custom_dir.join(format!(".{name}.tmp.{}", std::process::id()));
+        let mut tmp_guard = TempPath::file(tmp.clone());
+        std::fs::write(&tmp, text.as_bytes()).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, &target).map_err(|e| format!("{}: {e}", target.display()))?;
+        tmp_guard.persist();
+        set_dictionary_enabled(settings_path, &format!("custom-dictionaries/{name}"), true)?;
+    }
+
+    for name in sanitized_removals {
+        let rel = format!("custom-dictionaries/{name}");
+        set_dictionary_enabled(settings_path, &rel, true)?;
+        let target = custom_dir.join(&name);
+        if target.exists() {
+            std::fs::remove_file(&target).map_err(|e| format!("{}: {e}", target.display()))?;
+        }
+    }
+
+    build_state(&files)
+}
+
+#[tauri::command]
+pub fn conversion_open_custom_dictionaries_folder(files: State<Files>) -> Result<(), String> {
+    let folder = files.folder().ok_or("設定フォルダーの場所がわかりません")?;
+    let custom_dir = folder.join("custom-dictionaries");
+    std::fs::create_dir_all(&custom_dir).map_err(|e| format!("{}: {e}", custom_dir.display()))?;
+    open_path_in_os(&custom_dir, false)
+}
+
 #[tauri::command]
 pub async fn conversion_install_zenz(
     app: AppHandle,
@@ -1307,11 +1432,30 @@ mod tests {
         assert!(ut_basic_disabled.installed);
         assert!(!ut_basic_disabled.enabled);
 
+        // Unknown .kdict files manually placed under dictionaries/ are ignored in customDictionaries.
         std::fs::write(dir.join("dictionaries/custom.kdict"), "dummy-custom").unwrap();
+        let without_kdict_custom = build_state(&files).unwrap();
+        assert!(without_kdict_custom.custom_dictionaries.is_empty());
+
+        // Creating a .tsv in custom-dictionaries/ surfaces it under customDictionaries.
+        let custom_dir = dir.join("custom-dictionaries");
+        assert!(custom_dir.is_dir());
+        std::fs::write(custom_dir.join("words.tsv"), "かすたむ\tカスタム\n").unwrap();
         let with_custom = build_state(&files).unwrap();
         assert_eq!(with_custom.custom_dictionaries.len(), 1);
-        assert_eq!(with_custom.custom_dictionaries[0].name, "custom.kdict");
+        assert_eq!(with_custom.custom_dictionaries[0].name, "words.tsv");
+        assert_eq!(
+            with_custom.custom_dictionaries[0].relative_path,
+            "custom-dictionaries/words.tsv"
+        );
         assert!(with_custom.custom_dictionaries[0].enabled);
+
+        assert_eq!(
+            sanitize_custom_tsv_name("valid.tsv").unwrap(),
+            "valid.tsv"
+        );
+        assert!(sanitize_custom_tsv_name("../evil.tsv").is_err());
+        assert!(sanitize_custom_tsv_name("not-tsv.txt").is_err());
 
         std::fs::remove_file(&extra_path).unwrap();
         let after_remove = build_state(&files).unwrap();

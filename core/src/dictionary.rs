@@ -16,6 +16,21 @@ pub(super) struct Word {
     pub(super) cost: i32,
 }
 
+enum TsvRow<'a> {
+    Mozc {
+        reading: &'a str,
+        left: usize,
+        right: usize,
+        cost: i32,
+        surface: &'a str,
+    },
+    User {
+        reading: String,
+        surface: &'a str,
+        pos: &'a str,
+    },
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum Model {
     #[default]
@@ -262,6 +277,193 @@ impl Dictionary {
         Ok(dictionary)
     }
 
+    /// Initializes a minimal standalone dictionary when custom TSV files are loaded without a base.
+    pub(crate) fn empty_custom_base() -> Self {
+        Self {
+            model: Model::Mozc,
+            segmenter: None,
+            words: HashMap::new(),
+            matrix: vec![0],
+            left_count: 1,
+            max_reading: 0,
+            pos: [Some((0, 0)); POS_FEATURES.len()],
+        }
+    }
+
+    /// Validates a custom dictionary TSV file (UTF-8; 2+ columns `reading\tsurface[\tpos...]` or 5-column Mozc TSV).
+    pub fn validate_custom_tsv(path: &Path) -> Result<usize, String> {
+        let raw = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let text = String::from_utf8(raw)
+            .map_err(|_| format!("{}: UTF-8 として読み込めません", path.display()))?;
+        Self::validate_custom_tsv_str(&path.display().to_string(), &text)
+    }
+
+    /// Validates custom dictionary TSV text and returns the number of dictionary entries.
+    pub fn validate_custom_tsv_str(source_name: &str, text: &str) -> Result<usize, String> {
+        let mut count = 0usize;
+        for (number, raw) in text.lines().enumerate() {
+            let line = if number == 0 {
+                raw.strip_prefix('\u{feff}').unwrap_or(raw)
+            } else {
+                raw
+            };
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!') {
+                continue;
+            }
+            let location = format!("{source_name}:{}", number + 1);
+            if Self::parse_tsv_entry(line, true, &location)?.is_some() {
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+
+    fn parse_tsv_entry<'a>(
+        line: &'a str,
+        allow_two_columns: bool,
+        location: &str,
+    ) -> Result<Option<TsvRow<'a>>, String> {
+        let fields: Vec<_> = line.split('\t').collect();
+        if fields.len() >= 5 {
+            if let (Ok(left), Ok(right)) = (fields[1].parse::<usize>(), fields[2].parse::<usize>()) {
+                if fields.len() == 6 && fields[5] == "SPELLING_CORRECTION" {
+                    return Ok(None);
+                }
+                if fields.len() != 5 {
+                    return Err(format!("{location}: invalid Mozc dictionary row"));
+                }
+                let cost = fields[3]
+                    .parse::<i32>()
+                    .map_err(|_| format!("{location}: invalid cost"))?;
+                if fields[0].trim().is_empty() || fields[4].trim().is_empty() {
+                    return Err(format!("{location}: invalid Mozc token"));
+                }
+                return Ok(Some(TsvRow::Mozc {
+                    reading: fields[0].trim(),
+                    left,
+                    right,
+                    cost,
+                    surface: fields[4].trim(),
+                }));
+            }
+        }
+        let min_cols = if allow_two_columns { 2 } else { 3 };
+        if fields.len() >= min_cols {
+            let raw_reading = fields[0].trim();
+            let surface = fields[1].trim();
+            if raw_reading.is_empty() || surface.is_empty() {
+                return Err(format!("{location}: empty reading or surface"));
+            }
+            let pos = fields
+                .get(2)
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("名詞");
+            return Ok(Some(TsvRow::User {
+                reading: hiragana(raw_reading),
+                surface,
+                pos,
+            }));
+        }
+        Err(format!(
+            "{location}: expected 5 Mozc TSV columns or {}+ user-dictionary TSV columns",
+            min_cols
+        ))
+    }
+
+    pub(crate) fn merge_custom_tsv(
+        &mut self,
+        path: &Path,
+        english: bool,
+        numbers: bool,
+        dirty: &mut HashSet<String>,
+    ) -> Result<(), String> {
+        if self.left_count == 0
+            || self.matrix.is_empty()
+            || !self.matrix.len().is_multiple_of(self.left_count)
+        {
+            return Err("primary dictionary has invalid dimensions".into());
+        }
+        let right_count = self.matrix.len() / self.left_count;
+        let default_noun_ids = self.pos_ids_for_label("名詞");
+        let mut default_cost = None;
+        let file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        for (number, line) in BufReader::new(file).lines().enumerate() {
+            let raw = line.map_err(|e| format!("{}: {e}", path.display()))?;
+            let line = if number == 0 {
+                raw.strip_prefix('\u{feff}').unwrap_or(&raw)
+            } else {
+                raw.as_str()
+            };
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!') {
+                continue;
+            }
+            let location = format!("{}:{}", path.display(), number + 1);
+            let Some(row) = Self::parse_tsv_entry(line, true, &location)? else {
+                continue;
+            };
+            let (reading, surface, left, right, cost) = match row {
+                TsvRow::Mozc {
+                    reading,
+                    mut left,
+                    mut right,
+                    cost,
+                    surface,
+                } => {
+                    if (left, right) == (0, 0) {
+                        (left, right) = default_noun_ids;
+                    }
+                    if left >= self.left_count || right >= right_count {
+                        return Err(format!("{location}: invalid Mozc context ID"));
+                    }
+                    (hiragana(reading), surface, left, right, cost)
+                }
+                TsvRow::User {
+                    reading,
+                    surface,
+                    pos,
+                } => {
+                    let (left, right) = self.pos_ids_for_label(pos);
+                    let base_cost = *default_cost.get_or_insert_with(|| self.median_word_cost());
+                    let cost = if pos == "抑制単語" {
+                        base_cost.saturating_add(5000)
+                    } else {
+                        base_cost
+                    };
+                    (reading, surface, left, right, cost)
+                }
+            };
+            if !keep_surface(
+                !english && contains_latin(&reading),
+                !numbers && contains_digit(&reading),
+                surface,
+                english,
+                numbers,
+            ) {
+                continue;
+            }
+            self.max_reading = self.max_reading.max(reading.len());
+            let word = Word {
+                surface: surface.into(),
+                left,
+                right,
+                cost,
+            };
+            match self.words.get_mut(&reading) {
+                Some(target) => {
+                    target.push(word);
+                    dirty.insert(reading);
+                }
+                None => {
+                    self.words.insert(reading, vec![word]);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Builds a dictionary from Mozc-compatible UTF-8 TSV files using `base` for the connection
     /// matrix, POS IDs, and segmenter. Accepts 5-column Mozc entries (reading, left, right, cost,
     /// surface) as the canonical format and 3+ column user-dictionary subset rows (reading,
@@ -302,44 +504,50 @@ impl Dictionary {
                     continue;
                 }
                 let location = format!("{}:{}", path.display(), number + 1);
-                let fields: Vec<_> = line.split('\t').collect();
-                if fields.len() >= 5 {
-                    if fields[1].parse::<usize>().is_ok() && fields[2].parse::<usize>().is_ok() {
-                        dictionary.push_mozc_row(
-                            &fields,
-                            dictionary.left_count,
-                            right_count,
-                            Some(default_noun_ids),
-                            &location,
-                        )?;
-                        continue;
-                    }
-                }
-                if fields.len() >= 3 {
-                    let raw_reading = fields[0].trim();
-                    let surface = fields[1].trim();
-                    let pos = fields[2].trim();
-                    if raw_reading.is_empty() || surface.is_empty() {
-                        return Err(format!("{location}: empty reading or surface"));
-                    }
-                    let reading = hiragana(raw_reading);
-                    let (left, right) = base.pos_ids_for_label(pos);
-                    let cost = if pos == "抑制単語" {
-                        default_cost.saturating_add(5000)
-                    } else {
-                        default_cost
-                    };
-                    dictionary.max_reading = dictionary.max_reading.max(reading.len());
-                    dictionary.words.entry(reading.into()).or_default().push(Word {
-                        surface: surface.into(),
-                        left,
-                        right,
+                let Some(row) = Self::parse_tsv_entry(line, false, &location)? else {
+                    continue;
+                };
+                match row {
+                    TsvRow::Mozc {
+                        reading,
+                        mut left,
+                        mut right,
                         cost,
-                    });
-                } else {
-                    return Err(format!(
-                        "{location}: expected 5 Mozc TSV columns or 3+ user-dictionary TSV columns"
-                    ));
+                        surface,
+                    } => {
+                        if (left, right) == (0, 0) {
+                            (left, right) = default_noun_ids;
+                        }
+                        if left >= dictionary.left_count || right >= right_count {
+                            return Err(format!("{location}: invalid Mozc token"));
+                        }
+                        dictionary.max_reading = dictionary.max_reading.max(reading.len());
+                        dictionary.words.entry(reading.into()).or_default().push(Word {
+                            surface: surface.into(),
+                            left,
+                            right,
+                            cost,
+                        });
+                    }
+                    TsvRow::User {
+                        reading,
+                        surface,
+                        pos,
+                    } => {
+                        let (left, right) = base.pos_ids_for_label(pos);
+                        let cost = if pos == "抑制単語" {
+                            default_cost.saturating_add(5000)
+                        } else {
+                            default_cost
+                        };
+                        dictionary.max_reading = dictionary.max_reading.max(reading.len());
+                        dictionary.words.entry(reading.into()).or_default().push(Word {
+                            surface: surface.into(),
+                            left,
+                            right,
+                            cost,
+                        });
+                    }
                 }
             }
         }
@@ -1646,6 +1854,28 @@ mod tests {
         let bad_tsv = dir.join("bad.tsv");
         fs::write(&bad_tsv, "only_two\tcolumns\n").unwrap();
         assert!(Dictionary::from_mozc_tsv(&base, &[&bad_tsv]).is_err());
+
+        // Custom TSV allows 2 columns as well as 3+ and 5 columns, and respects english/numbers filters.
+        let custom_tsv = dir.join("custom.tsv");
+        fs::write(
+            &custom_tsv,
+            "\u{feff}# comment\n! comment2\nてすと\tテスト\nえいご\tRust\nすうじ\t2026年\nカタカナ\t片仮名\t名詞\n",
+        )
+        .unwrap();
+        assert_eq!(Dictionary::validate_custom_tsv(&custom_tsv).unwrap(), 4);
+        let mut filtered = mozc_test_base();
+        let mut dirty = HashSet::new();
+        filtered
+            .merge_custom_tsv(&custom_tsv, false, false, &mut dirty)
+            .unwrap();
+        filtered.finish_merged(dirty);
+        assert_eq!(filtered.words_of("てすと")[0].0, "テスト");
+        assert_eq!(filtered.words_of("かたかな")[0].0, "片仮名");
+        assert!(filtered.words_of("えいご").is_empty());
+        assert!(filtered.words_of("すうじ").is_empty());
+        let bad_single = dir.join("single.tsv");
+        fs::write(&bad_single, "missing_tab\n").unwrap();
+        assert!(Dictionary::validate_custom_tsv(&bad_single).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 

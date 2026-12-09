@@ -19,6 +19,7 @@ static inline uint32_t kakiume_physical_key(WPARAM vk, LPARAM flags) {
         if (native != VK_LSHIFT && native != VK_RSHIFT) native = VK_LSHIFT;
     } else if (vk == VK_CONTROL) native = extended ? VK_RCONTROL : VK_LCONTROL;
     else if (vk == VK_MENU) native = extended ? VK_RMENU : VK_LMENU;
+    else if (native == 0xF4) native = 0xF3; // VK_OEM_ENLW and VK_OEM_AUTO share one physical Zenhan key.
     return native | (scan << 8) | (extended ? 1u << 24 : 0);
 }
 // A Japanese (JIS) keyboard has a yen key and a backslash (ro) key where others have one backslash key.
@@ -53,6 +54,7 @@ static inline bool event_for_key(WPARAM vk, bool up, KakiumePhysicalKeyEvent* ev
         case VK_PRIOR: key = KAKIUME_KEY_PAGEUP; break;
         case VK_NEXT: key = KAKIUME_KEY_PAGEDOWN; break;
         case VK_INSERT: key = KAKIUME_KEY_INSERT; break;
+        case 0xF3: case 0xF4: key = KAKIUME_KEY_ZENHAN; break; // VK_OEM_AUTO / VK_OEM_ENLW (Hankaku/Zenkaku)
         case VK_LSHIFT: key = KAKIUME_KEY_LSHIFT; break;
         case VK_RSHIFT: key = KAKIUME_KEY_RSHIFT; break;
         case VK_LCONTROL: key = KAKIUME_KEY_LCTRL; break;
@@ -148,6 +150,7 @@ static inline bool kakiume_virtual_key(uint32_t code, WORD* vk, bool* extended) 
     case KAKIUME_KEY_PAGEUP: *vk = VK_PRIOR; *extended = true; return true;
     case KAKIUME_KEY_PAGEDOWN: *vk = VK_NEXT; *extended = true; return true;
     case KAKIUME_KEY_INSERT: *vk = VK_INSERT; *extended = true; return true;
+    case KAKIUME_KEY_ZENHAN: *vk = 0xF3; return true;
     default: return false;
     }
 }

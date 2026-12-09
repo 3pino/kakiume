@@ -8,6 +8,7 @@ const sampleState = (overrides: Partial<ConversionPageState> = {}): ConversionPa
   dictionaryPath: null,
   dictionaryExists: false,
   dictionaryHasPos: null,
+  customDictionariesDir: '/home/u/.kakiume/custom-dictionaries',
   extraDictionaries: [
     {
       id: 'ut-basic',
@@ -46,6 +47,9 @@ const api = vi.hoisted(() => ({
   conversionInstallExtraDictionary: vi.fn(),
   conversionRemoveExtraDictionary: vi.fn(),
   conversionSetDictionaryEnabled: vi.fn(),
+  conversionValidateCustomTsv: vi.fn(),
+  conversionSaveCustomDictionaries: vi.fn(),
+  conversionOpenCustomDictionariesFolder: vi.fn(),
   conversionInstallZenz: vi.fn(),
   reloadIme: vi.fn(),
 }));
@@ -55,6 +59,7 @@ import { conversion, validateConversion } from './conversion.svelte';
 
 describe('変換ページの状態管理', () => {
   beforeEach(async () => {
+    vi.clearAllMocks();
     api.conversionLoad.mockResolvedValue(sampleState());
     api.conversionSave.mockImplementation(async (opts) =>
       sampleState({ options: { ...sampleState().options, ...opts } }),
@@ -80,8 +85,20 @@ describe('変換ページの状態管理', () => {
         ],
       }),
     );
-    api.conversionSetDictionaryEnabled.mockImplementation(async (_target, enabled) =>
-      sampleState({
+    api.conversionSetDictionaryEnabled.mockImplementation(async (target, enabled) => {
+      if (target.startsWith('custom-dictionaries/')) {
+        return sampleState({
+          customDictionaries: [
+            {
+              name: target.split('/').pop() ?? target,
+              relativePath: target,
+              resolvedPath: `/home/u/.kakiume/${target}`,
+              enabled,
+            },
+          ],
+        });
+      }
+      return sampleState({
         dictionaryPath: '/home/u/.kakiume/dictionaries/mozc.kdict',
         dictionaryExists: true,
         dictionaryHasPos: true,
@@ -92,8 +109,8 @@ describe('変換ページの状態管理', () => {
             enabled,
           },
         ],
-      }),
-    );
+      });
+    });
     api.conversionRemoveExtraDictionary.mockResolvedValue(
       sampleState({
         dictionaryPath: '/home/u/.kakiume/dictionaries/mozc.kdict',
@@ -101,6 +118,22 @@ describe('変換ページの状態管理', () => {
         dictionaryHasPos: true,
       }),
     );
+    api.conversionValidateCustomTsv.mockImplementation(async (input) => ({
+      name: input.name ?? input.path?.split('/').pop() ?? 'custom.tsv',
+      entries: 3,
+    }));
+    api.conversionSaveCustomDictionaries.mockImplementation(async (adds, removals) => {
+      const removed = new Set(removals);
+      const customDictionaries = adds
+        .filter((a: { name?: string }) => a.name && !removed.has(a.name))
+        .map((a: { name?: string }) => ({
+          name: a.name!,
+          relativePath: `custom-dictionaries/${a.name!}`,
+          resolvedPath: `/home/u/.kakiume/custom-dictionaries/${a.name!}`,
+          enabled: true,
+        }));
+      return sampleState({ customDictionaries });
+    });
     api.conversionInstallZenz.mockResolvedValue(
       sampleState({
         options: {
@@ -155,49 +188,69 @@ describe('変換ページの状態管理', () => {
     expect(conversion.notice).toContain('zenz (v3.2)');
   });
 
-  it('追加辞書のインストールと ON/OFF 切り替えと削除で状態と通知が更新される', async () => {
-    expect(
-      await conversion.installExtraDictionary('ut-basic', 'UT 辞書（基本: Wikipedia・人名・地名）'),
-    ).toBe(true);
+  it('追加辞書のインストール・有効無効・削除は保存を押すまで保留される', async () => {
+    const dict = conversion.page!.extraDictionaries[0];
+    conversion.stageExtraAction(dict, 'install');
+    conversion.stageDictionaryEnabled(dict.relativePath, true, false);
+
+    expect(conversion.dirty).toBe(true);
+    expect(conversion.extraPendingCount).toBe(2);
+    expect(api.conversionInstallExtraDictionary).not.toHaveBeenCalled();
+    expect(api.conversionSetDictionaryEnabled).not.toHaveBeenCalled();
+
+    expect(await conversion.save()).toBe(true);
     expect(api.conversionInstallExtraDictionary).toHaveBeenCalledWith('ut-basic');
-    expect(conversion.page?.extraDictionaries[0].installed).toBe(true);
-    expect(conversion.page?.extraDictionaries[0].enabled).toBe(true);
-    expect(conversion.notice).toContain('UT 辞書');
-
-    expect(
-      await conversion.setDictionaryEnabled(
-        'dictionaries/ut-basic.kdict',
-        'UT 辞書（基本: Wikipedia・人名・地名）',
-        false,
-      ),
-    ).toBe(true);
     expect(api.conversionSetDictionaryEnabled).toHaveBeenCalledWith('dictionaries/ut-basic.kdict', false);
+    expect(conversion.dirty).toBe(false);
+    expect(conversion.page?.extraDictionaries[0].installed).toBe(true);
     expect(conversion.page?.extraDictionaries[0].enabled).toBe(false);
-    expect(conversion.notice).toContain('無効');
 
-    expect(
-      await conversion.setDictionaryEnabled(
-        'dictionaries/ut-basic.kdict',
-        'UT 辞書（基本: Wikipedia・人名・地名）',
-        true,
-      ),
-    ).toBe(true);
-    expect(conversion.page?.extraDictionaries[0].enabled).toBe(true);
-    expect(conversion.notice).toContain('有効');
+    conversion.stageExtraAction(conversion.page!.extraDictionaries[0], 'remove');
+    expect(conversion.dirty).toBe(true);
+    expect(api.conversionRemoveExtraDictionary).not.toHaveBeenCalled();
 
-    expect(
-      await conversion.removeExtraDictionary('ut-basic', 'UT 辞書（基本: Wikipedia・人名・地名）'),
-    ).toBe(true);
+    expect(await conversion.save()).toBe(true);
     expect(api.conversionRemoveExtraDictionary).toHaveBeenCalledWith('ut-basic');
     expect(conversion.page?.extraDictionaries[0].installed).toBe(false);
-    expect(conversion.notice).toContain('削除しました');
   });
 
-  it('編集中の変更がある状態で load(true) しても下書きが消えない', async () => {
+  it('カスタム TSV 辞書の追加・有効無効・削除も保存を押すまで保留され discard で戻る', async () => {
+    const added = await conversion.stageCustomFiles([{ name: 'my.tsv', content: 'てすと\tテスト\n' }]);
+    expect(added).toBe(1);
+    conversion.stageDictionaryEnabled('custom-dictionaries/my.tsv', true, false);
+    expect(conversion.customPendingCount).toBe(2);
+    expect(conversion.dirty).toBe(true);
+    expect(api.conversionSaveCustomDictionaries).not.toHaveBeenCalled();
+
+    conversion.discard();
+    expect(conversion.dirty).toBe(false);
+    expect(conversion.customPendingCount).toBe(0);
+
+    await conversion.stageCustomFiles([{ path: '/tmp/drop.tsv' }]);
+    conversion.stageDictionaryEnabled('custom-dictionaries/drop.tsv', true, false);
+    expect(await conversion.save()).toBe(true);
+    expect(api.conversionSaveCustomDictionaries).toHaveBeenCalledWith(
+      [{ name: 'drop.tsv', path: '/tmp/drop.tsv', content: undefined }],
+      [],
+    );
+    expect(api.conversionSetDictionaryEnabled).toHaveBeenCalledWith('custom-dictionaries/drop.tsv', false);
+    expect(conversion.page?.customDictionaries?.[0].name).toBe('drop.tsv');
+    expect(conversion.page?.customDictionaries?.[0].enabled).toBe(false);
+
+    conversion.stageCustomRemove('drop.tsv', true);
+    expect(conversion.dirty).toBe(true);
+    expect(await conversion.save()).toBe(true);
+    expect(api.conversionSaveCustomDictionaries).toHaveBeenLastCalledWith([], ['drop.tsv']);
+    expect(conversion.page?.customDictionaries).toEqual([]);
+  });
+
+  it('編集中の変更がある状態で load(true) しても下書きと保留中辞書変更が消えない', async () => {
     conversion.draft!.threads = 6;
+    conversion.stageExtraAction(conversion.page!.extraDictionaries[0], 'install');
     expect(conversion.dirty).toBe(true);
     await conversion.load(true);
     expect(conversion.draft!.threads).toBe(6);
+    expect(conversion.pendingExtraAction('ut-basic')).toBe('install');
     expect(conversion.dirty).toBe(true);
   });
 });

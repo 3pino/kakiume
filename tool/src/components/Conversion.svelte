@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { listen } from '@tauri-apps/api/event';
+  import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import Download from '@lucide/svelte/icons/download';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
   import Save from '@lucide/svelte/icons/save';
@@ -18,6 +19,10 @@
   import { conversion, formatProgress, progressPercent } from '../lib/conversion.svelte';
   import { loadStart } from '../lib/start.svelte';
   import { ui } from '../lib/ui.svelte';
+  import CustomDictionaries from './CustomDictionaries.svelte';
+  import ExtraDictionaries from './ExtraDictionaries.svelte';
+
+  let subpage = $state<'main' | 'extra' | 'custom'>('main');
 
   const BACKEND_OPTIONS = [
     { value: 'zenz', label: 'zenz' },
@@ -75,12 +80,34 @@
     }
   }
 
+  function extraSummary(): string {
+    const list = conversion.page?.extraDictionaries ?? [];
+    const installed = list.filter((d) => d.installed).length;
+    const enabled = list.filter((d) => d.installed && d.enabled).length;
+    const pending = conversion.extraPendingCount;
+    const base = `導入済み ${installed} 件・有効 ${enabled} 件`;
+    return pending > 0 ? `${base}（未保存の変更 ${pending} 件）` : base;
+  }
+
+  function customSummary(): string {
+    const list = conversion.page?.customDictionaries ?? [];
+    const enabled = list.filter((d) => d.enabled).length;
+    const pending = conversion.customPendingCount;
+    const base = `custom-dictionaries/ 内の TSV 辞書（${list.length} 件・有効 ${enabled} 件）`;
+    return pending > 0 ? `${base}・未保存の変更 ${pending} 件` : base;
+  }
+
   function intInput(setter: (n: number) => void, value: string) {
     const parsed = Number(value);
     setter(value.trim() === '' ? Number.NaN : parsed);
   }
 </script>
 
+{#if subpage === 'extra'}
+  <ExtraDictionaries onback={() => (subpage = 'main')} onsave={save} />
+{:else if subpage === 'custom'}
+  <CustomDictionaries onback={() => (subpage = 'main')} onsave={save} />
+{:else}
 <div class="page">
   <PanelBar>
     <h1 class="page-title">変換</h1>
@@ -173,7 +200,7 @@
           {/snippet}
         </SettingRow>
 
-        {#if conversion.installing}
+        {#if conversion.installing && !conversion.saving}
           <div class="progress-box">
             <div class="progress-text">
               {conversion.progress
@@ -183,6 +210,37 @@
                   : conversion.installing === 'zenz'
                     ? 'zenz モデルの準備中…'
                     : '追加辞書の準備中…'}
+            </div>
+            {#if conversion.progress && progressPercent(conversion.progress) !== null}
+              <progress
+                class="progress-bar"
+                max="100"
+                value={progressPercent(conversion.progress)}
+              ></progress>
+            {:else}
+              <progress class="progress-bar"></progress>
+            {/if}
+          </div>
+        {/if}
+
+        <SettingRow name="追加辞書" description={extraSummary()}>
+          {#snippet control()}
+            <Button icon={ChevronRight} onclick={() => (subpage = 'extra')}>追加辞書</Button>
+          {/snippet}
+        </SettingRow>
+
+        <SettingRow name="カスタム追加辞書" description={customSummary()}>
+          {#snippet control()}
+            <Button icon={ChevronRight} onclick={() => (subpage = 'custom')}>カスタム追加辞書</Button>
+          {/snippet}
+        </SettingRow>
+
+        {#if conversion.saving && conversion.installing}
+          <div class="progress-box">
+            <div class="progress-text">
+              {conversion.progress
+                ? formatProgress(conversion.progress)
+                : '追加辞書の準備中…'}
             </div>
             {#if conversion.progress && progressPercent(conversion.progress) !== null}
               <progress
@@ -404,6 +462,7 @@
     </div>
   </div>
 </div>
+{/if}
 
 <style>
   .conv-alerts {

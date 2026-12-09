@@ -119,6 +119,9 @@ impl Files {
             .folder()
             .and_then(|dir| {
                 let mut files = kakiume_core::folder_dictionaries(dir).ok()?;
+                if let Ok(customs) = kakiume_core::folder_custom_dictionaries(dir) {
+                    files.extend(customs);
+                }
                 files.retain(|p| !kakiume_core::dictionary_is_disabled(p, dir, &disabled));
                 Some(files)
             })
@@ -557,6 +560,19 @@ pub async fn dictionary_has_pos(files: State<'_, Files>) -> Result<Option<bool>,
 
 // ---- the settings page ----
 
+pub(crate) fn open_path_in_os(path: &Path, text: bool) -> Result<(), String> {
+    let result = if cfg!(windows) {
+        std::process::Command::new(if text { "notepad.exe" } else { "explorer.exe" })
+            .arg(path)
+            .spawn()
+    } else {
+        std::process::Command::new("xdg-open").arg(path).spawn()
+    };
+    result
+        .map(|_| ())
+        .map_err(|error| format!("{}: {error}", path.display()))
+}
+
 /// Opens the settings folder (`folder`) or settings.jsonc (`file`) with the desktop's default program.
 #[tauri::command]
 pub fn open_settings(files: State<Files>, target: String) -> Result<(), String> {
@@ -570,16 +586,7 @@ pub fn open_settings(files: State<Files>, target: String) -> Result<(), String> 
     } else {
         path.parent().ok_or("設定フォルダーがわかりません")?
     };
-    let result = if cfg!(windows) {
-        std::process::Command::new(if text { "notepad.exe" } else { "explorer.exe" })
-            .arg(path)
-            .spawn()
-    } else {
-        std::process::Command::new("xdg-open").arg(path).spawn()
-    };
-    result
-        .map(|_| ())
-        .map_err(|error| format!("{}: {error}", path.display()))
+    open_path_in_os(path, text)
 }
 
 /// Ctrl+Shift+I: the web inspector.

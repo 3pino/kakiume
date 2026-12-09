@@ -55,7 +55,7 @@ Gt	＞
 
 ## 特殊キー
 
-`Space`、`Enter`、`Backspace`、`Escape`、`Up`、`Down`、`Left`、`Right`、`Henkan`、`Muhenkan`、`Intlbackslash`、`Yen`、`Tab`、`Delete`、`Home`、`End`、`Pageup`、`Pagedown`、`Insert`、`F1`～`F24`。
+`Space`、`Enter`、`Backspace`、`Escape`、`Up`、`Down`、`Left`、`Right`、`Henkan`、`Muhenkan`、`Zenhan`、`Intlbackslash`、`Yen`、`Tab`、`Delete`、`Home`、`End`、`Pageup`、`Pagedown`、`Insert`、`F1`～`F24`。
 
 単独Enterのbindingを外すと、Enterの解放後に次のキーを待てる。待機中の特殊キーは未確定文字列には表示されず、一致しないキーが続いた場合はEnterをアプリへ渡してから次のキーを処理する。`Intlbackslash` は配列から文字を得られない追加キーを表すコード。`Yen` は JIS 配列の「¥」キー。
 

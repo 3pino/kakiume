@@ -114,7 +114,7 @@ kakiume-dict add-pos ~/.kakiume/ipadic.kdict /path/to/ipadic-utf8 ~/.kakiume/ipa
 
 `settings.jsonc` の `conversion` と辞書・モデルを設定する画面。
 
-- **辞書とモデルの導入**: 「Mozc 最新辞書」のインストール／更新ボタンで `google/mozc` の最新 `src/data/dictionary_oss/` を取得して `dictionaries/mozc.kdict` をコンパイル・配置できる。「zenz v3.2 モデル（GGUF）」のインストールボタンで `zenz-v3.2-small-Q5_K_M.gguf` を `models/` へダウンロードして `conversion` に設定する（進捗表示つき）。単漢字・絵文字・顔文字・記号・読み修正（`google/mozc`）、英語読み（JMdict + CMUdict）、UT 辞書（基本・SudachiDict・NEologd・SKK/EDICT2/Canna）、漢方・生薬（KNApSAcK KAMPO）、医療・医薬品（万病・百薬）、インターネットミーム・サブカル辞書の取得・再取得・ON/OFF 切り替え（`disabled_dictionaries`）・削除は「設定」画面の「追加辞書」から行え、有効な `dictionaries/` フォルダー内の `.kdict` がすべて自動で読み込まれる（ユーザーが配置した `.kdict` も ON/OFF 可能）。
+- **辞書とモデルの導入・追加辞書・カスタム追加辞書**: 「Mozc 最新辞書」のインストール／更新ボタンで `google/mozc` の最新 `src/data/dictionary_oss/` を取得して `dictionaries/mozc.kdict` をコンパイル・配置できる。「zenz v3.2 モデル（GGUF）」のインストールボタンで `zenz-v3.2-small-Q5_K_M.gguf` を `models/` へダウンロードして `conversion` に設定する（進捗表示つき）。「追加辞書」ボタンからは別画面へ遷移し、単漢字・絵文字・顔文字・記号・読み修正（`google/mozc`）、英語読み（JMdict + CMUdict）、UT 辞書（基本・SudachiDict・NEologd・SKK/EDICT2/Canna）、漢方・生薬（KNApSAcK KAMPO）、医療・医薬品（万病・百薬）、インターネットミーム・サブカル辞書の取得・再取得・ON/OFF 切り替え（`disabled_dictionaries`）・削除を行える（いずれも「保存」を押して反映）。その下の「カスタム追加辞書」ボタンからも別画面へ遷移し、`custom-dictionaries/` フォルダー（未作成時は自動作成）内の自作 `.tsv` 辞書の追加（ファイル選択・ドラッグ＆ドロップ）・フォルダーを開く操作・ON/OFF 切り替え・削除を行える（「保存」を押して反映）。
 - **変換設定の編集**: `backend`（zenz / 辞書のみ）・`model`・`model_version`（v3.2）・`margin`・`threads`・`gpu_layers`・`inference_limit`・`candidates`・`live_window`・`live_context`・`english`・`numbers` を GUI で編集し、保存（Ctrl+S）で既存のコメントや他の設定を保ったまま `settings.jsonc` へ書き込んで IME へ反映する。
 
 ## ビルド

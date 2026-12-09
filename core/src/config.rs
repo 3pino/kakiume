@@ -31,6 +31,7 @@ pub const END_KEY: u32 = 0x11_000d;
 pub const PAGEUP_KEY: u32 = 0x11_000e;
 pub const PAGEDOWN_KEY: u32 = 0x11_000f;
 pub const INSERT_KEY: u32 = 0x11_0010;
+pub const ZENHAN_KEY: u32 = 0x11_0011;
 // The yen key of a JIS keyboard; the backslash key (ろ) types `\`.
 pub const YEN_KEY: u32 = 0x11_0030;
 pub const SHIFT_KEY: u32 = 0x11_0020;
@@ -150,6 +151,7 @@ pub(crate) const KEY_NAMES: &[(&str, u32)] = &[
     ("Pageup", PAGEUP_KEY),
     ("Pagedown", PAGEDOWN_KEY),
     ("Insert", INSERT_KEY),
+    ("Zenhan", ZENHAN_KEY),
     ("Shift", SHIFT_KEY),
     ("Ctrl", CTRL_KEY),
     ("Alt", ALT_KEY),
@@ -405,6 +407,7 @@ pub enum Command {
     DeleteAll,
     ImeOff,
     ImeOn,
+    ImeToggle,
     Katakana,
     Hiragana,
     HalfKatakana,
@@ -432,6 +435,7 @@ impl Command {
         (Self::DeleteAll, "delete_all"),
         (Self::ImeOff, "ime_off"),
         (Self::ImeOn, "ime_on"),
+        (Self::ImeToggle, "ime_toggle"),
         (Self::Katakana, "katakana"),
         (Self::Hiragana, "hiragana"),
         (Self::HalfKatakana, "half_katakana"),
@@ -574,6 +578,7 @@ pub struct Settings {
 enum DictFormat {
     Binary,
     Ipadic,
+    CustomTsv,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -608,6 +613,14 @@ impl DictPlan {
                     let mut dict = Dictionary::load_ipadic(path)?;
                     dict.restrict_scripts(self.english, self.numbers);
                     base.merge_owned(dict, &mut dirty)?;
+                }
+                (None, DictFormat::CustomTsv) => {
+                    let mut dict = Dictionary::empty_custom_base();
+                    dict.merge_custom_tsv(path, self.english, self.numbers, &mut dirty)?;
+                    primary = Some(dict);
+                }
+                (Some(base), DictFormat::CustomTsv) => {
+                    base.merge_custom_tsv(path, self.english, self.numbers, &mut dirty)?;
                 }
             }
         }
@@ -2667,9 +2680,13 @@ pub fn set_dictionary_enabled(path: &Path, setting: &str, enabled: bool) -> Resu
         return Err("dictionary name must not be empty".into());
     }
     let want_norm = normalized_rel(setting.trim());
+    let want_name = Path::new(&want_norm).file_name().and_then(|n| n.to_str());
     let matches_entry = |existing: &str| {
         let ex_norm = normalized_rel(existing.trim());
-        ex_norm == key || ex_norm == want_norm || disabled_key(&ex_norm) == key
+        ex_norm == key
+            || ex_norm == want_norm
+            || disabled_key(&ex_norm) == key
+            || (enabled && !ex_norm.contains('/') && want_name == Some(ex_norm.as_str()))
     };
     let mut list = disabled_dictionaries(path)?;
     if enabled {
@@ -2710,17 +2727,14 @@ fn parse_disabled_dictionaries(settings: &Table) -> Result<Vec<String>, String> 
     }
 }
 
-/// Returns all `.kdict` files in `base.join("dictionaries")`, ordered with
-/// `mozc.kdict` first (if present) followed by remaining files sorted by name.
-pub fn folder_dictionaries(base: &Path) -> Result<Vec<PathBuf>, String> {
-    let dir = base.join("dictionaries");
+fn sorted_folder_files(dir: &Path, extension: &str) -> Result<Vec<PathBuf>, String> {
     if !dir.exists() {
         return Ok(Vec::new());
     }
     if !dir.is_dir() {
         return Err(format!("{}: must be a directory", dir.display()));
     }
-    let mut files: Vec<PathBuf> = fs::read_dir(&dir)
+    let mut files: Vec<PathBuf> = fs::read_dir(dir)
         .map_err(|e| format!("{}: {e}", dir.display()))?
         .filter_map(|entry| entry.ok())
         .map(|entry| entry.path())
@@ -2730,18 +2744,35 @@ pub fn folder_dictionaries(base: &Path) -> Result<Vec<PathBuf>, String> {
                     !name.starts_with('.')
                         && path
                             .extension()
-                            .is_some_and(|e| e.eq_ignore_ascii_case("kdict"))
+                            .is_some_and(|e| e.eq_ignore_ascii_case(extension))
                 })
         })
         .collect();
     files.sort_by(|a, b| {
         let a_name = a.file_name().and_then(|n| n.to_str()).unwrap_or("");
         let b_name = b.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        let a_mozc = a_name == "mozc.kdict";
-        let b_mozc = b_name == "mozc.kdict";
-        b_mozc.cmp(&a_mozc).then_with(|| a_name.cmp(b_name))
+        a_name.cmp(b_name)
     });
     Ok(files)
+}
+
+/// Returns all `.kdict` files in `base.join("dictionaries")`, ordered with
+/// `mozc.kdict` first (if present) followed by remaining files sorted by name.
+pub fn folder_dictionaries(base: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut files = sorted_folder_files(&base.join("dictionaries"), "kdict")?;
+    if let Some(pos) = files
+        .iter()
+        .position(|p| p.file_name().is_some_and(|n| n == "mozc.kdict"))
+    {
+        let mozc = files.remove(pos);
+        files.insert(0, mozc);
+    }
+    Ok(files)
+}
+
+/// Returns all `.tsv` files in `base.join("custom-dictionaries")`, sorted by name.
+pub fn folder_custom_dictionaries(base: &Path) -> Result<Vec<PathBuf>, String> {
+    sorted_folder_files(&base.join("custom-dictionaries"), "tsv")
 }
 
 /// Reads only the file locations from settings.jsonc; never loads dictionaries
@@ -2759,6 +2790,15 @@ pub fn personal_files(path: &Path) -> Result<PersonalFiles, String> {
         .iter()
         .map(|p| fs::canonicalize(p).unwrap_or_else(|_| p.clone()))
         .collect();
+    for path in folder_custom_dictionaries(base)? {
+        if dictionary_is_disabled(&path, base, &disabled) {
+            continue;
+        }
+        let key = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        if seen.insert(key) {
+            dictionaries.push(path);
+        }
+    }
     if let Value::Table(list) = settings
         .get::<Value>("dictionaries")
         .map_err(|e| e.to_string())?
@@ -3042,6 +3082,15 @@ fn load_with_options(
             let mozc = sources.remove(idx);
             sources.insert(0, mozc);
         }
+    }
+    for custom_path in folder_custom_dictionaries(base)? {
+        if dictionary_is_disabled(&custom_path, base, &disabled) {
+            continue;
+        }
+        if lazy {
+            fs::metadata(&custom_path).map_err(|e| format!("{}: {e}", custom_path.display()))?;
+        }
+        sources.push((DictFormat::CustomTsv, custom_path));
     }
     let plan = DictPlan {
         sources,
@@ -3803,6 +3852,30 @@ mod tests {
             personal_files(&path).unwrap().dictionaries,
             vec![dict_dir.join("mozc.kdict"), dict_dir.join("a-extra.kdict")]
         );
+        // Custom TSV dictionaries in `custom-dictionaries/` are auto-loaded and toggled via `disabled_dictionaries`.
+        let custom_dir = dir.join("custom-dictionaries");
+        fs::create_dir_all(&custom_dir).unwrap();
+        let custom_tsv = custom_dir.join("words.tsv");
+        fs::write(&custom_tsv, "かすたむ\tカスタム単語\n").unwrap();
+        let with_custom = load(&path, false).unwrap().dictionary.unwrap();
+        assert_eq!(with_custom.candidates("かすたむ", 9)[0], "カスタム単語");
+        assert_eq!(
+            personal_files(&path).unwrap().dictionaries,
+            vec![
+                dict_dir.join("mozc.kdict"),
+                dict_dir.join("a-extra.kdict"),
+                custom_tsv.clone(),
+            ]
+        );
+        set_dictionary_enabled(&path, "custom-dictionaries/words.tsv", false).unwrap();
+        assert_eq!(
+            disabled_dictionaries(&path).unwrap(),
+            vec!["custom-dictionaries/words.tsv".to_owned()]
+        );
+        let custom_disabled = load(&path, false).unwrap().dictionary.unwrap();
+        assert!(!custom_disabled.words.contains_key("かすたむ"));
+        set_dictionary_enabled(&path, "custom-dictionaries/words.tsv", true).unwrap();
+        assert!(disabled_dictionaries(&path).unwrap().is_empty());
         fs::write(dir.join("loop.lua"), "while true do end").unwrap();
         fs::write(&path, "{\"romaji\": \"empty.tsv\", \"keyevent\": \"loop.lua\"}").unwrap();
         assert!(load(&path, false)

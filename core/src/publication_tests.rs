@@ -281,6 +281,30 @@ fn ime_off_discards_all_input_and_inflight_replies_without_committing() {
 }
 
 #[test]
+fn zenhan_toggles_ime_and_discards_active_input_and_conversion() {
+    let mut ctx = KakiumeContext::with_settings(Arc::new(config::test_settings().unwrap()));
+    text(&mut ctx, "ka");
+    assert_eq!(ctx.preedit(), "か");
+    let off = command(&mut ctx, config::ZENHAN_KEY, 0);
+    assert!(off.consumed && off.commit.is_empty() && off.preedit.is_empty());
+    assert!(!ctx.ime_enabled);
+
+    let on = command(&mut ctx, config::ZENHAN_KEY, 0);
+    assert!(on.consumed && ctx.ime_enabled && on.preedit.is_empty());
+
+    // Also discards and switches off when conversion is active.
+    text(&mut ctx, "koko");
+    let conv = command(&mut ctx, b' ' as u32, 0);
+    assert!(!conv.candidates.is_empty() && ctx.in_conversion());
+    let off_conv = command(&mut ctx, config::ZENHAN_KEY, 0);
+    assert!(off_conv.consumed && off_conv.commit.is_empty() && off_conv.preedit.is_empty());
+    assert!(!ctx.ime_enabled && !ctx.in_conversion());
+
+    let back_on = command(&mut ctx, config::ZENHAN_KEY, 0);
+    assert!(back_on.consumed && ctx.ime_enabled);
+}
+
+#[test]
 fn off_state_skips_all_lua_callbacks_including_the_activation_stroke() {
     let mut settings = config::test_settings().unwrap();
     settings.key_script = Some(config::KeyScript {

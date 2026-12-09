@@ -14,7 +14,8 @@ pub mod userdict;
 pub use config::{
     add_binary_dictionary, check_romaji, check_symbols, clear_setting,
     configured_binary_dictionaries, conversion_settings, default_path, default_symbols,
-    dictionary_is_disabled, disabled_dictionaries, folder_dictionaries, key_names, personal_files,
+    dictionary_is_disabled, disabled_dictionaries, folder_custom_dictionaries,
+    folder_dictionaries, key_names, personal_files,
     remove_binary_dictionary, save_conversion_settings, set_dictionary_enabled, set_setting,
     set_setting_json, upsert_binary_dictionary, ConversionSettings, PersonalFiles,
 };

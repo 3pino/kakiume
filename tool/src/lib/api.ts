@@ -100,6 +100,15 @@ export type CustomDictionary = {
   resolvedPath: string;
   enabled: boolean;
 };
+export type CustomTsvInput = {
+  path?: string;
+  name?: string;
+  content?: string;
+};
+export type CustomTsvInfo = {
+  name: string;
+  entries: number;
+};
 export type ConversionPageState = {
   settingsPath: string | null;
   settingsExists: boolean;
@@ -107,6 +116,7 @@ export type ConversionPageState = {
   dictionaryPath: string | null;
   dictionaryExists: boolean;
   dictionaryHasPos: boolean | null;
+  customDictionariesDir?: string | null;
   extraDictionaries: ExtraDictionary[];
   customDictionaries?: CustomDictionary[];
   options: ConversionOptions;
@@ -169,6 +179,12 @@ export const api = {
     invoke<ConversionPageState>('conversion_remove_extra_dictionary', { id }),
   conversionSetDictionaryEnabled: (target: string, enabled: boolean) =>
     invoke<ConversionPageState>('conversion_set_dictionary_enabled', { target, enabled }),
+  conversionValidateCustomTsv: (input: CustomTsvInput) =>
+    invoke<CustomTsvInfo>('conversion_validate_custom_tsv', { input }),
+  conversionSaveCustomDictionaries: (adds: CustomTsvInput[], removals: string[]) =>
+    invoke<ConversionPageState>('conversion_save_custom_dictionaries', { adds, removals }),
+  conversionOpenCustomDictionariesFolder: () =>
+    invoke<void>('conversion_open_custom_dictionaries_folder'),
   conversionInstallZenz: (variant: ConversionModelVersion) =>
     invoke<ConversionPageState>('conversion_install_zenz', { variant }),
   /**
