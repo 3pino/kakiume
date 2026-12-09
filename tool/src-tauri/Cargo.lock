@@ -2048,7 +2048,7 @@ dependencies = [
 
 [[package]]
 name = "kakiume-tool"
-version = "0.10.8"
+version = "0.10.9"
 dependencies = [
  "bzip2-rs",
  "encoding_rs",
@@ -2069,7 +2069,7 @@ dependencies = [
 
 [[package]]
 name = "kakiume_core"
-version = "0.10.8"
+version = "0.10.9"
 dependencies = [
  "mlua",
  "serde_json",
