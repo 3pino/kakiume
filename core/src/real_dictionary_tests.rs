@@ -249,28 +249,40 @@ fn resegment_candidates_with_real_dictionary() {
             ctx.segment_label(),
             &ctx.candidates()[..ctx.candidates().len().min(10)]
         );
-        if romaji == "kokodehakimonowo" {
+        if romaji == "kurumadematsu" {
             let alt = ctx
                 .candidates()
                 .iter()
-                .position(|c| c == "ここで履き物を" || c == "ここで履物を")
-                .expect("expected ここで履き物を / ここで履物を");
+                .position(|c| c == "来る")
+                .expect("expected 来る");
             while ctx.selected() != alt {
                 ctx.execute_command(Command::CandidateNext, &mut commit);
             }
-            println!(
-                "  after selecting alt: preedit={} span={:?} label={}",
-                ctx.preedit(),
-                ctx.focused_span(),
-                ctx.segment_label()
-            );
+            assert_eq!(ctx.preedit(), "来るまで待つ");
+            assert_eq!(ctx.focused_span(), (0, "来る".len()));
+            assert_eq!(ctx.segment_label(), "【くる】｜まで｜まつ");
             ctx.execute_command(Command::FocusNext, &mut commit);
-            println!(
-                "  after FocusNext: focus={} readings={:?} candidates={:?}",
-                ctx.focused_segment,
-                ctx.segments.iter().map(|s| s.reading.as_str()).collect::<Vec<_>>(),
-                ctx.candidates()
+            assert_eq!(ctx.focused_segment, 1);
+            assert_eq!(
+                ctx.segments
+                    .iter()
+                    .map(|s| s.reading.as_str())
+                    .collect::<Vec<_>>(),
+                ["くる", "まで", "まつ"]
             );
+        } else if romaji == "hashi" {
+            assert!(ctx.candidates().iter().any(|c| c == "橋"));
+        } else if romaji == "kokodehakimonowo" {
+            let ha_idx = ctx
+                .segments
+                .iter()
+                .position(|s| s.reading == "は")
+                .expect("expected は segment");
+            while ctx.focused_segment != ha_idx {
+                ctx.execute_command(Command::FocusNext, &mut commit);
+            }
+            assert!(ctx.candidates().iter().any(|c| c == "履き物"));
+            assert!(!ctx.candidates().iter().any(|c| c == "履き物を"));
         }
     }
 }

@@ -671,16 +671,18 @@ fn tail_resegmentation_previews_and_materializes_on_focus_move_commit_and_script
     let out = command(&mut ctx, b' ' as u32, 0);
     assert_eq!(out.preedit, "ここでは着物を");
     assert_eq!(out.candidates[0], "ここでは");
+    assert!(!out.candidates.iter().any(|c| c == "ここで履物を"));
     let alt = out
         .candidates
         .iter()
-        .position(|c| c == "ここで履物を")
-        .expect("expected tail resegmentation candidate");
+        .position(|c| c == "ここで")
+        .expect("expected first-clause resegmentation candidate");
     for _ in 0..alt {
         command(&mut ctx, b' ' as u32, 0);
     }
     assert_eq!(ctx.preedit(), "ここで履物を");
-    assert_eq!(ctx.focused_span(), (0, "ここで履物を".len()));
+    assert_eq!(ctx.focused_span(), (0, "ここで".len()));
+    assert_eq!(ctx.segment_label(), "【ここで】｜はきものを");
     // Cycling past the tail candidate and back preserves the popup list.
     command(&mut ctx, b' ' as u32, 0);
     command(&mut ctx, config::UP_KEY, 0);
@@ -718,20 +720,18 @@ fn tail_resegmentation_previews_and_materializes_on_focus_move_commit_and_script
     assert_eq!(ctx.preedit(), "昨日ここでは着物を");
     let right = command(&mut ctx, config::RIGHT_KEY, 0);
     assert_eq!(ctx.focused_segment, 1);
+    assert!(!right.candidates.iter().any(|c| c == "ここで履物を"));
     let alt = right
         .candidates
         .iter()
-        .position(|c| c == "ここで履物を")
+        .position(|c| c == "ここで")
         .unwrap();
     for _ in 0..alt {
         command(&mut ctx, b' ' as u32, 0);
     }
     assert_eq!(ctx.preedit(), "昨日ここで履物を");
-    assert_eq!(ctx.segment_label(), "きのう｜【ここではきものを】");
-    assert_eq!(
-        ctx.focused_span(),
-        ("昨日".len(), "ここで履物を".len())
-    );
+    assert_eq!(ctx.segment_label(), "きのう｜【ここで】｜はきものを");
+    assert_eq!(ctx.focused_span(), ("昨日".len(), "ここで".len()));
     assert_eq!(command(&mut ctx, config::ENTER_KEY, 0).commit, "昨日ここで履物を");
     assert!(store.index().following("ここで", "ここで").iter().any(|p| p.surface == "履物を"));
 
@@ -747,7 +747,7 @@ fn tail_resegmentation_previews_and_materializes_on_focus_move_commit_and_script
     let alt = out
         .candidates
         .iter()
-        .position(|c| c == "ここで履物を")
+        .position(|c| c == "ここで")
         .unwrap();
     for _ in 0..alt {
         command(&mut ctx, b' ' as u32, 0);

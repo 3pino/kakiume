@@ -42,7 +42,7 @@ pub(super) struct ConversionSegment {
     // A surface that is not learned when committed: one removed from history
     // in this conversion, or an alphabet / half-width katakana rendering.
     pub(super) unlearned: Option<String>,
-    // Whole-tail resegmentation candidates starting at this segment, keyed by surface.
+    // Resegmentation plans starting at this segment, keyed by the first clause surface.
     pub(super) tail_plans: HashMap<String, TailPlan>,
 }
 
@@ -494,13 +494,15 @@ impl KakiumeContext {
     }
 
     pub(super) fn conversion_text(&self) -> String {
-        if let Some((end, _)) = self.tail_plan_at(self.focused_segment) {
+        if let Some((end, plan)) = self.tail_plan_at(self.focused_segment) {
             let focus = self.focused_segment;
             let mut text: String = self.segments[..focus]
                 .iter()
                 .map(|segment| segment.candidates[segment.selected].as_str())
                 .collect();
-            text.push_str(&self.segments[focus].candidates[self.segments[focus].selected]);
+            for clause in &plan.clauses {
+                text.push_str(&clause.surface);
+            }
             for segment in &self.segments[end..] {
                 text.push_str(&segment.candidates[segment.selected]);
             }
@@ -546,14 +548,20 @@ impl KakiumeContext {
     pub(super) fn segment_label(&self) -> String {
         if let Some((end, plan)) = self.tail_plan_at(self.focused_segment) {
             let focus = self.focused_segment;
-            if focus + 1 + (self.segments.len() - end) < 2 {
+            if focus + plan.clauses.len() + (self.segments.len() - end) < 2 {
                 return String::new();
             }
             let mut parts: Vec<String> = self.segments[..focus]
                 .iter()
                 .map(|segment| segment.reading.clone())
                 .collect();
-            parts.push(format!("【{}】", plan.reading));
+            for (offset, clause) in plan.clauses.iter().enumerate() {
+                if offset == 0 {
+                    parts.push(format!("【{}】", clause.reading));
+                } else {
+                    parts.push(clause.reading.clone());
+                }
+            }
             parts.extend(self.segments[end..].iter().map(|s| s.reading.clone()));
             return parts.join("｜");
         }
@@ -972,6 +980,9 @@ impl KakiumeContext {
                     // (a resized or moved one). Publish the whole list once.
                     segment.candidates = candidates;
                     segment.trim_candidates(self.settings.conversion.candidates);
+                    segment
+                        .tail_plans
+                        .retain(|surface, _| segment.candidates.contains(surface));
                     segment.selected = 0;
                     segment.ranked = true;
                 }
@@ -1160,16 +1171,8 @@ impl KakiumeContext {
         if end >= index + 2 {
             if let Some(dict) = self.settings.wait_dictionary() {
                 let tail_reading = self.tail_reading(index, end);
-                let mut current_cuts = Vec::with_capacity(end - index - 1);
-                let mut offset = 0usize;
-                for seg in &self.segments[index..end - 1] {
-                    offset += seg.reading.chars().count();
-                    current_cuts.push(offset);
-                }
-                let current_tail_text: String = self.segments[index..end]
-                    .iter()
-                    .map(|seg| seg.candidates[seg.selected].as_str())
-                    .collect();
+                let current_first_reading = self.segments[index].reading.as_str();
+                let current_first_len = current_first_reading.chars().count();
                 let learned = self.learned();
                 let user = self.user_words();
                 let before = self.clause_before(index);
@@ -1188,16 +1191,10 @@ impl KakiumeContext {
                 for path in search::resegment_paths(
                     lexicon,
                     &tail_reading,
-                    &current_cuts,
+                    current_first_len,
                     MAX_RESEGMENTS,
                     RESEGMENT_MAX_COST_DELTA,
                 ) {
-                    if path.text == current_tail_text
-                        || candidates.contains(&path.text)
-                        || tail_plans.contains_key(&path.text)
-                    {
-                        continue;
-                    }
                     let mut spans: Vec<(usize, usize, String)> = Vec::new();
                     for piece in path.pieces {
                         if !piece.boundary_before && !spans.is_empty() {
@@ -1215,12 +1212,19 @@ impl KakiumeContext {
                             surface,
                         })
                         .collect();
-                    if clauses.is_empty() {
+                    let Some(first) = clauses.first() else {
+                        continue;
+                    };
+                    let first_surface = first.surface.clone();
+                    if first.reading == current_first_reading
+                        || candidates.contains(&first_surface)
+                        || tail_plans.contains_key(&first_surface)
+                    {
                         continue;
                     }
-                    added.push(path.text.clone());
+                    added.push(first_surface.clone());
                     tail_plans.insert(
-                        path.text,
+                        first_surface,
                         TailPlan {
                             reading: tail_reading.clone(),
                             clauses,

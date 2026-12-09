@@ -190,20 +190,26 @@ struct Constraints<'a> {
     focus: Option<(usize, usize)>,
     protected: Option<&'a crate::restructure::Prepared>,
     exact: bool,
-    resegment: Option<Resegment<'a>>,
+    resegment: Option<Resegment>,
 }
 
-struct Resegment<'a> {
-    excluded_cuts: &'a [usize],
+struct Resegment {
+    current_first_len: usize,
     max_cost_delta: i64,
 }
 
-fn clause_cuts(pieces: &[Piece]) -> Vec<usize> {
-    pieces
-        .iter()
-        .enumerate()
-        .filter_map(|(i, piece)| (i > 0 && piece.boundary_before).then_some(piece.start))
-        .collect()
+fn first_clause(pieces: &[Piece]) -> Option<(usize, String)> {
+    let first = pieces.first()?;
+    let mut end = first.end;
+    let mut surface = first.text.clone();
+    for piece in &pieces[1..] {
+        if piece.boundary_before {
+            break;
+        }
+        end = piece.end;
+        surface.push_str(&piece.text);
+    }
+    Some((end, surface))
 }
 
 /// Rank a focused normal segment by the cheapest full path through surrounding
@@ -383,13 +389,13 @@ pub(crate) fn protected_paths<'a>(
     )
 }
 
-/// Searches whole-reading paths whose clause boundaries differ from
-/// `current_cuts`, keeping at most one cheapest candidate per distinct
-/// boundary sequence within `max_cost_delta` of the best path.
+/// Searches whole-reading paths whose first clause differs in length from
+/// `current_first_len`, keeping at most one cheapest tail per distinct first
+/// clause surface within `max_cost_delta` of the best path.
 pub(crate) fn resegment_paths<'a>(
     lexicon: impl Into<Lexicon<'a>>,
     reading: &str,
-    current_cuts: &[usize],
+    current_first_len: usize,
     limit: usize,
     max_cost_delta: i64,
 ) -> Vec<Candidate> {
@@ -398,7 +404,7 @@ pub(crate) fn resegment_paths<'a>(
     }
     let constraints = Constraints {
         resegment: Some(Resegment {
-            excluded_cuts: current_cuts,
+            current_first_len,
             max_cost_delta,
         }),
         ..Default::default()
@@ -823,7 +829,6 @@ fn search_paths(
     queue.push(Reverse((nodes[eos].forward, 0usize)));
     let mut result = Vec::new();
     let mut unique = HashSet::new();
-    let mut seen_cuts: HashSet<Vec<usize>> = HashSet::new();
     let max_states = if constraints.resegment.is_some() {
         20_000
     } else {
@@ -861,17 +866,15 @@ fn search_paths(
                 cursor = states[id].next;
             }
             if let Some(reseg) = &constraints.resegment {
-                let cuts = clause_cuts(&pieces);
-                if cuts != reseg.excluded_cuts
-                    && seen_cuts.insert(cuts)
-                    && unique.insert(surface.clone())
-                {
-                    result.push(Candidate {
-                        text: surface,
-                        pieces,
-                    });
-                    if result.len() >= limit {
-                        break;
+                if let Some((first_end, first_surface)) = first_clause(&pieces) {
+                    if first_end != reseg.current_first_len && unique.insert(first_surface) {
+                        result.push(Candidate {
+                            text: surface,
+                            pieces,
+                        });
+                        if result.len() >= limit {
+                            break;
+                        }
                     }
                 }
             } else {
@@ -1186,7 +1189,7 @@ mod tests {
     }
 
     #[test]
-    fn resegment_paths_returns_cheapest_candidate_per_distinct_segmentation() {
+    fn resegment_paths_returns_cheapest_tail_per_distinct_first_clause() {
         let word = |surface: &str, cost| Word {
             surface: surface.into(),
             left: 1,
@@ -1199,8 +1202,11 @@ mod tests {
         for (reading, words) in [
             ("ここでは", vec![word("ここでは", 100), word("個々では", 150)]),
             ("きものを", vec![word("着物を", 100), word("木物を", 120)]),
-            ("ここで", vec![word("ここで", 120), word("個々で", 180)]),
-            ("はきものを", vec![word("履物を", 130), word("履き物を", 140)]),
+            ("ここで", vec![word("ここで", 120)]),
+            ("はきものを", vec![word("履物を", 130)]),
+            // Alternate tail sharing the same first clause "ここで": should be deduped.
+            ("はきもの", vec![word("履き物", 140)]),
+            ("を", vec![word("を", 50)]),
             // Too expensive compared to best path (delta > 1_000): should be pruned.
             ("ここではき", vec![word("ここでは木", 5_000)]),
             ("ものを", vec![word("者を", 5_000)]),
@@ -1208,10 +1214,10 @@ mod tests {
             dict.max_reading = dict.max_reading.max(reading.len());
             dict.words.insert(reading.into(), words);
         }
-        // Current cuts [4] matches "ここでは | きものを".
-        let alts = resegment_paths(&dict, "ここではきものを", &[4], 4, 1_000);
+        // Current first clause length is 4 ("ここでは"): same-length heads and
+        // duplicate first-clause surfaces ("ここで") are excluded, returning one cheapest tail.
+        let alts = resegment_paths(&dict, "ここではきものを", 4, 4, 1_000);
         let texts: Vec<_> = alts.iter().map(|c| c.text.as_str()).collect();
-        // Only the cheapest representative for cuts [3] is returned; [4] and >delta are excluded.
         assert_eq!(texts, ["ここで履物を"]);
     }
 }
