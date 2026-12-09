@@ -214,6 +214,68 @@ fn reading_romaji(r: &str) -> String {
 }
 
 #[test]
+#[ignore = "set KAKIUME_TEST_DICTIONARY to an existing Mozc .kdict"]
+fn resegment_candidates_with_real_dictionary() {
+    let path = std::env::var_os("KAKIUME_TEST_DICTIONARY")
+        .expect("KAKIUME_TEST_DICTIONARY must point to an existing .kdict");
+    let dict = Dictionary::load_compiled(Path::new(&path)).unwrap();
+    let mut settings = config::test_settings().unwrap();
+    settings.dictionary = Some(dict);
+    settings.conversion.backend = neural::Backend::Dictionary;
+    let settings = Arc::new(settings);
+    for romaji in [
+        "kokodehakimonowo",
+        "karehashitteiru",
+        "kurumadematsu",
+        "kinoukokodehakimonowokatta",
+        "watashinonamaeha",
+        "kyouhaiitenki",
+        "hashi",
+    ] {
+        let mut ctx = KakiumeContext::with_settings(settings.clone());
+        for ch in romaji.chars() {
+            ctx.handle(&KakiumeKeyEvent {
+                kind: TEXT,
+                codepoint: ch as u32,
+                modifiers: 0,
+            });
+        }
+        let mut commit = String::new();
+        ctx.execute_command(Command::Convert, &mut commit);
+        settle_conversion(&mut ctx);
+        println!(
+            "{romaji}: preedit={} | label={} | candidates={:?}",
+            ctx.preedit(),
+            ctx.segment_label(),
+            &ctx.candidates()[..ctx.candidates().len().min(10)]
+        );
+        if romaji == "kokodehakimonowo" {
+            let alt = ctx
+                .candidates()
+                .iter()
+                .position(|c| c == "ここで履き物を" || c == "ここで履物を")
+                .expect("expected ここで履き物を / ここで履物を");
+            while ctx.selected() != alt {
+                ctx.execute_command(Command::CandidateNext, &mut commit);
+            }
+            println!(
+                "  after selecting alt: preedit={} span={:?} label={}",
+                ctx.preedit(),
+                ctx.focused_span(),
+                ctx.segment_label()
+            );
+            ctx.execute_command(Command::FocusNext, &mut commit);
+            println!(
+                "  after FocusNext: focus={} readings={:?} candidates={:?}",
+                ctx.focused_segment,
+                ctx.segments.iter().map(|s| s.reading.as_str()).collect::<Vec<_>>(),
+                ctx.candidates()
+            );
+        }
+    }
+}
+
+#[test]
 #[ignore]
 fn temporary_has_pos() {
     println!(

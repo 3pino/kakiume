@@ -634,3 +634,124 @@ fn backspace_keeps_the_clauses_whose_readings_still_match() {
     assert_eq!(ctx.live_input().0.text(), "はしをわた");
     assert!(ctx.live_preview.is_some());
 }
+
+#[test]
+fn tail_resegmentation_previews_and_materializes_on_focus_move_commit_and_script_switch() {
+    let build_dict = || {
+        let mut dict = Dictionary::default();
+        dict.left_count = 2;
+        dict.matrix = vec![0; 4];
+        let word = |surface: &str, cost| Word {
+            surface: surface.into(),
+            left: 1,
+            right: 1,
+            cost,
+        };
+        for (reading, words) in [
+            ("きのう", vec![word("昨日", 90), word("機能", 120)]),
+            ("ここでは", vec![word("ここでは", 100), word("個々では", 150), word("此処では", 180)]),
+            ("きものを", vec![word("着物を", 100), word("木物を", 130)]),
+            ("ここで", vec![word("ここで", 120), word("個々で", 180)]),
+            ("はきものを", vec![word("履物を", 130), word("履き物を", 140)]),
+        ] {
+            dict.max_reading = dict.max_reading.max(reading.len());
+            dict.words.insert(reading.into(), words);
+        }
+        dict
+    };
+
+    // 1. Selecting an alternative segmentation from segment 0 previews cleanly and
+    //    materializes on FocusNext so segment 1 edits the newly split clause.
+    let mut settings = config::test_settings().unwrap();
+    settings.dictionary = Some(build_dict());
+    settings.conversion.backend = neural::Backend::Dictionary;
+    let mut ctx = KakiumeContext::with_settings(Arc::new(settings));
+    text(&mut ctx, "kokodehakimonowo");
+    drain(&mut ctx);
+    let out = command(&mut ctx, b' ' as u32, 0);
+    assert_eq!(out.preedit, "ここでは着物を");
+    assert_eq!(out.candidates[0], "ここでは");
+    let alt = out
+        .candidates
+        .iter()
+        .position(|c| c == "ここで履物を")
+        .expect("expected tail resegmentation candidate");
+    for _ in 0..alt {
+        command(&mut ctx, b' ' as u32, 0);
+    }
+    assert_eq!(ctx.preedit(), "ここで履物を");
+    assert_eq!(ctx.focused_span(), (0, "ここで履物を".len()));
+    // Cycling past the tail candidate and back preserves the popup list.
+    command(&mut ctx, b' ' as u32, 0);
+    command(&mut ctx, config::UP_KEY, 0);
+    assert_eq!(ctx.preedit(), "ここで履物を");
+
+    let next = command(&mut ctx, config::RIGHT_KEY, 0);
+    assert_eq!(ctx.focused_segment, 1);
+    assert_eq!(
+        ctx.segments
+            .iter()
+            .map(|s| s.reading.as_str())
+            .collect::<Vec<_>>(),
+        ["ここで", "はきものを"]
+    );
+    assert_eq!(ctx.segments[0].candidates[ctx.segments[0].selected], "ここで");
+    assert_eq!(next.candidates[next.selected], "履物を");
+    assert!(next.candidates.contains(&"履き物を".into()));
+
+    // Committing after picking another surface on segment 1 yields the combined result.
+    command(&mut ctx, b' ' as u32, 0);
+    assert_eq!(ctx.preedit(), "ここで履き物を");
+    assert_eq!(command(&mut ctx, config::ENTER_KEY, 0).commit, "ここで履き物を");
+
+    // 2. Works from a middle focused segment (segments[1..]), preserves earlier segments,
+    //    records resegmented clauses to learning, and leaves fixed barriers untouched.
+    let store = Arc::new(learning::Store::memory(2.0));
+    let mut settings = config::test_settings().unwrap();
+    settings.dictionary = Some(build_dict());
+    settings.conversion.backend = neural::Backend::Dictionary;
+    settings.learning = Some(store.clone());
+    let mut ctx = KakiumeContext::with_settings(Arc::new(settings));
+    text(&mut ctx, "kinoukokodehakimonowo");
+    drain(&mut ctx);
+    command(&mut ctx, b' ' as u32, 0);
+    assert_eq!(ctx.preedit(), "昨日ここでは着物を");
+    let right = command(&mut ctx, config::RIGHT_KEY, 0);
+    assert_eq!(ctx.focused_segment, 1);
+    let alt = right
+        .candidates
+        .iter()
+        .position(|c| c == "ここで履物を")
+        .unwrap();
+    for _ in 0..alt {
+        command(&mut ctx, b' ' as u32, 0);
+    }
+    assert_eq!(ctx.preedit(), "昨日ここで履物を");
+    assert_eq!(ctx.segment_label(), "きのう｜【ここではきものを】");
+    assert_eq!(
+        ctx.focused_span(),
+        ("昨日".len(), "ここで履物を".len())
+    );
+    assert_eq!(command(&mut ctx, config::ENTER_KEY, 0).commit, "昨日ここで履物を");
+    assert!(store.index().following("ここで", "ここで").iter().any(|p| p.surface == "履物を"));
+
+    // 3. Katakana command while previewing a tail candidate materializes the split first
+    //    and converts the focused first clause into katakana.
+    let mut settings = config::test_settings().unwrap();
+    settings.dictionary = Some(build_dict());
+    settings.conversion.backend = neural::Backend::Dictionary;
+    let mut ctx = KakiumeContext::with_settings(Arc::new(settings));
+    text(&mut ctx, "kokodehakimonowo");
+    drain(&mut ctx);
+    let out = command(&mut ctx, b' ' as u32, 0);
+    let alt = out
+        .candidates
+        .iter()
+        .position(|c| c == "ここで履物を")
+        .unwrap();
+    for _ in 0..alt {
+        command(&mut ctx, b' ' as u32, 0);
+    }
+    assert!(ctx.execute_command(Command::Katakana, &mut String::new()));
+    assert_eq!(ctx.preedit(), "ココデ履物を");
+}

@@ -4,8 +4,24 @@ use crate::{
     input::{render, render_input, render_with_pending, InputRun, InputText},
     last_error, learning, neural, restructure, search, KakiumeContext, Output,
 };
+use std::collections::HashMap;
 use std::ffi::CString;
 use std::sync::Arc;
+
+const MAX_RESEGMENTS: usize = 3;
+const RESEGMENT_MAX_COST_DELTA: i64 = 2_500;
+
+#[derive(Clone, Debug)]
+pub(super) struct TailClause {
+    pub(super) reading: String,
+    pub(super) surface: String,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct TailPlan {
+    pub(super) reading: String,
+    pub(super) clauses: Vec<TailClause>,
+}
 
 #[derive(Clone, Debug)]
 pub(super) struct ConversionSegment {
@@ -26,6 +42,8 @@ pub(super) struct ConversionSegment {
     // A surface that is not learned when committed: one removed from history
     // in this conversion, or an alphabet / half-width katakana rendering.
     pub(super) unlearned: Option<String>,
+    // Whole-tail resegmentation candidates starting at this segment, keyed by surface.
+    pub(super) tail_plans: HashMap<String, TailPlan>,
 }
 
 // A clause chosen among conversions, as opposed to the user's own spelling.
@@ -255,6 +273,13 @@ fn alphabet_forms(romaji: &str, half: bool) -> [String; 3] {
     ]
 }
 
+fn plain_segment(segment: &ConversionSegment) -> bool {
+    !segment.fixed
+        && segment.source.is_none()
+        && segment.alternatives.is_empty()
+        && crate::config::contains_japanese(&segment.reading)
+}
+
 fn input_segment(run: InputRun) -> ConversionSegment {
     ConversionSegment {
         fixed: run.fixed,
@@ -276,6 +301,7 @@ fn input_segment(run: InputRun) -> ConversionSegment {
         alternatives: run.alternatives,
         selected: 0,
         unlearned: None,
+        tail_plans: HashMap::new(),
     }
 }
 
@@ -302,10 +328,16 @@ fn source_segment(
         candidates: vec![prepared.literal().to_owned()],
         selected: 0,
         unlearned: None,
+        tail_plans: HashMap::new(),
     }
 }
 
 impl ConversionSegment {
+    fn selected_tail(&self) -> Option<&TailPlan> {
+        self.candidates
+            .get(self.selected)
+            .and_then(|surface| self.tail_plans.get(surface))
+    }
     fn trim_candidates(&mut self, limit: usize) {
         let fallback = self
             .source
@@ -316,7 +348,10 @@ impl ConversionSegment {
                 .rev()
                 .find(|&i| self.candidates[i] != fallback)
                 .unwrap_or(self.candidates.len() - 1);
-            self.candidates.remove(discard);
+            let removed = self.candidates.remove(discard);
+            if !self.candidates.contains(&removed) {
+                self.tail_plans.remove(&removed);
+            }
         }
     }
     fn focusable(&self) -> bool {
@@ -405,7 +440,72 @@ impl KakiumeContext {
             .map_or(0, |segment| segment.selected)
     }
 
+    fn resegment_tail_end(&self, index: usize) -> usize {
+        if !self.segments.get(index).is_some_and(plain_segment) {
+            return (index + 1).min(self.segments.len());
+        }
+        let mut end = index + 1;
+        while end < self.segments.len() && plain_segment(&self.segments[end]) {
+            end += 1;
+        }
+        end
+    }
+
+    fn tail_reading(&self, index: usize, end: usize) -> String {
+        self.segments[index..end]
+            .iter()
+            .map(|segment| segment.reading.as_str())
+            .collect()
+    }
+
+    fn tail_plan_at(&self, index: usize) -> Option<(usize, &TailPlan)> {
+        let plan = self.segments.get(index)?.selected_tail()?;
+        let end = self.resegment_tail_end(index);
+        (end >= index + 2 && self.tail_reading(index, end) == plan.reading).then_some((end, plan))
+    }
+
+    fn apply_resegment(&mut self, index: usize) -> bool {
+        let Some((end, plan)) = self.tail_plan_at(index) else {
+            return false;
+        };
+        let plan = plan.clone();
+        let dict = self.settings.dictionary();
+        let replacement: Vec<ConversionSegment> = plan
+            .clauses
+            .iter()
+            .map(|clause| {
+                let mut input = InputText::default();
+                input.push_str(&clause.reading);
+                source_segment(input, dict)
+            })
+            .collect();
+        self.segments.splice(index..end, replacement);
+        for (offset, clause) in plan.clauses.into_iter().enumerate() {
+            let seg_idx = index + offset;
+            self.refresh_segment(seg_idx);
+            self.prefer(seg_idx, clause.surface);
+            let segment = &mut self.segments[seg_idx];
+            segment.ranked = true;
+            if offset == 0 {
+                segment.manual = true;
+            }
+        }
+        true
+    }
+
     pub(super) fn conversion_text(&self) -> String {
+        if let Some((end, _)) = self.tail_plan_at(self.focused_segment) {
+            let focus = self.focused_segment;
+            let mut text: String = self.segments[..focus]
+                .iter()
+                .map(|segment| segment.candidates[segment.selected].as_str())
+                .collect();
+            text.push_str(&self.segments[focus].candidates[self.segments[focus].selected]);
+            for segment in &self.segments[end..] {
+                text.push_str(&segment.candidates[segment.selected]);
+            }
+            return text;
+        }
         self.segments
             .iter()
             .map(|segment| segment.candidates[segment.selected].as_str())
@@ -444,6 +544,19 @@ impl KakiumeContext {
     }
 
     pub(super) fn segment_label(&self) -> String {
+        if let Some((end, plan)) = self.tail_plan_at(self.focused_segment) {
+            let focus = self.focused_segment;
+            if focus + 1 + (self.segments.len() - end) < 2 {
+                return String::new();
+            }
+            let mut parts: Vec<String> = self.segments[..focus]
+                .iter()
+                .map(|segment| segment.reading.clone())
+                .collect();
+            parts.push(format!("【{}】", plan.reading));
+            parts.extend(self.segments[end..].iter().map(|s| s.reading.clone()));
+            return parts.join("｜");
+        }
         if self.segments.len() < 2 {
             return String::new();
         }
@@ -586,6 +699,9 @@ impl KakiumeContext {
     }
 
     pub(super) fn finish(&mut self) -> String {
+        if self.in_conversion() {
+            self.apply_resegment(self.focused_segment);
+        }
         let clauses = self.committed_clauses();
         if self.ime_enabled
             && (self.in_conversion() || !self.raw.is_empty() || !self.kana.is_empty())
@@ -773,6 +889,7 @@ impl KakiumeContext {
         if segment.fixed {
             return;
         }
+        segment.tail_plans.remove(&text);
         if let Some(source) = &segment.source {
             let prepared = restructure::Prepared::new(source, self.settings.wait_dictionary());
             if !prepared.accepts(0, prepared.len(), &text) {
@@ -1038,13 +1155,95 @@ impl KakiumeContext {
         if candidates.is_empty() {
             candidates.push(reading);
         }
+        let mut tail_plans = HashMap::new();
+        let end = self.resegment_tail_end(index);
+        if end >= index + 2 {
+            if let Some(dict) = self.settings.wait_dictionary() {
+                let tail_reading = self.tail_reading(index, end);
+                let mut current_cuts = Vec::with_capacity(end - index - 1);
+                let mut offset = 0usize;
+                for seg in &self.segments[index..end - 1] {
+                    offset += seg.reading.chars().count();
+                    current_cuts.push(offset);
+                }
+                let current_tail_text: String = self.segments[index..end]
+                    .iter()
+                    .map(|seg| seg.candidates[seg.selected].as_str())
+                    .collect();
+                let learned = self.learned();
+                let user = self.user_words();
+                let before = self.clause_before(index);
+                let lexicon = search::Lexicon {
+                    dict,
+                    learned: learned.as_deref(),
+                    user: user.as_deref(),
+                    before: before.as_ref().map(|(r, s)| (r.as_str(), s.as_str())),
+                };
+                let offsets: Vec<usize> = tail_reading
+                    .char_indices()
+                    .map(|(i, _)| i)
+                    .chain(std::iter::once(tail_reading.len()))
+                    .collect();
+                let mut added = Vec::new();
+                for path in search::resegment_paths(
+                    lexicon,
+                    &tail_reading,
+                    &current_cuts,
+                    MAX_RESEGMENTS,
+                    RESEGMENT_MAX_COST_DELTA,
+                ) {
+                    if path.text == current_tail_text
+                        || candidates.contains(&path.text)
+                        || tail_plans.contains_key(&path.text)
+                    {
+                        continue;
+                    }
+                    let mut spans: Vec<(usize, usize, String)> = Vec::new();
+                    for piece in path.pieces {
+                        if !piece.boundary_before && !spans.is_empty() {
+                            let last = spans.last_mut().unwrap();
+                            last.1 = piece.end;
+                            last.2.push_str(&piece.text);
+                        } else {
+                            spans.push((piece.start, piece.end, piece.text));
+                        }
+                    }
+                    let clauses: Vec<TailClause> = spans
+                        .into_iter()
+                        .map(|(start, end, surface)| TailClause {
+                            reading: tail_reading[offsets[start]..offsets[end]].to_owned(),
+                            surface,
+                        })
+                        .collect();
+                    if clauses.is_empty() {
+                        continue;
+                    }
+                    added.push(path.text.clone());
+                    tail_plans.insert(
+                        path.text,
+                        TailPlan {
+                            reading: tail_reading.clone(),
+                            clauses,
+                        },
+                    );
+                }
+                let mut insert_at = candidates.len().min(3);
+                for text in added {
+                    candidates.insert(insert_at, text);
+                    insert_at += 1;
+                }
+            }
+        }
+        self.segments[index].tail_plans = tail_plans;
         self.segments[index].candidates = candidates;
+        self.segments[index].trim_candidates(self.settings.conversion.candidates);
         self.segments[index].selected = 0;
         self.segments[index].manual = false;
         self.segments[index].ranked = false;
     }
 
     pub(super) fn move_focus(&mut self, right: bool) {
+        self.apply_resegment(self.focused_segment);
         let index = if right {
             (self.focused_segment + 1..self.segments.len()).find(|i| self.segments[*i].focusable())
         } else {
@@ -1060,6 +1259,7 @@ impl KakiumeContext {
     }
 
     pub(super) fn resize_segment(&mut self, longer: bool) {
+        self.apply_resegment(self.focused_segment);
         let index = self.focused_segment;
         let Some(current) = self.segments[index].editable_source() else {
             return;
@@ -1324,6 +1524,7 @@ impl KakiumeContext {
             Command::Katakana | Command::Hiragana
                 if self.in_conversion() && !self.segments[self.focused_segment].fixed =>
             {
+                self.apply_resegment(self.focused_segment);
                 let segment = &self.segments[self.focused_segment];
                 let hiragana = command == Command::Hiragana;
                 let kana = segment.source.as_ref().map_or_else(
@@ -1349,6 +1550,7 @@ impl KakiumeContext {
             Command::HalfKatakana
                 if self.in_conversion() && !self.segments[self.focused_segment].fixed =>
             {
+                self.apply_resegment(self.focused_segment);
                 let segment = &self.segments[self.focused_segment];
                 let kana = segment.source.as_ref().map_or_else(
                     || half_katakana(&kana_text(&segment.reading, false)),
@@ -1371,6 +1573,7 @@ impl KakiumeContext {
                 self.sync_symbol_pairs(self.focused_segment);
             }
             Command::Alphabet | Command::HalfAlphabet if self.in_conversion() => {
+                self.apply_resegment(self.focused_segment);
                 let Some(romaji) = self.segment_romaji(self.focused_segment) else {
                     return false;
                 };
@@ -1406,6 +1609,7 @@ impl KakiumeContext {
             Command::ForgetCandidate
                 if self.in_conversion() && self.segments[self.focused_segment].focusable() =>
             {
+                self.apply_resegment(self.focused_segment);
                 let Some(store) = self.settings.learning.clone() else {
                     return false;
                 };
@@ -1418,6 +1622,9 @@ impl KakiumeContext {
                 self.segments[self.focused_segment].unlearned = Some(surface);
             }
             Command::RegisterWord if self.ime_enabled => {
+                if self.in_conversion() {
+                    self.apply_resegment(self.focused_segment);
+                }
                 let idle = !self.in_conversion() && self.raw.is_empty() && self.kana.is_empty();
                 self.registration = Some(if idle {
                     self.recent_commit.clone().unwrap_or_default()

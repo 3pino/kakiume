@@ -190,6 +190,20 @@ struct Constraints<'a> {
     focus: Option<(usize, usize)>,
     protected: Option<&'a crate::restructure::Prepared>,
     exact: bool,
+    resegment: Option<Resegment<'a>>,
+}
+
+struct Resegment<'a> {
+    excluded_cuts: &'a [usize],
+    max_cost_delta: i64,
+}
+
+fn clause_cuts(pieces: &[Piece]) -> Vec<usize> {
+    pieces
+        .iter()
+        .enumerate()
+        .filter_map(|(i, piece)| (i > 0 && piece.boundary_before).then_some(piece.start))
+        .collect()
 }
 
 /// Rank a focused normal segment by the cheapest full path through surrounding
@@ -369,6 +383,29 @@ pub(crate) fn protected_paths<'a>(
     )
 }
 
+/// Searches whole-reading paths whose clause boundaries differ from
+/// `current_cuts`, keeping at most one cheapest candidate per distinct
+/// boundary sequence within `max_cost_delta` of the best path.
+pub(crate) fn resegment_paths<'a>(
+    lexicon: impl Into<Lexicon<'a>>,
+    reading: &str,
+    current_cuts: &[usize],
+    limit: usize,
+    max_cost_delta: i64,
+) -> Vec<Candidate> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    let constraints = Constraints {
+        resegment: Some(Resegment {
+            excluded_cuts: current_cuts,
+            max_cost_delta,
+        }),
+        ..Default::default()
+    };
+    search_paths(lexicon.into(), reading, limit, None, &constraints, None)
+}
+
 fn search_paths(
     lexicon: Lexicon<'_>,
     reading: &str,
@@ -429,7 +466,10 @@ fn search_paths(
         }
         candidate
     };
-    if limit == 1 || length > 256 {
+    if length > 256 && constraints.resegment.is_some() {
+        return Vec::new();
+    }
+    if (limit == 1 && constraints.resegment.is_none()) || length > 256 {
         return if prefix.is_none_or(|prefix| {
             if constraints.exact {
                 fallback.as_bytes() == prefix
@@ -683,6 +723,28 @@ fn search_paths(
             .into_iter()
             .collect();
     }
+    if constraints.resegment.is_some() {
+        // Keep only the cheapest normal word per (start, left, right) so homophones
+        // cannot crowd the beam or A* queue ahead of alternative segmentations.
+        for entries in &mut ending[1..] {
+            entries.sort_by(|&a, &b| {
+                nodes[a]
+                    .start
+                    .cmp(&nodes[b].start)
+                    .then_with(|| nodes[a].left.cmp(&nodes[b].left))
+                    .then_with(|| nodes[a].right.cmp(&nodes[b].right))
+                    .then_with(|| nodes[a].split.is_some().cmp(&nodes[b].split.is_some()))
+                    .then_with(|| nodes[a].cost.cmp(&nodes[b].cost))
+                    .then_with(|| nodes[a].surface.cmp(&nodes[b].surface))
+            });
+            entries.dedup_by(|&mut a, &mut b| {
+                nodes[a].split.is_none()
+                    && nodes[b].split.is_none()
+                    && (nodes[a].start, nodes[a].left, nodes[a].right)
+                        == (nodes[b].start, nodes[b].left, nodes[b].right)
+            });
+        }
+    }
     // Forward Viterbi. Beam-prune nodes at each end position but keep a
     // single-char unknown arc so a missing word never disconnects the lattice.
     for end in 1..=length {
@@ -744,6 +806,8 @@ fn search_paths(
         .min()
     {
         nodes[eos].forward = best;
+    } else if constraints.resegment.is_some() {
+        return Vec::new();
     } else {
         return vec![literal()];
     }
@@ -759,7 +823,18 @@ fn search_paths(
     queue.push(Reverse((nodes[eos].forward, 0usize)));
     let mut result = Vec::new();
     let mut unique = HashSet::new();
-    while let Some(Reverse((_, state_id))) = queue.pop() {
+    let mut seen_cuts: HashSet<Vec<usize>> = HashSet::new();
+    let max_states = if constraints.resegment.is_some() {
+        20_000
+    } else {
+        MAX_STATES
+    };
+    while let Some(Reverse((priority, state_id))) = queue.pop() {
+        if let Some(reseg) = &constraints.resegment {
+            if priority > nodes[eos].forward.saturating_add(reseg.max_cost_delta) {
+                break;
+            }
+        }
         let current = &states[state_id];
         if current.node == 0 {
             let mut surface = String::new();
@@ -785,22 +860,38 @@ fn search_paths(
                 previous = states[id].node;
                 cursor = states[id].next;
             }
-            // The reading itself ranks like any other path: a kana word
-            // (そもそも, やはり) may be the best conversion. When no path
-            // produces it, it is still appended as the fallback.
-            if unique.insert(surface.clone()) {
-                result.push(Candidate {
-                    text: surface,
-                    pieces,
-                });
-            }
-            // One slot stays reserved for the fallback until a path produced it.
-            let reserved = usize::from(!unique.contains(fallback));
-            if result.len() >= limit.saturating_sub(reserved) {
-                break;
+            if let Some(reseg) = &constraints.resegment {
+                let cuts = clause_cuts(&pieces);
+                if cuts != reseg.excluded_cuts
+                    && seen_cuts.insert(cuts)
+                    && unique.insert(surface.clone())
+                {
+                    result.push(Candidate {
+                        text: surface,
+                        pieces,
+                    });
+                    if result.len() >= limit {
+                        break;
+                    }
+                }
+            } else {
+                // The reading itself ranks like any other path: a kana word
+                // (そもそも, やはり) may be the best conversion. When no path
+                // produces it, it is still appended as the fallback.
+                if unique.insert(surface.clone()) {
+                    result.push(Candidate {
+                        text: surface,
+                        pieces,
+                    });
+                }
+                // One slot stays reserved for the fallback until a path produced it.
+                let reserved = usize::from(!unique.contains(fallback));
+                if result.len() >= limit.saturating_sub(reserved) {
+                    break;
+                }
             }
         } else {
-            if states.len() >= MAX_STATES {
+            if states.len() >= max_states {
                 break;
             }
             let node_id = current.node;
@@ -825,13 +916,13 @@ fn search_paths(
                     backward,
                 });
                 queue.push(Reverse((priority, next_id)));
-                if states.len() >= MAX_STATES {
+                if states.len() >= max_states {
                     break;
                 }
             }
         }
     }
-    if unique.insert(fallback.into()) {
+    if constraints.resegment.is_none() && unique.insert(fallback.into()) {
         result.push(literal());
     }
     result
@@ -1092,5 +1183,35 @@ mod tests {
         // The search no longer produces a removed word.
         dic.restrict_scripts(false, false);
         assert!(!dic.candidates("ぱそこん", 20).contains(&"PC".into()));
+    }
+
+    #[test]
+    fn resegment_paths_returns_cheapest_candidate_per_distinct_segmentation() {
+        let word = |surface: &str, cost| Word {
+            surface: surface.into(),
+            left: 1,
+            right: 1,
+            cost,
+        };
+        let mut dict = Dictionary::default();
+        dict.left_count = 2;
+        dict.matrix = vec![0; 4];
+        for (reading, words) in [
+            ("ここでは", vec![word("ここでは", 100), word("個々では", 150)]),
+            ("きものを", vec![word("着物を", 100), word("木物を", 120)]),
+            ("ここで", vec![word("ここで", 120), word("個々で", 180)]),
+            ("はきものを", vec![word("履物を", 130), word("履き物を", 140)]),
+            // Too expensive compared to best path (delta > 1_000): should be pruned.
+            ("ここではき", vec![word("ここでは木", 5_000)]),
+            ("ものを", vec![word("者を", 5_000)]),
+        ] {
+            dict.max_reading = dict.max_reading.max(reading.len());
+            dict.words.insert(reading.into(), words);
+        }
+        // Current cuts [4] matches "ここでは | きものを".
+        let alts = resegment_paths(&dict, "ここではきものを", &[4], 4, 1_000);
+        let texts: Vec<_> = alts.iter().map(|c| c.text.as_str()).collect();
+        // Only the cheapest representative for cuts [3] is returned; [4] and >delta are excluded.
+        assert_eq!(texts, ["ここで履物を"]);
     }
 }
