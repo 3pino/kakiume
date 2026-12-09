@@ -1,10 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { listen } from '@tauri-apps/api/event';
-  import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import Download from '@lucide/svelte/icons/download';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
   import Save from '@lucide/svelte/icons/save';
+  import Settings from '@lucide/svelte/icons/settings';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import PanelBar from '@3pino/ui-kit-web/PanelBar.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
@@ -22,7 +22,8 @@
   import CustomDictionaries from './CustomDictionaries.svelte';
   import ExtraDictionaries from './ExtraDictionaries.svelte';
 
-  let subpage = $state<'main' | 'extra' | 'custom'>('main');
+  type Subpage = 'main' | 'extra' | 'custom';
+  let { subpage = $bindable<Subpage>('main') }: { subpage?: Subpage } = $props();
 
   const BACKEND_OPTIONS = [
     { value: 'zenz', label: 'zenz' },
@@ -223,15 +224,15 @@
           </div>
         {/if}
 
-        <SettingRow name="追加辞書" description={extraSummary()}>
+        <SettingRow name="追加辞書" description={extraSummary()} onclick={() => (subpage = 'extra')}>
           {#snippet control()}
-            <Button icon={ChevronRight} onclick={() => (subpage = 'extra')}>追加辞書</Button>
+            <span class="settings-operation-icon" aria-hidden="true"><Settings size={18} /></span>
           {/snippet}
         </SettingRow>
 
-        <SettingRow name="カスタム追加辞書" description={customSummary()}>
+        <SettingRow name="カスタム追加辞書" description={customSummary()} onclick={() => (subpage = 'custom')}>
           {#snippet control()}
-            <Button icon={ChevronRight} onclick={() => (subpage = 'custom')}>カスタム追加辞書</Button>
+            <span class="settings-operation-icon" aria-hidden="true"><Settings size={18} /></span>
           {/snippet}
         </SettingRow>
 
@@ -465,6 +466,10 @@
 {/if}
 
 <style>
+  .settings-operation-icon {
+    display: flex;
+    color: var(--text-muted);
+  }
   .conv-alerts {
     display: flex;
     flex-direction: column;

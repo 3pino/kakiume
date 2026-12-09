@@ -11,6 +11,7 @@
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Modal from '@3pino/ui-kit-web/Modal.svelte';
   import NavBar, { type NavBarItem } from '@3pino/ui-kit-web/NavBar.svelte';
+  import { isBackKey, startBackNav, type BackNav } from '@3pino/app-kit-web/core/backNav';
   import { startContextMenuGuard } from '@3pino/app-kit-web/core/contextMenu';
   import { isTauri } from '@3pino/app-kit-web/core/platform';
   import { startZoomGuard } from '@3pino/app-kit-web/core/viewport';
@@ -37,6 +38,8 @@
   let start = $state<Start | null>(null);
   let failure = $state<string | null>(null);
   let page = $state<Page>('history');
+  let conversionSub = $state<'main' | 'extra' | 'custom'>('main');
+  let backNav: BackNav | undefined;
   let stopWatch: (() => void) | undefined;
 
   const items: NavBarItem[] = $derived([
@@ -52,14 +55,35 @@
     // 右クリックの WebView の既定のメニューは出さない。拡大（Ctrl+ホイールなど）は止める
     const stopMenu = startContextMenuGuard();
     const stopZoom = startZoomGuard();
-    // Ctrl+Shift+I: Web インスペクター（見えない・調べたいとき）
-    const onInspect = (e: KeyboardEvent) => {
+    // Ctrl+Shift+I: Web インスペクター（見えない・調べたいとき） / Alt+←: サブページから戻る
+    const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'i') {
         e.preventDefault();
         void api.openDevtools();
+        return;
+      }
+      if (isBackKey(e) && page === 'conversion' && conversionSub !== 'main') {
+        e.preventDefault();
+        conversionSub = 'main';
       }
     };
-    window.addEventListener('keydown', onInspect);
+    window.addEventListener('keydown', onKeyDown);
+    backNav = startBackNav(
+      {
+        depth: () => (page === 'conversion' && conversionSub !== 'main' ? 1 : 0),
+        back: () => {
+          if (page === 'conversion' && conversionSub !== 'main') {
+            conversionSub = 'main';
+            return true;
+          }
+          return false;
+        },
+      },
+      history,
+      window,
+      { depthKey: 'kakiumeDepth' },
+    );
+    backNav.sync();
     if (isTauri()) {
       loadStart().then(
         (s) => {
@@ -76,9 +100,16 @@
     return () => {
       stopMenu();
       stopZoom();
-      window.removeEventListener('keydown', onInspect);
+      window.removeEventListener('keydown', onKeyDown);
+      backNav?.stop();
       stopWatch?.();
     };
+  });
+
+  $effect(() => {
+    void page;
+    void conversionSub;
+    backNav?.sync();
   });
 
   // 未保存のユーザー辞書・ローマ字表の編集があるまま閉じようとしたら、確かめる（単語登録のウィンドウには編集がない）
@@ -137,12 +168,21 @@
       {:else if page === 'symbols'}
         <SymbolsPage />
       {:else if page === 'conversion'}
-        <ConversionPage />
+        <ConversionPage bind:subpage={conversionSub} />
       {:else}
         <SettingsPage />
       {/if}
     </main>
-    <NavBar class="app-nav-bar nav-bar-side" label="ページ" {items} selected={page} onselect={(id) => (page = id as Page)} />
+    <NavBar
+      class="app-nav-bar nav-bar-side"
+      label="ページ"
+      {items}
+      selected={page}
+      onselect={(id) => {
+        page = id as Page;
+        if (id === 'conversion') conversionSub = 'main';
+      }}
+    />
   </div>
 {/if}
 

@@ -11,6 +11,7 @@
   import Undo2 from '@lucide/svelte/icons/undo-2';
   import Upload from '@lucide/svelte/icons/upload';
   import Button from '@3pino/ui-kit-web/Button.svelte';
+  import IconButton from '@3pino/ui-kit-web/IconButton.svelte';
   import PanelBar from '@3pino/ui-kit-web/PanelBar.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
@@ -152,7 +153,9 @@
 <div class="page">
   <PanelBar>
     <div class="subpage-title">
-      <Button variant="ghost" icon={ArrowLeft} onclick={onback}>戻る</Button>
+      <IconButton label="戻る" title="戻る" onclick={onback}>
+        <ArrowLeft size={20} />
+      </IconButton>
       <h1 class="page-title">カスタム追加辞書</h1>
     </div>
     {#snippet actions()}
