@@ -8,7 +8,7 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet};
 
 const BEAM: usize = 64;
-const MAX_STATES: usize = 150_000;
+const MAX_STATES: usize = 16_384;
 const UNKNOWN_COST: i64 = 10_000;
 
 /// The dictionary plus the conversion history. All searches share the same

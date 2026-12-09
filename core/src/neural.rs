@@ -2,7 +2,7 @@
 //! context; replies are revision checked, and no worker touches a UI/core pointer.
 use crate::{config::Settings, input::InputText, learning, restructure, search};
 mod live;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex, OnceLock, Weak};
 use std::thread::JoinHandle;
@@ -95,7 +95,10 @@ fn same_task(before: Option<&Task>, after: Option<&Task>) -> bool {
                 && al == bl
                 && ar == br
                 && ac.len() == bc.len()
-                && ac.iter().all(|candidate| bc.contains(candidate))
+                && (ac == bc || {
+                    let set: HashSet<&str> = bc.iter().map(String::as_str).collect();
+                    ac.iter().all(|candidate| set.contains(candidate.as_str()))
+                })
         }
         _ => before == after,
     }
@@ -552,13 +555,17 @@ fn run_queue(
                         }
                     }
                 }
+                let mut seen = HashSet::new();
                 let mut unique = Vec::new();
                 for text in result {
-                    if !unique.contains(&text) && unique.len() < settings.conversion.candidates {
+                    if unique.len() >= settings.conversion.candidates {
+                        break;
+                    }
+                    if seen.insert(text.clone()) {
                         unique.push(text);
                     }
                 }
-                if candidates.contains(&reading) && !unique.contains(&reading) {
+                if !seen.contains(&reading) && candidates.contains(&reading) {
                     if unique.len() == settings.conversion.candidates {
                         unique.pop();
                     }

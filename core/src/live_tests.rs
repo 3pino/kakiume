@@ -755,3 +755,40 @@ fn tail_resegmentation_previews_and_materializes_on_focus_move_commit_and_script
     assert!(ctx.execute_command(Command::Katakana, &mut String::new()));
     assert_eq!(ctx.preedit(), "ココデ履物を");
 }
+
+#[test]
+fn convert_loads_non_focused_segment_candidates_lazily() {
+    let mut dict = Dictionary::default();
+    dict.left_count = 2;
+    dict.matrix = vec![0; 4];
+    let word = |surface: &str, cost| crate::dictionary::Word {
+        surface: surface.into(),
+        left: 1,
+        right: 1,
+        cost,
+    };
+    for (reading, words) in [
+        ("ここでは", vec![word("ここでは", 100)]),
+        ("きものを", vec![word("着物を", 100), word("木物を", 120)]),
+    ] {
+        dict.max_reading = dict.max_reading.max(reading.len());
+        dict.words.insert(reading.into(), words);
+    }
+    let mut settings = config::test_settings().unwrap();
+    settings.dictionary = Some(dict);
+    settings.conversion.backend = neural::Backend::Dictionary;
+    let mut ctx = KakiumeContext::with_settings(Arc::new(settings));
+    text(&mut ctx, "kokodehakimonowo");
+    drain(&mut ctx);
+    command(&mut ctx, b' ' as u32, 0);
+    assert_eq!(ctx.focused_segment, 0);
+    assert!(ctx.segments[0].candidates_ready);
+    assert!(!ctx.segments[1].candidates_ready);
+    assert_eq!(ctx.segments[1].candidates, vec!["着物を"]);
+
+    let moved = command(&mut ctx, config::RIGHT_KEY, 0);
+    assert_eq!(ctx.focused_segment, 1);
+    assert!(ctx.segments[1].candidates_ready);
+    assert_eq!(moved.candidates[moved.selected], "着物を");
+    assert!(moved.candidates.contains(&"木物を".into()));
+}

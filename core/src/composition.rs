@@ -4,7 +4,7 @@ use crate::{
     input::{render, render_input, render_with_pending, InputRun, InputText},
     last_error, learning, neural, restructure, search, KakiumeContext, Output,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use std::sync::Arc;
 
@@ -47,6 +47,7 @@ pub(super) struct ConversionSegment {
     // Resegmentation plans starting at this segment, keyed by the first clause surface.
     pub(super) tail_plans: HashMap<String, TailPlan>,
     pub(super) resegmented: bool,
+    pub(super) candidates_ready: bool,
 }
 
 // A clause chosen among conversions, as opposed to the user's own spelling.
@@ -306,6 +307,7 @@ fn input_segment(run: InputRun) -> ConversionSegment {
         unlearned: None,
         tail_plans: HashMap::new(),
         resegmented: false,
+        candidates_ready: false,
     }
 }
 
@@ -334,6 +336,7 @@ fn source_segment(
         unlearned: None,
         tail_plans: HashMap::new(),
         resegmented: false,
+        candidates_ready: false,
     }
 }
 
@@ -494,12 +497,18 @@ impl KakiumeContext {
         self.segments.splice(index..end, replacement);
         for (offset, clause) in plan.clauses.into_iter().enumerate() {
             let seg_idx = index + offset;
-            self.refresh_segment(seg_idx);
-            self.prefer(seg_idx, clause.surface);
-            let segment = &mut self.segments[seg_idx];
-            segment.ranked = true;
             if offset == 0 {
+                self.refresh_segment(seg_idx);
+                self.prefer(seg_idx, clause.surface);
+                let segment = &mut self.segments[seg_idx];
+                segment.ranked = true;
                 segment.manual = true;
+            } else {
+                let segment = &mut self.segments[seg_idx];
+                segment.candidates = vec![clause.surface];
+                segment.selected = 0;
+                segment.ranked = true;
+                segment.candidates_ready = false;
             }
         }
         for j in 0..index {
@@ -1071,8 +1080,12 @@ impl KakiumeContext {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn choices(&self, reading: &str, index: usize) -> Vec<String> {
-        let limit = self.settings.conversion.candidates;
+        self.choices_with_limit(reading, index, self.settings.conversion.candidates)
+    }
+
+    fn choices_with_limit(&self, reading: &str, index: usize, limit: usize) -> Vec<String> {
         let has_japanese = self.composition_has_japanese(Some(reading));
         let symbol_segments = self.symbol_segments(Some((index, reading)));
         let mut candidates =
@@ -1109,15 +1122,30 @@ impl KakiumeContext {
                     .unwrap_or_else(|| search::candidates(lexicon, reading, limit))
             },
         );
-        for choice in dictionary {
-            if !candidates.contains(&choice) && candidates.len() < limit {
-                candidates.push(choice);
+        if candidates.is_empty() {
+            candidates = dictionary;
+            candidates.truncate(limit);
+        } else {
+            let mut seen: HashSet<String> = candidates.iter().cloned().collect();
+            for choice in dictionary {
+                if candidates.len() >= limit {
+                    break;
+                }
+                if seen.insert(choice.clone()) {
+                    candidates.push(choice);
+                }
             }
         }
         candidates
     }
 
     pub(super) fn refresh_segment(&mut self, index: usize) {
+        self.refresh_segment_with_limit(index, None);
+    }
+
+    fn refresh_segment_with_limit(&mut self, index: usize, max_candidates: Option<usize>) {
+        let limit = max_candidates.unwrap_or(self.settings.conversion.candidates);
+        let ready = max_candidates.is_none();
         if let Some(source) = &self.segments[index].source {
             let dict = self.settings.wait_dictionary();
             let prepared = restructure::Prepared::new(source, dict);
@@ -1137,7 +1165,7 @@ impl KakiumeContext {
                             before: before.as_ref().map(|(r, s)| (r.as_str(), s.as_str())),
                         };
                         prepared
-                            .paths(lexicon, self.settings.conversion.candidates, None)
+                            .paths(lexicon, limit, None)
                             .into_iter()
                             .map(|p| p.text)
                             .collect()
@@ -1147,6 +1175,7 @@ impl KakiumeContext {
             self.segments[index].candidates = candidates;
             self.segments[index].tail_plans.clear();
             self.segments[index].resegmented = false;
+            self.segments[index].candidates_ready = ready || self.segments[index].fixed;
             self.segments[index].selected = 0;
             self.segments[index].manual = false;
             self.segments[index].ranked = false;
@@ -1158,22 +1187,21 @@ impl KakiumeContext {
         let reading = self.segments[index].reading.clone();
         let alternatives = &self.segments[index].alternatives;
         let mut candidates = if alternatives.is_empty() {
-            self.choices(&reading, index)
+            self.choices_with_limit(&reading, index, limit)
         } else {
             let branches: Vec<_> = alternatives
                 .iter()
-                .map(|reading| self.choices(reading, index))
+                .map(|reading| self.choices_with_limit(reading, index, limit))
                 .collect();
             let mut choices = Vec::new();
+            let mut seen = HashSet::new();
             // Interleave ranks, so later readings are not crowded out by the
             // candidates of the first reading. Configuration order breaks ties.
             let longest = branches.iter().map(Vec::len).max().unwrap_or(0);
             for rank in 0..longest {
                 for branch in &branches {
                     if let Some(choice) = branch.get(rank) {
-                        if choices.len() < self.settings.conversion.candidates
-                            && !choices.contains(choice)
-                        {
+                        if choices.len() < limit && seen.insert(choice.clone()) {
                             choices.push(choice.clone());
                         }
                     }
@@ -1186,11 +1214,42 @@ impl KakiumeContext {
         }
         self.segments[index].tail_plans.clear();
         self.segments[index].resegmented = false;
+        self.segments[index].candidates_ready = ready;
         self.segments[index].candidates = candidates;
         self.segments[index].trim_candidates(self.settings.conversion.candidates);
         self.segments[index].selected = 0;
         self.segments[index].manual = false;
         self.segments[index].ranked = false;
+    }
+
+    pub(super) fn ensure_candidates(&mut self, index: usize) {
+        let Some(segment) = self.segments.get(index) else {
+            return;
+        };
+        if segment.candidates_ready || segment.fixed {
+            return;
+        }
+        let preserve = segment.ranked || segment.manual;
+        let selected = segment.candidates.get(segment.selected).cloned();
+        let was_ranked = segment.ranked;
+        let was_manual = segment.manual;
+        let unlearned = segment.unlearned.clone();
+        self.refresh_segment(index);
+        if preserve {
+            if let Some(selected) = selected {
+                self.prefer(index, selected);
+                if was_ranked {
+                    let segment = &mut self.segments[index];
+                    let head = segment.candidates.remove(segment.selected);
+                    segment.candidates.insert(0, head);
+                    segment.selected = 0;
+                }
+            }
+            let segment = &mut self.segments[index];
+            segment.ranked = was_ranked;
+            segment.manual = was_manual;
+            segment.unlearned = unlearned;
+        }
     }
 
     pub(super) fn ensure_resegmented(&mut self, index: usize) {
@@ -1300,6 +1359,7 @@ impl KakiumeContext {
             // A published list remains stable when returning to its clause.
             // New or resized clauses are already marked unranked.
             self.focused_segment = index;
+            self.ensure_candidates(index);
             self.ensure_resegmented(index);
         }
     }
@@ -1424,9 +1484,6 @@ impl KakiumeContext {
             merged.push(source_segment(done, dict));
         }
         self.segments = merged;
-        for index in 0..self.segments.len() {
-            self.refresh_segment(index);
-        }
     }
 
     fn apply_to_all_segments(&mut self, command: Command) {
@@ -1442,6 +1499,7 @@ impl KakiumeContext {
             .iter()
             .position(ConversionSegment::focusable)
             .unwrap_or(0);
+        self.ensure_candidates(self.focused_segment);
     }
 
     pub(super) fn execute_command(&mut self, command: Command, commit: &mut String) -> bool {
@@ -1504,22 +1562,35 @@ impl KakiumeContext {
                     .position(ConversionSegment::focusable)
                     .unwrap();
                 for index in 0..self.segments.len() {
-                    let selected = adopting.then(|| {
-                        self.segments[index].candidates[self.segments[index].selected].clone()
-                    });
-                    self.refresh_segment(index);
-                    if let Some(selected) = selected {
-                        self.prefer(index, selected);
-                        // The live conversion already chose this head with the model;
-                        // the others stay in dictionary order, so show them at once.
-                        let segment = &mut self.segments[index];
-                        let head = segment.candidates.remove(segment.selected);
-                        segment.candidates.insert(0, head);
-                        segment.selected = 0;
-                        segment.ranked = true;
-                        if segment.candidates[0] != segment.reading {
-                            self.sync_symbol_pairs(index);
+                    if adopting {
+                        if index == self.focused_segment {
+                            let selected = self.segments[index].candidates
+                                [self.segments[index].selected]
+                                .clone();
+                            self.refresh_segment(index);
+                            self.prefer(index, selected);
+                            // The live conversion already chose this head with the model;
+                            // the others stay in dictionary order, so show them at once.
+                            let segment = &mut self.segments[index];
+                            let head = segment.candidates.remove(segment.selected);
+                            segment.candidates.insert(0, head);
+                            segment.selected = 0;
+                            segment.ranked = true;
+                            if segment.candidates[0] != segment.reading {
+                                self.sync_symbol_pairs(index);
+                            }
+                        } else {
+                            let segment = &mut self.segments[index];
+                            segment.ranked = true;
+                            segment.resegmented = false;
+                            if !segment.fixed && segment.candidates[0] != segment.reading {
+                                self.sync_symbol_pairs(index);
+                            }
                         }
+                    } else if index == self.focused_segment {
+                        self.refresh_segment(index);
+                    } else {
+                        self.refresh_segment_with_limit(index, Some(2));
                     }
                 }
                 self.ensure_resegmented(self.focused_segment);

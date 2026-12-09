@@ -240,7 +240,7 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
         bool update_queued = false;
         unsigned long long serial = 0;
         std::unordered_map<uint32_t, uint32_t> captured_codes; // All observed physical tokens, including pass-through.
-        std::wstring shown; // Display state last written to this composition; no host reads.
+        std::string shown; // Display state last written to this composition; no host reads.
     };
     std::list<Session> sessions_; // Keep pointers stable during reentrant TSF callbacks.
 
@@ -380,11 +380,11 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
             std::wstring commit = wide(output->commit);
             std::wstring preedit = wide(output->preedit);
             if (output->status) { consumed = false; hr = E_INVALIDARG; }
-            std::wstring shown = preedit;
-            shown += L'\x1f';
-            shown += std::to_wstring(output->focus_start) + L',' + std::to_wstring(output->focus_len) + L',' +
-                std::to_wstring(output->selected);
-            for (uintptr_t i = 0; i < output->candidate_count; ++i) { shown += L'\x1f'; shown += wide(output->candidates[i]); }
+            std::string shown = output->preedit;
+            shown += '\x1f';
+            shown += std::to_string(output->focus_start) + ',' + std::to_string(output->focus_len) + ',' +
+                std::to_string(output->selected);
+            for (uintptr_t i = 0; i < output->candidate_count; ++i) { shown += '\x1f'; shown += output->candidates[i]; }
             // A key that does not change the display (e.g. a press recognized at
             // release) must not rewrite the host composition, attributes or caret.
             bool unchanged = SUCCEEDED(hr) && commit.empty() && shown == current->shown &&
