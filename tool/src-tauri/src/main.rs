@@ -14,6 +14,63 @@ mod symbols;
 use commands::Files;
 use tauri::{image::Image, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
+#[cfg(target_os = "windows")]
+fn focus_main_window(window: &tauri::WebviewWindow) {
+    use core::ffi::c_void;
+    const SW_SHOW: i32 = 5;
+    const SW_RESTORE: i32 = 9;
+    extern "system" {
+        fn IsIconic(hwnd: *mut c_void) -> i32;
+        fn ShowWindow(hwnd: *mut c_void, cmd_show: i32) -> i32;
+        fn BringWindowToTop(hwnd: *mut c_void) -> i32;
+        fn SetForegroundWindow(hwnd: *mut c_void) -> i32;
+        fn GetForegroundWindow() -> *mut c_void;
+        fn GetWindowThreadProcessId(hwnd: *mut c_void, process_id: *mut u32) -> u32;
+        fn AttachThreadInput(attach: u32, attach_to: u32, attach_flag: i32) -> i32;
+        fn SetActiveWindow(hwnd: *mut c_void) -> *mut c_void;
+        fn SetFocus(hwnd: *mut c_void) -> *mut c_void;
+        fn GetCurrentThreadId() -> u32;
+    }
+    let _ = window.unminimize();
+    let _ = window.show();
+    if let Ok(handle) = window.hwnd() {
+        let hwnd = handle.0 as *mut c_void;
+        unsafe {
+            if IsIconic(hwnd) != 0 {
+                ShowWindow(hwnd, SW_RESTORE);
+            } else {
+                ShowWindow(hwnd, SW_SHOW);
+            }
+            BringWindowToTop(hwnd);
+            if SetForegroundWindow(hwnd) == 0 {
+                let foreground = GetForegroundWindow();
+                if !foreground.is_null() {
+                    let fg_thread = GetWindowThreadProcessId(foreground, std::ptr::null_mut());
+                    let cur_thread = GetCurrentThreadId();
+                    if fg_thread != 0 && fg_thread != cur_thread {
+                        let attached = AttachThreadInput(cur_thread, fg_thread, 1) != 0;
+                        BringWindowToTop(hwnd);
+                        SetForegroundWindow(hwnd);
+                        SetActiveWindow(hwnd);
+                        SetFocus(hwnd);
+                        if attached {
+                            AttachThreadInput(cur_thread, fg_thread, 0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let _ = window.set_focus();
+}
+
+#[cfg(not(target_os = "windows"))]
+fn focus_main_window(window: &tauri::WebviewWindow) {
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
 fn main() {
     let options = match options::parse(std::env::args().skip(1)) {
         Ok(options) => options,
@@ -35,14 +92,22 @@ fn main() {
         builder
     } else {
         builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
-            if let Ok(options) = options::parse(args.into_iter().skip(1)) {
-                let _ = app.emit_to("main", "kakiume://page", options.page.name());
-            }
+            let page = options::parse(args.into_iter().skip(1))
+                .ok()
+                .map(|options| options.page.name());
+            let app = app.clone();
+            // Return from WM_COPYDATA immediately so SendMessageTimeoutW never stalls or deadlocks on COM/focus calls.
+            std::thread::spawn(move || {
+                let target = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    if let Some(window) = target.get_webview_window("main") {
+                        focus_main_window(&window);
+                    }
+                    if let Some(page) = page {
+                        let _ = target.emit_to("main", "kakiume://page", page);
+                    }
+                });
+            });
         }))
     };
     builder

@@ -131,8 +131,8 @@ inline UINT kakiume_mode_menu(bool enabled, int paused, POINT point, HMODULE mod
     if (!host) host = GetActiveWindow();
     if (!host) host = GetForegroundWindow();
     DWORD process = 0;
-    if (host) GetWindowThreadProcessId(host, &process);
-    HWND root = host && process == GetCurrentProcessId() ? GetAncestor(host, GA_ROOT) : nullptr;
+    DWORD thread = host ? GetWindowThreadProcessId(host, &process) : 0;
+    HWND root = host && thread == GetCurrentThreadId() ? GetAncestor(host, GA_ROOT) : nullptr;
     HWND owner = CreateWindowExW(WS_EX_TOOLWINDOW, kKakiumeMenuOwnerClass, L"", WS_POPUP, point.x, point.y, 0, 0,
         root, nullptr, module, nullptr);
     if (!owner) { *error = GetLastError(); UnregisterClassW(kKakiumeMenuOwnerClass, module); return 0; }
@@ -162,6 +162,7 @@ inline UINT kakiume_mode_menu(bool enabled, int paused, POINT point, HMODULE mod
         chosen = static_cast<UINT>(TrackPopupMenu(menu, TPM_NONOTIFY | TPM_RETURNCMD | TPM_LEFTALIGN |
             TPM_BOTTOMALIGN | TPM_RIGHTBUTTON, point.x, point.y, 0, owner, nullptr));
         if (!chosen) *error = GetLastError();
+        else AllowSetForegroundWindow(ASFW_ANY);
         PostMessageW(owner, WM_NULL, 0, 0);
         DestroyMenu(menu);
     } else {
@@ -197,14 +198,21 @@ inline bool kakiume_start_tool(HMODULE module, const std::wstring& arguments) {
     std::wstring tool(path, n);
     size_t slash = tool.find_last_of(L"\\/");
     if (slash == std::wstring::npos) return false;
-    tool.resize(slash + 1);
-    tool += L"kakiume-tool.exe";
+    std::wstring tool_dir = tool.substr(0, slash + 1);
+    tool = tool_dir + L"kakiume-tool.exe";
     std::wstring command = L"\"" + tool + L"\"" + arguments;
+    if (HWND existing = FindWindowW(L"dev.kakiume.tool-sic", L"dev.kakiume.tool-siw")) {
+        DWORD existing_pid = 0;
+        GetWindowThreadProcessId(existing, &existing_pid);
+        if (existing_pid) AllowSetForegroundWindow(existing_pid);
+    }
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
-    if (!CreateProcessW(tool.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process))
+    if (!CreateProcessW(tool.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NEW_PROCESS_GROUP, nullptr,
+            tool_dir.c_str(), &startup, &process))
         return false;
+    AllowSetForegroundWindow(process.dwProcessId);
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
     return true;

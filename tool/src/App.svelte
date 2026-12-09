@@ -137,7 +137,10 @@
   onMount(() => {
     if (!isTauri()) return;
     let off: (() => void) | undefined;
-    void listen<Page>('kakiume://page', (event) => (page = event.payload)).then((unlisten) => (off = unlisten));
+    void listen<Page>('kakiume://page', (event) => {
+      page = event.payload;
+      conversionSub = 'main';
+    }).then((unlisten) => (off = unlisten));
     return () => off?.();
   });
 

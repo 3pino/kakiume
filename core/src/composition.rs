@@ -10,6 +10,8 @@ use std::sync::Arc;
 
 const MAX_RESEGMENTS: usize = 3;
 const RESEGMENT_MAX_COST_DELTA: i64 = 2_500;
+const MAX_RESEGMENT_TAIL_SEGMENTS: usize = 4;
+const MAX_RESEGMENT_TAIL_CHARS: usize = 24;
 
 #[derive(Clone, Debug)]
 pub(super) struct TailClause {
@@ -44,6 +46,7 @@ pub(super) struct ConversionSegment {
     pub(super) unlearned: Option<String>,
     // Resegmentation plans starting at this segment, keyed by the first clause surface.
     pub(super) tail_plans: HashMap<String, TailPlan>,
+    pub(super) resegmented: bool,
 }
 
 // A clause chosen among conversions, as opposed to the user's own spelling.
@@ -302,6 +305,7 @@ fn input_segment(run: InputRun) -> ConversionSegment {
         selected: 0,
         unlearned: None,
         tail_plans: HashMap::new(),
+        resegmented: false,
     }
 }
 
@@ -329,6 +333,7 @@ fn source_segment(
         selected: 0,
         unlearned: None,
         tail_plans: HashMap::new(),
+        resegmented: false,
     }
 }
 
@@ -445,7 +450,14 @@ impl KakiumeContext {
             return (index + 1).min(self.segments.len());
         }
         let mut end = index + 1;
-        while end < self.segments.len() && plain_segment(&self.segments[end]) {
+        let mut chars = self.segments[index].reading.chars().count();
+        let limit = (index + MAX_RESEGMENT_TAIL_SEGMENTS).min(self.segments.len());
+        while end < limit && plain_segment(&self.segments[end]) {
+            let next_chars = chars + self.segments[end].reading.chars().count();
+            if end >= index + 2 && next_chars > MAX_RESEGMENT_TAIL_CHARS {
+                break;
+            }
+            chars = next_chars;
             end += 1;
         }
         end
@@ -489,6 +501,9 @@ impl KakiumeContext {
             if offset == 0 {
                 segment.manual = true;
             }
+        }
+        for j in 0..index {
+            self.segments[j].resegmented = false;
         }
         true
     }
@@ -986,6 +1001,7 @@ impl KakiumeContext {
                     segment.selected = 0;
                     segment.ranked = true;
                 }
+                self.ensure_resegmented(self.focused_segment);
             }
             _ => return None,
         }
@@ -1129,6 +1145,8 @@ impl KakiumeContext {
                 )
             };
             self.segments[index].candidates = candidates;
+            self.segments[index].tail_plans.clear();
+            self.segments[index].resegmented = false;
             self.segments[index].selected = 0;
             self.segments[index].manual = false;
             self.segments[index].ranked = false;
@@ -1166,84 +1184,107 @@ impl KakiumeContext {
         if candidates.is_empty() {
             candidates.push(reading);
         }
-        let mut tail_plans = HashMap::new();
-        let end = self.resegment_tail_end(index);
-        if end >= index + 2 {
-            if let Some(dict) = self.settings.wait_dictionary() {
-                let tail_reading = self.tail_reading(index, end);
-                let current_first_reading = self.segments[index].reading.as_str();
-                let current_first_len = current_first_reading.chars().count();
-                let learned = self.learned();
-                let user = self.user_words();
-                let before = self.clause_before(index);
-                let lexicon = search::Lexicon {
-                    dict,
-                    learned: learned.as_deref(),
-                    user: user.as_deref(),
-                    before: before.as_ref().map(|(r, s)| (r.as_str(), s.as_str())),
-                };
-                let offsets: Vec<usize> = tail_reading
-                    .char_indices()
-                    .map(|(i, _)| i)
-                    .chain(std::iter::once(tail_reading.len()))
-                    .collect();
-                let mut added = Vec::new();
-                for path in search::resegment_paths(
-                    lexicon,
-                    &tail_reading,
-                    current_first_len,
-                    MAX_RESEGMENTS,
-                    RESEGMENT_MAX_COST_DELTA,
-                ) {
-                    let mut spans: Vec<(usize, usize, String)> = Vec::new();
-                    for piece in path.pieces {
-                        if !piece.boundary_before && !spans.is_empty() {
-                            let last = spans.last_mut().unwrap();
-                            last.1 = piece.end;
-                            last.2.push_str(&piece.text);
-                        } else {
-                            spans.push((piece.start, piece.end, piece.text));
-                        }
-                    }
-                    let clauses: Vec<TailClause> = spans
-                        .into_iter()
-                        .map(|(start, end, surface)| TailClause {
-                            reading: tail_reading[offsets[start]..offsets[end]].to_owned(),
-                            surface,
-                        })
-                        .collect();
-                    let Some(first) = clauses.first() else {
-                        continue;
-                    };
-                    let first_surface = first.surface.clone();
-                    if first.reading == current_first_reading
-                        || candidates.contains(&first_surface)
-                        || tail_plans.contains_key(&first_surface)
-                    {
-                        continue;
-                    }
-                    added.push(first_surface.clone());
-                    tail_plans.insert(
-                        first_surface,
-                        TailPlan {
-                            reading: tail_reading.clone(),
-                            clauses,
-                        },
-                    );
-                }
-                let mut insert_at = candidates.len().min(3);
-                for text in added {
-                    candidates.insert(insert_at, text);
-                    insert_at += 1;
-                }
-            }
-        }
-        self.segments[index].tail_plans = tail_plans;
+        self.segments[index].tail_plans.clear();
+        self.segments[index].resegmented = false;
         self.segments[index].candidates = candidates;
         self.segments[index].trim_candidates(self.settings.conversion.candidates);
         self.segments[index].selected = 0;
         self.segments[index].manual = false;
         self.segments[index].ranked = false;
+    }
+
+    pub(super) fn ensure_resegmented(&mut self, index: usize) {
+        let Some(segment) = self.segments.get(index) else {
+            return;
+        };
+        if segment.resegmented {
+            return;
+        }
+        self.segments[index].resegmented = true;
+        let end = self.resegment_tail_end(index);
+        if end < index + 2 {
+            return;
+        }
+        let Some(dict) = self.settings.wait_dictionary() else {
+            return;
+        };
+        let tail_reading = self.tail_reading(index, end);
+        let current_first_reading = self.segments[index].reading.as_str();
+        let current_first_len = current_first_reading.chars().count();
+        let learned = self.learned();
+        let user = self.user_words();
+        let before = self.clause_before(index);
+        let lexicon = search::Lexicon {
+            dict,
+            learned: learned.as_deref(),
+            user: user.as_deref(),
+            before: before.as_ref().map(|(r, s)| (r.as_str(), s.as_str())),
+        };
+        let offsets: Vec<usize> = tail_reading
+            .char_indices()
+            .map(|(i, _)| i)
+            .chain(std::iter::once(tail_reading.len()))
+            .collect();
+        let mut tail_plans = HashMap::new();
+        let mut added = Vec::new();
+        for path in search::resegment_paths(
+            lexicon,
+            &tail_reading,
+            current_first_len,
+            MAX_RESEGMENTS,
+            RESEGMENT_MAX_COST_DELTA,
+        ) {
+            let mut spans: Vec<(usize, usize, String)> = Vec::new();
+            for piece in path.pieces {
+                if !piece.boundary_before && !spans.is_empty() {
+                    let last = spans.last_mut().unwrap();
+                    last.1 = piece.end;
+                    last.2.push_str(&piece.text);
+                } else {
+                    spans.push((piece.start, piece.end, piece.text));
+                }
+            }
+            let clauses: Vec<TailClause> = spans
+                .into_iter()
+                .map(|(start, end, surface)| TailClause {
+                    reading: tail_reading[offsets[start]..offsets[end]].to_owned(),
+                    surface,
+                })
+                .collect();
+            let Some(first) = clauses.first() else {
+                continue;
+            };
+            let first_surface = first.surface.clone();
+            if first.reading == current_first_reading
+                || self.segments[index].candidates.contains(&first_surface)
+                || tail_plans.contains_key(&first_surface)
+            {
+                continue;
+            }
+            added.push(first_surface.clone());
+            tail_plans.insert(
+                first_surface,
+                TailPlan {
+                    reading: tail_reading.clone(),
+                    clauses,
+                },
+            );
+        }
+        if added.is_empty() {
+            return;
+        }
+        let segment = &mut self.segments[index];
+        segment.tail_plans = tail_plans;
+        let min_pos = (segment.selected + 1).min(segment.candidates.len());
+        let mut insert_at = segment.candidates.len().min(3).max(min_pos);
+        for text in added {
+            segment.candidates.insert(insert_at, text);
+            insert_at += 1;
+        }
+        segment.trim_candidates(self.settings.conversion.candidates);
+        segment
+            .tail_plans
+            .retain(|surface, _| segment.candidates.contains(surface));
     }
 
     pub(super) fn move_focus(&mut self, right: bool) {
@@ -1259,6 +1300,7 @@ impl KakiumeContext {
             // A published list remains stable when returning to its clause.
             // New or resized clauses are already marked unranked.
             self.focused_segment = index;
+            self.ensure_resegmented(index);
         }
     }
 
@@ -1322,6 +1364,10 @@ impl KakiumeContext {
         if refresh_next {
             self.refresh_segment(index + 1);
         }
+        for j in 0..index {
+            self.segments[j].resegmented = false;
+        }
+        self.ensure_resegmented(index);
         let anchors: Vec<usize> = (0..self.segments.len())
             .filter(|&i| {
                 i != index
@@ -1476,6 +1522,7 @@ impl KakiumeContext {
                         }
                     }
                 }
+                self.ensure_resegmented(self.focused_segment);
             }
             Command::CandidateNext
                 if self.in_conversion() && self.segments[self.focused_segment].focusable() =>
@@ -1524,15 +1571,6 @@ impl KakiumeContext {
             Command::ImeOn if !self.ime_enabled && !self.in_conversion() => {
                 self.ime_enabled = true;
                 self.settings.preload_async();
-            }
-            Command::ImeToggle => {
-                if self.ime_enabled {
-                    self.discard();
-                    self.ime_enabled = false;
-                } else if !self.in_conversion() {
-                    self.ime_enabled = true;
-                    self.settings.preload_async();
-                }
             }
             Command::Katakana | Command::Hiragana
                 if self.in_conversion() && !self.segments[self.focused_segment].fixed =>

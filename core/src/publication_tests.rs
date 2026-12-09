@@ -423,9 +423,15 @@ fn command_names_use_noun_then_direction_without_old_aliases() {
     ] {
         assert_eq!(Command::parse(name).unwrap().name(), name);
     }
-    for name in ["next_candidate", "prev_candidate", "focus_previous"] {
+    for name in ["next_candidate", "prev_candidate", "focus_previous", "ime_toggle"] {
         assert!(Command::parse(name).is_err());
     }
+    let mut ctx = KakiumeContext::with_settings(Arc::new(config::test_settings().unwrap()));
+    assert!(ctx.ime_enabled);
+    command(&mut ctx, config::ZENHAN_KEY, 0);
+    assert!(!ctx.ime_enabled);
+    command(&mut ctx, config::ZENHAN_KEY, 0);
+    assert!(ctx.ime_enabled);
 }
 
 #[cfg(feature = "zenz")]

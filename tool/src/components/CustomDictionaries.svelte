@@ -245,10 +245,6 @@
           <Upload size={20} />
           <span>ここに .tsv ファイルをドラッグ＆ドロップ（または「TSV を追加」）</span>
         </div>
-
-        <p class="section-note">
-          対応形式（UTF-8）: 2列（読み・表記）／3列以上（読み・表記・品詞）／5列（Mozc 形式）。追加・削除・有効／無効の変更は「保存」を押すと反映されます。
-        </p>
       </Section>
 
       <Section title="登録されているカスタム辞書（custom-dictionaries/）">
@@ -339,11 +335,6 @@
     border-color: var(--accent);
     color: var(--accent);
     background: var(--hover);
-  }
-  .section-note {
-    margin: 0;
-    font-size: var(--fs-xs);
-    color: var(--text-muted);
   }
   .empty-list {
     margin: var(--space-3) 0;

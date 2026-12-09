@@ -796,7 +796,7 @@ impl KakiumeContext {
         // also covers the entire activation stroke: no Lua hooks run on it.
         if !self.ime_enabled {
             if binding.is_some()
-                && !matches!(binding, Some(Command::ImeOff | Command::ImeToggle))
+                && !matches!(binding, Some(Command::ImeOff))
             {
                 self.flush_sequence();
             }
@@ -814,7 +814,7 @@ impl KakiumeContext {
         let run = (|| -> Result<bool, String> {
             runtime.begin()?;
             if binding.is_some()
-                && !matches!(binding, Some(Command::ImeOff | Command::ImeToggle))
+                && !matches!(binding, Some(Command::ImeOff))
             {
                 self.flush_sequence();
             }

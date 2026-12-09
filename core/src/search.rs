@@ -198,20 +198,6 @@ struct Resegment {
     max_cost_delta: i64,
 }
 
-fn first_clause(pieces: &[Piece]) -> Option<(usize, String)> {
-    let first = pieces.first()?;
-    let mut end = first.end;
-    let mut surface = first.text.clone();
-    for piece in &pieces[1..] {
-        if piece.boundary_before {
-            break;
-        }
-        end = piece.end;
-        surface.push_str(&piece.text);
-    }
-    Some((end, surface))
-}
-
 /// Rank a focused normal segment by the cheapest full path through surrounding
 /// segments and exact fixed words. Unsupported fixed words are hard barriers,
 /// not invented POS IDs. Other normal segments remain free during ranking.
@@ -818,6 +804,10 @@ fn search_paths(
         return vec![literal()];
     }
 
+    if let Some(reseg) = &constraints.resegment {
+        return resegment_candidates(dict, &nodes, &ending, length, eos, limit, split, reseg);
+    }
+
     // An A* state is one node and an already chosen suffix. Forward costs are
     // an admissible exact-prefix heuristic, including boundary penalties.
     let mut states = vec![State {
@@ -829,17 +819,7 @@ fn search_paths(
     queue.push(Reverse((nodes[eos].forward, 0usize)));
     let mut result = Vec::new();
     let mut unique = HashSet::new();
-    let max_states = if constraints.resegment.is_some() {
-        20_000
-    } else {
-        MAX_STATES
-    };
-    while let Some(Reverse((priority, state_id))) = queue.pop() {
-        if let Some(reseg) = &constraints.resegment {
-            if priority > nodes[eos].forward.saturating_add(reseg.max_cost_delta) {
-                break;
-            }
-        }
+    while let Some(Reverse((_, state_id))) = queue.pop() {
         let current = &states[state_id];
         if current.node == 0 {
             let mut surface = String::new();
@@ -865,36 +845,22 @@ fn search_paths(
                 previous = states[id].node;
                 cursor = states[id].next;
             }
-            if let Some(reseg) = &constraints.resegment {
-                if let Some((first_end, first_surface)) = first_clause(&pieces) {
-                    if first_end != reseg.current_first_len && unique.insert(first_surface) {
-                        result.push(Candidate {
-                            text: surface,
-                            pieces,
-                        });
-                        if result.len() >= limit {
-                            break;
-                        }
-                    }
-                }
-            } else {
-                // The reading itself ranks like any other path: a kana word
-                // (そもそも, やはり) may be the best conversion. When no path
-                // produces it, it is still appended as the fallback.
-                if unique.insert(surface.clone()) {
-                    result.push(Candidate {
-                        text: surface,
-                        pieces,
-                    });
-                }
-                // One slot stays reserved for the fallback until a path produced it.
-                let reserved = usize::from(!unique.contains(fallback));
-                if result.len() >= limit.saturating_sub(reserved) {
-                    break;
-                }
+            // The reading itself ranks like any other path: a kana word
+            // (そもそも, やはり) may be the best conversion. When no path
+            // produces it, it is still appended as the fallback.
+            if unique.insert(surface.clone()) {
+                result.push(Candidate {
+                    text: surface,
+                    pieces,
+                });
+            }
+            // One slot stays reserved for the fallback until a path produced it.
+            let reserved = usize::from(!unique.contains(fallback));
+            if result.len() >= limit.saturating_sub(reserved) {
+                break;
             }
         } else {
-            if states.len() >= max_states {
+            if states.len() >= MAX_STATES {
                 break;
             }
             let node_id = current.node;
@@ -919,14 +885,271 @@ fn search_paths(
                     backward,
                 });
                 queue.push(Reverse((priority, next_id)));
-                if states.len() >= max_states {
+                if states.len() >= MAX_STATES {
                     break;
                 }
             }
         }
     }
-    if constraints.resegment.is_none() && unique.insert(fallback.into()) {
+    if unique.insert(fallback.into()) {
         result.push(literal());
+    }
+    result
+}
+
+/// Searches first-clause resegmentations without enumerating suffix combinations:
+/// Backward Viterbi computes the exact minimum suffix cost after every node, then
+/// a best-first search expands only within the first clause (`0..k`) until a
+/// clause boundary is reached.
+#[allow(clippy::too_many_arguments)]
+fn resegment_candidates(
+    dict: &Dictionary,
+    nodes: &[Node],
+    ending: &[Vec<usize>],
+    length: usize,
+    eos: usize,
+    limit: usize,
+    split: Option<usize>,
+    reseg: &Resegment,
+) -> Vec<Candidate> {
+    const MAX_RESEGMENT_STATES: usize = 4_000;
+    struct FirstPrefix {
+        node: usize,
+        prev: Option<usize>,
+        cost: i64,
+    }
+    #[derive(Clone, Copy)]
+    enum ResegStep {
+        Extend(usize),
+        Complete { prefix: usize, next: usize },
+    }
+
+    let mut starting = vec![Vec::new(); length + 1];
+    for entries in &ending[1..=length] {
+        for &id in entries {
+            starting[nodes[id].start].push(id);
+        }
+    }
+    let mut backward_after = vec![i64::MAX; nodes.len()];
+    let mut best_next = vec![usize::MAX; nodes.len()];
+    for &id in &ending[length] {
+        backward_after[id] = edge(dict, &nodes[id], &nodes[eos], true);
+        best_next[id] = eos;
+    }
+    for pos in (1..length).rev() {
+        for &id in &ending[pos] {
+            let mut best_cost = i64::MAX;
+            let mut best = usize::MAX;
+            for &next_id in &starting[pos] {
+                let after = backward_after[next_id];
+                if after == i64::MAX || !allowed_split(dict, &nodes[id], &nodes[next_id], split) {
+                    continue;
+                }
+                let candidate = edge(dict, &nodes[id], &nodes[next_id], false)
+                    .saturating_add(nodes[next_id].cost)
+                    .saturating_add(after);
+                if candidate < best_cost {
+                    best_cost = candidate;
+                    best = next_id;
+                }
+            }
+            backward_after[id] = best_cost;
+            best_next[id] = best;
+        }
+    }
+
+    let cost_limit = nodes[eos].forward.saturating_add(reseg.max_cost_delta);
+    let mut prefixes = Vec::new();
+    let mut steps = Vec::new();
+    let mut queue = BinaryHeap::new();
+    let push_step = |cost: i64, step: ResegStep, steps: &mut Vec<ResegStep>, queue: &mut BinaryHeap<Reverse<(i64, usize)>>| {
+        let id = steps.len();
+        steps.push(step);
+        queue.push(Reverse((cost, id)));
+    };
+
+    for &first_id in &starting[0] {
+        let after = backward_after[first_id];
+        if after == i64::MAX || !allowed_split(dict, &nodes[0], &nodes[first_id], split) {
+            continue;
+        }
+        let cost = edge(dict, &nodes[0], &nodes[first_id], false).saturating_add(nodes[first_id].cost);
+        let total = cost.saturating_add(after);
+        if total > cost_limit {
+            continue;
+        }
+        let prefix = prefixes.len();
+        prefixes.push(FirstPrefix {
+            node: first_id,
+            prev: None,
+            cost,
+        });
+        if let Some(split_node) = &nodes[first_id].split {
+            if split_node.reading != reseg.current_first_len {
+                push_step(
+                    total,
+                    ResegStep::Complete {
+                        prefix,
+                        next: best_next[first_id],
+                    },
+                    &mut steps,
+                    &mut queue,
+                );
+            }
+        } else if nodes[first_id].end == length {
+            if length != reseg.current_first_len {
+                push_step(
+                    total,
+                    ResegStep::Complete { prefix, next: eos },
+                    &mut steps,
+                    &mut queue,
+                );
+            }
+        } else {
+            push_step(total, ResegStep::Extend(prefix), &mut steps, &mut queue);
+        }
+    }
+
+    let mut result = Vec::new();
+    let mut unique = HashSet::new();
+    while let Some(Reverse((priority, step_id))) = queue.pop() {
+        if priority > cost_limit {
+            break;
+        }
+        match steps[step_id] {
+            ResegStep::Complete { prefix, next } => {
+                let mut chain = Vec::new();
+                let mut cur = Some(prefix);
+                while let Some(idx) = cur {
+                    chain.push(prefixes[idx].node);
+                    cur = prefixes[idx].prev;
+                }
+                chain.reverse();
+                let last = &nodes[*chain.last().unwrap()];
+                let first_end = last.split.as_ref().map_or(last.end, |s| last.start + s.reading);
+                if first_end == reseg.current_first_len {
+                    continue;
+                }
+                let mut first_surface = String::new();
+                for &id in &chain[..chain.len() - 1] {
+                    first_surface.push_str(&nodes[id].surface);
+                }
+                if let Some(s) = &last.split {
+                    first_surface.push_str(&last.surface[..s.surface]);
+                } else {
+                    first_surface.push_str(&last.surface);
+                }
+                if !unique.insert(first_surface) {
+                    continue;
+                }
+                let mut surface = String::new();
+                let mut pieces = Vec::new();
+                let mut previous = 0;
+                let mut push_node = |id: usize| {
+                    let node = &nodes[id];
+                    surface.push_str(&node.surface);
+                    if node.end > node.start {
+                        let boundary_before = dict
+                            .segmenter
+                            .as_ref()
+                            .is_none_or(|seg| seg.boundary(nodes[previous].right, node.left));
+                        push_pieces(&mut pieces, node, 0, boundary_before);
+                    }
+                    previous = id;
+                };
+                for &id in &chain {
+                    push_node(id);
+                }
+                let mut cursor = next;
+                while cursor != eos && cursor < nodes.len() {
+                    push_node(cursor);
+                    cursor = best_next[cursor];
+                }
+                result.push(Candidate {
+                    text: surface,
+                    pieces,
+                });
+                if result.len() >= limit {
+                    break;
+                }
+            }
+            ResegStep::Extend(prefix) => {
+                if steps.len() >= MAX_RESEGMENT_STATES {
+                    continue;
+                }
+                let last_id = prefixes[prefix].node;
+                let pos = nodes[last_id].end;
+                for &next_id in &starting[pos] {
+                    let after = backward_after[next_id];
+                    if after == i64::MAX
+                        || !allowed_split(dict, &nodes[last_id], &nodes[next_id], split)
+                    {
+                        continue;
+                    }
+                    let step_cost = edge(dict, &nodes[last_id], &nodes[next_id], false)
+                        .saturating_add(nodes[next_id].cost);
+                    let next_cost = prefixes[prefix].cost.saturating_add(step_cost);
+                    let total = next_cost.saturating_add(after);
+                    if total > cost_limit {
+                        continue;
+                    }
+                    let boundary_before = dict
+                        .segmenter
+                        .as_ref()
+                        .is_none_or(|seg| seg.boundary(nodes[last_id].right, nodes[next_id].left));
+                    if boundary_before {
+                        if pos != reseg.current_first_len {
+                            push_step(
+                                total,
+                                ResegStep::Complete {
+                                    prefix,
+                                    next: next_id,
+                                },
+                                &mut steps,
+                                &mut queue,
+                            );
+                        }
+                    } else {
+                        let new_prefix = prefixes.len();
+                        prefixes.push(FirstPrefix {
+                            node: next_id,
+                            prev: Some(prefix),
+                            cost: next_cost,
+                        });
+                        if let Some(split_node) = &nodes[next_id].split {
+                            if nodes[next_id].start + split_node.reading != reseg.current_first_len {
+                                push_step(
+                                    total,
+                                    ResegStep::Complete {
+                                        prefix: new_prefix,
+                                        next: best_next[next_id],
+                                    },
+                                    &mut steps,
+                                    &mut queue,
+                                );
+                            }
+                        } else if nodes[next_id].end == length {
+                            if length != reseg.current_first_len {
+                                push_step(
+                                    total,
+                                    ResegStep::Complete {
+                                        prefix: new_prefix,
+                                        next: eos,
+                                    },
+                                    &mut steps,
+                                    &mut queue,
+                                );
+                            }
+                        } else {
+                            push_step(total, ResegStep::Extend(new_prefix), &mut steps, &mut queue);
+                        }
+                    }
+                    if steps.len() >= MAX_RESEGMENT_STATES {
+                        break;
+                    }
+                }
+            }
+        }
     }
     result
 }
@@ -1219,5 +1442,43 @@ mod tests {
         let alts = resegment_paths(&dict, "ここではきものを", 4, 4, 1_000);
         let texts: Vec<_> = alts.iter().map(|c| c.text.as_str()).collect();
         assert_eq!(texts, ["ここで履物を"]);
+
+        // Dense tail ambiguity (8 clauses x 5 variants = 390,625 tail paths) still finds
+        // the resegmented first clause without being drowned out by suffix combinations.
+        let mut dense = Dictionary::default();
+        dense.left_count = 2;
+        dense.matrix = vec![0; 4];
+        for (reading, surfs) in [
+            ("あい", vec!["相", "愛"]),
+            ("うお", vec!["魚", "飢お"]),
+            ("あいう", vec!["藍雨"]),
+            ("お", vec!["を", "尾"]),
+            ("かか", vec!["科科", "蚊蚊", "花花", "可可", "歌歌"]),
+            ("きき", vec!["危機", "機器", "記紀", "鬼気", "喜喜"]),
+            ("くく", vec!["九九", "句句", "区区", "苦苦", "駆駆"]),
+            ("けけ", vec!["毛毛", "家家", "気気", "化化", "仮仮"]),
+            ("ここ", vec!["此処", "個々", "戸々", "孤々", "糊々"]),
+            ("ささ", vec!["笹", "佐々", "些々", "差々", "沙々"]),
+            ("しし", vec!["獅子", "四肢", "死屍", "志士", "私私"]),
+            ("すす", vec!["煤", "錫", "寿々", "鈴", "進"]),
+        ] {
+            dense.max_reading = dense.max_reading.max(reading.len());
+            dense.words.insert(
+                reading.into(),
+                surfs
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, s)| word(s, 100 + i as i32 * 10))
+                    .collect(),
+            );
+        }
+        let alts = resegment_paths(
+            &dense,
+            "あいうおかかききくくけけここささししすす",
+            2,
+            3,
+            1_000,
+        );
+        assert!(alts.iter().any(|c| c.text.starts_with("藍雨")));
     }
 }
