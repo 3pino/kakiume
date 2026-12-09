@@ -182,6 +182,15 @@ impl Drop for Client {
     }
 }
 impl Client {
+    pub fn warm_up(&mut self, settings: &Arc<Settings>) {
+        if !cfg!(test)
+            && self.worker.is_none()
+            && settings.conversion.backend == Backend::Zenz
+            && settings.conversion.model.is_file()
+        {
+            self.worker = Some(shared_worker(settings));
+        }
+    }
     pub fn submit(&mut self, settings: &Arc<Settings>, task: Option<Task>) {
         if same_task(self.task.as_ref(), task.as_ref()) {
             return;

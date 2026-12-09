@@ -113,6 +113,7 @@ public:
         // Keeps the shared worker and model alive while no input context exists.
         keepalive_ = kakiume_context_create();
         if (!keepalive_) KAKIUME_ERROR() << "settings error: " << kakiume_last_error();
+        else if (ResultPtr warmup{kakiume_set_ime_enabled(keepalive_, 1)}) {}
     }
     ~KakiumeEngine() override {
         timer_.reset();

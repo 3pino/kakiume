@@ -179,6 +179,7 @@ impl KakiumeContext {
         }
         if enabled {
             self.settings.preload_async();
+            self.neural.warm_up(&self.settings);
         }
         self.output(true, commit)
     }

@@ -442,9 +442,9 @@ pub(crate) fn katakana_words(
 }
 
 fn is_word(dict: &Dictionary, reading: &str, surface: &str) -> bool {
-    dict.words
-        .get(reading)
-        .is_some_and(|words| words.iter().any(|word| word.surface == surface))
+    dict.get_words(reading)
+        .iter()
+        .any(|word| word.surface == surface)
 }
 
 // The whole clause carries the evidence. Its dictionary words are also learned,
@@ -513,12 +513,12 @@ fn entries(dict: Option<&Dictionary>, clauses: &[Clause], min_length: usize) -> 
 
 // Node data of a clause: a dictionary word's own, or its learned shape.
 fn clause_shape(dict: &Dictionary, reading: &str, surface: &str) -> Option<Shape> {
-    if let Some(word) = dict.words.get(reading).and_then(|words| {
-        words
-            .iter()
-            .filter(|word| word.surface == surface)
-            .min_by_key(|word| word.cost)
-    }) {
+    if let Some(word) = dict
+        .get_words(reading)
+        .iter()
+        .filter(|word| word.surface == surface)
+        .min_by_key(|word| word.cost)
+    {
         return Some(Shape {
             left: word.left,
             right: word.right,

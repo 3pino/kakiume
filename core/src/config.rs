@@ -590,10 +590,18 @@ impl DictPlan {
     fn load(&self) -> Result<Option<Dictionary>, String> {
         let mut primary: Option<Dictionary> = None;
         let mut dirty = HashSet::new();
+        let mut binary_batch: Vec<&Path> = Vec::new();
+        let flush_binaries = |base: &mut Dictionary, batch: &mut Vec<&Path>, dirty: &mut HashSet<String>| -> Result<(), String> {
+            if !batch.is_empty() {
+                base.merge_compiled_shards(batch, self.english, self.numbers, dirty)?;
+                batch.clear();
+            }
+            Ok(())
+        };
         for (format, path) in &self.sources {
             match (&mut primary, format) {
                 (None, DictFormat::Binary) => {
-                    primary = Some(Dictionary::load_compiled_filtered(
+                    primary = Some(Dictionary::load_compiled_indexed(
                         path,
                         self.english,
                         self.numbers,
@@ -604,25 +612,30 @@ impl DictPlan {
                     dict.restrict_scripts(self.english, self.numbers);
                     primary = Some(dict);
                 }
-                (Some(base), DictFormat::Binary) => {
-                    base.merge_compiled_filtered(path, self.english, self.numbers, &mut dirty)?;
+                (Some(_), DictFormat::Binary) => {
+                    binary_batch.push(path.as_path());
                 }
                 (Some(base), DictFormat::Ipadic) => {
+                    flush_binaries(base, &mut binary_batch, &mut dirty)?;
                     let mut dict = Dictionary::load_ipadic(path)?;
                     dict.restrict_scripts(self.english, self.numbers);
                     base.merge_owned(dict, &mut dirty)?;
                 }
                 (None, DictFormat::CustomTsv) => {
                     let mut dict = Dictionary::empty_custom_base();
+                    dict.set_script_filter(self.english, self.numbers);
                     dict.merge_custom_tsv(path, self.english, self.numbers, &mut dirty)?;
                     primary = Some(dict);
                 }
                 (Some(base), DictFormat::CustomTsv) => {
+                    flush_binaries(base, &mut binary_batch, &mut dirty)?;
                     base.merge_custom_tsv(path, self.english, self.numbers, &mut dirty)?;
                 }
             }
         }
         if let Some(base) = primary.as_mut() {
+            flush_binaries(base, &mut binary_batch, &mut dirty)?;
+            base.set_script_filter(self.english, self.numbers);
             base.finish_merged(dirty);
             base.ensure_default_mozc_segmenter();
         }
@@ -3830,7 +3843,7 @@ mod tests {
         )
         .unwrap();
         let dedup = load(&path, false).unwrap().dictionary.unwrap();
-        assert_eq!(dedup.words["みーむ"].len(), 1);
+        assert_eq!(dedup.words_of("みーむ").len(), 1);
         assert_eq!(dedup.candidates("みーむ", 9), vec!["ミーム", "みーむ"]);
         // Disabling a dictionary via `disabled_dictionaries` skips it in both `load` and `personal_files`.
         set_dictionary_enabled(&path, "dictionaries/a-extra.kdict", false).unwrap();
@@ -3839,7 +3852,7 @@ mod tests {
             vec!["a-extra.kdict".to_owned()]
         );
         let with_disabled = load(&path, false).unwrap().dictionary.unwrap();
-        assert!(!with_disabled.words.contains_key("みーむ"));
+        assert!(!with_disabled.contains_reading("みーむ"));
         assert_eq!(with_disabled.candidates("かんじ", 9)[0], "漢字");
         assert_eq!(
             personal_files(&path).unwrap().dictionaries,
@@ -3872,7 +3885,7 @@ mod tests {
             vec!["custom-dictionaries/words.tsv".to_owned()]
         );
         let custom_disabled = load(&path, false).unwrap().dictionary.unwrap();
-        assert!(!custom_disabled.words.contains_key("かすたむ"));
+        assert!(!custom_disabled.contains_reading("かすたむ"));
         set_dictionary_enabled(&path, "custom-dictionaries/words.tsv", true).unwrap();
         assert!(disabled_dictionaries(&path).unwrap().is_empty());
         fs::write(dir.join("loop.lua"), "while true do end").unwrap();

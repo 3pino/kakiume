@@ -214,9 +214,9 @@ pub(crate) fn contextual_candidates<'a>(
     }
     let supported = |part: &ContextPart<'_>| {
         part.fixed_surface.is_none_or(|surface| {
-            dict.words
-                .get(part.reading)
-                .is_some_and(|words| words.iter().any(|w| w.surface == surface))
+            dict.get_words(part.reading)
+                .iter()
+                .any(|w| w.surface == surface)
         })
     };
     let begin = (0..focus)
@@ -503,12 +503,8 @@ fn search_paths(
             if start == fixed.start {
                 let key = &reading[positions[start]..positions[fixed.end]];
                 {
-                    let words = dict
-                        .words
-                        .get(key)
-                        .into_iter()
-                        .flatten()
-                        .chain(user.get(key));
+                    let dict_words = dict.get_words(key);
+                    let words = dict_words.iter().chain(user.get(key));
                     for word in words.filter(|word| word.surface == fixed.surface) {
                         ending[fixed.end].push(nodes.len());
                         nodes.push(Node {
@@ -535,7 +531,7 @@ fn search_paths(
                 break;
             }
             let key = &reading[positions[start]..positions[end]];
-            let words = dict.words.get(key);
+            let words = dict.get_words(key);
             let user_words = user.get(key);
             let history = learned.map_or(&[][..], |index| index.surfaces(key));
             let bonus = |surface: &str| {
@@ -560,7 +556,7 @@ fn search_paths(
                     + pair
                     + registered
             };
-            for word in words.into_iter().flatten().chain(user_words) {
+            for word in words.iter().chain(user_words) {
                 ending[end].push(nodes.len());
                 nodes.push(Node {
                     start,
@@ -577,8 +573,7 @@ fn search_paths(
             // arc, unless the same surface is already a word of this reading.
             if start == 0 {
                 for next in user_following.iter().filter(|next| next.reading == key) {
-                    let present = words
-                        .is_some_and(|words| words.iter().any(|w| w.surface == next.word.surface))
+                    let present = words.iter().any(|w| w.surface == next.word.surface)
                         || user_words.iter().any(|w| w.surface == next.word.surface);
                     if !present {
                         ending[end].push(nodes.len());
@@ -598,7 +593,10 @@ fn search_paths(
             // A learned surface that is not one dictionary word (a clause, or a
             // katakana / kana choice) is one node shaped like its dictionary path.
             for (surface, learned) in history {
-                if words.is_some_and(|words| words.iter().any(|word| &word.surface == surface))
+                if !dict.allows_surface(key, surface) {
+                    continue;
+                }
+                if words.iter().any(|word| &word.surface == surface)
                     || user_words.iter().any(|word| &word.surface == surface)
                 {
                     continue;
@@ -621,6 +619,11 @@ fn search_paths(
             // A learned pair of clauses: the second clause gets the pair bonus
             // only when it directly follows the first one.
             for pair in learned.map_or(&[][..], |index| index.pairs(key)) {
+                if !dict.allows_surface(&pair.before_reading, &pair.before_surface)
+                    || !dict.allows_surface(&pair.reading, &pair.surface)
+                {
+                    continue;
+                }
                 let Some((first, second)) = pair.shapes(dict) else {
                     continue;
                 };

@@ -1292,3 +1292,89 @@ fn ctrl_f7_offers_the_word_being_typed_converted_or_just_committed() {
     assert!(!press(&mut ctx, F7, config::CTRL).consumed);
     assert_eq!(take_registration(&mut ctx), None);
 }
+
+#[test]
+fn script_filters_also_suppress_previously_learned_digits_and_english() {
+    let mut dict = Dictionary::default();
+    dict.left_count = 2;
+    dict.matrix = vec![0; 4];
+    for (reading, surface, cost) in [
+        ("ご", "後", 10),
+        ("ご", "語", 20),
+        ("ご", "5", 5),
+        ("かい", "回", 10),
+        ("てすと", "テスト", 10),
+        ("てすと", "TEST", 5),
+        ("を", "を", 10),
+    ] {
+        dict.max_reading = dict.max_reading.max(reading.len());
+        dict.words.entry(reading.into()).or_default().push(Word {
+            surface: surface.into(),
+            left: 1,
+            right: 1,
+            cost,
+        });
+    }
+    let store = Store::memory(2.0);
+    store
+        .learn(
+            Some(&dict),
+            &[
+                Clause {
+                    reading: "ご".into(),
+                    surface: "5".into(),
+                    manual: true,
+                    joined: true,
+                    learn: true,
+                },
+                Clause {
+                    reading: "かい".into(),
+                    surface: "回".into(),
+                    manual: false,
+                    joined: true,
+                    learn: true,
+                },
+            ],
+        )
+        .unwrap();
+    store
+        .learn(
+            Some(&dict),
+            &[Clause {
+                reading: "てすと".into(),
+                surface: "TEST".into(),
+                manual: true,
+                joined: true,
+                learn: true,
+            }],
+        )
+        .unwrap();
+    let index = store.index();
+    let unrestricted = Lexicon {
+        dict: &dict,
+        learned: Some(&index),
+        user: None,
+        before: None,
+    };
+    assert_eq!(search::candidates(unrestricted, "ご", 9)[0], "5");
+    assert_eq!(search::candidates(unrestricted, "てすと", 9)[0], "TEST");
+
+    dict.restrict_scripts(false, false);
+    let filtered = Lexicon {
+        dict: &dict,
+        learned: Some(&index),
+        user: None,
+        before: None,
+    };
+    assert!(!search::candidates(filtered, "ご", 9).iter().any(|c| c == "5"));
+    assert!(
+        !search::candidates(filtered, "ごかい", 9)
+            .iter()
+            .any(|c| c == "5回")
+    );
+    assert!(
+        !search::candidates(filtered, "てすと", 9)
+            .iter()
+            .any(|c| c == "TEST")
+    );
+}

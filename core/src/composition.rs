@@ -1642,6 +1642,7 @@ impl KakiumeContext {
             Command::ImeOn if !self.ime_enabled && !self.in_conversion() => {
                 self.ime_enabled = true;
                 self.settings.preload_async();
+                self.neural.warm_up(&self.settings);
             }
             Command::Katakana | Command::Hiragana
                 if self.in_conversion() && !self.segments[self.focused_segment].fixed =>

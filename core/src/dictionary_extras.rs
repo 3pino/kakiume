@@ -48,11 +48,10 @@ fn empty_from_base(base: &Dictionary) -> Result<Dictionary, String> {
     Ok(Dictionary {
         model: base.model,
         segmenter: base.segmenter.clone(),
-        words: HashMap::new(),
         matrix: base.matrix.clone(),
         left_count: base.left_count,
-        max_reading: 0,
         pos: base.pos,
+        ..Default::default()
     })
 }
 

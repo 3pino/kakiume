@@ -272,9 +272,9 @@ impl Words {
         let reading = &entry.reading;
         let surface = &entry.surface;
         let known = |part_reading: &str, part_surface: &str| {
-            dict.words
-                .get(part_reading)
-                .is_some_and(|words| words.iter().any(|word| word.surface == part_surface))
+            dict.get_words(part_reading)
+                .iter()
+                .any(|word| word.surface == part_surface)
                 || entries.iter().enumerate().any(|(other, entry)| {
                     other != index && entry.reading == part_reading && entry.surface == part_surface
                 })
@@ -286,7 +286,8 @@ impl Words {
                 continue;
             }
             let first_reading = &reading[..cut];
-            let Some(words) = dict.words.get(first_reading) else {
+            let dict_words = dict.get_words(first_reading);
+            if dict_words.is_empty() {
                 // The first part may also be another registered word.
                 for other in entries {
                     if other.reading == first_reading
@@ -304,9 +305,9 @@ impl Words {
                     }
                 }
                 continue;
-            };
+            }
             let mut found: Option<&str> = None;
-            for word in words {
+            for word in dict_words.iter() {
                 if surface.len() > word.surface.len()
                     && surface.starts_with(&word.surface)
                     && found.is_none_or(|best| word.surface.len() > best.len())
@@ -351,9 +352,10 @@ impl Words {
                 (BASE_COST, LEAD)
             };
             let cheapest = |reading: &str| {
-                dict.words
-                    .get(reading)
-                    .and_then(|known| known.iter().map(|word| word.cost).min())
+                dict.get_words(reading)
+                    .iter()
+                    .map(|word| word.cost)
+                    .min()
             };
             let cost =
                 cheapest(&reading).map_or(base, |known| base.min(known.saturating_sub(lead)));
@@ -372,9 +374,9 @@ impl Words {
             if let Some(parts) = entry.marked_parts().filter(|parts| parts.len() > 1) {
                 for (part_reading, part_surface) in parts {
                     let known = dict
-                        .words
-                        .get(&part_reading)
-                        .is_some_and(|known| known.iter().any(|word| word.surface == part_surface));
+                        .get_words(&part_reading)
+                        .iter()
+                        .any(|word| word.surface == part_surface);
                     let list = words.entries.entry(part_reading.clone()).or_default();
                     if known || list.iter().any(|word| word.surface == part_surface) {
                         continue;
