@@ -15,7 +15,7 @@
   import { startContextMenuGuard } from '@3pino/app-kit-web/core/contextMenu';
   import { isTauri } from '@3pino/app-kit-web/core/platform';
   import { startZoomGuard } from '@3pino/app-kit-web/core/viewport';
-  import { showUpdateBadge, UPDATE_BADGE_LABEL } from '@3pino/app-kit-web/updater';
+  import { showUpdateBadge, startUpdateWatch, UPDATE_BADGE_LABEL } from '@3pino/app-kit-web/updater';
   import ConfirmDialog from '@3pino/app-kit-web/shell/ConfirmDialog.svelte';
   import Toasts from '@3pino/app-kit-web/shell/Toasts.svelte';
   import { api, errorText, type Page, type Start } from './lib/api';
@@ -26,7 +26,6 @@
   import { symbols } from './lib/symbols.svelte';
   import { ui } from './lib/ui.svelte';
   import { updater } from './lib/updater.svelte';
-  import { startUpdateWatch } from './lib/updateWatch';
   import ConversionPage from './components/Conversion.svelte';
   import Dictionary from './components/Dictionary.svelte';
   import HistoryPage from './components/History.svelte';
@@ -89,8 +88,14 @@
         (s) => {
           start = s;
           page = s.page;
-          // 単語登録の小さなウィンドウでは確認しない
-          if (!s.register) stopWatch = startUpdateWatch(() => (page = 'settings'));
+          // 単語登録の小さなウィンドウでは確認しない。起動時・6 時間おき・フォーカスが戻ったときに確かめ、同じ版は 1 回だけ知らせる
+          if (!s.register)
+            stopWatch = startUpdateWatch({
+              updater,
+              keyPrefix: 'kakiume-tool',
+              notify: (version) =>
+                ui.toast(`新しいバージョン v${version} があります`, 'info', { label: '設定を開く', run: () => (page = 'settings') }, 15_000),
+            });
         },
         (e) => (failure = errorText(e)),
       );

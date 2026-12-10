@@ -2,7 +2,7 @@
    このファイルには、kakiume ツールだけのグローバルなスタイルを置く */
 @import '@3pino/design-system';
 
-/* アプリの色味（アイコン scripts/make-icons.mjs の HUE と同じ値にする） */
+/* アプリの色味（アイコンの package.json の icons の --hue・scripts/make-ime-icons.mjs の HUE と同じ値にする） */
 :root {
   --hue: 8;
 }

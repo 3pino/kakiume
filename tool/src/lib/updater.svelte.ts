@@ -5,7 +5,7 @@
 //   tar.gz（install.sh）で入れた場合は、アップデーターが使えないので、GitHub の最新リリースを見て知らせるだけ（手で入れる）。
 import { isNewer } from '@3pino/app-kit-web/core/semver';
 import { isTauri, osName } from '@3pino/app-kit-web/core/platform';
-import { Updater, type UpdateBackend, type DesktopUpdate } from '@3pino/app-kit-web/updater';
+import { createGithubUpdateBackend, Updater, type UpdateBackend, type DesktopUpdate } from '@3pino/app-kit-web/updater';
 import { api } from './api';
 import { ui } from './ui.svelte';
 
@@ -66,14 +66,17 @@ export function githubUpdateBackend(): UpdateBackend {
   };
 }
 
-/** Windows: Tauri のアップデーター（latest.json の署名を確かめて、インストーラーを実行する） */
+/**
+ * Windows・Linux（.deb）: Tauri のアップデーター（latest.json の署名を確かめて、インストーラー・.deb を入れる）。
+ * 3pino Works 共通の createGithubUpdateBackend に、Linux で入れたあとの fcitx5 の再起動を足したもの
+ */
 export function tauriUpdateBackend(): UpdateBackend {
+  const base = createGithubUpdateBackend({ repo: REPO, kind: () => 'desktop' });
   return {
-    ...githubUpdateBackend(),
+    ...base,
     async checkDesktop(): Promise<DesktopUpdate | null> {
-      const { check } = await import('@tauri-apps/plugin-updater');
-      const update = await check({ headers: { 'Cache-Control': 'no-cache' } });
-      if (!update || osName() !== 'linux') return update ?? null;
+      const update = await base.checkDesktop();
+      if (!update || osName() !== 'linux') return update;
       // Linux: .deb を入れたあと、fcitx5 を再起動して新しい IME 本体を読ませる（失敗しても更新は済んでいるので、止めない）
       return {
         version: update.version,
@@ -84,10 +87,6 @@ export function tauriUpdateBackend(): UpdateBackend {
           await api.reloadIme().catch(() => undefined);
         },
       };
-    },
-    async relaunch() {
-      const { relaunch } = await import('@tauri-apps/plugin-process');
-      await relaunch();
     },
   };
 }

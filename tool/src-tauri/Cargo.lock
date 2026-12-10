@@ -2060,9 +2060,9 @@ dependencies = [
  "serde_json",
  "tauri",
  "tauri-build",
+ "tauri-kit",
  "tauri-plugin-opener",
  "tauri-plugin-process",
- "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "zip",
 ]
@@ -3885,6 +3885,19 @@ dependencies = [
  "thiserror 2.0.21",
  "uuid",
  "walkdir",
+]
+
+[[package]]
+name = "tauri-kit"
+version = "0.1.0"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.4.0#63214d0b08616da1fd4d815681a6f65be8cb96c1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin-process",
+ "tauri-plugin-single-instance",
+ "tauri-plugin-updater",
 ]
 
 [[package]]

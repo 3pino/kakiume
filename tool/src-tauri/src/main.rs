@@ -13,6 +13,7 @@ mod symbols;
 
 use commands::Files;
 use tauri::{image::Image, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri_kit::BuilderExt;
 
 #[cfg(target_os = "windows")]
 fn focus_main_window(window: &tauri::WebviewWindow) {
@@ -80,18 +81,15 @@ fn main() {
         }
     };
     let register = options.register.is_some();
-    // The updater installs the signed Windows installer or Linux .deb (see src/lib/updater.svelte.ts).
-    let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init());
     // The tool is one window: starting it again (from the menu, or the desktop file) brings the running
     // one to the front, on the requested page. The word registration window is not part of this,
-    // so it neither waits for nor blocks the tool.
+    // so it neither waits for nor blocks the tool. Registered before the other plugins, so a second
+    // launch does not start them up.
+    let builder = tauri::Builder::default();
     let builder = if register {
         builder
     } else {
-        builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+        builder.with_single_instance_args(|app, args| {
             let page = options::parse(args.into_iter().skip(1))
                 .ok()
                 .map(|options| options.page.name());
@@ -108,9 +106,12 @@ fn main() {
                     }
                 });
             });
-        }))
+        })
     };
+    // The updater installs the signed Windows installer or Linux .deb (see src/lib/updater.svelte.ts).
     builder
+        .plugin(tauri_plugin_opener::init())
+        .with_updater()
         .manage(Files::new(options))
         .invoke_handler(tauri::generate_handler![
             commands::start,
