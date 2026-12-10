@@ -15,16 +15,21 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # 版が、すべての場所でそろっているか
-  version:
-    runs-on: ubuntu-latest
+  # 3pino Works 共通の確認: 版がすべての場所でそろっているか（scripts/version-files.txt）、文書のリンク、誤字
+  works:
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
-      - run: scripts/bump-version.sh --check
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npx --yes -p github:3pino/works#v0.13.2 release-version check
+      - run: npx --yes -p github:3pino/works#v0.13.2 check-docs
+      - run: npx --yes -p github:3pino/works#v0.13.2 check-typos
 
   # コア（Rust）。zenz（llama.cpp）は重いので、外して試験する
   core:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -35,7 +40,7 @@ jobs:
 
   # 編集ツール（Tauri + Svelte）
   tool:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

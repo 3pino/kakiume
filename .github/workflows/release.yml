@@ -1,17 +1,19 @@
 # タグ（v0.2.0 など）を push すると、配布物をビルドして GitHub Releases に公開する。
-# タグの版は、ファイルの版（core/Cargo.toml・tool/…）と一致させる。`scripts/bump-version.sh 0.2.0` で揃えて、コミットしてからタグを打つ:
-#   scripts/bump-version.sh 0.2.0 && git commit -am "v0.2.0" && git tag v0.2.0 && git push && git push origin v0.2.0
+# 流れ（3pino Works 共通。3pino/works の docs/release.md）: 版の照合 → 下書きのリリースを作る → OS ごとにビルドして下書きへ載せる
+#   → latest.json を作って添付 → 下書きを外して「最新」にする。公開は最後の 1 回だけ（どれかのビルドが失敗したら、公開しない）。
+# 版を持つファイルは scripts/version-files.txt。揃えて、コミットしてからタグを打つ（手順は CONTRIBUTING.md）:
+#   npx --yes -p github:3pino/works#v0.13.2 release-version bump 0.2.0 && git commit -am "v0.2.0" && git tag -a v0.2.0 -m "..." && git push && git push origin v0.2.0
 # 変更の一覧（リリースノート）は、前のリリースからのコミット・PR から自動で作る。
 #
-# 配布物（どれかのビルドが失敗したら、リリースは作らない）:
+# 配布物:
 #   kakiume_<版>_amd64.deb       … Ubuntu 26.04 以降（fcitx5 5.1.19 以降）用。アドオン・ツール・辞書の作成
 #   kakiume_<版>_x64-setup.exe   … Windows 10/11 のインストーラー。x64 と、32 ビットのアプリ用の x86 を TSF に登録する。
-#                                  署名つきの更新（latest.json）で、アプリから更新できる
 #   kakiume_<版>_linux-x64.tar.gz・kakiume_<版>_windows.zip … 手で展開して入れる版（install.sh・register.cmd）
-#   それぞれの .sha256（インストーラーは .sig も）
+#   それぞれの .sha256（.deb とインストーラーは、更新の署名の .sig も）
+# アプリの更新は latest.json を読む（.deb とインストーラーだけ。AppImage は出さない: IME はシステムへ入れるため）。
 # 手動で実行（Run workflow）すると、公開せずにビルドだけして、配布物を Actions の成果物に置く（動作の確認と、ビルドのキャッシュを温めるため。
 # キャッシュはブランチごとで、タグのビルドは、既定のブランチ（master）のキャッシュを読める）。
-# 署名はしていない（Windows の SmartScreen が警告を出す）。
+# Windows のコード署名はしていない（SmartScreen が警告を出す。更新の署名とは別）。
 name: Release
 
 on:
@@ -26,22 +28,32 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  version:
-    runs-on: ubuntu-latest
+  # タグのとき: 版の照合と、下書きのリリース。手動のとき: ファイルどうしの版がそろっているかを確かめて、版を読むだけ
+  create-release:
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
     outputs:
-      version: ${{ steps.version.outputs.version }}
+      version: ${{ steps.create.outputs.version }}
     steps:
       - uses: actions/checkout@v7
-      - id: version
-        name: タグ（手動のときはなし）と、ファイルの版を照合
-        run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then scripts/bump-version.sh --check "$GITHUB_REF_NAME"; else scripts/bump-version.sh --check; fi
-          echo "version=$(jq -r .version tool/package.json)" >> "$GITHUB_OUTPUT"
+      - id: create
+        uses: 3pino/works/.github/actions/release-create@v0.13.2
+        with:
+          app: kakiume
+          body: |-
+            配布物:
+            - Windows: `kakiume_*_x64-setup.exe`（署名していないので、SmartScreen の警告が出ます）。手で入れるなら `kakiume_*_windows.zip`
+            - Ubuntu 26.04 以降（fcitx5）: `kakiume_*_amd64.deb`。手で入れるなら `kakiume_*_linux-x64.tar.gz`
+
+            インストーラー・.deb で入れたものは、ツールが新しい版を見つけて入れ替えます。
 
   # Ubuntu 26.04 の fcitx5。ビルドした環境の fcitx5・glibc より古い環境では動かない（fcitx5 の API が違う）
   linux:
-    needs: version
+    needs: create-release
     runs-on: ubuntu-26.04
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -78,7 +90,7 @@ jobs:
           ctest --test-dir build/fcitx5 --output-on-failure
       - name: 配布物を作る
         env:
-          VERSION: ${{ needs.version.outputs.version }}
+          VERSION: ${{ needs.create-release.outputs.version }}
         run: |
           name="kakiume_${VERSION}_linux-x64"
           cmake --install build/fcitx5 --prefix "$PWD/$name"
@@ -91,7 +103,7 @@ jobs:
           sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
       - name: .deb を作る（Tauri のバンドラー。アドオンは scripts/stage-deb.sh が集める）
         env:
-          VERSION: ${{ needs.version.outputs.version }}
+          VERSION: ${{ needs.create-release.outputs.version }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
@@ -111,17 +123,24 @@ jobs:
           test -f "$RUNNER_TEMP/deb/usr/lib/x86_64-linux-gnu/fcitx5/kakiume.so"
           test -f "$RUNNER_TEMP/deb/usr/share/fcitx5/addon/kakiume.conf"
           "$RUNNER_TEMP/deb/usr/bin/kakiume-dict" --help > /dev/null || true
+      - name: 下書きのリリースへ載せる（タグのとき）
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" kakiume_*_linux-x64.tar.gz* kakiume_*_amd64.deb* --repo "$GITHUB_REPOSITORY"
       - uses: actions/upload-artifact@v7
+        if: github.ref_type != 'tag'
         with:
           name: linux
           path: |
             kakiume_*_linux-x64.tar.gz*
             kakiume_*_amd64.deb*
           if-no-files-found: error
+          retention-days: 14
 
   # x64（zenz つき）。build.ps1 -NoTool が、DLL のビルドと C++ の試験を行う（ツールは windows-installer で 1 回だけ作る）
   windows-x64:
-    needs: version
+    needs: create-release
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -149,7 +168,7 @@ jobs:
 
   # x86（32 ビットのアプリ用。推論は載せない = -NoZenz）。ツールは x64 のものを使う
   windows-x86:
-    needs: version
+    needs: create-release
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -178,8 +197,10 @@ jobs:
   # インストーラー（NSIS）。IME 本体（x64・x86 の DLL）とツールを入れ、TSF への登録まで行う（tool/src-tauri/windows/hooks.nsh）。
   # 署名つきの更新ファイル（.sig）も作る。入れる→確かめる→外す→確かめるまでを、ここで試す。
   windows-installer:
-    needs: [version, windows-x64, windows-x86]
+    needs: [create-release, windows-x64, windows-x86]
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -213,7 +234,7 @@ jobs:
       - name: "確かめる: 入れる → 登録 → 外す → 登録が消える"
         shell: pwsh
         env:
-          VERSION: ${{ needs.version.outputs.version }}
+          VERSION: ${{ needs.create-release.outputs.version }}
         run: |
           $ErrorActionPreference = 'Stop'
           $setup = "tool/src-tauri/target/release/bundle/nsis/kakiume-tool_$($env:VERSION)_x64-setup.exe"
@@ -249,7 +270,7 @@ jobs:
       - name: 配布する名前にする
         shell: pwsh
         env:
-          VERSION: ${{ needs.version.outputs.version }}
+          VERSION: ${{ needs.create-release.outputs.version }}
         run: |
           $src = "tool/src-tauri/target/release/bundle/nsis/kakiume-tool_$($env:VERSION)_x64-setup.exe"
           New-Item -ItemType Directory installer | Out-Null
@@ -259,11 +280,20 @@ jobs:
           $hash = (Get-FileHash "installer/$name" -Algorithm SHA256).Hash.ToLower()
           "$hash  $name" | Out-File -Encoding ascii "installer/$name.sha256"
           Get-ChildItem installer
+      - name: 下書きのリリースへ載せる（タグのとき）
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" installer/* --repo "$GITHUB_REPOSITORY"
       - uses: actions/upload-artifact@v7
+        if: github.ref_type != 'tag'
         with:
           name: windows-installer
           path: installer
           if-no-files-found: error
+          retention-days: 14
+      # zip（windows-package）に入れるツール
       - uses: actions/upload-artifact@v7
         with:
           name: windows-tool
@@ -271,8 +301,10 @@ jobs:
           if-no-files-found: error
 
   windows-package:
-    needs: [version, windows-x64, windows-x86, windows-installer]
-    runs-on: ubuntu-latest
+    needs: [create-release, windows-x64, windows-x86, windows-installer]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -285,7 +317,7 @@ jobs:
           path: parts/windows-tool
       - name: zip にまとめる
         env:
-          VERSION: ${{ needs.version.outputs.version }}
+          VERSION: ${{ needs.create-release.outputs.version }}
         run: |
           name="kakiume_${VERSION}_windows"
           mkdir -p "$name"
@@ -295,7 +327,7 @@ jobs:
           cp adapters/windows/register.ps1 adapters/windows/register.cmd LICENSE "$name/"
           cat > "$name/README.txt" <<'TEXT'
           kakiume (Windows)
-          1. zip は先に「すべて展開」する（zip の中からは実行できない）。展開したフォルダーの register.cmd をダブルクリックする。
+          1. zip は先に「すべて展開」する（zip の中からは実行できない）。展開したフォルダの register.cmd をダブルクリックする。
              管理者権限を求められるので「はい」を選ぶ。「Windows によって PC が保護されました」が出たら、「詳細情報」→「実行」。
              32 ビットのアプリ（32 ビット版 Office など）でも使うときは、続けて PowerShell で .\register.cmd -Arch x86 を実行する（先に x64 を登録しておく）。
           2. 更新は register.cmd -Update（x86 は -Arch x86 -Update）、解除は -Unregister。設定で日本語キーボードに kakiume を追加する。
@@ -305,32 +337,29 @@ jobs:
           find "$name" -type f | sort
           zip -r "$name.zip" "$name"
           sha256sum "$name.zip" > "$name.zip.sha256"
+      - name: 下書きのリリースへ載せる（タグのとき）
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" kakiume_*_windows.zip* --repo "$GITHUB_REPOSITORY"
       - uses: actions/upload-artifact@v7
+        if: github.ref_type != 'tag'
         with:
           name: windows
           path: kakiume_*_windows.zip*
           if-no-files-found: error
+          retention-days: 14
 
+  # タグのときだけ: latest.json（.deb とインストーラーの .sig から）を作って添付し、下書きを公開する
   publish:
-    # タグのときだけ公開する
     if: github.ref_type == 'tag'
-    needs: [linux, windows-package, windows-installer]
-    runs-on: ubuntu-latest
+    needs: [create-release, linux, windows-installer, windows-package]
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: 3pino/works/.github/actions/release-publish@v0.13.2
         with:
-          pattern: "{linux,windows,windows-installer}"
-          path: dist
-          merge-multiple: true
-      - name: リリースを作る
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # アップデーターが読む latest.json（署名はインストーラーの .sig）
-          scripts/release-latest-json.sh "$GITHUB_REF_NAME" "${GITHUB_REF_NAME#v}" "$GITHUB_REPOSITORY" dist
-          mv latest.json dist/
-          ls -l dist
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "kakiume $GITHUB_REF_NAME" --generate-notes --verify-tag --latest
+          app: kakiume
+          version: ${{ needs.create-release.outputs.version }}
+          bundles: deb nsis

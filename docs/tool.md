@@ -16,7 +16,7 @@
 
 - テーマは「設定」ページで 自動（システムに合わせる）・ライト・ダーク から選ぶ（disnans と同じ）。選びはツールの WebView に保存され、単語登録のウィンドウにも効く。
 - アイコンは、リポジトリ直下の `icon.svg`（Lucide の 24x24 の線画）から作る。ダークの面の色と accent（色相 8）の線を、角丸の正方形に載せる。fcitx5 では `cmake --install` が、アプリアイコン（`kakiume-tool`）と fcitx5 の入力メソッドのアイコン（`fcitx_kakiume`）を `<prefix>/share/icons/hicolor/` へ、`kakiume-tool.desktop` を `<prefix>/share/applications/` へ置く（Wayland のタスクバーは、ウィンドウのアイコンではなく、アプリ ID `kakiume-tool` の .desktop とアイコンテーマから引く）。導入後にアイコンが変わらないときは、ツールを開き直す。
-`cd tool && npm run icons`（inkscape が必要）で `tool/src-tauri/icons/` と `tool/public/icon.svg` を作り直す。色相を変えるときは `tool/src/app.css` の `--hue` と `tool/scripts/make-icons.mjs` の `HUE` を同じ値にする。
+`cd tool && npm run icons`（inkscape が必要）で作り直す。アプリのアイコン（`tool/src-tauri/icons/`）とファビコン（`tool/public/icon.svg`）は 3pino Works 共通の `make-app-icons` が、IME のアイコン（fcitx5 の `adapters/fcitx5/icons/`、Windows の言語バーの `adapters/windows/icons/`）は `tool/scripts/make-ime-icons.mjs` が作る。色相を変えるときは、`tool/src/app.css` の `--hue`、`tool/package.json` の `icons` の `--hue`、`make-ime-icons.mjs` の `HUE` を同じ値にする。
 
 ## 設定ページと版
 
@@ -24,14 +24,7 @@
 
 版は GitHub の Releases で管理する。kakiume は IME 本体（コア・アドオン）とツールで 1 つの版（`0.1.0` の形）。
 
-- 版の置き場所は `core/Cargo.toml`・`tool/src-tauri/Cargo.toml`・`tool/src-tauri/tauri.conf.json`・`tool/package.json`（とそれぞれのロックファイル）。`scripts/bump-version.sh 0.2.0` で全部を揃え、`scripts/bump-version.sh --check` でそろっているかを確かめる（CI も同じ確認をする）。
-- リリースは、揃えてコミットしてからタグ `v0.2.0` を打って push する。`.github/workflows/release.yml` が、タグとファイルの版が合っているかを確かめ、配布物をビルドして GitHub Releases に公開する（変更の一覧は自動生成）。
-  - `kakiume_<版>_x64-setup.exe`: **Windows のインストーラー**（NSIS）。x64 と、32 ビットのアプリ用の x86（推論なし）の TSF の DLL、ツールを入れて、登録まで行う（管理者権限の確認が出る）。外すと登録も解除する。`tool/src-tauri/windows/hooks.nsh` と、同梱の `register.ps1`。
-  - `kakiume_<版>_amd64.deb`: **Linux のパッケージ**。Ubuntu 26.04 以降（fcitx5 5.1.19 以降）用。`tool/src-tauri/tauri.conf.json` の `bundle.linux.deb` と `scripts/stage-deb.sh`（アドオンを集める）で作る。
-  - 手で展開して入れる版も付く: `kakiume_<版>_linux-x64.tar.gz`（`./install.sh`。root なしで `~/.local` へ）と `kakiume_<版>_windows.zip`（`register.cmd`。[windows.md](windows.md)）。
-  - どれも辞書・zenz のモデルは含まない（[zenz.md](zenz.md)・[configuration.md](configuration.md)）。コード署名はしていない（Windows の SmartScreen が警告を出す）。
-  - インストーラーの更新ファイルには、Tauri の署名鍵で署名する（公開鍵は `tauri.conf.json` の `plugins.updater.pubkey`。秘密鍵とそのパスワードは、リポジトリの Secrets の `TAURI_SIGNING_PRIVATE_KEY`・`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。失くすと、既存の版から更新できなくなる）。リリースには、更新の情報 `latest.json`（Windows のインストーラーと Linux の .deb。署名は `.sig`）も付く。
-  - Actions の「Release」を手で実行すると、公開せずにビルドだけして、配布物を成果物に置く（試用と、ビルドのキャッシュを温めるため）。
+- 版の上げ方・配布物・リリースの手順は [release.md](release.md)。
 - ツールは起動時・6 時間おき・フォーカスが戻ったとき（前回の確認から 1 時間以上）に、最新のリリースの版を GitHub に問い合わせる（未認証の API なので、間をあけている）。新しい版があれば、トーストと、ナビゲーションの「設定」の点で知らせ、設定ページの「バージョン」の行から手で確認もできる。単語登録のウィンドウでは確認しない。
 - 新しい版の確認は、認証なしの GitHub API を使うので、**リポジトリが公開（public）でないと見つからない**（非公開だと「リリースなし」と同じ扱いになり、通知は出ない。リリースの配布物のダウンロードにも GitHub へのログインが要る）。
 - 「アップデート」を押すと、**Windows** では、署名つきの更新（`latest.json`）からインストーラーをダウンロードして実行する（管理者権限の確認が出る。インストーラーが IME 本体もツールも入れるので、版はずれない。使用中の DLL は上書きせず、新しいフォルダーに入れて切り替えるので、アプリを開いたままでもよい。切り替わるのはアプリを開き直してから）。**Linux** でも、同じ更新から .deb をダウンロードして入れ替える（管理者の認証が出る。アドオンも .deb に入っているので版はずれない。入れ終わると、ツールが fcitx5 を再起動して反映する。下の「保存したあとの反映」と同じ方法）。.deb でなく `install.sh`（tar.gz）で入れた場合は、アップデーターが使えないので、新しい版の通知も出ない（リリースのページで手で入れ直す）。

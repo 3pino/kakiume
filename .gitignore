@@ -9,4 +9,5 @@
 /tool/src-tauri/target/
 /tool/src-tauri/gen/
 /tool/src-tauri/windows-dist/
+/AGENTS.md
 /FEEDBACKS.md

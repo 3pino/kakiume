@@ -1,0 +1,8 @@
+# The files that hold the app's version (see 3pino/works docs/release.md).
+# kakiume has one version for the input method (core, adapters) and the tool.
+# CI and release.yml check them (`release-version check`); `release-version bump` writes them and refreshes the Cargo.lock files.
+tool/src-tauri/tauri.conf.json
+tool/package.json
+tool/package-lock.json
+core/Cargo.toml
+tool/src-tauri/Cargo.toml
