@@ -2,7 +2,7 @@
 # 流れ（3pino Works 共通。3pino/works の docs/release.md）: 版の照合 → 下書きのリリースを作る → OS ごとにビルドして下書きへ載せる
 #   → latest.json を作って添付 → 下書きを外して「最新」にする。公開は最後の 1 回だけ（どれかのビルドが失敗したら、公開しない）。
 # 版を持つファイルは scripts/version-files.txt。揃えて、コミットしてからタグを打つ（手順は CONTRIBUTING.md）:
-#   npx --yes -p github:3pino/works#v0.13.2 release-version bump 0.2.0 && git commit -am "v0.2.0" && git tag -a v0.2.0 -m "..." && git push && git push origin v0.2.0
+#   npx --yes -p github:3pino/works#v0.14.0 release-version bump 0.2.0 && git commit -am "v0.2.0" && git tag -a v0.2.0 -m "..." && git push && git push origin v0.2.0
 # 変更の一覧（リリースノート）は、前のリリースからのコミット・PR から自動で作る。
 #
 # 配布物:
@@ -38,7 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: create
-        uses: 3pino/works/.github/actions/release-create@v0.13.2
+        uses: 3pino/works/.github/actions/release-create@v0.14.0
         with:
           app: kakiume
           body: |-
@@ -358,7 +358,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: 3pino/works/.github/actions/release-publish@v0.13.2
+      - uses: 3pino/works/.github/actions/release-publish@v0.14.0
         with:
           app: kakiume
           version: ${{ needs.create-release.outputs.version }}

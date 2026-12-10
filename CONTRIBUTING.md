@@ -24,9 +24,9 @@ IME として動かすには、アダプターをビルドして入れます: Li
 ## 確かめる
 
 ```sh
-npx --yes -p github:3pino/works#v0.13.2 release-version check   # 版がすべての場所でそろっているか
-npx --yes -p github:3pino/works#v0.13.2 check-docs              # Markdown のリンク
-npx --yes -p github:3pino/works#v0.13.2 check-typos             # 誤字・文言の決まり
+npx --yes -p github:3pino/works#v0.14.0 release-version check   # 版がすべての場所でそろっているか
+npx --yes -p github:3pino/works#v0.14.0 check-docs              # Markdown のリンク
+npx --yes -p github:3pino/works#v0.14.0 check-typos             # 誤字・文言の決まり
 cargo test --manifest-path core/Cargo.toml --no-default-features --locked   # コア（推論なし）
 (cd tool && npm run check && npm test && npm run build)                     # ツールの画面
 cargo test --manifest-path tool/src-tauri/Cargo.toml --locked               # ツールの Rust 側
@@ -47,8 +47,8 @@ zenz の実モデルでの確かめ方は [docs/zenz.md](docs/zenz.md#ビルド�
 ## リリース
 
 ```sh
-npx --yes -p github:3pino/works#v0.13.2 check-pins                  # 共通のリポジトリと actions/* が最新か
-npx --yes -p github:3pino/works#v0.13.2 release-version bump 0.2.0  # 版を持つファイル（scripts/version-files.txt）を全部 0.2.0 に
+npx --yes -p github:3pino/works#v0.14.0 check-pins                  # 共通のリポジトリと actions/* が最新か
+npx --yes -p github:3pino/works#v0.14.0 release-version bump 0.2.0  # 版を持つファイル（scripts/version-files.txt）を全部 0.2.0 に
 git commit -am "v0.2.0" && git push
 git tag -a v0.2.0 -m "..." && git push origin v0.2.0
 ```
