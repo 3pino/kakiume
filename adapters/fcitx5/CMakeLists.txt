@@ -64,7 +64,7 @@ else()
   message(WARNING "kakiume-tool not built (${KAKIUME_TOOL}); the status area menu will not open it")
 endif()
 # Icons (made by `npm run icons` in tool/): the tool's app icon by the app id kakiume-tool (what KDE/GNOME
-# look up on Wayland through the .desktop file) and the line-art logos fcitx5 shows for the input method (adapters/fcitx5/icons, made by the same script).
+# look up on Wayland through the .desktop file) and the line-art logos fcitx5 shows for the input method (adapters/fcitx5/icons, made by tool/scripts/make-ime-icons.mjs, which `npm run icons` runs too).
 set(KAKIUME_ICONS "${KAKIUME_ROOT}/tool/src-tauri/icons")
 foreach(pair "32x32.png:32x32" "64x64.png:64x64" "128x128.png:128x128" "128x128@2x.png:256x256" "icon.png:512x512")
   string(REPLACE ":" ";" pair "${pair}")

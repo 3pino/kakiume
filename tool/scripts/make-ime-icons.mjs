@@ -1,20 +1,19 @@
-// アプリのアイコンを、リポジトリ直下の icon.svg（Lucide の 24x24 の線画）から作る。
-// 色は、画面と同じ @3pino/design-system の色（ダークの surface と accent）を、色相 HUE で出したもの。
-// 使い方: npm run icons（= node scripts/make-icons.mjs）
-// 必要なもの: inkscape（SVG を PNG にする）、npm install 済みの @tauri-apps/cli（PNG から各サイズ・ico・icns を作る）
+// IME 固有のアイコン（fcitx5 のトレイ・状態表示エリア、Windows の言語バー）を作る。
+// アプリのアイコンとファビコンは、3pino Works 共通の make-app-icons が作る（npm run icons が、先にそれを動かす）。
+// あわせて、デスクトップだけのアプリなので、tauri icon が作る Android・iOS 用のアイコンを捨てる。
+// 使い方: npm run icons（make-app-icons → tauri icon → このスクリプト）
+// 必要なもの: inkscape（SVG を PNG にする）、npm install 済みの @3pino/ui-kit-web（モードのロゴの線）
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** 画面（src/app.css）の --hue と同じ値にする */
+/** 画面（src/app.css）の --hue と、package.json の icons の --hue と同じ値にする */
 const HUE = 8;
 
 const tool = join(dirname(fileURLToPath(import.meta.url)), '..');
-const out = join(tool, 'src-tauri', 'icons');
-mkdirSync(out, { recursive: true });
 
-/** oklch(L C h) を #rrggbb にする（sRGB の範囲に収める） */
+/** oklch(L C h) を #rrggbb にする（sRGB の範囲に収める。make-app-icons と同じ計算） */
 function oklchToHex(L, C, h) {
   const a = C * Math.cos((h * Math.PI) / 180);
   const b = C * Math.sin((h * Math.PI) / 180);
@@ -33,37 +32,23 @@ function oklchToHex(L, C, h) {
   return '#' + lin.map((v) => Math.round(gamma(v) * 255).toString(16).padStart(2, '0')).join('');
 }
 
-// design-system の tokens.css のダーク: --surface = oklch(0.21 0.015 hue)、--accent = oklch(0.74 0.13 hue)
-const BG = oklchToHex(0.21, 0.015, HUE);
-const FG = oklchToHex(0.74, 0.13, HUE);
+// Android・iOS 用（tauri icon が作るもの、make-app-icons が作るアダプティブアイコンの元と、tauri icon への指示）は使わない
+const appIcons = join(tool, 'src-tauri', 'icons');
+for (const name of ['android', 'ios', 'icon-manifest.json']) rmSync(join(appIcons, name), { recursive: true, force: true });
+for (const name of ['app-icon-fg', 'app-icon-bg', 'app-icon-monochrome']) {
+  for (const ext of ['svg', 'png']) rmSync(join(appIcons, `${name}.${ext}`), { force: true });
+}
 
 // icon.svg の線画の中身（<svg> の中の要素）
 const source = readFileSync(join(tool, '..', 'icon.svg'), 'utf8');
 const inner = source.replace(/^[\s\S]*?<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '').trim();
 
-const svg = (body) => `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">\n${body}\n</svg>\n`;
-const art = (offset, scale, color) =>
-  `  <g transform="translate(${offset} ${offset}) scale(${scale})" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">\n    ${inner.replace(/\n\s*/g, '\n    ')}\n  </g>`;
-
-// 角丸の正方形（デスクトップの通常のアイコン）
-writeFileSync(join(out, 'app-icon.svg'), svg(`  <rect width="1024" height="1024" rx="224" fill="${BG}"/>\n${art(192, 640 / 24, FG)}`));
-execFileSync('inkscape', [join(out, 'app-icon.svg'), '-o', join(out, 'app-icon.png'), '-w', '1024', '-h', '1024'], { stdio: 'ignore' });
-
-// 各サイズの PNG・icon.ico・icon.icns。デスクトップだけなので、Android・iOS 用は捨てる
-execFileSync('npx', ['tauri', 'icon', join(out, 'app-icon.png')], { cwd: tool, stdio: 'inherit', shell: process.platform === 'win32' });
-for (const dir of ['android', 'ios']) rmSync(join(out, dir), { recursive: true, force: true });
-
-// ブラウザのタブ・ウィンドウで使う小さなアイコン（背景なしの線画。明るい・暗いどちらの地でも見える中間の明るさ）
-// 中間の明度（L 0.6）だと暗いパネルで濁って茶色っぽく見えるので、彩度を上げて明るめにする
-// （トレイの SVG は currentColor でテーマの色を受けられないので、色を固定する）
-const FAVICON = oklchToHex(0.7, 0.16, HUE);
 const line = (body, color) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">\n  ${body.replace(/\n\s*/g, '\n  ')}\n</svg>\n`;
-mkdirSync(join(tool, 'public'), { recursive: true });
-writeFileSync(join(tool, 'public', 'icon.svg'), line(inner, FAVICON));
 
 // fcitx5 のトレイ・状態表示エリアのアイコン。名前はアンダースコア（KDE は fcitx-xxx を Breeze の fcitx（ペンギン）に引いてしまう）。入力メソッドのロゴと、モードごとのロゴ（ひらがな・直接入力）。
 // モードのロゴの線は ui-kit-web（@3pino/ui-kit-web の brandIcons.ts）を正とする。
+// トレイの SVG は currentColor でテーマの色を受けられないので、色を固定する。暗いパネルで濁らないよう、彩度を上げて明るめにする。
 // 直接入力は、オフだとわかるように彩度を落とした色にする。
 const brand = readFileSync(join(tool, 'node_modules', '@3pino', 'ui-kit-web', 'src', 'brandIcons.ts'), 'utf8');
 const logoBody = (name) => {
@@ -71,13 +56,14 @@ const logoBody = (name) => {
   if (!found) throw new Error(`${name} が ui-kit-web の brandIcons.ts にありません（版を確かめてください）`);
   return found[1].replace(/></g, '>\n<');
 };
+const TRAY = oklchToHex(0.7, 0.16, HUE);
 const DIRECT = oklchToHex(0.62, 0.005, HUE); // 色味を捨てた灰色（赤みを残すと茶色に見える）
 const fcitx = join(tool, '..', 'adapters', 'fcitx5', 'icons');
 mkdirSync(fcitx, { recursive: true });
-writeFileSync(join(fcitx, 'fcitx_kakiume.svg'), line(inner, FAVICON));
-writeFileSync(join(fcitx, 'fcitx_kakiume_hiragana.svg'), line(logoBody('kakiume-logo-hiragana'), FAVICON));
+writeFileSync(join(fcitx, 'fcitx_kakiume.svg'), line(inner, TRAY));
+writeFileSync(join(fcitx, 'fcitx_kakiume_hiragana.svg'), line(logoBody('kakiume-logo-hiragana'), TRAY));
 writeFileSync(join(fcitx, 'fcitx_kakiume_direct.svg'), line(logoBody('kakiume-logo-direct'), DIRECT));
-console.log(`hue ${HUE}: 背景 ${BG}、線 ${FG}、ファビコン ${FAVICON}、直接入力 ${DIRECT}`);
+console.log(`hue ${HUE}: トレイ ${TRAY}、直接入力 ${DIRECT}`);
 
 // Windows の言語バー（タスクバーの入力モード）のアイコン。kakiume_tsf.dll にリソースとして入れる（adapters/windows/kakiume.rc）。
 // タスクバーが明るい・暗いテーマで色を変える。大きさは、画面の拡大率ごとに LoadImage が近いものを選ぶ。
