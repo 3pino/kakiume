@@ -1,4 +1,4 @@
-# Windows TSF 試作アダプター
+# Windows TSF 試作アダプタ
 
 **Windows CPU版のビルド、C ABI・実GGUF＋Mozc辞書による変換、TSF管理下の起動・表示属性を確認済み。キーの左右・物理トークン・再送構造も単体検査している。ただし、現在の解放時判定・押下時処理（`trigger = "press"`）・キー再送・非同期ライブ更新・文節境界調整のGUI動作は別途検証が必要。**
 
@@ -13,7 +13,7 @@
 
 GitHub の [Releases](https://github.com/3pino/kakiume/releases) から。
 
-**インストーラー `kakiume_<版>_x64-setup.exe`（おすすめ）**: 実行すると、管理者権限の確認のあと、`C:\Program Files\kakiume-tool` にツールと `register.ps1`・DLL（x64・x86）を置き、x64 と、、32 ビットのアプリ用の x86 を登録する。あとは、Windows の設定で日本語キーボードに kakiume を追加するだけ。更新は、ツールの「アップデート」か、新しいインストーラーを上から実行する（どちらも、使用中の DLL を上書きせず、`%LOCALAPPDATA%\kakiume\releases` の新しいフォルダーに入れて切り替える。反映はアプリを開き直してから）。解除は、「アプリと機能」から kakiume-tool をアンインストール（登録も解除される。`~/.kakiume` は消えない）。署名はしていないので、SmartScreen が警告を出す（「詳細情報」→「実行」）。CI で、入れる→登録→入れ直す→外す→登録が消える、を試している。
+**インストーラー `kakiume_<版>_x64-setup.exe`（おすすめ）**: 実行すると、管理者権限の確認のあと、`C:\Program Files\kakiume-tool` にツールと `register.ps1`・DLL（x64・x86）を置き、x64 と、、32 ビットのアプリ用の x86 を登録する。あとは、Windows の設定で日本語キーボードに kakiume を追加するだけ。更新は、ツールの「アップデート」か、新しいインストーラーを上から実行する（どちらも、使用中の DLL を上書きせず、`%LOCALAPPDATA%\kakiume\releases` の新しいフォルダに入れて切り替える。反映はアプリを開き直してから）。解除は、「アプリと機能」から kakiume-tool をアンインストール（登録も解除される。`~/.kakiume` は消えない）。署名はしていないので、SmartScreen が警告を出す（「詳細情報」→「実行」）。CI で、入れる→登録→入れ直す→外す→登録が消える、を試している。
 
 手で入れる版は、`kakiume_<版>_windows.zip` に、x64（zenz つき）・x86（32 ビットのアプリ用。推論なし）・`register.cmd`・`register.ps1` が入っている。**zip は先にすべて展開**し（zip の中からは実行できない）、`register.cmd` をダブルクリックする（管理者権限を求められる。実行ポリシーは `register.cmd` が回避する。ダウンロードした `.ps1` を直接実行しても、既定の Windows では「スクリプトの実行が無効」で止まる）。x86 は続けて PowerShell で `.\register.cmd -Arch x86`。更新は `-Update`、解除は `-Unregister`。署名はしていないので、SmartScreen が警告を出す（「詳細情報」→「実行」）。DLL は C/C++ ランタイムを静的に取り込んでいるので、Visual C++ の再頒布可能パッケージは要らない。以下はソースからのビルド。
 
@@ -27,7 +27,7 @@ GitHub の [Releases](https://github.com/3pino/kakiume/releases) から。
 # CUDA SDK を用意したGPU版: ./adapters/windows/build.ps1 -Backend cuda
 ```
 
-`build/windows-x64/kakiume_tsf.dll` と `kakiume_core.dll` を同じフォルダーに出力し、`ffi_smoke.exe`、`windows_display_attributes.exe`、`windows_key_events.exe` を実行する。これらはOSへキーを注入しない。WSL からでも Windows 側の開発環境を呼び出せばビルドできる。リポジトリが WSL の UNC パス上にある場合、zenz 版は llama.cpp の MSBuild が UNC のビルド先で失敗するため、`CARGO_TARGET_DIR` を Windows のローカルパス（例 `%TEMP%\kakiume-target`）に設定してから実行する。DLL を移動する場合は両方一緒に移動し、登録前に配置先を確定する。
+`build/windows-x64/kakiume_tsf.dll` と `kakiume_core.dll` を同じフォルダに出力し、`ffi_smoke.exe`、`windows_display_attributes.exe`、`windows_key_events.exe` を実行する。これらはOSへキーを注入しない。WSL からでも Windows 側の開発環境を呼び出せばビルドできる。リポジトリが WSL の UNC パス上にある場合、zenz 版は llama.cpp の MSBuild が UNC のビルド先で失敗するため、`CARGO_TARGET_DIR` を Windows のローカルパス（例 `%TEMP%\kakiume-target`）に設定してから実行する。DLL を移動する場合は両方一緒に移動し、登録前に配置先を確定する。
 
 ### 32ビットのアプリ（32ビット版 Office など）
 
@@ -58,7 +58,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "\\wsl.localhost\Ubuntu\
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<repo>\adapters\windows\register.ps1" -Unregister
 ```
 
-登録済みの環境を更新するときは、ビルド後に上記のスクリプトへ `-Update` を付ける（再登録・昇格は不要）。稼働中の DLL を上書きせず、新しいフォルダーにコピーして COM の参照先を変更する。対象アプリを**完全に終了して起動し直し**、動作を確認する。反映されない場合は Windows からサインアウト／サインインする。初回登録の部分的失敗は `-Unregister` で解除できる。`-Update` は `kakiume-tool.exe` も新しいフォルダーへ配置する。`-Update` 自体には検査・バックアップ・ロールバック機能はないため、実行前にレジストリの更新前の `InprocServer32` 値を控える。DLL更新は設定ファイルや既定IMEの切り替えを行わない。
+登録済みの環境を更新するときは、ビルド後に上記のスクリプトへ `-Update` を付ける（再登録・昇格は不要）。稼働中の DLL を上書きせず、新しいフォルダにコピーして COM の参照先を変更する。対象アプリを**完全に終了して起動し直し**、動作を確認する。反映されない場合は Windows からサインアウト／サインインする。初回登録の部分的失敗は `-Unregister` で解除できる。`-Update` は `kakiume-tool.exe` も新しいフォルダへ配置する。`-Update` 自体には検査・バックアップ・ロールバック機能はないため、実行前にレジストリの更新前の `InprocServer32` 値を控える。DLL更新は設定ファイルや既定IMEの切り替えを行わない。
 
 標準のキー制御は同梱版で動作するため、スクリプトを別途コピー・有効化する必要はない。独自制御が必要な場合だけ、例えば `mykeys.lua` を `%USERPROFILE%\.kakiume\` に作り、既存の `settings.jsonc` へ `"keyevent": "mykeys.lua"` を追加する。ファイル名は任意。
 
@@ -86,7 +86,7 @@ zenz のモデル配置とライブ変換の設定・操作は **[docs/zenz.md](
 
 表示には TSF のカテゴリ `GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT` の登録が必要（`HKLM` に書くため管理者権限が要る）。この表示が入る前の版から更新した場合は、一度だけ**管理者として開いた PowerShell** から `register.ps1 -Update` を実行する（昇格していると新しいDLLで再登録し、カテゴリも登録する。昇格していない `-Update` はDLLの参照先だけを更新する）。
 
-ツールは `kakiume_tsf.dll` と同じフォルダーの `kakiume-tool.exe` を起動する。`build.ps1` がビルドし、`register.ps1`（`-Update` を含む）がDLLと一緒に配置する。
+ツールは `kakiume_tsf.dll` と同じフォルダの `kakiume-tool.exe` を起動する。`build.ps1` がビルドし、`register.ps1`（`-Update` を含む）がDLLと一緒に配置する。
 
 ## 起動検査の注意
 

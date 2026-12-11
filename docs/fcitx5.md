@@ -1,13 +1,13 @@
-# fcitx5 アダプター
+# fcitx5 アダプタ
 
-`adapters/fcitx5/` は Ubuntu の fcitx5 用アドオン（C++20）。変換ロジックは Rust コア（`libkakiume_core.so`、C ABI）にあり、アダプターは fcitx5 のキー・プリエディット・候補窓とコアの間の変換だけを行う。設定は Windows と同じ `~/.kakiume/settings.jsonc`（[configuration.md](configuration.md)）。
+`adapters/fcitx5/` は Ubuntu の fcitx5 用アドオン（C++20）。変換ロジックは Rust コア（`libkakiume_core.so`、C ABI）にあり、アダプタは fcitx5 のキー・プリエディット・候補窓とコアの間の変換だけを行う。設定は Windows と同じ `~/.kakiume/settings.jsonc`（[configuration.md](configuration.md)）。
 
 ## ビルドと導入
 
 ビルド済みのものは GitHub の [Releases](https://github.com/3pino/kakiume/releases)（Ubuntu 26.04 以降）。
 
 - **`kakiume_<版>_amd64.deb`（おすすめ）**: `sudo apt install ./kakiume_<版>_amd64.deb`。アドオン（`/usr/lib/x86_64-linux-gnu/fcitx5`）・ツール（`/usr/bin/kakiume-tool`）・辞書の作成（`kakiume-dict`）・アイコンが入る。入れたら fcitx5 を再起動し、fcitx5-configtool で「Kakiume」を追加する。外すときは `sudo apt remove kakiume-tool`（`~/.kakiume` は消えない）。新しい版は、ツールの設定ページに通知が出るので、新しい .deb を入れ直す。
-- `kakiume_<版>_linux-x64.tar.gz`（root なしで `~/.local` に入れる）: 展開したフォルダーで `./install.sh`（`--prefix <フォルダー>`・`--uninstall` あり）。
+- `kakiume_<版>_linux-x64.tar.gz`（root なしで `~/.local` に入れる）: 展開したフォルダで `./install.sh`（`--prefix <フォルダ>`・`--uninstall` あり）。
 
 以下はソースからのビルド。
 

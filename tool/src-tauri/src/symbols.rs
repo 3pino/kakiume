@@ -170,7 +170,7 @@ pub fn symbols_select(files: State<Files>, name: String) -> Result<(), String> {
     if !tables(&files).iter().any(|table| table.name == name) {
         return Err(format!("{name}: 記号表として読めるファイルではありません。"));
     }
-    let folder = files.folder().ok_or("設定フォルダーがわかりません")?;
+    let folder = files.folder().ok_or("設定フォルダがわかりません")?;
     let path = if Path::new(&name).is_absolute() { PathBuf::from(&name) } else { folder.join(&name) };
     files.choose_symbols(path, &name)
 }

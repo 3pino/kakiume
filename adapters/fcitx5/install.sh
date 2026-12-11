@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# リリースの tar.gz を展開したフォルダーから、kakiume を導入する（root 不要）。
+# リリースの tar.gz を展開したフォルダから、kakiume を導入する（root 不要）。
 #   ./install.sh                  … ~/.local へ導入
 #   ./install.sh --prefix /usr    … 別の場所へ（/usr などは sudo で実行する）
 #   ./install.sh --uninstall      … 導入したファイルを消す（~/.kakiume の設定・学習履歴は消さない）
@@ -10,9 +10,9 @@ prefix="$HOME/.local"
 uninstall=0
 while [[ $# -gt 0 ]]; do
   case $1 in
-    --prefix) prefix=${2:?--prefix にはフォルダーを指定してください}; shift 2 ;;
+    --prefix) prefix=${2:?--prefix にはフォルダを指定してください}; shift 2 ;;
     --uninstall) uninstall=1; shift ;;
-    *) echo "使い方: $0 [--prefix <フォルダー>] [--uninstall]" >&2; exit 2 ;;
+    *) echo "使い方: $0 [--prefix <フォルダ>] [--uninstall]" >&2; exit 2 ;;
   esac
 done
 

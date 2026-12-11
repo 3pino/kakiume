@@ -27,7 +27,7 @@
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
-  ; x86 を先に（x86 のコピーは x64 のフォルダーの下にあるので）
+  ; x86 を先に（x86 のコピーは x64 のフォルダの下にあるので）
   !insertmacro KAKIUME_REGISTER_RUN x86 "-Unregister"
   !insertmacro KAKIUME_REGISTER_RUN x64 "-Unregister"
 !macroend

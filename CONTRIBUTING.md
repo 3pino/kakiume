@@ -6,8 +6,8 @@ kakiume の開発・リリースの手順です。利用の説明は [README.md]
 
 | 場所 | 中身 |
 | --- | --- |
-| `core/` | 変換のコア（Rust）。C ABI（`include/kakiume.h`）でアダプターから呼ばれる。zenz（llama.cpp）は Cargo の feature `zenz`（既定） |
-| `adapters/` | OS ごとのアダプター（C++）。`windows/`（TSF）・`fcitx5/` |
+| `core/` | 変換のコア（Rust）。C ABI（`include/kakiume.h`）でアダプタから呼ばれる。zenz（llama.cpp）は Cargo の feature `zenz`（既定） |
+| `adapters/` | OS ごとのアダプタ（C++）。`windows/`（TSF）・`fcitx5/` |
 | `tool/` | 学習履歴・ユーザー辞書・設定を編集するツール（Tauri 2 + Svelte 5）。3pino の共通パッケージ（design-system・ui-kit-web・app-kit-web）を使う |
 
 版は 1 つで、IME 本体とツールを 1 つのインストーラー・`.deb` にまとめて出します。Android はありません。
@@ -19,7 +19,7 @@ cargo build --manifest-path core/Cargo.toml   # コア（zenz つき。CMake・l
 cd tool && npm ci && npm run tauri:dev        # ツール（http://localhost:5185）
 ```
 
-IME として動かすには、アダプターをビルドして入れます: Linux は [docs/fcitx5.md](docs/fcitx5.md#ビルドと導入)、Windows は [docs/windows.md](docs/windows.md#ビルド)。ツールのビルドは [docs/tool.md](docs/tool.md#ビルド)。
+IME として動かすには、アダプタをビルドして入れます: Linux は [docs/fcitx5.md](docs/fcitx5.md#ビルドと導入)、Windows は [docs/windows.md](docs/windows.md#ビルド)。ツールのビルドは [docs/tool.md](docs/tool.md#ビルド)。
 
 ## 確かめる
 
@@ -33,7 +33,7 @@ cargo test --manifest-path tool/src-tauri/Cargo.toml --locked               # �
 ctest --test-dir build/fcitx5 --output-on-failure                           # fcitx5 のアドオン（ビルドしたあと）
 ```
 
-zenz の実モデルでの確かめ方は [docs/zenz.md](docs/zenz.md#ビルドと検証)。Windows のアダプターの試験は `adapters/windows/build.ps1` が実行します。
+zenz の実モデルでの確かめ方は [docs/zenz.md](docs/zenz.md#ビルドと検証)。Windows のアダプタの試験は `adapters/windows/build.ps1` が実行します。
 
 ## アイコン
 

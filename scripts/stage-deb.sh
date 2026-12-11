@@ -15,7 +15,7 @@ multiarch=$(dpkg-architecture -qDEB_HOST_MULTIARCH)
 mkdir -p "$usr/lib/$multiarch"
 mv "$usr/lib/fcitx5" "$usr/lib/$multiarch/fcitx5"
 rm -f "$usr/bin/kakiume-tool" "$usr/share/applications/kakiume-tool.desktop" "$usr"/share/icons/hicolor/*/apps/kakiume-tool.png
-# アドオンの設定は、fcitx5 のアドオンのフォルダーから探させる（導入先の絶対パスは書かない）
+# アドオンの設定は、fcitx5 のアドオンのフォルダから探させる（導入先の絶対パスは書かない）
 printf '[Addon]\nName=Kakiume\nCategory=InputMethod\nLibrary=kakiume\nType=SharedLibrary\nOnDemand=True\nConfigurable=False\n' \
   > "$usr/share/fcitx5/addon/kakiume.conf"
 find "$usr" -mindepth 1 -type d -empty -delete

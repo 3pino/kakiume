@@ -85,7 +85,7 @@ impl Files {
     /// Enables symbol input in `settings.jsonc` (`"symbols": "symbols.tsv"`), creating `symbols.tsv`
     /// from the bundled standard table when it does not exist yet.
     pub fn enable_symbols(&self) -> Result<PathBuf, String> {
-        let folder = self.folder().ok_or("設定フォルダーの場所がわかりません")?;
+        let folder = self.folder().ok_or("設定フォルダの場所がわかりません")?;
         let target = folder.join("symbols.tsv");
         if !target.exists() {
             std::fs::write(&target, kakiume_core::default_symbols())
@@ -584,7 +584,7 @@ pub fn open_settings(files: State<Files>, target: String) -> Result<(), String> 
     let path = if text {
         path
     } else {
-        path.parent().ok_or("設定フォルダーがわかりません")?
+        path.parent().ok_or("設定フォルダがわかりません")?
     };
     open_path_in_os(path, text)
 }

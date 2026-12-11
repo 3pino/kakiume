@@ -76,7 +76,7 @@
         <SettingRow name="ユーザー辞書" description={found?.userDictionary ?? none} />
         <SettingRow name="記号入力" description={found?.symbols ?? none} />
         <SettingRow name="辞書" description={dictionarySummary(found)} />
-        <SettingRow name="設定フォルダー" description="設定・学習履歴・ユーザー辞書・dictionaries・custom-dictionaries の置き場所">
+        <SettingRow name="設定フォルダ" description="設定・学習履歴・ユーザー辞書・dictionaries・custom-dictionaries の置き場所">
           {#snippet control()}
             <Button icon={FolderOpen} disabled={!found?.settings} onclick={() => open('folder')}>開く</Button>
           {/snippet}

@@ -11,7 +11,7 @@ Windows・Linux ともに、起動時にユーザーのホームディレクト�
 | | Windows | Linux (fcitx5) |
 |---|---|---|
 | `~` | `%USERPROFILE%` | `$HOME` |
-| アダプター | TSF DLL（[windows.md](windows.md)） | fcitx5 アドオン（[fcitx5.md](fcitx5.md)） |
+| アダプタ | TSF DLL（[windows.md](windows.md)） | fcitx5 アドオン（[fcitx5.md](fcitx5.md)） |
 | IME が動くプロセス | 入力先のアプリごと（DLL が各プロセスへ読み込まれる） | fcitx5 の常駐プロセス1つ |
 | 設定を読むタイミング | プロセス内で最初に読み込んだ設定を共有 | fcitx5 の起動時 |
 | 設定変更の反映 | **入力先アプリの完全な再起動**（DLL 更新は不要） | **fcitx5 の再起動**（アプリの再起動は不要） |
@@ -36,7 +36,7 @@ Linux で fcitx5 を再起動する方法は環境による。
 
 `romaji` は文字変換表のファイル（`romaji.tsv` など）のパスを指定する。表全体を置き換え、書いた規則だけを使う。`~/.kakiume` に何枚か置いて、[kakiume ツール](tool.md#ローマ字表)で使う表を選べる（選ぶと `romaji` が書き換わる）。`final` は入力の末尾だけで使う規則（`final.tsv`）、`symbols` は記号・括弧の変換候補（`symbols.tsv`、省略すると候補は出ない）。文字変換表の書き方（連続入力・組み合わせ、固定表記、OR入力、Shift の扱い）は **[romaji.md](romaji.md)**、記号入力（変換候補・自動カーソル移動・ペア制約）は **[symbols.md](symbols.md)** を参照。キー制御は任意の `keyevent` スクリプトへ定義する（省略時は同梱版）。
 
-パスは絶対パス、`~/...`、または `settings.jsonc` のあるフォルダーからの相対パスを指定できる。`romaji.tsv`・`symbols.tsv` は Lua を使わない文字の表。キー制御スクリプトだけが Lua で、グローバル関数を定義し、入力コンテキストごとのVMを保持する。ファイル操作・モジュール読み込み機能を公開せず、命令数・メモリ・ファイルサイズを制限する。
+パスは絶対パス、`~/...`、または `settings.jsonc` のあるフォルダからの相対パスを指定できる。`romaji.tsv`・`symbols.tsv` は Lua を使わない文字の表。キー制御スクリプトだけが Lua で、グローバル関数を定義し、入力コンテキストごとのVMを保持する。ファイル操作・モジュール読み込み機能を公開せず、命令数・メモリ・ファイルサイズを制限する。
 
 ## Lua のキー制御
 
@@ -64,10 +64,10 @@ bindings（キーの割り当て）は制御スクリプトに書く。標準値
 }
 ```
 
-（`settings.jsonc` と同じフォルダーの `dictionaries/` 内に `.kdict` を、また `custom-dictionaries/` 内に `.tsv`（2列の `読み\t表記`、3列以上のユーザー辞書形式、5列の Mozc TSV 形式、UTF-8）を置くと自動ですべて読み込む。`mozc.kdict` があれば先頭の土台になり、残りはファイル名順に統合する。特定の辞書を一時的に無効化したい場合は `"disabled_dictionaries": ["ut-neologd.kdict", "custom-dictionaries/my.tsv"]` のようにファイル名または相対パスを指定する。`dictionaries` 配列は `mecab-ipadic` やフォルダー外の辞書を追加で指定したいときに使う。）
+（`settings.jsonc` と同じフォルダの `dictionaries/` 内に `.kdict` を、また `custom-dictionaries/` 内に `.tsv`（2列の `読み\t表記`、3列以上のユーザー辞書形式、5列の Mozc TSV 形式、UTF-8）を置くと自動ですべて読み込む。`mozc.kdict` があれば先頭の土台になり、残りはファイル名順に統合する。特定の辞書を一時的に無効化したい場合は `"disabled_dictionaries": ["ut-neologd.kdict", "custom-dictionaries/my.tsv"]` のようにファイル名または相対パスを指定する。`dictionaries` 配列は `mecab-ipadic` やフォルダ外の辞書を追加で指定したいときに使う。）
 
 - `kakiume-binary` は後述のCLIや kakiume ツールで生成する移植可能なバージョン付きバイナリ。`dictionaries/` 内の `.kdict` や `dictionaries` 配列に複数ある場合は先頭を基準にして順番に統合する（後続の辞書は重複語をもとにコスト尺度を自動調整する。Mozc OSS辞書とIPADICは異なる品詞体系だが名詞IDなどへフォールバックして統合でき、Mozc OSSモデルどうしの併用を推奨）。`mecab-ipadic` を指定すると起動時にCSVを直接読み込む。IPADICの入力はディレクトリ内の `*.csv`（13列）と `matrix.def`。**CSVはUTF-8が必要**。`examples/ipadic-mini/` は接続確認用の極小CSV。ライブ結果を引き継ぐ場合は辞書経路から文節を区切る（`docs/zenz.md`）。辞書なしでもかな候補を表示する。コスト順のため、頻度・文脈を反映した自然な順位はまだ保証されない。読みと同じひらがなの表記も他の経路と同じコスト順で並ぶ（「そもそも」「やはり」のように、ひらがなが最も低コストならそれが第1候補）。辞書の経路として現れない場合だけ末尾に付ける。
-- `dictionaries`、`disabled_dictionaries`、`conversion`、`learning`、`user_dictionary`、`appearance` は **`settings.jsonc` の直下**に指定する。`romaji.tsv` に書いても反映されない。色は `#RRGGBB`。色を省略するとOS標準色を使う。下線は色と独立して指定でき、色を無視するアプリでも対応していれば下線を表示する。OS／入力先アプリが表示属性を無視・簡略化する場合があり、すべてのアプリで同じ見た目になる保証はない。fcitx5アダプターは色・下線種別を適用しない（[fcitx5.md](fcitx5.md)）。
+- `dictionaries`、`disabled_dictionaries`、`conversion`、`learning`、`user_dictionary`、`appearance` は **`settings.jsonc` の直下**に指定する。`romaji.tsv` に書いても反映されない。色は `#RRGGBB`。色を省略するとOS標準色を使う。下線は色と独立して指定でき、色を無視するアプリでも対応していれば下線を表示する。OS／入力先アプリが表示属性を無視・簡略化する場合があり、すべてのアプリで同じ見た目になる保証はない。fcitx5アダプタは色・下線種別を適用しない（[fcitx5.md](fcitx5.md)）。
 
 ### 下線
 
@@ -103,7 +103,7 @@ WindowsはTSFの `lsStyle`（実線・点線・波線）と `fBoldLine`（太さ
 
 ### 変換履歴の学習
 
-確定した変換を記録し、次の変換から優先する。既定で有効。履歴は `settings.jsonc` と同じフォルダーの `learning.tsv` に追記する（初回の確定時に作成）。
+確定した変換を記録し、次の変換から優先する。既定で有効。履歴は `settings.jsonc` と同じフォルダの `learning.tsv` に追記する（初回の確定時に作成）。
 
 ```json
 {
@@ -133,7 +133,7 @@ WindowsはTSFの `lsStyle`（実線・点線・波線）と `fBoldLine`（太さ
 
 ### ユーザー辞書
 
-[kakiume ツール](tool.md#ユーザー辞書)で登録した語を、辞書の語と同じように変換に使う。既定で有効。ファイルは `settings.jsonc` と同じフォルダーの `user_dictionary.tsv`（無ければ空として扱う）。
+[kakiume ツール](tool.md#ユーザー辞書)で登録した語を、辞書の語と同じように変換に使う。既定で有効。ファイルは `settings.jsonc` と同じフォルダの `user_dictionary.tsv`（無ければ空として扱う）。
 
 ```json
 {
@@ -169,7 +169,7 @@ cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- query 
 cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- query-boundary ~/.kakiume/dictionaries/mozc.kdict きょうはいいてんきですね 3
 ```
 
-`segmenter.dat` は [JapaneseKeyboard](https://github.com/KazumaProject/JapaneseKeyboard) がMozcの `boundary.def` / `segmenter.def` と `id.def` から生成している MSGM v1形式。**辞書の `id.def` と生成元の `id.def` が一致することを確認する**（サイズだけでは判別できない）。同梱すると境界フラグに応じて単語の接頭・接尾ペナルティを加える。全文変換の候補列挙は前向きDP＋後ろ向きA*で行い、かな候補を最後に残す。Spaceで最新のライブ結果の区切りを引き継ぎ、未到着なら結果を待って文節編集へ入る。`Shift>Left` でフォーカス中の文節を1文字縮めて右側を別文節に分割し、`Shift>Right` で右隣の文節から1文字取り込む（1文字文節を取り込むと結合）。読みと固定表記の対応が不明な内部では分割せず、対応の取れるまとまりを移動する。`Left` / `Right` は文節間のフォーカス移動。Space / ↑ / ↓ は**フォーカス中の文節の候補だけ**を選ぶ。`Henkan` は同文節をカタカナ候補に切り替え、Enterで全文を確定する。候補窓はフォーカス中の文節の候補だけを表示する。未確定文字列では対象文節に `appearance.converting`、それ以外の文節に `appearance.preedit` の色を使う（入力先アプリがTSFの表示属性に対応する場合）。変更していない文節の選択は維持し、拡縮した文節は再検索する。Escapeで全文を変換前に戻す。境界をまたぐ辞書語は使わない。辞書に一致する固定語を含む範囲では通常文節間も接続コストとMozc境界ペナルティを含めて評価する。それ以外は各文節の独立検索で、文節間の連接コストは共有しない。文節境界をMozcの許可フラグで厳密に制限する処理も未実装。ライブ結果の辞書経路から自動分割する。既存の辞書（v1〜v3）も読み込める。現在の形式（v4）はユーザー辞書用の品詞表を含む。古い辞書には `kakiume-dict add-pos` で追加できる（[tool.md](tool.md#辞書の品詞表)）。`settings.jsonc` の `dictionaries` を `[{"format": "kakiume-binary", "path": "mozc.kdict"}]` に変更してアプリを再起動する。Windowsでも `build/windows-x64/kakiume-dict.exe compile-mozc <Mozc辞書フォルダー> [segmenter.dat] <出力.kdict>` が使える。元データと参照実装のライセンス表記を確認し、生成ファイルと共に管理すること。
+`segmenter.dat` は [JapaneseKeyboard](https://github.com/KazumaProject/JapaneseKeyboard) がMozcの `boundary.def` / `segmenter.def` と `id.def` から生成している MSGM v1形式。**辞書の `id.def` と生成元の `id.def` が一致することを確認する**（サイズだけでは判別できない）。同梱すると境界フラグに応じて単語の接頭・接尾ペナルティを加える。全文変換の候補列挙は前向きDP＋後ろ向きA*で行い、かな候補を最後に残す。Spaceで最新のライブ結果の区切りを引き継ぎ、未到着なら結果を待って文節編集へ入る。`Shift>Left` でフォーカス中の文節を1文字縮めて右側を別文節に分割し、`Shift>Right` で右隣の文節から1文字取り込む（1文字文節を取り込むと結合）。読みと固定表記の対応が不明な内部では分割せず、対応の取れるまとまりを移動する。`Left` / `Right` は文節間のフォーカス移動。Space / ↑ / ↓ は**フォーカス中の文節の候補だけ**を選ぶ。`Henkan` は同文節をカタカナ候補に切り替え、Enterで全文を確定する。候補窓はフォーカス中の文節の候補だけを表示する。未確定文字列では対象文節に `appearance.converting`、それ以外の文節に `appearance.preedit` の色を使う（入力先アプリがTSFの表示属性に対応する場合）。変更していない文節の選択は維持し、拡縮した文節は再検索する。Escapeで全文を変換前に戻す。境界をまたぐ辞書語は使わない。辞書に一致する固定語を含む範囲では通常文節間も接続コストとMozc境界ペナルティを含めて評価する。それ以外は各文節の独立検索で、文節間の連接コストは共有しない。文節境界をMozcの許可フラグで厳密に制限する処理も未実装。ライブ結果の辞書経路から自動分割する。既存の辞書（v1〜v3）も読み込める。現在の形式（v4）はユーザー辞書用の品詞表を含む。古い辞書には `kakiume-dict add-pos` で追加できる（[tool.md](tool.md#辞書の品詞表)）。`settings.jsonc` の `dictionaries` を `[{"format": "kakiume-binary", "path": "mozc.kdict"}]` に変更してアプリを再起動する。Windowsでも `build/windows-x64/kakiume-dict.exe compile-mozc <Mozc辞書フォルダ> [segmenter.dat] <出力.kdict>` が使える。元データと参照実装のライセンス表記を確認し、生成ファイルと共に管理すること。
 
 IPADICを使う場合、元データがEUC-JPなら**各CSVのみ** UTF-8へ変換し、`matrix.def` はそのままコピーする。Linuxの例（ライセンス条件を確認して入手したIPADICのディレクトリを `$src` に指定）:
 
@@ -182,6 +182,6 @@ cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- compil
 cargo run --release --manifest-path core/Cargo.toml --bin kakiume-dict -- query ~/.kakiume/ipadic.kdict わたしはがくせいです
 ```
 
-Windowsでは `build/windows-x64/kakiume-dict.exe compile <UTF-8 CSVフォルダー> <出力.kdict>` を使用できる。生成した `.kdict` は同じ形式でWindows/Ubuntuの双方から読み込める。`settings.jsonc` の `dictionaries` を上記の `kakiume-binary` 指定に変更してアプリを再起動する。辞書ファイルと元辞書のライセンス表記は自身で管理すること（辞書はリポジトリに同梱しない）。破損・未対応バージョンのバイナリはエラーとして拒否する。
+Windowsでは `build/windows-x64/kakiume-dict.exe compile <UTF-8 CSVフォルダ> <出力.kdict>` を使用できる。生成した `.kdict` は同じ形式でWindows/Ubuntuの双方から読み込める。`settings.jsonc` の `dictionaries` を上記の `kakiume-binary` 指定に変更してアプリを再起動する。辞書ファイルと元辞書のライセンス表記は自身で管理すること（辞書はリポジトリに同梱しない）。破損・未対応バージョンのバイナリはエラーとして拒否する。
 
 C ABI では `kakiume_context_create_with_settings(path)` に UTF-8 の明示的な設定パスを渡せる（未存在ならエラー）。`kakiume_last_error()` は設定・Lua実行等のエラーを返す（設定ファイルは `settings.jsonc`）。物理打鍵には押下・解放の両方を渡し、再送キューも処理する。詳細はヘッダーと [keyevent.md](keyevent.md) を参照。

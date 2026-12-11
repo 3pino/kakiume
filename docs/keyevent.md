@@ -360,7 +360,7 @@ command("modifiers_hold")
 `hold` 時: Ctrl キーなどを押した直後はアプリに伝えず、もし bindings が拾わないと気づいたときにのみ、まとめて伝える。
   メリット: bindingsが発動したとき、Ctrl 単押しで発動する機能を、アプリが発動しなくなる。
 
-アダプター実装用のC APIは [architecture.md](architecture.md#アダプターの入力配送) を参照。
+アダプタ実装用のC APIは [architecture.md](architecture.md#アダプタの入力配送) を参照。
 
 ## 状態と制限
 

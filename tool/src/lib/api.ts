@@ -154,7 +154,7 @@ export const api = {
   romajiStamp: () => invoke<string | null>('romaji_stamp'),
   /** ファイルを、OS の既定のプログラムで開く */
   romajiOpen: () => invoke<void>('romaji_open'),
-  /** 使える文字変換表（設定フォルダーの .tsv で、表として読めるもの） */
+  /** 使える文字変換表（設定フォルダの .tsv で、表として読めるもの） */
   romajiTables: () => invoke<RomajiTable[]>('romaji_tables'),
   /** 使う表を切り替える（settings.jsonc の romaji を書き換える）。読み直しは呼び出し側 */
   romajiSelect: (name: string) => invoke<void>('romaji_select', { name }),
@@ -165,7 +165,7 @@ export const api = {
   symbolsSave: (lines: SymbolLineText[]) => invoke<void>('symbols_save', { lines }),
   symbolsStamp: () => invoke<string | null>('symbols_stamp'),
   symbolsOpen: () => invoke<void>('symbols_open'),
-  /** 使える記号表（設定フォルダーの .tsv で、記号表として読めるもの） */
+  /** 使える記号表（設定フォルダの .tsv で、記号表として読めるもの） */
   symbolsTables: () => invoke<SymbolTable[]>('symbols_tables'),
   /** 使う記号表を切り替える（settings.jsonc の symbols を書き換える）。読み直しは呼び出し側 */
   symbolsSelect: (name: string) => invoke<void>('symbols_select', { name }),

@@ -830,7 +830,7 @@ pub async fn conversion_install_mozc(
     ensure_settings_jsonc(&settings_path)?;
     let folder = files
         .folder()
-        .ok_or("設定フォルダーの場所がわかりません")?
+        .ok_or("設定フォルダの場所がわかりません")?
         .to_path_buf();
     std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
 
@@ -947,7 +947,7 @@ pub async fn conversion_install_extra_dictionary(
     ensure_settings_jsonc(&settings_path)?;
     let folder = files
         .folder()
-        .ok_or("設定フォルダーの場所がわかりません")?
+        .ok_or("設定フォルダの場所がわかりません")?
         .to_path_buf();
     let base_path = folder
         .join("dictionaries/mozc.kdict")
@@ -1069,7 +1069,7 @@ pub async fn conversion_install_extra_dictionary(
     let target = folder.join(preset.relative_path);
     let dict_dir = target
         .parent()
-        .ok_or("辞書フォルダーの場所がわかりません")?;
+        .ok_or("辞書フォルダの場所がわかりません")?;
     std::fs::create_dir_all(dict_dir).map_err(|e| format!("{}: {e}", dict_dir.display()))?;
     let tmp_kdict_path = dict_dir.join(format!(".{}.kdict.tmp.{}", preset.id, std::process::id()));
     let mut tmp_kdict_guard = TempPath::file(tmp_kdict_path.clone());
@@ -1209,7 +1209,7 @@ pub fn conversion_save_custom_dictionaries(
         .as_deref()
         .ok_or("設定ファイルの場所がわかりません")?;
     ensure_settings_jsonc(settings_path)?;
-    let folder = files.folder().ok_or("設定フォルダーの場所がわかりません")?;
+    let folder = files.folder().ok_or("設定フォルダの場所がわかりません")?;
     let custom_dir = folder.join("custom-dictionaries");
     std::fs::create_dir_all(&custom_dir).map_err(|e| format!("{}: {e}", custom_dir.display()))?;
 
@@ -1247,7 +1247,7 @@ pub fn conversion_save_custom_dictionaries(
 
 #[tauri::command]
 pub fn conversion_open_custom_dictionaries_folder(files: State<Files>) -> Result<(), String> {
-    let folder = files.folder().ok_or("設定フォルダーの場所がわかりません")?;
+    let folder = files.folder().ok_or("設定フォルダの場所がわかりません")?;
     let custom_dir = folder.join("custom-dictionaries");
     std::fs::create_dir_all(&custom_dir).map_err(|e| format!("{}: {e}", custom_dir.display()))?;
     open_path_in_os(&custom_dir, false)
@@ -1269,7 +1269,7 @@ pub async fn conversion_install_zenz(
     ensure_settings_jsonc(&settings_path)?;
     let folder = files
         .folder()
-        .ok_or("設定フォルダーの場所がわかりません")?
+        .ok_or("設定フォルダの場所がわかりません")?
         .to_path_buf();
     let models_dir = folder.join("models");
     std::fs::create_dir_all(&models_dir)

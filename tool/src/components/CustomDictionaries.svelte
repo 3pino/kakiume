@@ -194,7 +194,7 @@
 
       <Section title="TSV 辞書の追加・管理">
         <SettingRow
-          name="カスタム辞書フォルダー"
+          name="カスタム辞書フォルダ"
           description={conversion.page?.customDictionariesDir ?? 'custom-dictionaries/'}
         >
           {#snippet control()}
@@ -206,7 +206,7 @@
               >
                 TSV を追加
               </Button>
-              <Button icon={FolderOpen} onclick={openFolder}>フォルダーを開く</Button>
+              <Button icon={FolderOpen} onclick={openFolder}>フォルダを開く</Button>
               <Button
                 variant="ghost"
                 icon={RefreshCw}
@@ -248,7 +248,7 @@
       <Section title="登録されているカスタム辞書（custom-dictionaries/）">
         {#if rows.length === 0}
           <p class="empty-list">
-            カスタム辞書はまだありません。TSV ファイルを追加するか、フォルダーに配置してください。
+            カスタム辞書はまだありません。TSV ファイルを追加するか、フォルダに配置してください。
           </p>
         {:else}
           {#each rows as row (row.name)}

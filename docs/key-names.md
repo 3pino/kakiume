@@ -65,6 +65,6 @@ Gt	＞
 
 標準の文字表は [`examples/romaji.tsv`](../examples/romaji.tsv)（`romaji.tsv` では英小文字と1桁の数字をそのまま書ける。`ka` = `KA`、`1` = `N1`。[romaji.md](romaji.md#書き方)）、キー制御は [`examples/keyevent.lua`](../examples/keyevent.lua)。`LbracketRbracket` のようにキー名を連ねると、そのキーの連続を表す。記号の変換候補（`[[candidates]]`）や組み合わせ（`[[pairs]]`）は、キーではなく表記で書く（[symbols.md](symbols.md)）。
 
-配送は `modifiers_pass` / `modifiers_hold` で一括制御する。リピートはコマンド固有の例外。[keyevent.md](keyevent.md) を参照。OS予約キー・デッドキー・入力先が通知しないイベントは利用できない場合がある。fcitx5アダプターのキー変換は [fcitx5.md](fcitx5.md)。
+配送は `modifiers_pass` / `modifiers_hold` で一括制御する。リピートはコマンド固有の例外。[keyevent.md](keyevent.md) を参照。OS予約キー・デッドキー・入力先が通知しないイベントは利用できない場合がある。fcitx5アダプタのキー変換は [fcitx5.md](fcitx5.md)。
 
 出力文字列や `romaji("ka")` の引数には入力文字列を指定する。
