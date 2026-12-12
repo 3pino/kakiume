@@ -2,7 +2,8 @@
 // - Windows: インストーラー（NSIS）を Tauri のアップデーターで入れ替える。署名つきの latest.json（リリースに添付）を見る。
 //   インストーラーが IME 本体（TSF の DLL）もツールも一緒に入れるので、版はずれない。
 // - Linux: .deb を同じアップデーターで入れ替える（管理者の認証が出る）。IME 本体（アドオン）も .deb に入っているので、版はずれない。
-//   tar.gz（install.sh）で入れた場合は、アップデーターが使えないので、GitHub の最新リリースを見て知らせるだけ（手で入れる）。
+//   tar.gz（install.sh）で入れた場合は、アップデーターが対応する版を見つけられないので、手で入れ替える。
+// - そのほかの OS（配っていない）: GitHub の最新リリースを見て知らせるだけ（githubUpdateBackend。「アップデート」はリリースのページを開く）。
 import { isNewer } from '@3pino/app-kit-web/core/semver';
 import { isTauri, osName } from '@3pino/app-kit-web/core/platform';
 import { createGithubUpdateBackend, Updater, type UpdateBackend, type DesktopUpdate } from '@3pino/app-kit-web/updater';
@@ -98,7 +99,7 @@ const core = new Updater(selfUpdate ? tauriUpdateBackend() : githubUpdateBackend
 
 /**
  * 設定の部品（UpdateSettings）と裏の確認（updateWatch）が使う口。Updater と同じ形。
- * 「アップデート」を押したとき、Windows は入れ替える。Linux はリリースのページを開く。
+ * 「アップデート」を押したとき、Windows・Linux は入れ替える。そのほかの OS はリリースのページを開く。
  */
 export const updater = {
   get supported() {

@@ -7,8 +7,8 @@ kakiume は、3pino Works の共通の手順で GitHub Releases に出す（共�
 IME 本体（コア・アドオン）とツールで 1 つの版（`0.1.0` の形）。版を持つファイルは [`scripts/version-files.txt`](../scripts/version-files.txt)（`core/Cargo.toml`・`tool/src-tauri/Cargo.toml`・`tool/src-tauri/tauri.conf.json`・`tool/package.json`・`tool/package-lock.json`。`Cargo.lock` は `bump` が直す）。
 
 ```sh
-npx --yes -p github:3pino/works#v0.14.0 check-pins                  # 共通のリポジトリと actions/* が最新か（遅れていれば --fix）
-npx --yes -p github:3pino/works#v0.14.0 release-version bump 0.2.0  # 全部を 0.2.0 にする
+npx --yes -p github:3pino/works#v0.15.1 check-pins                  # 共通のリポジトリと actions/* が最新か（遅れていれば --fix）
+npx --yes -p github:3pino/works#v0.15.1 release-version bump 0.2.0  # 全部を 0.2.0 にする
 git commit -am "v0.2.0" && git push
 git tag -a v0.2.0 -m "..." && git push origin v0.2.0                 # ここから .github/workflows/release.yml が動く
 ```

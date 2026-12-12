@@ -653,7 +653,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -3890,7 +3890,7 @@ dependencies = [
 [[package]]
 name = "tauri-kit"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.4.0#63214d0b08616da1fd4d815681a6f65be8cb96c1"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.5.0#518a45cdee77ffe0c2486892be6156f254613b7f"
 dependencies = [
  "serde",
  "serde_json",
