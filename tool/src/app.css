@@ -86,12 +86,13 @@ textarea,
 .page-settings {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
   padding: var(--space-4) var(--space-7) var(--space-7);
 }
 .page-settings > .page-inner {
   max-width: 720px;
   margin: 0 auto;
+  padding: 0;
+  display: block;
 }
 .grow {
   flex: 1;
