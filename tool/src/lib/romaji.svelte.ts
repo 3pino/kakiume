@@ -250,7 +250,7 @@ class RomajiStore {
   tables = $state.raw<RomajiTable[]>([]);
 
   /**
-   * 使う表を切り替える（編集中の変更は捨てるので、呼び出し側が確かめてから）。settings.jsonc を書き換え、読み直し、IME に反映させる
+   * 使う表を切り替える（編集中の変更は捨てるので、呼び出し側が確認してから）。settings.jsonc を書き換え、読み直し、IME に反映させる
    */
   async select(name: string): Promise<boolean> {
     this.saving = true;
@@ -462,7 +462,7 @@ class RomajiStore {
     this.timer = setTimeout(() => void this.check(), 250);
   }
 
-  /** 編集のたびに、保存できるかを確かめる（遅れて届いた古い答えは捨てる） */
+  /** 編集のたびに、保存できるかを確認する（遅れて届いた古い答えは捨てる） */
   async check(): Promise<void> {
     const ticket = ++this.checking;
     try {

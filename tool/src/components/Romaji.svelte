@@ -57,7 +57,7 @@
   const SHIFT_HINT =
     '既定: Shift で出た文字をそのまま打つ / ignore: Shift を無視 / fallback: Shift>キー の規則を優先し、なければキーの規則 / strict: Shift>キー の規則だけ';
 
-  /** 使う表を切り替える。編集中の変更は捨てることになるので、確かめる */
+  /** 使う表を切り替える。編集中の変更は捨てることになるので、確認する */
   async function chooseTable(name: string) {
     tableMenu = false;
     if (name === currentTable) return;
@@ -467,7 +467,7 @@
     index: Number(element.dataset.index),
   });
   const cellElement = (id: string) => document.querySelector<HTMLElement>(`[data-cell="${id}"]`);
-  /** 直前に選んでいた規則のセル・ボタン（メモ・グループ名は含めない）。Tab でセルの並びに入るときの入口にする */
+  /** 直前に選んでいた規則のセル・ボタン（メモ・グループ名は含めない）。Tab でセルの並びに入るときの最初のフォーカス先にする */
   let anchor = $state<string | null>(null);
   const isRuleCell = (c: CellRef): c is CellRef & { field: Field } =>
     c.field === 'keys' || c.field === 'outputs' || c.field === 'pendings';
@@ -532,7 +532,7 @@
     else undoEdit();
   }
 
-  /** 保存。変更がないとき・保存できないときは何もしない。読み込んだあとファイルが外で変わっていれば、上書きしてよいか確かめる */
+  /** 保存。変更がないとき・保存できないときは何もしない。読み込んだあとファイルが外で変わっていれば、上書きしてよいか確認する */
   async function saveNow() {
     if (romaji.saving || !romaji.dirty || romaji.problem !== null) return;
     if (await romaji.changedOutside()) {

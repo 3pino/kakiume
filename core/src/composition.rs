@@ -1772,7 +1772,7 @@ impl KakiumeContext {
                     shown.push('…');
                 }
                 let message = format!(
-                    "直前の学習「{shown}」を削除しますか？  Enter / Y: 削除  ほかのキー: やめる"
+                    "直前の学習「{shown}」を削除しますか？  Enter / Y: 削除  他のキー: やめる"
                 );
                 self.confirm = Some(Confirm {
                     id: commit.id,

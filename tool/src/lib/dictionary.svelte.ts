@@ -22,7 +22,7 @@ class DictionaryStore {
   problems = $state.raw<Map<number, string>>(new Map());
   /** 辞書に品詞表があるか（無いと、登録した語は変換に使われない） */
   hasPos = $state<boolean | null>(null);
-  /** 閉じようとしたとき、未保存の変更を確かめている */
+  /** 閉じようとしたとき、未保存の変更を確認している */
   askBeforeClose = $state(false);
   private checking = 0;
 
@@ -62,7 +62,7 @@ class DictionaryStore {
     }
   }
 
-  /** 編集のたびに、保存できない行を確かめる（遅れて届いた古い答えは捨てる） */
+  /** 編集のたびに、保存できない行を確認する（遅れて届いた古い答えは捨てる） */
   async check(): Promise<void> {
     const ticket = ++this.checking;
     const rows = [...this.rows];

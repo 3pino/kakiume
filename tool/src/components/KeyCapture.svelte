@@ -32,7 +32,7 @@
   let keys = $state<Keys>(parseKeys(value) ?? { tokens: [], seps: [] });
   /** いま押している修飾キー（押した順） */
   let held: string[] = [];
-  /** 修飾キーを押しているあいだに、ほかのキーを押したか */
+  /** 修飾キーを押しているあいだに、他のキーを押したか */
   let used = false;
 
   /** Enter・Esc の長押しで、決定・キャンセルするまでの時間（ms）。短く押したときは、ふつうのキーとして入力する */
@@ -84,7 +84,7 @@
   }
 
   function onKeyDown(e: KeyboardEvent) {
-    // 押したキーは、ほかの操作（ダイアログを閉じる・フォーカスの移動）に渡さない
+    // 押したキーは、他の操作（ダイアログを閉じる・フォーカスの移動）に渡さない
     e.preventDefault();
     e.stopPropagation();
     if (e.isComposing || e.keyCode === 229 || e.repeat) return;

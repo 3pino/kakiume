@@ -11,7 +11,7 @@ export type GridLine = {
   pendings: string[];
 };
 
-/** 上下の矢印で行き来する場所: 規則のセルのほか、メモ（`memo`）・グループの名前（`title`）・行内/一覧の追加ボタンもある */
+/** 上下の矢印で行き来する場所: 規則のセルの他、メモ（`memo`）・グループの名前（`title`）・行内/一覧の追加ボタンもある */
 export type CellField = Field | 'title' | 'memo' | 'addItem' | 'addPending' | 'addRule' | 'addGroup';
 export type CellRef = { line: number; field: CellField; index: number };
 

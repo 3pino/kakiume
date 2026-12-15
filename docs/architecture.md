@@ -147,7 +147,7 @@ TSFやfcitx5と共通コアを接続する実装資料。Lua設定を編集す�
 
 文字表はユーザーが `romaji` に全体を定義する。コピー用の全規則例を `examples/romaji.tsv` に置く。キー制御の標準は同梱の `examples/keyevent.lua`。物理入力は解放順で論理入力にまとめ、IMEオン中はbindings → before → コマンド → after → 必要ならdefault / keyeventで処理する。IMEオフ中はそのcontextのbindingsとホスト配送だけを処理する。
 
-`TEXT` は復号済み文字の入力口であり、bindings照合はせず、IMEオン・修飾なしの場合にだけフックとkeyeventへ渡す。Space等の編集操作は物理APIで渡す。未完・未認識のローマ字は表示に残し、`n` の確定・`kk` の促音はromaji表で処理する。標準Backspaceは元の入力を削除し、OR範囲は不可分として丸ごと消す。
+`TEXT` は復号済み文字の入力 API であり、bindings照合はせず、IMEオン・修飾なしの場合にだけフックとkeyeventへ渡す。Space等の編集操作は物理APIで渡す。未完・未認識のローマ字は表示に残し、`n` の確定・`kk` の促音はromaji表で処理する。標準Backspaceは元の入力を削除し、OR範囲は不可分として丸ごと消す。
 
 ```sh
 cargo test --manifest-path core/Cargo.toml
