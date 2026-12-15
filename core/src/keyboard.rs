@@ -388,6 +388,18 @@ impl KakiumeContext {
         let prefix = self.modifier_candidate(event.codepoint);
         let stroke = self.probe_stroke(event);
         if self.ime_enabled && !prefix {
+            // `modifiers_policy = "pass"`: the modifiers already went to the application, so an OS
+            // shortcut with them (Ctrl+W) goes there as it is. Capturing it and replaying it later
+            // loses the modifier in some hosts (fcitx5 on Wayland: a bare W is typed).
+            if !self.keyboard.hold_modifiers
+                && self.binding(&stroke).is_none()
+                && self.confirm.is_none()
+                && !self.passthrough_needs_replay(&stroke)
+                && stroke.mask & (config::CTRL | config::ALT | config::WIN) != 0
+                && !crate::typing_symbol(event.codepoint, stroke.mask)
+            {
+                return false;
+            }
             // A passthrough key reaches the application as it is, unless held
             // modifiers or a key sequence must be delivered in front of it.
             return !self.passthrough_stroke(&stroke) || self.passthrough_needs_replay(&stroke);

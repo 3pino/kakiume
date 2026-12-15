@@ -111,6 +111,9 @@ impl KakiumeContext {
                 }
             }
         }
+        let mut keyboard = keyboard::Keyboard::default();
+        // `modifiers = "pass"` in the script: the policy modifiers_pass starts in effect.
+        keyboard.hold_modifiers = !runtime.modifiers_pass().unwrap_or(false);
         Ok(Self {
             raw: Vec::new(),
             kana: InputText::default(),
@@ -123,7 +126,7 @@ impl KakiumeContext {
             pending_script: None,
             ime_enabled: true,
             settings,
-            keyboard: keyboard::Keyboard::default(),
+            keyboard,
             key_runtime: Some(runtime),
             sensitive: false,
             confirm: None,

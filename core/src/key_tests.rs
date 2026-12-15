@@ -1076,6 +1076,36 @@ fn drain_live(c: &mut KakiumeContext) {
     }
 }
 #[test]
+fn script_modifiers_policy_pass_hands_ctrl_shortcuts_to_the_host_without_a_replay() {
+    // Ctrl>Delete makes Ctrl a possible prefix. Held back, Ctrl+W is replayed behind the
+    // modifier, which some hosts (fcitx5 on Wayland) turn into a bare W.
+    for (script, replayed) in [
+        ("function keyevent() default() end", true),
+        ("modifiers_policy = \"pass\"\nfunction keyevent() default() end", false),
+    ] {
+        let mut c = keyed("input Ctrl>Delete forget_last", script);
+        assert_eq!(c.keyboard.hold_modifiers, replayed);
+        down(&mut c, config::LCTRL_KEY);
+        let w = event(&mut c, KEY_DOWN, b'W' as u32, config::CTRL);
+        assert_eq!(w.consumed, replayed, "consumed (hold={})", c.keyboard.hold_modifiers);
+        event(&mut c, KEY_UP, b'W' as u32, config::CTRL);
+        assert_eq!(!c.keyboard.forward.is_empty(), replayed, "forwarded");
+        c.keyboard.forward.clear();
+        // The binding still takes its own stroke.
+        assert!(event(&mut c, KEY_DOWN, config::DELETE_KEY, config::CTRL).consumed);
+        event(&mut c, KEY_UP, config::DELETE_KEY, config::CTRL);
+        up(&mut c, config::LCTRL_KEY);
+    }
+}
+#[test]
+fn script_modifiers_policy_must_be_pass_or_hold() {
+    let def = KeyScript {
+        source: Arc::from(&b"modifiers_policy = \"x\""[..]),
+        source_name: "t.lua".into(),
+    };
+    assert!(keyscript::Runtime::load(&def).is_err());
+}
+#[test]
 fn two_plain_keys_in_order_fire_when_the_second_is_released_not_the_first() {
     // Enter↓ Space↓ Space↑ (Enter still held): the command runs at Space↑.
     for off_by_key in [false, true] {
