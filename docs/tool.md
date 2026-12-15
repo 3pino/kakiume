@@ -5,7 +5,7 @@
 ## 起動
 
 - Windows: タスクバーの入力インジケーター（あ/A）を右クリックし、「学習履歴...」「ユーザー辞書...」「設定...」を選ぶ（[windows.md](windows.md#入力モードの表示とメニュー)）。
-- fcitx5: アプリランチャー・メニューの「kakiume ツール」（右クリックで「学習履歴...」「ユーザー辞書...」「ローマ字表...」「記号入力...」「設定...」）から開く（[fcitx5.md](fcitx5.md#入力モードの表示とメニュー)）。
+- fcitx5: アプリランチャー・メニューの「Kakiume ツール」（右クリックで「学習履歴...」「ユーザー辞書...」「ローマ字表...」「記号入力...」「設定...」）から開く（[fcitx5.md](fcitx5.md#入力モードの表示とメニュー)）。
 - ツールは 1 つしか開かない。起動済みのときにもう一度起動すると（メニュー・コマンドライン）、新しいウィンドウは作らず、開いているウィンドウを前に出して、求めたページ（`--page`）に切り替える。`--settings` は最初の起動のものを使う。単語登録のウィンドウはこれとは別で、ツールとは独立して開く。
 - キー: 入力中・文節編集中・確定の直後に `Ctrl>F7`（`register_word`）で、語を登録する小さなウィンドウが開く（下記「ユーザー辞書」）。
 - コマンドライン: `kakiume-tool [--page history|dictionary|romaji|symbols|conversion|settings] [--settings <settings.jsonc>]`。設定ファイルの既定は `~/.kakiume/settings.jsonc`（[configuration.md](configuration.md)）。ツールは設定からファイルの場所だけを読み、辞書やモデルは読み込まない。単語登録のウィンドウは `kakiume-tool --register [--reading <ひらがな>] [--surface <表記>] [--settings <settings.jsonc>]`。
@@ -14,7 +14,7 @@
 
 ## テーマとアイコン
 
-- テーマは「設定」ページで 自動（システムに合わせる）・ライト・ダーク から選ぶ（disnans と同じ）。選びはツールの WebView に保存され、単語登録のウィンドウにも効く。
+- テーマは「設定」ページで 自動（システムに合わせる）・ライト・ダーク から選ぶ（Disnans と同じ）。選びはツールの WebView に保存され、単語登録のウィンドウにも効く。
 - アイコンは、リポジトリ直下の `icon.svg`（Lucide の 24x24 の線画）から作る。ダークの面の色と accent（色相 8）の線を、角丸の正方形に載せる。fcitx5 では `cmake --install` が、アプリアイコン（`kakiume-tool`）と fcitx5 の入力メソッドのアイコン（`fcitx_kakiume`）を `<prefix>/share/icons/hicolor/` へ、`kakiume-tool.desktop` を `<prefix>/share/applications/` へ置く（Wayland のタスクバーは、ウィンドウのアイコンではなく、アプリ ID `kakiume-tool` の .desktop とアイコンテーマから引く）。導入後にアイコンが変わらないときは、ツールを開き直す。
 `cd tool && npm run icons`（inkscape が必要）で作り直す。アプリのアイコン（`tool/src-tauri/icons/`）とファビコン（`tool/public/icon.svg`）は 3pino Works 共通の `make-app-icons` が、IME のアイコン（fcitx5 の `adapters/fcitx5/icons/`、Windows の言語バーの `adapters/windows/icons/`）は `tool/scripts/make-ime-icons.mjs` が作る。色相を変えるときは、`tool/src/app.css` の `--hue`、`tool/package.json` の `icons` の `--hue`、`make-ime-icons.mjs` の `HUE` を同じ値にする。
 
@@ -22,7 +22,7 @@
 
 設定ページは、他の 3pino のアプリと同じ部品（@3pino/app-kit-web の `SettingsField`・`UpdateSettings`）で作る。テーマ、ファイルの場所（設定ファイル・学習履歴・ユーザー辞書・辞書）、設定フォルダと settings.jsonc を開くボタン、「アプリについて」のバージョンの行。
 
-版は GitHub の Releases で管理する。kakiume は IME 本体（コア・アドオン）とツールで 1 つの版（`0.1.0` の形）。
+版は GitHub の Releases で管理する。Kakiume は IME 本体（コア・アドオン）とツールで 1 つの版（`0.1.0` の形）。
 
 - 版の上げ方・配布物・リリースの手順は [release.md](release.md)。
 - ツールは起動時・6 時間おき・フォーカスが戻ったとき（前回の確認から 1 時間以上）に、最新のリリースの版を GitHub に問い合わせる（未認証の API なので、間をあけている）。新しい版があれば、トーストと、ナビゲーションの「設定」の点で知らせ、設定ページの「バージョン」の行から手で確認もできる。単語登録のウィンドウでは確認しない。

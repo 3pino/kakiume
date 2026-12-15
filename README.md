@@ -2,7 +2,7 @@
 
 日本語の入力メソッド（IME）。Windows（TSF）と Linux（fcitx5）で、同じ設定ファイル・同じ変換で動きます。
 変換は、辞書と、ローカルで動く言語モデル（[zenz](docs/zenz.md)）。入力をネットワークへ送ることはありません。
-学習履歴・ユーザー辞書・ローマ字表・記号入力・設定は、付属の [kakiume ツール](docs/tool.md) で編集できます。
+学習履歴・ユーザー辞書・ローマ字表・記号入力・設定は、付属の [Kakiume ツール](docs/tool.md) で編集できます。
 
 ## Features
 
@@ -16,7 +16,7 @@
 
 | デバイス | ファイル | 入れ方 |
 |---|---|---|
-| Windows 10/11 | `kakiume_*_x64-setup.exe` | 実行してインストールする（管理者権限の確認が出る）。「Windows によって PC が保護されました」と出たら「詳細情報」→「実行」。Windows の設定で、日本語キーボードに kakiume を追加する |
+| Windows 10/11 | `kakiume_*_x64-setup.exe` | 実行してインストールする（管理者権限の確認が出る）。「Windows によって PC が保護されました」と出たら「詳細情報」→「実行」。Windows の設定で、日本語キーボードに Kakiume を追加する |
 | Ubuntu 26.04 以降（fcitx5） | `kakiume_*_amd64.deb` | `sudo apt install ./kakiume_*_amd64.deb`。fcitx5 を再起動し、fcitx5-configtool で「Kakiume」を追加する |
 
 - 手で入れる版（`kakiume_*_windows.zip`・`kakiume_*_linux-x64.tar.gz`）もあります。入れ方は [Windows](docs/windows.md)・[fcitx5](docs/fcitx5.md)
@@ -32,7 +32,7 @@
 - [アーキテクチャ](docs/architecture.md)
 - 設定: [設定ファイル](docs/configuration.md)・[キー名](docs/key-names.md)・[文字変換表](docs/romaji.md)・[記号入力](docs/symbols.md)・[Lua のキー制御](docs/keyevent.md)・[メジロ式](docs/mejiro.md)・[zenz とライブ変換](docs/zenz.md)
 - OS ごと: [Windows（TSF）](docs/windows.md)・[fcitx5](docs/fcitx5.md)・[入力のトレース](docs/debugging.md)
-- [kakiume ツール](docs/tool.md)
+- [Kakiume ツール](docs/tool.md)
 - 開発・リリース: [CONTRIBUTING.md](CONTRIBUTING.md)
 
 [3pino Works](https://github.com/3pino/works) のアプリの 1 つです。

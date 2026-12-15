@@ -1,6 +1,6 @@
 # 文字変換表（romaji.tsv）・末尾の規則（final.tsv）・記号（symbols.tsv）
 
-`settings.jsonc` の `romaji` に、文字変換表のファイル `romaji.tsv` を指定する。`~/.kakiume` に表を何枚か置いておき、[kakiume ツール](tool.md#ローマ字表)のローマ字表のページで使う表を選べる（ローマ字の表、かな配列の表、…）。書いた規則だけを使う（表全体を置き換える）。通常の日本語配列には、全規則を含む [`examples/romaji.tsv`](../examples/romaji.tsv) をコピーして編集する。入力の末尾でだけ使う規則は別ファイル `final.tsv`（[下](#finaltsv)）、記号・括弧の変換候補は別ファイル `symbols.tsv`（[symbols.md](symbols.md)）。設定ファイル全体の構成は [configuration.md](configuration.md)、キー名は [key-names.md](key-names.md)、キー制御（`insert` など）は [keyevent.md](keyevent.md)。
+`settings.jsonc` の `romaji` に、文字変換表のファイル `romaji.tsv` を指定する。`~/.kakiume` に表を何枚か置いておき、[Kakiume ツール](tool.md#ローマ字表)のローマ字表のページで使う表を選べる（ローマ字の表、かな配列の表、…）。書いた規則だけを使う（表全体を置き換える）。通常の日本語配列には、全規則を含む [`examples/romaji.tsv`](../examples/romaji.tsv) をコピーして編集する。入力の末尾でだけ使う規則は別ファイル `final.tsv`（[下](#finaltsv)）、記号・括弧の変換候補は別ファイル `symbols.tsv`（[symbols.md](symbols.md)）。設定ファイル全体の構成は [configuration.md](configuration.md)、キー名は [key-names.md](key-names.md)、キー制御（`insert` など）は [keyevent.md](keyevent.md)。
 
 ```json
 {
@@ -49,7 +49,7 @@ BB,CC,DD,FF,GG	っ	B,C,D,F,G
 N1,N2,N3	1,2,3
 ```
 
-上は、`SA`・`SI`・…、`KYA`・`KYU`・`KYO`、`XTU`・`LTU`（どちらも「っ」）、`BB`・`CC`・…（それぞれ「っ」を出力して B・C・… を残す）、`N1`・`N2`・`N3`（そのまま出力）の規則になる。[kakiume ツール](tool.md#ローマ字表)は、この1行をセルで編集する（行はこのまま保つ）。
+上は、`SA`・`SI`・…、`KYA`・`KYU`・`KYO`、`XTU`・`LTU`（どちらも「っ」）、`BB`・`CC`・…（それぞれ「っ」を出力して B・C・… を残す）、`N1`・`N2`・`N3`（そのまま出力）の規則になる。[Kakiume ツール](tool.md#ローマ字表)は、この1行をセルで編集する（行はこのまま保つ）。
 
 ### Shift の扱い（shiftMode）
 
@@ -84,7 +84,7 @@ JIS 配列の「¥」キーと「ろ」キーは別のキー。「ろ」キー�
 
 ### コメントとグループ
 
-`#` で始まる行はコメントで、同じときに**そのあとの規則をまとめるグループの見出し**でもある。規則は、次の `#` の行までがこのグループ。続けて書いた `#` の行は、最初の行が見出しで、あとはその説明になる。IME はコメントを読まないが、[kakiume ツール](tool.md#ローマ字表)はグループの木として見せる。
+`#` で始まる行はコメントで、同じときに**そのあとの規則をまとめるグループの見出し**でもある。規則は、次の `#` の行までがこのグループ。続けて書いた `#` の行は、最初の行が見出しで、あとはその説明になる。IME はコメントを読まないが、[Kakiume ツール](tool.md#ローマ字表)はグループの木として見せる。
 
 ```tsv
 [romaji]

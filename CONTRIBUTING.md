@@ -1,6 +1,6 @@
 # 開発
 
-kakiume の開発・リリースの手順です。利用の説明は [README.md](README.md) にあります。
+Kakiume の開発・リリースの手順です。利用の説明は [README.md](README.md) にあります。
 
 構成は 3 つです（詳しくは [docs/architecture.md](docs/architecture.md)）。
 

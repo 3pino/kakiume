@@ -1,6 +1,6 @@
 # リリース
 
-kakiume は、3pino Works の共通の手順で GitHub Releases に出す（共通の流れ・決まりは [3pino/works の docs/release.md](https://github.com/3pino/works/blob/main/docs/release.md)）。ここには kakiume だけのことを書く。
+Kakiume は、3pino Works の共通の手順で GitHub Releases に出す（共通の流れ・決まりは [3pino/works の docs/release.md](https://github.com/3pino/works/blob/main/docs/release.md)）。ここには Kakiume だけのことを書く。
 
 ## 版
 
