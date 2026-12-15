@@ -128,7 +128,7 @@ static void report_config_error() {
     std::wstring message = L"Failed to load ~/.kakiume/settings.jsonc:\n" + wide(kakiume_last_error());
     OutputDebugStringW(message.c_str());
     if (InterlockedCompareExchange(&g_config_error_reported, 1, 0) == 0)
-        MessageBoxW(nullptr, message.c_str(), L"kakiume configuration error", MB_OK | MB_ICONERROR);
+        MessageBoxW(nullptr, message.c_str(), L"Kakiume configuration error", MB_OK | MB_ICONERROR);
 }
 
 class DisplayInfo final : public ITfDisplayAttributeInfo {
@@ -148,7 +148,7 @@ public:
     STDMETHODIMP GetGUID(GUID* guid) override { if (!guid) return E_POINTER; *guid = converting_ ? kConversionAttribute : kPreeditAttribute; return S_OK; }
     STDMETHODIMP GetDescription(BSTR* description) override {
         if (!description) return E_POINTER;
-        *description = SysAllocString(converting_ ? L"kakiume conversion" : L"kakiume preedit");
+        *description = SysAllocString(converting_ ? L"Kakiume conversion" : L"Kakiume preedit");
         return *description ? S_OK : E_OUTOFMEMORY;
     }
     STDMETHODIMP GetAttributeInfo(TF_DISPLAYATTRIBUTE* attribute) override {
@@ -594,7 +594,7 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
             if (paused > 1) break;
             if (!kakiume_set_learning_paused(core, paused ? 0 : 1))
                 MessageBoxW(nullptr, L"\u5b66\u7fd2\u306e\u8a2d\u5b9a\u3092\u66f8\u304d\u8fbc\u3081\u307e\u305b\u3093\u3067\u3057\u305f\u3002",
-                    L"kakiume", MB_OK | MB_ICONERROR); // 学習の設定を書き込めませんでした。
+                    L"Kakiume", MB_OK | MB_ICONERROR); // 学習の設定を書き込めませんでした。
             break;
         }
         case kKakiumeMenuHistory: case kKakiumeMenuDictionary: case kKakiumeMenuSettings: {
@@ -602,7 +602,7 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
                 : command == kKakiumeMenuDictionary ? L"dictionary" : L"settings";
             if (!kakiume_launch_tool(g_module, page))
                 MessageBoxW(nullptr, L"kakiume-tool.exe を起動できませんでした。",
-                    L"kakiume", MB_OK | MB_ICONERROR);
+                    L"Kakiume", MB_OK | MB_ICONERROR);
             break;
         }
         default:
@@ -1169,7 +1169,7 @@ STDAPI DllRegisterServer() {
     ComPtr<ITfInputProcessorProfileMgr> profiles;
     HRESULT hr = CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&profiles));
     if (FAILED(hr)) { std::fprintf(stderr, "ProfileMgr activation: %08lx\n", (unsigned long)hr); return hr; }
-    const wchar_t name[] = L"kakiume";
+    const wchar_t name[] = L"Kakiume";
     hr = profiles->RegisterProfile(kService, MAKELANGID(LANG_JAPANESE, SUBLANG_JAPANESE_JAPAN), kProfile,
                                    name, static_cast<ULONG>(wcslen(name)), path, n, 0, nullptr, 0, TRUE, 0);
     if (FAILED(hr)) { std::fprintf(stderr, "RegisterProfile: %08lx\n", (unsigned long)hr); return hr; }

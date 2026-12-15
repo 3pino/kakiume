@@ -988,8 +988,8 @@
   <PanelBar>
     <h1 class="page-title">ローマ字表{#if romaji.loaded && !romaji.disabled}<span class="count">{romaji.ruleCount} 規則</span>{/if}</h1>
     {#snippet actions()}
-      <IconButton label="元に戻す（Ctrl+Z）" icon={Undo2} iconSize={16} disabled={!romaji.canUndo} onclick={undoEdit} />
-      <IconButton label="やり直す（Ctrl+Shift+Z）" icon={Redo2} iconSize={16} disabled={!romaji.canRedo} onclick={redoEdit} />
+      <IconButton label="元に戻す（Ctrl+Z）" icon={Undo2} disabled={!romaji.canUndo} onclick={undoEdit} />
+      <IconButton label="やり直す（Ctrl+Shift+Z）" icon={Redo2} disabled={!romaji.canRedo} onclick={redoEdit} />
       <Button icon={FilePen} onclick={openFile}>tsv を開く</Button>
       <Button icon={RotateCcw} disabled={!romaji.dirty || romaji.saving} onclick={() => romaji.discard()}>変更を破棄</Button>
       <Button variant="primary" icon={Save} disabled={!romaji.dirty || romaji.problem !== null || romaji.saving} onclick={saveNow}

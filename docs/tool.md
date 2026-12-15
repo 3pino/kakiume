@@ -1,4 +1,4 @@
-# kakiume ツール（学習履歴・ユーザー辞書・ローマ字表の編集）
+# Kakiume ツール（学習履歴・ユーザー辞書・ローマ字表の編集）
 
 `tool/` は学習履歴・ユーザー辞書・文字変換表を編集するGUI（[Tauri](https://tauri.app/) 2）。WindowsとLinuxで同じ実装を使う。画面は Svelte 5 で、部品は [@3pino/ui-kit-web](https://github.com/3pino/ui-kit-web)・見た目は [@3pino/design-system](https://github.com/3pino/design-system)（色相 `--hue: 8`）・土台は [@3pino/app-kit-web](https://github.com/3pino/app-kit-web)。ファイルを読み書きするのは Rust 側（`tool/src-tauri/`。コアを使う）だけで、画面は Tauri のコマンドで頼む。IMEとは直接通信せず、IMEと同じファイル（`learning.tsv`・`user_dictionary.tsv`・`romaji.tsv`）を読み書きする。変更は、各アプリで新しく入力を始めたとき（新しい入力セッションの開始時）に反映される。
 

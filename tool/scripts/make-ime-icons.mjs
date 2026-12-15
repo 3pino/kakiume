@@ -94,7 +94,11 @@ function ico(pngs) {
 }
 const tmp = join(tool, 'node_modules', '.cache', 'kakiume-ico');
 mkdirSync(tmp, { recursive: true });
+// 入力プロファイル（言語の一覧）のアイコン。アプリのアイコン（角丸の背景と余白つき）を小さく縮めると、他の IME（枠いっぱいの記号）より小さく見える。ロゴだけを枠いっぱいに描く。
+// 一覧の背景は明るい・暗いの両方なので、どちらでも見える中間の明るさにする。
+const PROFILE = oklchToHex(0.62, 0.16, HUE);
 for (const [name, body, color] of [
+  ['profile', inner, PROFILE],
   ['mode_hiragana_dark', logoBody('kakiume-logo-hiragana'), ON_DARK],
   ['mode_hiragana_light', logoBody('kakiume-logo-hiragana'), ON_LIGHT],
   ['mode_direct_dark', logoBody('kakiume-logo-direct'), GRAY_ON_DARK],

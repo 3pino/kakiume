@@ -253,7 +253,7 @@ public:
         // SHOWNINTRAY makes the item visible in the taskbar indicator.
         info_.dwStyle = TF_LBI_STYLE_BTN_BUTTON | TF_LBI_STYLE_SHOWNINTRAY;
         info_.ulSort = 0;
-        lstrcpynW(info_.szDescription, L"kakiume", TF_LBI_DESC_MAXLEN);
+        lstrcpynW(info_.szDescription, L"Kakiume", TF_LBI_DESC_MAXLEN);
     }
     ~KakiumeModeButton() { if (sink_) sink_->Release(); }
     bool enabled() const { return enabled_; }

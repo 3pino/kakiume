@@ -166,7 +166,7 @@ fn main() {
                 .icon(icon)?;
             let window = if register {
                 window
-                    .title("kakiume 単語登録")
+                    .title("Kakiume 単語登録")
                     .inner_size(440.0, 280.0)
                     .resizable(false)
                     // No title bar: the page draws its own (the title is the drag handle), and Esc / Cancel close it.
@@ -174,7 +174,7 @@ fn main() {
                     .always_on_top(true)
             } else {
                 window
-                    .title("kakiume ツール")
+                    .title("Kakiume ツール")
                     .inner_size(960.0, 620.0)
                     .min_inner_size(560.0, 360.0)
             };

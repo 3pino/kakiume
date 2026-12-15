@@ -1,4 +1,4 @@
-# kakiume（書埋）
+# Kakiume（書埋）
 
 日本語の入力メソッド（IME）。Windows（TSF）と Linux（fcitx5）で、同じ設定ファイル・同じ変換で動きます。
 変換は、辞書と、ローカルで動く言語モデル（[zenz](docs/zenz.md)）。入力をネットワークへ送ることはありません。

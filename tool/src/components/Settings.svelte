@@ -88,8 +88,8 @@
   <Section title="アプリについて">
     <div class="about">
       <Icon icon="kakiume-logo" size={40} class="about-logo" />
-      <div class="setting-row-name">kakiume ツール</div>
+      <div class="setting-row-name">Kakiume ツール</div>
     </div>
-    <UpdateSettings {updater} appName="kakiume" notify={(text) => ui.toast(text)} />
+    <UpdateSettings {updater} appName="Kakiume" notify={(text) => ui.toast(text)} />
   </Section>
 </Page>

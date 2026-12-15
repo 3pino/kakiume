@@ -46,7 +46,7 @@ export function githubUpdateBackend(): UpdateBackend {
         body: latest.body,
         // 自動では入れない（上の理由）。画面の「アップデート」はリリースのページを開く（下の updater.install）
         async downloadAndInstall() {
-          throw new Error('kakiume は自動では入れ替えません');
+          throw new Error('Kakiume は自動では入れ替えません');
         },
         async close() {},
       };
