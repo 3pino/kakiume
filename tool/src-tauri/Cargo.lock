@@ -2048,7 +2048,7 @@ dependencies = [
 
 [[package]]
 name = "kakiume-tool"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "bzip2-rs",
  "encoding_rs",
@@ -2069,7 +2069,7 @@ dependencies = [
 
 [[package]]
 name = "kakiume_core"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "mlua",
  "serde_json",
@@ -3890,7 +3890,7 @@ dependencies = [
 [[package]]
 name = "tauri-kit"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.5.0#518a45cdee77ffe0c2486892be6156f254613b7f"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.8.0#cb4c0d6fc9ac6eec65293f62b4fae8e47cc87a02"
 dependencies = [
  "serde",
  "serde_json",
@@ -3898,6 +3898,7 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
+ "tauri-plugin-window-state",
 ]
 
 [[package]]
@@ -4010,6 +4011,21 @@ dependencies = [
  "url",
  "windows-sys 0.61.2",
  "zip",
+]
+
+[[package]]
+name = "tauri-plugin-window-state"
+version = "2.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9c7ac6e8c4ace7deb355d922d1fb82cce3d5b9801b1b64ce0243f2f2d0040219"
+dependencies = [
+ "bitflags",
+ "log",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
