@@ -1076,6 +1076,34 @@ fn drain_live(c: &mut KakiumeContext) {
     }
 }
 #[test]
+fn two_plain_keys_in_order_fire_when_the_second_is_released_not_the_first() {
+    // Enter↓ Space↓ Space↑ (Enter still held): the command runs at Space↑.
+    for off_by_key in [false, true] {
+        let mut c = keyed(
+            "input F1 modifiers_pass\ninput Muhenkan ime_off\nimeoff Enter>Space ime_on",
+            r#"
+      function keyevent() default() end"#,
+        );
+        if !off_by_key {
+            tap(&mut c, config::F1_KEY + 1);
+        } else {
+            tap(&mut c, config::F1_KEY);
+        }
+        tap(&mut c, config::MUHENKAN_KEY);
+        assert!(!c.ime_enabled);
+        assert!(down(&mut c, config::ENTER_KEY).consumed || off_by_key);
+        // Held long enough for the OS to repeat it.
+        down(&mut c, config::ENTER_KEY);
+        down(&mut c, config::ENTER_KEY);
+        down(&mut c, 32);
+        assert!(!c.ime_enabled, "not at Space↓");
+        up(&mut c, 32);
+        assert!(c.ime_enabled, "at Space↑, while Enter is still held (off_by_key={off_by_key})");
+        up(&mut c, config::ENTER_KEY);
+        assert!(c.ime_enabled);
+    }
+}
+#[test]
 fn prefix_key_with_os_modifier_is_not_held_back_or_replayed() {
     // Enter is half of Enter>Space, so it is a possible prefix, but Alt+Enter is no combination.
     for (key, mods) in [
