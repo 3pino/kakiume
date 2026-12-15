@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { getCurrentWebview } from '@tauri-apps/api/webview';
-  import ArrowLeft from '@lucide/svelte/icons/arrow-left';
   import FilePlus from '@lucide/svelte/icons/file-plus';
   import FolderOpen from '@lucide/svelte/icons/folder-open';
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
@@ -11,8 +10,7 @@
   import Undo2 from '@lucide/svelte/icons/undo-2';
   import Upload from '@lucide/svelte/icons/upload';
   import Button from '@3pino/ui-kit-web/Button.svelte';
-  import IconButton from '@3pino/ui-kit-web/IconButton.svelte';
-  import PanelBar from '@3pino/ui-kit-web/PanelBar.svelte';
+  import Page from '@3pino/ui-kit-web/Page.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
@@ -148,172 +146,154 @@
   }
 </script>
 
-<div class="page">
-  <PanelBar>
-    <div class="subpage-title">
-      <IconButton label="戻る" title="戻る" onclick={onback}>
-        <ArrowLeft size={20} />
-      </IconButton>
-      <h1 class="page-title">カスタム追加辞書</h1>
-    </div>
-    {#snippet actions()}
-      <Button
-        icon={RotateCcw}
-        disabled={!conversion.dirty || conversion.saving || !!conversion.installing}
-        onclick={() => conversion.discard()}>変更を破棄</Button
-      >
-      <Button
-        variant="primary"
-        icon={Save}
-        disabled={
-          !conversion.dirty ||
-          !conversion.page?.editable ||
-          conversion.problem !== null ||
-          conversion.saving ||
-          !!conversion.installing
-        }
-        onclick={onsave}>{conversion.dirty ? '保存 *' : '保存'}</Button
-      >
-    {/snippet}
-  </PanelBar>
+<Page title="カスタム追加辞書" {onback}>
+  {#snippet actions()}
+    <Button
+      icon={RotateCcw}
+      disabled={!conversion.dirty || conversion.saving || !!conversion.installing}
+      onclick={() => conversion.discard()}>変更を破棄</Button
+    >
+    <Button
+      variant="primary"
+      icon={Save}
+      disabled={
+        !conversion.dirty ||
+        !conversion.page?.editable ||
+        conversion.problem !== null ||
+        conversion.saving ||
+        !!conversion.installing
+      }
+      onclick={onsave}>{conversion.dirty ? '保存 *' : '保存'}</Button
+    >
+  {/snippet}
 
-  <div class="page-settings scroll">
-    <div class="page-inner">
-      {#if conversion.error || (conversion.loaded && conversion.page && !conversion.page.editable)}
-        <div class="conv-alerts">
-          {#if conversion.error}
-            <StatusLine kind="error">{conversion.error}</StatusLine>
-          {/if}
-          {#if conversion.loaded && conversion.page && !conversion.page.editable}
-            <StatusLine kind="warn">
-              設定ファイルが settings.jsonc ではないため、この画面からは保存できません。
-            </StatusLine>
-          {/if}
-        </div>
+  {#if conversion.error || (conversion.loaded && conversion.page && !conversion.page.editable)}
+    <div class="conv-alerts">
+      {#if conversion.error}
+        <StatusLine kind="error">{conversion.error}</StatusLine>
       {/if}
+      {#if conversion.loaded && conversion.page && !conversion.page.editable}
+        <StatusLine kind="warn">
+          設定ファイルが settings.jsonc ではないため、この画面からは保存できません。
+        </StatusLine>
+      {/if}
+    </div>
+  {/if}
 
-      <Section title="TSV 辞書の追加・管理">
-        <SettingRow
-          name="カスタム辞書フォルダ"
-          description={conversion.page?.customDictionariesDir ?? 'custom-dictionaries/'}
-        >
+  <Section title="TSV 辞書の追加・管理">
+    <SettingRow
+      name="カスタム辞書フォルダ"
+      description={conversion.page?.customDictionariesDir ?? 'custom-dictionaries/'}
+    >
+      {#snippet control()}
+        <div class="custom-actions">
+          <Button
+            icon={FilePlus}
+            disabled={!conversion.page?.editable || conversion.saving || !!conversion.installing}
+            onclick={() => fileInput?.click()}
+          >
+            TSV を追加
+          </Button>
+          <Button icon={FolderOpen} onclick={openFolder}>フォルダを開く</Button>
+          <Button
+            variant="ghost"
+            icon={RefreshCw}
+            disabled={conversion.saving || !!conversion.installing}
+            onclick={() => conversion.load(true)}
+          >
+            再読み込み
+          </Button>
+        </div>
+      {/snippet}
+    </SettingRow>
+
+    <input
+      bind:this={fileInput}
+      class="hidden-file"
+      type="file"
+      multiple
+      accept=".tsv,text/tab-separated-values"
+      onchange={onPickFiles}
+    />
+
+    <div
+      class="drop-zone"
+      class:dragging
+      role="region"
+      aria-label="TSV ファイルをドラッグ＆ドロップ"
+      ondragover={(e) => {
+        e.preventDefault();
+        dragging = true;
+      }}
+      ondragleave={() => (dragging = false)}
+      ondrop={onDomDrop}
+    >
+      <Upload size={20} />
+      <span>ここに .tsv ファイルをドラッグ＆ドロップ（または「TSV を追加」）</span>
+    </div>
+  </Section>
+
+  <Section title="登録されているカスタム辞書（custom-dictionaries/）">
+    {#if rows.length === 0}
+      <p class="empty-list">
+        カスタム辞書はまだありません。TSV ファイルを追加するか、フォルダに配置してください。
+      </p>
+    {:else}
+      {#each rows as row (row.name)}
+        {@const baseline = row.pendingAdd ? true : row.serverEnabled}
+        {@const enabled = conversion.effectiveEnabled(row.relativePath, row.serverEnabled, baseline)}
+        <SettingRow name={row.name} description={describe(row)}>
           {#snippet control()}
             <div class="custom-actions">
-              <Button
-                icon={FilePlus}
-                disabled={!conversion.page?.editable || conversion.saving || !!conversion.installing}
-                onclick={() => fileInput?.click()}
-              >
-                TSV を追加
-              </Button>
-              <Button icon={FolderOpen} onclick={openFolder}>フォルダを開く</Button>
-              <Button
-                variant="ghost"
-                icon={RefreshCw}
-                disabled={conversion.saving || !!conversion.installing}
-                onclick={() => conversion.load(true)}
-              >
-                再読み込み
-              </Button>
+              {#if !row.pendingRemove}
+                <Toggle
+                  checked={enabled}
+                  label={`${row.name} を有効にする`}
+                  disabled={!conversion.page?.editable || conversion.saving || !!conversion.installing}
+                  onchange={(v) => conversion.stageDictionaryEnabled(row.relativePath, baseline, v)}
+                />
+              {/if}
+              {#if row.pendingRemove}
+                <Button
+                  variant="ghost"
+                  icon={Undo2}
+                  disabled={!conversion.page?.editable || conversion.saving || !!conversion.installing}
+                  onclick={() => conversion.undoCustomRemove(row.name)}
+                >
+                  削除を取り消す
+                </Button>
+              {:else if row.pendingAdd}
+                <Button
+                  variant="ghost"
+                  icon={Undo2}
+                  disabled={!conversion.page?.editable || conversion.saving || !!conversion.installing}
+                  onclick={() => conversion.stageCustomRemove(row.name, row.existsOnDisk)}
+                >
+                  {row.existsOnDisk ? '上書き取消' : '追加取消'}
+                </Button>
+              {:else}
+                <Button
+                  variant="danger"
+                  icon={Trash2}
+                  label="削除"
+                  title="削除"
+                  disabled={!conversion.page?.editable || conversion.saving || !!conversion.installing}
+                  onclick={() => conversion.stageCustomRemove(row.name, row.existsOnDisk)}
+                />
+              {/if}
             </div>
           {/snippet}
         </SettingRow>
-
-        <input
-          bind:this={fileInput}
-          class="hidden-file"
-          type="file"
-          multiple
-          accept=".tsv,text/tab-separated-values"
-          onchange={onPickFiles}
-        />
-
-        <div
-          class="drop-zone"
-          class:dragging
-          role="region"
-          aria-label="TSV ファイルをドラッグ＆ドロップ"
-          ondragover={(e) => {
-            e.preventDefault();
-            dragging = true;
-          }}
-          ondragleave={() => (dragging = false)}
-          ondrop={onDomDrop}
-        >
-          <Upload size={20} />
-          <span>ここに .tsv ファイルをドラッグ＆ドロップ（または「TSV を追加」）</span>
-        </div>
-      </Section>
-
-      <Section title="登録されているカスタム辞書（custom-dictionaries/）">
-        {#if rows.length === 0}
-          <p class="empty-list">
-            カスタム辞書はまだありません。TSV ファイルを追加するか、フォルダに配置してください。
-          </p>
-        {:else}
-          {#each rows as row (row.name)}
-            {@const baseline = row.pendingAdd ? true : row.serverEnabled}
-            {@const enabled = conversion.effectiveEnabled(row.relativePath, row.serverEnabled, baseline)}
-            <SettingRow name={row.name} description={describe(row)}>
-              {#snippet control()}
-                <div class="custom-actions">
-                  {#if !row.pendingRemove}
-                    <Toggle
-                      checked={enabled}
-                      label={`${row.name} を有効にする`}
-                      disabled={!conversion.page?.editable || conversion.saving || !!conversion.installing}
-                      onchange={(v) => conversion.stageDictionaryEnabled(row.relativePath, baseline, v)}
-                    />
-                  {/if}
-                  {#if row.pendingRemove}
-                    <Button
-                      variant="ghost"
-                      icon={Undo2}
-                      disabled={!conversion.page?.editable || conversion.saving || !!conversion.installing}
-                      onclick={() => conversion.undoCustomRemove(row.name)}
-                    >
-                      削除を取り消す
-                    </Button>
-                  {:else if row.pendingAdd}
-                    <Button
-                      variant="ghost"
-                      icon={Undo2}
-                      disabled={!conversion.page?.editable || conversion.saving || !!conversion.installing}
-                      onclick={() => conversion.stageCustomRemove(row.name, row.existsOnDisk)}
-                    >
-                      {row.existsOnDisk ? '上書き取消' : '追加取消'}
-                    </Button>
-                  {:else}
-                    <Button
-                      variant="danger"
-                      icon={Trash2}
-                      label="削除"
-                      title="削除"
-                      disabled={!conversion.page?.editable || conversion.saving || !!conversion.installing}
-                      onclick={() => conversion.stageCustomRemove(row.name, row.existsOnDisk)}
-                    />
-                  {/if}
-                </div>
-              {/snippet}
-            </SettingRow>
-          {/each}
-        {/if}
-      </Section>
-    </div>
-  </div>
-</div>
+      {/each}
+    {/if}
+  </Section>
+</Page>
 
 <style>
-  .subpage-title {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-  }
   .conv-alerts {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
-    margin-bottom: var(--space-4);
   }
   .custom-actions {
     display: flex;

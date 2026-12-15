@@ -4,7 +4,7 @@
   import FolderOpen from '@lucide/svelte/icons/folder-open';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Icon from '@3pino/ui-kit-web/Icon.svelte';
-  import PanelBar from '@3pino/ui-kit-web/PanelBar.svelte';
+  import Page from '@3pino/ui-kit-web/Page.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
@@ -59,42 +59,37 @@
   }
 </script>
 
-<div class="page">
-  <PanelBar><h1 class="page-title">設定</h1></PanelBar>
-  <div class="page-settings scroll">
-    <div class="page-inner">
-      <Section title="外観">
-        <SettingsField label="テーマ" binding={themeBinding} spec={themeSpec} />
-      </Section>
+<Page title="設定">
+  <Section title="外観">
+    <SettingsField label="テーマ" binding={themeBinding} spec={themeSpec} />
+  </Section>
 
-      <Section title="ファイル">
-        {#if found?.error}
-          <StatusLine kind="error">読み込みエラー: {found.error}</StatusLine>
-        {/if}
-        <SettingRow name="設定ファイル" description={found?.settings ?? none} />
-        <SettingRow name="学習履歴" description={found?.learning ?? none} />
-        <SettingRow name="ユーザー辞書" description={found?.userDictionary ?? none} />
-        <SettingRow name="記号入力" description={found?.symbols ?? none} />
-        <SettingRow name="辞書" description={dictionarySummary(found)} />
-        <SettingRow name="設定フォルダ" description="設定・学習履歴・ユーザー辞書・dictionaries・custom-dictionaries の置き場所">
-          {#snippet control()}
-            <Button icon={FolderOpen} disabled={!found?.settings} onclick={() => open('folder')}>開く</Button>
-          {/snippet}
-        </SettingRow>
-        <SettingRow name="settings.jsonc" description="設定の変更は settings.jsonc を編集してください。変更は入力中のアプリを再起動すると反映されます。">
-          {#snippet control()}
-            <Button icon={FileText} disabled={!found?.settings} onclick={() => open('file')}>開く</Button>
-          {/snippet}
-        </SettingRow>
-      </Section>
+  <Section title="ファイル">
+    {#if found?.error}
+      <StatusLine kind="error">読み込みエラー: {found.error}</StatusLine>
+    {/if}
+    <SettingRow name="設定ファイル" description={found?.settings ?? none} />
+    <SettingRow name="学習履歴" description={found?.learning ?? none} />
+    <SettingRow name="ユーザー辞書" description={found?.userDictionary ?? none} />
+    <SettingRow name="記号入力" description={found?.symbols ?? none} />
+    <SettingRow name="辞書" description={dictionarySummary(found)} />
+    <SettingRow name="設定フォルダ" description="設定・学習履歴・ユーザー辞書・dictionaries・custom-dictionaries の置き場所">
+      {#snippet control()}
+        <Button icon={FolderOpen} disabled={!found?.settings} onclick={() => open('folder')}>開く</Button>
+      {/snippet}
+    </SettingRow>
+    <SettingRow name="settings.jsonc" description="設定の変更は settings.jsonc を編集してください。変更は入力中のアプリを再起動すると反映されます。">
+      {#snippet control()}
+        <Button icon={FileText} disabled={!found?.settings} onclick={() => open('file')}>開く</Button>
+      {/snippet}
+    </SettingRow>
+  </Section>
 
-      <Section title="アプリについて">
-        <div class="about">
-          <Icon icon="kakiume-logo" size={40} class="about-logo" />
-          <div class="setting-row-name">kakiume ツール</div>
-        </div>
-        <UpdateSettings {updater} appName="kakiume" notify={(text) => ui.toast(text)} />
-      </Section>
+  <Section title="アプリについて">
+    <div class="about">
+      <Icon icon="kakiume-logo" size={40} class="about-logo" />
+      <div class="setting-row-name">kakiume ツール</div>
     </div>
-  </div>
-</div>
+    <UpdateSettings {updater} appName="kakiume" notify={(text) => ui.toast(text)} />
+  </Section>
+</Page>
