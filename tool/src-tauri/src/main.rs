@@ -153,7 +153,8 @@ fn main() {
             conversion::conversion_install_zenz,
             ime::reload_ime,
             commands::open_settings,
-            commands::open_devtools,
+            // Ctrl+Shift+I: the web inspector (opens only; it closes from its own window)
+            tauri_kit::commands::open_devtools,
             commands::quit,
         ])
         .setup(move |app| {

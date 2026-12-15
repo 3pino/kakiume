@@ -589,16 +589,6 @@ pub fn open_settings(files: State<Files>, target: String) -> Result<(), String> 
     open_path_in_os(path, text)
 }
 
-/// Ctrl+Shift+I: the web inspector.
-#[tauri::command]
-pub fn open_devtools(window: tauri::WebviewWindow) {
-    if window.is_devtools_open() {
-        window.close_devtools();
-    } else {
-        window.open_devtools();
-    }
-}
-
 #[tauri::command]
 pub fn quit(app: tauri::AppHandle) {
     app.exit(0);
