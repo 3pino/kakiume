@@ -5,7 +5,6 @@
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import FilePen from '@lucide/svelte/icons/file-pen';
-  import Keyboard from '@lucide/svelte/icons/keyboard';
   import Plus from '@lucide/svelte/icons/plus';
   import Redo2 from '@lucide/svelte/icons/redo-2';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
@@ -23,6 +22,7 @@
   import { api, errorText, type BindingContext } from '../lib/api';
   import { bindings, type BindingLine } from '../lib/bindings.svelte';
   import { commandLabel, CONTEXTS } from '../lib/bindings';
+  import { parseKeys, showToken } from '../lib/keys';
   import { loadStart } from '../lib/start.svelte';
   import { ui } from '../lib/ui.svelte';
   import KeyCapture from './KeyCapture.svelte';
@@ -262,27 +262,35 @@
                 <div class="bind-body" transition:visibleSlide={{ enabled: canSlide() }}>
                   <p class="bind-hint">{ctx.hint}</p>
                   {#each rows as line (line.key)}
-                    <div class="bind-card">
-                      <input
-                        class="input bind-keys"
-                        value={line.keys}
-                        placeholder="キー（例: Ctrl>Delete）"
-                        aria-label="キー"
-                        autocomplete="off"
-                        spellcheck="false"
-                        disabled={bindings.disabled}
-                        oninput={(e) => bindings.setKeys(line, e.currentTarget.value)}
-                      />
-                      {#if !bindings.disabled}
-                        <IconButton
-                          label="キーを押して入力"
-                          icon={Keyboard}
-                          iconSize={15}
-                          onclick={() => (capture = { line, added: false })}
-                        />
-                      {/if}
+                    {@const parsed = parseKeys(line.keys)}
+                    <div class="bind-row">
+                      <!-- svelte-ignore a11y_click_events_have_key_events -->
+                      <div
+                        class="bind-keys"
+                        role="button"
+                        tabindex={bindings.disabled ? -1 : 0}
+                        aria-label={`キー: ${line.keys || '未設定'}`}
+                        title={bindings.disabled ? undefined : 'クリックまたは Enter でキーを入力'}
+                        onclick={() => !bindings.disabled && (capture = { line, added: false })}
+                        onkeydown={(e) => {
+                          if (bindings.disabled || (e.key !== 'Enter' && e.key !== ' ')) return;
+                          e.preventDefault();
+                          capture = { line, added: false };
+                        }}
+                      >
+                        {#if line.keys === ''}
+                          <span class="bind-hint-cell">キー…</span>
+                        {:else if parsed}
+                          {#each parsed.tokens as token, i}
+                            {#if i > 0 && parsed.seps[i - 1] !== ''}<span class="key-sep">{parsed.seps[i - 1]}</span>{/if}
+                            <kbd class="kbd key-chip">{showToken(token, bindings.names)}</kbd>
+                          {/each}
+                        {:else}
+                          <kbd class="kbd key-chip key-unknown" title="読めないキー列">{line.keys}</kbd>
+                        {/if}
+                      </div>
                       <select
-                        class="input bind-command"
+                        class="select bind-command"
                         value={line.command}
                         aria-label="コマンド"
                         disabled={bindings.disabled}
@@ -299,6 +307,8 @@
                           iconSize={15}
                           onclick={() => bindings.removeRow(line)}
                         />
+                      {:else}
+                        <span></span>
                       {/if}
                     </div>
                   {/each}
@@ -382,28 +392,72 @@
   .bind-note {
     margin-top: var(--space-5);
   }
-  .bind-card {
-    display: flex;
+  .bind-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 30px;
+    column-gap: var(--space-2);
     align-items: center;
-    gap: var(--space-3);
-    margin: var(--space-2) var(--space-5);
-    padding: var(--space-3);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
+    margin: 0 var(--space-5);
   }
   .bind-keys {
     box-sizing: border-box;
-    flex: 0 1 220px;
-    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
     height: 30px;
-    padding: 0 var(--space-2);
-    font-family: var(--font-mono, monospace);
+    min-width: 0;
+    padding: 0 var(--space-3);
+    overflow: hidden;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    cursor: default;
+    white-space: nowrap;
+  }
+  .bind-keys:hover {
+    border-color: var(--border);
+  }
+  .bind-keys:focus {
+    border-color: var(--accent);
+    outline: none;
+    background: var(--surface-2);
+  }
+  .bind-hint-cell {
+    color: var(--text-muted);
+    opacity: 0.6;
+  }
+  .key-chip {
+    padding: 0 var(--space-3);
+  }
+  .key-sep {
+    color: var(--accent);
+    font-weight: var(--fw-bold);
+  }
+  .key-unknown {
+    color: var(--danger, #e5484d);
   }
   .bind-command {
-    box-sizing: border-box;
-    flex: 1;
-    min-width: 0;
-    height: 30px;
-    padding: 0 var(--space-2);
+    height: 28px;
+    padding-left: var(--space-2);
+    padding-right: 26px;
+    border-color: transparent;
+    background-color: transparent;
+    background-position:
+      calc(100% - 14px) 50%,
+      calc(100% - 9px) 50%;
+  }
+  .bind-command:hover:not(:disabled) {
+    border-color: var(--border);
+  }
+  .bind-command:disabled {
+    color: inherit;
+    opacity: 1;
+  }
+  .bind-command:focus {
+    border-color: var(--border-focus);
+    background-color: var(--field-focus-bg);
+  }
+  :global(.bind-row .icon-btn) {
+    width: 26px;
+    height: 26px;
   }
 </style>
