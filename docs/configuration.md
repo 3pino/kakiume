@@ -34,13 +34,13 @@ Linux で fcitx5 を再起動する方法は環境による。
 }
 ```
 
-`romaji` は文字変換表のファイル（`romaji.tsv` など）のパスを指定する。表全体を置き換え、書いた規則だけを使う。`~/.kakiume` に何枚か置いて、[Kakiume ツール](tool.md#ローマ字表)で使う表を選べる（選ぶと `romaji` が書き換わる）。`final` は入力の末尾だけで使う規則（`final.tsv`）、`symbols` は記号・括弧の変換候補（`symbols.tsv`、省略すると候補は出ない）。文字変換表の書き方（連続入力・組み合わせ、固定表記、OR入力、Shift の扱い）は **[romaji.md](romaji.md)**、記号入力（変換候補・自動カーソル移動・ペア制約）は **[symbols.md](symbols.md)** を参照。キー制御は任意の `keyevent` スクリプトへ定義する（省略時は同梱版）。
+`romaji` は文字変換表のファイル（`romaji.tsv` など）のパスを指定する。表全体を置き換え、書いた規則だけを使う。`~/.kakiume` に何枚か置いて、[Kakiume ツール](tool.md#ローマ字表)で使う表を選べる（選ぶと `romaji` が書き換わる）。`final` は入力の末尾だけで使う規則（`final.tsv`）、`symbols` は記号・括弧の変換候補（`symbols.tsv`、省略すると候補は出ない）。文字変換表の書き方（連続入力・組み合わせ、固定表記、OR入力、Shift の扱い）は **[romaji.md](romaji.md)**、記号入力（変換候補・自動カーソル移動・ペア制約）は **[symbols.md](symbols.md)** を参照。`bindings` はキーの割り当て（`bindings.tsv`、省略すると標準の割り当て。書き方は [keyevent.md](keyevent.md#bindings-の書き方)）。キー制御は任意の `keyevent` スクリプトへ定義する（省略時は同梱版）。
 
-パスは絶対パス、`~/...`、または `settings.jsonc` のあるフォルダからの相対パスを指定できる。`romaji.tsv`・`symbols.tsv` は Lua を使わない文字の表。キー制御スクリプトだけが Lua で、グローバル関数を定義し、入力コンテキストごとのVMを保持する。ファイル操作・モジュール読み込み機能を公開せず、命令数・メモリ・ファイルサイズを制限する。
+パスは絶対パス、`~/...`、または `settings.jsonc` のあるフォルダからの相対パスを指定できる。`romaji.tsv`・`symbols.tsv`・`bindings.tsv` は Lua を使わない表。キー制御スクリプトだけが Lua で、グローバル関数を定義し、入力コンテキストごとのVMを保持する。ファイル操作・モジュール読み込み機能を公開せず、命令数・メモリ・ファイルサイズを制限する。
 
 ## Lua のキー制御
 
-`keyevent = "keyevent.lua"` で制御スクリプトを指定する。通常文字の表は `romaji.tsv` のまま継続する。新スクリプトには引数なしの `keyevent()` を定義し、必要なら `bindings`、`before_bindings()` / `after_bindings()` を追加する。`bindings` の省略時は標準の割り当てを使う。
+`keyevent = "keyevent.lua"` で制御スクリプトを指定する。通常文字の表は `romaji.tsv` のまま継続する。新スクリプトには引数なしの `keyevent()` を定義し、必要なら `before_bindings()` / `after_bindings()` を追加する。キーの割り当てはスクリプトではなく `bindings.tsv`（`settings.jsonc` の `bindings`）に書く。省略時は標準の割り当てを使う。スクリプトに Lua の `bindings` を書くとエラーになる。
 
 仕様・操作関数・配送・リピート・制限は **[keyevent.md](keyevent.md)** を参照。標準は [`examples/keyevent.lua`](../examples/keyevent.lua)、モードの例は [`examples/macros2.lua`](../examples/macros2.lua)。
 
@@ -50,7 +50,7 @@ Linux で fcitx5 を再起動する方法は環境による。
 
 ## 変換辞書と表示
 
-bindings（キーの割り当て）は制御スクリプトに書く。標準値・書き方・コマンドの一覧は [keyevent.md](keyevent.md#bindings-の書き方) を参照。
+bindings（キーの割り当て）は `bindings.tsv` に書く。標準値・書き方・コマンドの一覧は [keyevent.md](keyevent.md#bindings-の書き方) を参照。
 
 ```json
 {

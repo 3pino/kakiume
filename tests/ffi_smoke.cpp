@@ -12,16 +12,9 @@
 // The settings name romaji.tsv, which main() writes next to them.
 static constexpr const char* romaji_table = "a あ\nka か\nko こ\nnn ん\nni に\nchi ち\nha は\nnj ん j\nji じ\n";
 static constexpr const char* final_table = "n ん\n";
-// Release-order recognition: the bundled script's bindings with trigger = "release".
+// Release-order recognition: the standard bindings with trigger = "release".
 static constexpr const char* release_script = R"lua(
 trigger = "release"
-bindings = {
-    input = {Space="convert", Muhenkan="ime_off", Enter="commit", Backspace="delete_char", Escape="delete_all"},
-    imeoff = {Henkan="ime_on"},
-    conversion = {Space="candidate_next", Down="candidate_next", Up="candidate_prev", Henkan="katakana",
-        Left="focus_prev", Right="focus_next", ["Shift>Left"]="segment_shorter", ["Shift>Right"]="segment_longer",
-        Enter="commit", Escape="cancel", Backspace="cancel"},
-}
 function keyevent() default() end
 )lua";
 static_assert(sizeof(KakiumeStyle) == 12 && offsetof(KakiumeStyle, underline) == 10);
@@ -108,9 +101,9 @@ int main() {
     { Result r(key(c,KAKIUME_KEY_UP,KAKIUME_KEY_ENTER)); assert(!*r.p->commit); }
     assert(drain(c).empty()); kakiume_context_destroy(c);
 
+    std::ofstream(dir/"keys.tsv") << "input Space convert\ninput Enter commit\ninput Backspace delete_char\ninput F2 modifiers_pass\n"
+        "conversion Space candidate_next\nconversion Enter commit\nconversion F6 hiragana\nconversion F7 katakana\nconversion Left segment_shorter\n";
     std::ofstream(dir/"keys.lua") << R"lua(
-bindings={input={Space='convert',Enter='commit',Backspace='delete_char',F2='modifiers_pass'},
-          conversion={Space='candidate_next',Enter='commit',F6='hiragana',F7='katakana',Left='segment_shorter'}}
 local mode=''
 function before_bindings() if binding_command=='commit' then mode='' end end
 function after_bindings() if binding_command=='modifiers_pass' then assert(binding_executed) end end
@@ -124,7 +117,7 @@ function keyevent()
   else default() end
 end
 )lua";
-    std::ofstream(dir/"settings.jsonc") << "{\"romaji\":\"romaji.tsv\",\"final\":\"final.tsv\",\"keyevent\":\"keys.lua\"}";
+    std::ofstream(dir/"settings.jsonc") << "{\"romaji\":\"romaji.tsv\",\"final\":\"final.tsv\",\"bindings\":\"keys.tsv\",\"keyevent\":\"keys.lua\"}";
     c=kakiume_context_create_with_settings(path.c_str()); assert(c);
     { Result r(tap(c,KAKIUME_KEY_F1)); }
     { Result r(tap(c,'P')); assert(std::strcmp(r.p->preedit,"たい")==0); }
@@ -181,8 +174,9 @@ end
     assert(!kakiume_poll(nullptr) && !kakiume_has_pending(nullptr)); kakiume_suspend(nullptr);
     assert(!kakiume_handle_physical_key(nullptr,nullptr)); assert(!kakiume_take_forward_event(nullptr,nullptr));
     kakiume_cancel_physical_key(nullptr,0);
-    std::ofstream(dir/"settings.jsonc") << "{\"romaji\":\"romaji.tsv\",\"final\":\"final.tsv\",\"keyevent\":\"keys.lua\"}";
-    std::ofstream(dir/"keys.lua") << "bindings={input={['Y>W|E']='ime_on'}}; function keyevent() end";
+    std::ofstream(dir/"settings.jsonc") << "{\"romaji\":\"romaji.tsv\",\"final\":\"final.tsv\",\"bindings\":\"keys.tsv\",\"keyevent\":\"keys.lua\"}";
+    std::ofstream(dir/"keys.tsv") << "input Y>W|E ime_on\n";
+    std::ofstream(dir/"keys.lua") << "function keyevent() end";
     assert(!kakiume_context_create_with_settings(path.c_str())); assert(std::strstr(kakiume_last_error(),"removed"));
     std::filesystem::remove_all(dir);
 }

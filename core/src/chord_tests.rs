@@ -3,15 +3,22 @@ use super::*;
 use crate::config::{self, KeyScript};
 
 fn script(source: &str) -> KakiumeContext {
+    build(None, source)
+}
+// The same with these key assignments (the text of a bindings.tsv; empty for none) instead of the standard ones.
+fn keyed(keys: &str, source: &str) -> KakiumeContext {
+    build(Some(keys), source)
+}
+fn build(keys: Option<&str>, source: &str) -> KakiumeContext {
     let mut s = config::test_settings().unwrap();
+    if let Some(keys) = keys {
+        s.bindings = crate::bindings_tsv::parse(keys, "test bindings").unwrap();
+    }
     let def = KeyScript {
         source: Arc::from(source.as_bytes()),
         source_name: "chord-test.lua".into(),
     };
     let vm = keyscript::Runtime::load(&def).unwrap();
-    if let Some(bindings) = vm.bindings() {
-        s.bindings = bindings.clone();
-    }
     if let Some(passthrough) = vm.passthrough() {
         s.passthrough = passthrough.clone();
     }
@@ -52,7 +59,7 @@ const A: u32 = b'A' as u32;
 const B: u32 = b'B' as u32;
 const C: u32 = b'C' as u32;
 
-const LOGGER: &str = r#"bindings={}; log={}
+const LOGGER: &str = r#"log={}
 function keyevent()
   local t = {}
   for k in pairs(pressed) do t[#t+1] = k end
@@ -63,7 +70,7 @@ end"#;
 
 #[test]
 fn pressed_lists_every_other_held_key_even_when_pressed_later() {
-    let mut c = script(LOGGER);
+    let mut c = keyed("", LOGGER);
     for key in [A, B, C] {
         down(&mut c, key);
     }
@@ -75,7 +82,7 @@ fn pressed_lists_every_other_held_key_even_when_pressed_later() {
     up(&mut c, C);
     assert_eq!(log(&c), ["A:B,C", "B:C", "C:"]);
     // The last pressed key sees the earlier ones in both `modifiers` and `pressed`.
-    let mut c = script(LOGGER);
+    let mut c = keyed("", LOGGER);
     for key in [A, B, C] {
         down(&mut c, key);
     }
@@ -86,7 +93,7 @@ fn pressed_lists_every_other_held_key_even_when_pressed_later() {
 #[test]
 fn ignore_keyevent_pressed_silences_the_other_releases() {
     for first in [A, B, C] {
-        let mut c = script(&format!("ignore_all = true\n{LOGGER}"));
+        let mut c = keyed("", &format!("ignore_all = true\n{LOGGER}"));
         for key in [A, B, C] {
             down(&mut c, key);
         }
@@ -102,7 +109,7 @@ fn ignore_keyevent_pressed_silences_the_other_releases() {
 
 #[test]
 fn a_new_press_makes_ignored_keys_count_again() {
-    let mut c = script(&format!("ignore_all = true\n{LOGGER}"));
+    let mut c = keyed("", &format!("ignore_all = true\n{LOGGER}"));
     down(&mut c, A);
     down(&mut c, B);
     up(&mut c, A);
@@ -115,7 +122,7 @@ fn a_new_press_makes_ignored_keys_count_again() {
     up(&mut c, C);
     assert_eq!(log(&c).len(), 2);
     // Pressing A once more, with C held, fires again from C.
-    let mut c = script(&format!("ignore_all = true\n{LOGGER}"));
+    let mut c = keyed("", &format!("ignore_all = true\n{LOGGER}"));
     down(&mut c, A);
     down(&mut c, B);
     up(&mut c, A);
@@ -126,7 +133,7 @@ fn a_new_press_makes_ignored_keys_count_again() {
 
 #[test]
 fn ignore_list_keys_never_touch_other_strokes() {
-    let mut c = script(&format!("ignore = {{'Tab', 'Z'}}\n{LOGGER}"));
+    let mut c = keyed("", &format!("ignore = {{'Tab', 'Z'}}\n{LOGGER}"));
     down(&mut c, A);
     assert!(down(&mut c, config::TAB_KEY).consumed);
     assert!(down(&mut c, b'Z' as u32).consumed);
@@ -139,8 +146,10 @@ fn ignore_list_keys_never_touch_other_strokes() {
     assert_eq!(log(&c), ["A:B", "B:"]);
     assert!(c.keyboard.forward.is_empty());
     // With the IME off the key belongs to the application.
-    let mut c =
-        script("ignore = {'Tab'}\nbindings={input={Muhenkan='ime_off'}}\nfunction keyevent() end");
+    let mut c = keyed(
+        "input Muhenkan ime_off",
+        "ignore = {'Tab'}\nfunction keyevent() end",
+    );
     down(&mut c, config::MUHENKAN_KEY);
     up(&mut c, config::MUHENKAN_KEY);
     assert!(!c.ime_enabled);
@@ -166,9 +175,9 @@ fn ignore_lists_are_checked_like_passthrough() {
 
 #[test]
 fn press_delivers_a_key_like_default_without_bindings() {
-    let mut c = script(
-        "bindings={input={Enter='commit'}}\n\
-         function keyevent() if key == 'Q' then press('Enter') else default() end end",
+    let mut c = keyed(
+        "input Enter commit",
+        "function keyevent() if key == 'Q' then press('Enter') else default() end end",
     );
     for ch in "ka".chars() {
         c.handle(&KakiumeKeyEvent {
@@ -329,15 +338,15 @@ fn a_held_repeatable_key_acts_once_when_pressed_and_then_repeats() {
     assert_eq!(c.preedit(), shown);
 }
 
+const COMBO_KEYS: &str = "input Space+E commit\ninput Space convert";
 const COMBO: &str = r#"trigger = "press"
-bindings = {input = {["Space+E"] = "commit", Space = "convert"}}
 log = {}
 function keyevent() log[#log + 1] = key; default() end"#;
 
 #[test]
 fn keys_that_can_join_a_combination_still_wait_for_their_release() {
     // Space and E belong to Space+E: nothing is decided before a release.
-    let mut c = script(COMBO);
+    let mut c = keyed(COMBO_KEYS, COMBO);
     let (space, e) = (' ' as u32, 'E' as u32);
     for key in [b'K', b'A'] {
         down(&mut c, key as u32);
@@ -349,7 +358,7 @@ fn keys_that_can_join_a_combination_still_wait_for_their_release() {
     assert_eq!(up(&mut c, e).commit, "か"); // the combination
     up(&mut c, space);
     // Rolling Space over E is two taps, as in the release model.
-    let mut c = script(COMBO);
+    let mut c = keyed(COMBO_KEYS, COMBO);
     for key in [b'K', b'A'] {
         down(&mut c, key as u32);
         up(&mut c, key as u32);
@@ -360,7 +369,7 @@ fn keys_that_can_join_a_combination_still_wait_for_their_release() {
     assert!(c.in_conversion()); // Space alone: convert
     up(&mut c, e);
     // A plain key pressed while such a key is held waits for the release, too.
-    let mut c = script(COMBO);
+    let mut c = keyed(COMBO_KEYS, COMBO);
     down(&mut c, space);
     down(&mut c, 'X' as u32);
     assert_eq!(c.preedit(), "");
@@ -385,7 +394,7 @@ fn custom_scripts_keep_the_release_timing_unless_they_ask_otherwise() {
         assert!(keyscript::Runtime::load(&def).is_err(), "{bad}");
     }
     // Lua sees the key and `pressed` at the press, with no earlier undecided key.
-    let mut c = script(&format!("trigger = 'press'\n{LOGGER}"));
+    let mut c = keyed("", &format!("trigger = 'press'\n{LOGGER}"));
     down(&mut c, A);
     assert_eq!(log(&c), ["A:"]);
     down(&mut c, B);

@@ -1,7 +1,7 @@
 // Rust 側（src-tauri/src/commands.rs）の呼び出し。ファイルを読み書きするのは Rust だけ。
 import { invoke } from '@tauri-apps/api/core';
 
-export type Page = 'history' | 'dictionary' | 'romaji' | 'symbols' | 'conversion' | 'settings';
+export type Page = 'history' | 'dictionary' | 'romaji' | 'symbols' | 'bindings' | 'conversion' | 'settings';
 
 export type Paths = {
   settings: string | null;
@@ -66,6 +66,19 @@ export type SymbolLineText = {
 };
 export type SymbolTable = { name: string; current: boolean };
 export type SymbolsFile = { path: string; stamp: string; lines: SymbolLineText[] };
+
+export type BindingContext = 'input' | 'conversion' | 'imeoff';
+/** bindings.tsv の 1 行。`binding` の行が割り当て（context・キー・コマンド）。`edited` の行は、この項目から書き直す */
+export type BindingLineText = {
+  kind: 'blank' | 'comment' | 'binding';
+  text: string;
+  context: BindingContext | '';
+  keys: string;
+  command: string;
+  edited: boolean;
+};
+export type BindingTable = { name: string; current: boolean };
+export type BindingsFile = { path: string; stamp: string; lines: BindingLineText[] };
 
 export type ConversionBackend = 'zenz' | 'dictionary';
 export type ConversionModelVersion = 'v3.2';
@@ -170,6 +183,23 @@ export const api = {
   /** 使う記号表を切り替える（settings.jsonc の symbols を書き換える）。読み直しは呼び出し側 */
   symbolsSelect: (name: string) => invoke<void>('symbols_select', { name }),
   symbolsEnable: () => invoke<void>('symbols_enable'),
+  /** settings.jsonc に bindings がなければ（標準の割り当てを使っているので）null */
+  bindingsLoad: () => invoke<BindingsFile | null>('bindings_load'),
+  /** 標準の割り当て（ファイルを使わないとき、見せるもの） */
+  bindingsDefault: () => invoke<BindingLineText[]>('bindings_default'),
+  /** コマンドの名前（ドキュメントの順） */
+  bindingsCommands: () => invoke<{ name: string }[]>('bindings_commands'),
+  /** 保存できない理由（できるなら null） */
+  bindingsCheck: (lines: BindingLineText[]) => invoke<string | null>('bindings_check', { lines }),
+  bindingsSave: (lines: BindingLineText[]) => invoke<void>('bindings_save', { lines }),
+  bindingsStamp: () => invoke<string | null>('bindings_stamp'),
+  bindingsOpen: () => invoke<void>('bindings_open'),
+  /** 使える割り当てのファイル（設定フォルダの .tsv で、割り当てとして読めるもの） */
+  bindingsTables: () => invoke<BindingTable[]>('bindings_tables'),
+  /** 使うファイルを切り替える（settings.jsonc の bindings を書き換える）。読み直しは呼び出し側 */
+  bindingsSelect: (name: string) => invoke<void>('bindings_select', { name }),
+  /** 標準の割り当てから bindings.tsv を作って（なければ）、settings.jsonc の bindings に書く */
+  bindingsEnable: () => invoke<void>('bindings_enable'),
   conversionLoad: () => invoke<ConversionPageState>('conversion_load'),
   conversionSave: (options: ConversionOptions) => invoke<ConversionPageState>('conversion_save', { options }),
   conversionInstallMozc: () => invoke<ConversionPageState>('conversion_install_mozc'),

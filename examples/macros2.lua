@@ -8,29 +8,7 @@
 -- key = "A", modifiers.Shift = true, modifierslr.LShift = true となる。
 -- ルール3: bindingsを照合後、before_bindings → 適用可否確認・実行 → after_bindings。
 -- 実行できれば終了。登録済みだが適用不可ならdefault、未登録ならkeyeventを呼ぶ。
-bindings = {
-  input = {
-    Space = "convert",
-    Muhenkan = "ime_off",
-    Enter = "commit",
-    Backspace = "delete_char",
-    Escape = "delete_all",
-  },
-  imeoff = {Henkan = "ime_on"},
-  conversion = {
-    Space = "candidate_next",
-    Down = "candidate_next",
-    Up = "candidate_prev",
-    Henkan = "katakana",
-    Left = "focus_prev",
-    Right = "focus_next",
-    ["Shift>Left"] = "segment_shorter",
-    ["Shift>Right"] = "segment_longer",
-    Enter = "commit",
-    Escape = "cancel",
-    Backspace = "cancel",
-  },
-}
+-- キーの割り当ては bindings.tsv（settings.jsonc の "bindings"、省略すると標準の割り当て）。
 
 local mode_ja = "" -- この入力コンテキストの関数から参照・更新できる。
 

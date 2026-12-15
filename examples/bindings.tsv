@@ -1,0 +1,48 @@
+# キーの割り当て。~/.kakiume/bindings.tsv にコピーして編集できる（settings.jsonc に "bindings": "bindings.tsv" と書く）。
+# 1行が1つの割り当てで、context・キー・コマンドを TAB（または空白）で区切る。書き方は docs/keyevent.md。
+#   context: input（入力中）・conversion（文節編集中）・imeoff（IMEオフ）
+#   キー:    Space や Enter など。同時押しは + （順不同）、段階順は >（例: Ctrl>Delete、Shift>Left）
+#   コマンド: convert・commit・delete_char など（docs/keyevent.md のコマンドの一覧）
+# このファイルを指定すると、ここに書いた割り当てだけを使う（標準の割り当てに足すのではなく、置き換える）。
+
+input	Space	convert
+input	Muhenkan	ime_off
+input	Zenhan	ime_off
+input	Enter	commit
+input	Backspace	delete_char
+input	Escape	delete_all
+# 直前に学習した確定を、確認のうえ削除する。
+input	Ctrl>Delete	forget_last
+# ユーザー辞書への登録画面を開く（入力中の読みを入れておく）。
+input	Ctrl>F7	register_word
+# 入力中も、読みの表記を切り替える（入力全体を固定表記にする）。
+input	F6	hiragana
+input	F7	katakana
+input	F8	half_katakana
+input	F9	alphabet
+input	F10	half_alphabet
+
+imeoff	Henkan	ime_on
+imeoff	Zenhan	ime_on
+
+conversion	Space	candidate_next
+conversion	Down	candidate_next
+conversion	Up	candidate_prev
+conversion	Henkan	katakana
+conversion	Zenhan	ime_off
+conversion	Left	focus_prev
+conversion	Right	focus_next
+conversion	Shift>Left	segment_shorter
+conversion	Shift>Right	segment_longer
+conversion	Enter	commit
+conversion	Escape	cancel
+conversion	Backspace	cancel
+conversion	Ctrl>Delete	forget_candidate
+# ユーザー辞書への登録画面を開く（フォーカス中の文節の読みと表記を入れておく）。
+conversion	Ctrl>F7	register_word
+# 読みの表記を切り替える。F9/F10 は続けて押すと小文字 → 大文字 → 先頭だけ大文字。
+conversion	F6	hiragana
+conversion	F7	katakana
+conversion	F8	half_katakana
+conversion	F9	alphabet
+conversion	F10	half_alphabet

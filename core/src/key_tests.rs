@@ -5,8 +5,22 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 fn script(source: &str) -> KakiumeContext {
     script_with(source, None)
 }
+// The same with these key assignments (the text of a bindings.tsv; empty for none) instead of the standard ones.
+fn keyed(keys: &str, source: &str) -> KakiumeContext {
+    build(Some(keys), source, None)
+}
 fn script_with(source: &str, dictionary: Option<crate::dictionary::Dictionary>) -> KakiumeContext {
+    build(None, source, dictionary)
+}
+fn build(
+    keys: Option<&str>,
+    source: &str,
+    dictionary: Option<crate::dictionary::Dictionary>,
+) -> KakiumeContext {
     let mut s = config::test_settings().unwrap();
+    if let Some(keys) = keys {
+        s.bindings = crate::bindings_tsv::parse(keys, "test bindings").unwrap();
+    }
     s.dictionary = dictionary;
     s.conversion.backend = crate::neural::Backend::Dictionary;
     let def = KeyScript {
@@ -14,9 +28,6 @@ fn script_with(source: &str, dictionary: Option<crate::dictionary::Dictionary>) 
         source_name: "test-keyevent.lua".into(),
     };
     let vm = keyscript::Runtime::load(&def).unwrap();
-    if let Some(bindings) = vm.bindings() {
-        s.bindings = bindings.clone();
-    }
     if let Some(passthrough) = vm.passthrough() {
         s.passthrough = passthrough.clone();
     }
@@ -69,7 +80,7 @@ fn log(c: &KakiumeContext) -> Vec<String> {
         .map(Result::unwrap)
         .collect()
 }
-const LOGGER: &str = r#"bindings={}; log={}
+const LOGGER: &str = r#"log={}
 function keyevent()
   local a={}; for k in pairs(modifiers) do a[#a+1]=k end; table.sort(a)
   log[#log+1]=key..':'..table.concat(a,',')
@@ -81,21 +92,21 @@ fn release_orders_and_three_keys() {
     let a = b'A' as u32;
     let b = b'B' as u32;
     let d = b'C' as u32;
-    let mut c = script(LOGGER);
+    let mut c = keyed("", LOGGER);
     assert_eq!(down(&mut c, a).preedit, "");
     down(&mut c, b);
     assert!(log(&c).is_empty());
     assert_eq!(up(&mut c, a).preedit, "あ");
     up(&mut c, b);
     assert_eq!(log(&c), ["A:", "B:"]);
-    let mut c = script(LOGGER);
+    let mut c = keyed("", LOGGER);
     down(&mut c, a);
     down(&mut c, b);
     up(&mut c, b);
     up(&mut c, a);
     assert_eq!(log(&c), ["B:A"]);
     assert_eq!(c.preedit(), "あb");
-    let mut c = script(LOGGER);
+    let mut c = keyed("", LOGGER);
     down(&mut c, a);
     down(&mut c, b);
     down(&mut c, d);
@@ -107,15 +118,16 @@ fn release_orders_and_three_keys() {
 }
 #[test]
 fn held_modifiers_can_be_reused_without_reemitting_them() {
-    let mut c = script(LOGGER);
+    let mut c = keyed("", LOGGER);
     down(&mut c, b'L' as u32);
     tap(&mut c, b'C' as u32);
     tap(&mut c, b'D' as u32);
     up(&mut c, b'L' as u32);
     assert_eq!(log(&c), ["C:L", "D:L"]);
     assert_eq!(c.preedit(), "lcd");
-    let mut c = script(
-        r#"bindings={}; function keyevent()
+    let mut c = keyed(
+        "",
+        r#"function keyevent()
       if key=='C' and modifiers.L then insert{text='行く',reading='いく',convert=false}
       else default() end
     end"#,
@@ -182,8 +194,9 @@ function keyevent() log[#log+1]='key'; default() end"#,
 }
 #[test]
 fn binding_has_priority_and_exact_modifiers() {
-    let mut c = script(
-        r#"bindings={input={['L>C']='delete_char'}}
+    let mut c = keyed(
+        "input L>C delete_char",
+        r#"
       function keyevent() insert('custom') end"#,
     );
     text(&mut c, "ka"); // custom twice, because TEXT also enters keyevent
@@ -194,8 +207,9 @@ fn binding_has_priority_and_exact_modifiers() {
     tap(&mut c, b'C' as u32);
     up(&mut c, b'L' as u32);
     assert_eq!(c.preedit(), "");
-    let mut c = script(
-        r#"bindings={input={Space='delete_all'}}
+    let mut c = keyed(
+        "input Space delete_all",
+        r#"
       function keyevent() insert('custom') end"#,
     );
     down(&mut c, b'L' as u32);
@@ -205,14 +219,14 @@ fn binding_has_priority_and_exact_modifiers() {
 }
 #[test]
 fn mode_locals_are_persistent_and_context_local() {
-    let source = r#"bindings={}; local mode=''
+    let source = r#"local mode=''
     function keyevent()
       if key=='F1' then mode='p'
       elseif mode=='p' and key=='P' then insert{text='たい',convert=false}
       else mode=''; default() end
     end"#;
-    let mut a = script(source);
-    let mut b = script(source);
+    let mut a = keyed("", source);
+    let mut b = keyed("", source);
     tap(&mut a, config::F1_KEY);
     tap(&mut a, b'P' as u32);
     assert_eq!(a.preedit(), "たい");
@@ -302,8 +316,9 @@ fn repeatable_key_used_as_modifier_does_not_delete() {
 }
 #[test]
 fn repeat_stops_when_context_changes_and_never_switches_command() {
-    let mut c = script(
-        r#"bindings={input={Backspace='delete_char'}}
+    let mut c = keyed(
+        "input Backspace delete_char",
+        r#"
       function after_bindings() if is_repeat then command('convert') end end
       function keyevent() default() end"#,
     );
@@ -370,8 +385,9 @@ fn injected_ctrl_shortcut_has_ordered_forwarding_and_balanced_release() {
 }
 #[test]
 fn modifier_policy_is_global_and_not_automatically_linked_to_ime() {
-    let mut c = script(
-        r#"bindings={input={F1='modifiers_pass', F2='modifiers_hold', Muhenkan='ime_off'},imeoff={['F>G']='ime_on'}}
+    let mut c = keyed(
+        "input F1 modifiers_pass\ninput F2 modifiers_hold\ninput Muhenkan ime_off\nimeoff F>G ime_on",
+        r#"
       function keyevent() default() end"#,
     );
     assert!(c.keyboard.hold_modifiers);
@@ -393,8 +409,9 @@ fn modifier_policy_is_global_and_not_automatically_linked_to_ime() {
 }
 #[test]
 fn initial_hold_allows_off_state_ordinary_activation_without_leaking_prefix() {
-    let mut c = script(
-        r#"bindings={input={Muhenkan='ime_off'},imeoff={['F>G']='ime_on'}}
+    let mut c = keyed(
+        "input Muhenkan ime_off\nimeoff F>G ime_on",
+        r#"
       function keyevent() default() end"#,
     );
     tap(&mut c, config::MUHENKAN_KEY);
@@ -408,8 +425,9 @@ fn initial_hold_allows_off_state_ordinary_activation_without_leaking_prefix() {
 }
 #[test]
 fn passed_ctrl_is_not_replayed_and_policy_changes_do_not_steal_its_release() {
-    let mut c = script(
-        r#"bindings={input={F1='modifiers_pass',Muhenkan='ime_off'},imeoff={['Ctrl>Space']='ime_on'}}
+    let mut c = keyed(
+        "input F1 modifiers_pass\ninput Muhenkan ime_off\nimeoff Ctrl>Space ime_on",
+        r#"
       function after_bindings() if binding_command=='ime_on' then command('modifiers_hold') end end
       function keyevent() default() end"#,
     );
@@ -427,8 +445,9 @@ fn passed_ctrl_is_not_replayed_and_policy_changes_do_not_steal_its_release() {
 }
 #[test]
 fn left_right_modifiers_and_release_order_are_distinct() {
-    let mut c = script(
-        r#"bindings={}; log={}; function keyevent()
+    let mut c = keyed(
+        "",
+        r#"log={}; function keyevent()
       if key=='A' then log[#log+1]=tostring(modifiers.Shift)..':'..tostring(modifierslr.LShift)..':'..tostring(modifierslr.RShift) end
     end"#,
     );
@@ -507,7 +526,7 @@ fn preflight_and_poll_never_call_lua() {
 }
 #[test]
 fn focus_loss_and_lost_release_do_not_finish_a_chord() {
-    let mut c = script(LOGGER);
+    let mut c = keyed("", LOGGER);
     down(&mut c, b'A' as u32);
     unsafe {
         kakiume_suspend(&mut c);
@@ -531,7 +550,7 @@ fn focus_loss_and_lost_release_do_not_finish_a_chord() {
 }
 #[test]
 fn physical_identity_survives_shift_and_layout_changes() {
-    let mut c = script(LOGGER);
+    let mut c = keyed("", LOGGER);
     c.handle_physical(ForwardEvent {
         kind: KEY_DOWN,
         codepoint: b'!' as u32,
@@ -588,9 +607,8 @@ fn script_files_are_relative_validated_and_legacy_syntax_is_rejected() {
     for source in [
         "function keyevent(",
         "function keyevent() end; before_bindings=3",
-        "bindings={input={['Y>W|E']='ime_on'}}; function keyevent() end",
-        "bindings={input={A='unknown'}}; function keyevent() end",
-        "bindings={input={A={command='delete_char',repeatable=true}}}; function keyevent() end",
+        "bindings={input={Space='convert'}}; function keyevent() end",
+        "bindings={}; function keyevent() end",
         "macros={}; function keyevent() end",
         "function keyevent() end; insert('startup')",
         "function keyevent() end; while true do end",
@@ -622,7 +640,7 @@ fn null_ffi_and_invalid_events_remain_safe() {
 
 #[test]
 fn unordered_off_activation_captures_main_even_with_prefix_passthrough() {
-    let mut c=script("bindings={input={F1='modifiers_pass',Muhenkan='ime_off'},imeoff={['F+G']='ime_on'}}; function keyevent() default() end");
+    let mut c=keyed("input F1 modifiers_pass\ninput Muhenkan ime_off\nimeoff F+G ime_on", "function keyevent() default() end");
     tap(&mut c, config::F1_KEY);
     tap(&mut c, config::MUHENKAN_KEY);
     assert!(!down(&mut c, b'F' as u32).consumed);
@@ -634,7 +652,7 @@ fn unordered_off_activation_captures_main_even_with_prefix_passthrough() {
 }
 #[test]
 fn physical_release_needs_no_second_layout_translation() {
-    let mut c = script(LOGGER);
+    let mut c = keyed("", LOGGER);
     c.handle_physical(ForwardEvent {
         kind: KEY_DOWN,
         codepoint: b'A' as u32,
@@ -750,7 +768,7 @@ fn native_shift_enter_keeps_shift_and_explicit_side_bindings_match() {
     );
     assert!(up(&mut c, config::LSHIFT_KEY).consumed);
     assert_eq!(c.keyboard.forward.back().unwrap().kind, KEY_UP);
-    let mut c=script("bindings={input={['LShift>Left']='delete_char',['RShift>Left']='delete_all'}}; function keyevent() default() end");
+    let mut c=keyed("input LShift>Left delete_char\ninput RShift>Left delete_all", "function keyevent() default() end");
     text(&mut c, "kaka");
     down(&mut c, config::LSHIFT_KEY);
     event(&mut c, KEY_DOWN, config::LEFT_KEY, config::SHIFT);
@@ -765,8 +783,8 @@ fn native_shift_enter_keeps_shift_and_explicit_side_bindings_match() {
     assert!(c.keyboard.forward.is_empty());
 }
 
-const PASSTHROUGH: &str = r#"bindings={input={Backspace='delete_char', Enter='commit', Space='convert'}, conversion={Left='focus_prev', Space='candidate_next'}}
-passthrough={'Left','Backspace'}; log={}
+const PASSTHROUGH_KEYS: &str = "input Backspace delete_char\ninput Enter commit\ninput Space convert\nconversion Left focus_prev\nconversion Space candidate_next";
+const PASSTHROUGH: &str = r#"passthrough={'Left','Backspace'}; log={}
 function before_bindings() log[#log+1]='before' end
 function keyevent() log[#log+1]='keyevent:'..key; default() end"#;
 // Hook calls made after the typing that set the test up.
@@ -783,7 +801,7 @@ fn forwarded(c: &mut KakiumeContext) -> Vec<(u32, u32)> {
 
 #[test]
 fn passthrough_key_is_native_from_the_press_and_runs_no_hooks() {
-    let mut c = script(PASSTHROUGH);
+    let mut c = keyed(PASSTHROUGH_KEYS, PASSTHROUGH);
     text(&mut c, "ka");
     let typed = log(&c).len();
     assert!(!down(&mut c, config::LEFT_KEY).consumed);
@@ -799,7 +817,7 @@ fn passthrough_key_is_native_from_the_press_and_runs_no_hooks() {
 
 #[test]
 fn binding_wins_over_passthrough_so_only_other_modifier_states_pass() {
-    let mut c = script(PASSTHROUGH);
+    let mut c = keyed(PASSTHROUGH_KEYS, PASSTHROUGH);
     text(&mut c, "kaki");
     let typed = log(&c).len();
     // Plain Backspace is the input binding.
@@ -841,7 +859,7 @@ fn binding_wins_over_passthrough_so_only_other_modifier_states_pass() {
 
 #[test]
 fn passthrough_after_a_passed_modifier_is_native_and_shift_is_kept() {
-    let mut c = script(PASSTHROUGH);
+    let mut c = keyed(PASSTHROUGH_KEYS, PASSTHROUGH);
     command_pass(&mut c);
     text(&mut c, "ka");
     let typed = log(&c).len();
@@ -852,7 +870,7 @@ fn passthrough_after_a_passed_modifier_is_native_and_shift_is_kept() {
     assert!(c.keyboard.forward.is_empty());
     assert!(log_after(&c, typed).is_empty());
     // Held Shift: delivered behind-the-scenes in order with the key.
-    let mut c = script(PASSTHROUGH);
+    let mut c = keyed(PASSTHROUGH_KEYS, PASSTHROUGH);
     text(&mut c, "ka");
     let typed = log(&c).len();
     assert!(down(&mut c, config::LSHIFT_KEY).consumed);
@@ -875,7 +893,7 @@ fn command_pass(c: &mut KakiumeContext) {
 
 #[test]
 fn passthrough_applies_only_to_the_input_context() {
-    let mut c = script(PASSTHROUGH);
+    let mut c = keyed(PASSTHROUGH_KEYS, PASSTHROUGH);
     text(&mut c, "ka");
     tap(&mut c, b' ' as u32);
     assert!(c.in_conversion());
@@ -883,7 +901,7 @@ fn passthrough_applies_only_to_the_input_context() {
     assert!(down(&mut c, config::LEFT_KEY).consumed);
     assert!(up(&mut c, config::LEFT_KEY).consumed);
     // IME off has its own table; passthrough names nothing extra there.
-    let mut c = script(PASSTHROUGH);
+    let mut c = keyed(PASSTHROUGH_KEYS, PASSTHROUGH);
     tap(&mut c, config::MUHENKAN_KEY);
     assert!(!down(&mut c, config::LEFT_KEY).consumed);
 }
@@ -1066,8 +1084,9 @@ fn prefix_key_with_os_modifier_is_not_held_back_or_replayed() {
         (config::LCTRL_KEY, config::CTRL),
     ] {
         for off in [false, true] {
-            let mut c = script(
-                r#"bindings={input={Muhenkan='ime_off',['Enter>Space']='ime_off'},imeoff={['Enter>Space']='ime_on'}}
+            let mut c = keyed(
+                "input Muhenkan ime_off\ninput Enter>Space ime_off\nimeoff Enter>Space ime_on",
+                r#"
       function keyevent() default() end"#,
             );
             if off {

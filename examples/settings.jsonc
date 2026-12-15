@@ -9,6 +9,8 @@
   "final": "final.tsv",
   // 記号・括弧の変換候補（省略すると候補は出ない）
   "symbols": "symbols.tsv",
+  // キーの割り当て（省略すると標準の割り当て）
+  "bindings": "bindings.tsv",
   // キー制御スクリプト（Lua。省略すると同梱版）
   "keyevent": "keyevent.lua",
   // 辞書（*.kdict）は dictionaries/ フォルダ内のものを自動で読み込みます

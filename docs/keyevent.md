@@ -1,21 +1,22 @@
 # Lua によるキー制御
 
-通常の文字変換表は `romaji.tsv`、キー制御は `keyevent` スクリプトに分離する。
+通常の文字変換表は `romaji.tsv`、キーの割り当て（bindings）は `bindings.tsv`、キー制御は `keyevent` スクリプトに分離する。
 
 ```json
 {
   "romaji": "romaji.tsv",
+  "bindings": "bindings.tsv",
   "keyevent": "keyevent.lua"
 }
 ```
 
-（`~/.kakiume/settings.jsonc`。`keyevent` は `settings.jsonc` からの相対パス。）
+（`~/.kakiume/settings.jsonc`。`bindings`・`keyevent` は `settings.jsonc` からの相対パス。`bindings` は省略でき、省略すると標準の割り当てを使う。）
 
-`keyevent` 未指定時は [`examples/keyevent.lua`](../examples/keyevent.lua) の同梱版を使う。独自制御は `keyevent` に任意のファイル名を指定する。制御スクリプトにはグローバルな `keyevent()` と、必要に応じて `bindings` / フックを定義する。[`examples/macros2.lua`](../examples/macros2.lua) は独自制御のサンプル。
+`keyevent` 未指定時は [`examples/keyevent.lua`](../examples/keyevent.lua) の同梱版を使う。独自制御は `keyevent` に任意のファイル名を指定する。制御スクリプトにはグローバルな `keyevent()` と、必要に応じてフックを定義する。[`examples/macros2.lua`](../examples/macros2.lua) は独自制御のサンプル。
 
 ## 標準の bindings
 
-以下は同梱スクリプトの割り当て。独自の `bindings` を定義すれば置き換わる。
+以下は同梱の [`examples/bindings.tsv`](../examples/bindings.tsv) の割り当て。`settings.jsonc` の `bindings` に自分のファイルを指定すれば、表全体が置き換わる。
 
 | context | キー | コマンド |
 |---|---|---|
@@ -56,19 +57,25 @@
 
 ## bindings の書き方
 
-bindings はコンテキスト別のテーブルで、指定すると表全体を置き換える。以下はカスタム例。
+`bindings.tsv` は 1 行が 1 つの割り当てで、`context`・キー・コマンドを TAB（または空白）で区切る。`#` で始まる行はコメント、空行は無視する。3 つ目の後ろに `#` で始まる項目を付けてコメントにもできる。ファイルを指定すると表全体を置き換える（標準の割り当てに足すのではない）。ローマ字表（[romaji.md](romaji.md)）や記号入力（[symbols.md](symbols.md)）と同じ扱いで、ファイルの場所は `settings.jsonc` の `bindings` で指定する。以下はカスタム例。
 
-```lua
--- keyevent.lua
-bindings = {
-  input = {Space="convert", Enter="commit", Backspace="delete_char", Escape="delete_all",
-           Muhenkan="ime_off"},
-  imeoff = {Henkan="ime_on"},
-  conversion = {Space="candidate_next", Enter="commit", Escape="cancel",
-                ["Shift>Left"]="segment_shorter", ["Shift>Right"]="segment_longer"},
-}
-function keyevent() default() end
+```bindings
+# context	キー	コマンド
+input	Space	convert
+input	Enter	commit
+input	Backspace	delete_char
+input	Escape	delete_all
+input	Muhenkan	ime_off
+imeoff	Henkan	ime_on
+conversion	Space	candidate_next
+conversion	Enter	commit
+conversion	Escape	cancel
+conversion	Shift>Left	segment_shorter
+conversion	Shift>Right	segment_longer
 ```
+
+- 読み込みで、context の不明・列の過不足・コマンド名やキー名の誤り・重複はエラーになる（行番号を付けて通知する）。
+- Lua のスクリプトに `bindings = {...}` を書く方法は、やめた。グローバルの `bindings` があるスクリプトは、「`bindings.tsv` へ移してほしい」というエラーになる。例: [mejiro-bindings.tsv](../examples/mejiro-bindings.tsv)。
 
 - 同時押しは `+` で順不同、`>` で段階順を指定する。キー数に上限はない（同じキーは重複できない）。解放時に主キーと修飾キーを正確に照合する。A↓B↓A↑B↑は単押し2回、A↓B↓B↑A↑はA修飾のB。修飾付き入力に単独バインドを無条件適用しない。記号は現在の配列に従い、キー名は [key-names.md](key-names.md) を参照。
 - `context` は `input`（入力中）、`conversion`（文節編集中）、`imeoff`（IMEオフ）。`command` は `convert`、`candidate_next`、`candidate_prev`、`segment_shorter`、`segment_longer`、`focus_prev`、`focus_next`、`delete_char`、`delete_all`、`ime_off`、`ime_on`、`katakana`、`hiragana`、`half_katakana`、`alphabet`、`half_alphabet`、`commit`、`cancel`、`forget_candidate`、`forget_last`、`register_word`。キー名は `docs/key-names.md` の名前に加え、`Enter`、`Backspace`、`Escape`、`Up`、`Down`、`Left`、`Right`、`Henkan`、`Muhenkan`、`Zenhan` を指定できる。異なるキー表記が同一コンテキストの同じ組み合わせへ正規化されるとエラー。bindings はローマ字表・`keyevent()` より常に優先する。入力が空等でコマンドを適用できない場合は `default()` へ戻す。配送切り替えの `modifiers_pass` / `modifiers_hold` も利用できる。
@@ -78,21 +85,21 @@ function keyevent() default() end
 
 ## bindings と前後フック
 
-以下は独自制御の例。この表を指定すると、上記の標準割り当ても含めて全体を置き換える。
+以下は独自制御の例。割り当ては `bindings.tsv` に書く（`bindings` を指定すると、上記の標準割り当ても含めて全体を置き換える）。
+
+```bindings
+input	Space	convert
+input	Enter	commit
+input	Backspace	delete_char
+input	Muhenkan	ime_off
+imeoff	F>G	ime_on
+conversion	Space	candidate_next
+conversion	Enter	commit
+conversion	Escape	cancel
+conversion	Shift>Left	segment_shorter
+```
 
 ```lua
-bindings = {
-    input = {
-        Space = "convert", Enter = "commit", Backspace = "delete_char",
-        Muhenkan = "ime_off",
-    },
-    imeoff = {["F>G"] = "ime_on"},
-    conversion = {
-        Space = "candidate_next", Enter = "commit", Escape = "cancel",
-        ["Shift>Left"] = "segment_shorter",
-    },
-}
-
 local mode = ""
 function before_bindings()
     -- binding_command は、この時点ですでに照合した候補名。
@@ -119,9 +126,9 @@ end
 
 前後フックは省略可能。IMEオン中は未登録でも前後フックを呼ぶ。`binding_command` は照合結果であり、適用不可でも名前が残る。before が編集しても照合候補は固定し、その候補の適用可否だけを再確認する。Lua 内で直接呼ぶ `command()` は `binding_command` / `binding_executed` を上書きしない。`binding_executed = true` はコマンドの受付を表す。端でのフォーカス移動・文節拡縮などは無変化でも受け付ける。
 
-bindings はファイル読み込み時に確定する。設定検証時と各コンテキストの読み込み時で同じ表を定義する必要があり、実行中の書き換えは反映しない。状態依存の動作はフックや `keyevent()` に書く。`bindings` を省略すると既定値を使い、指定すると全体を置き換える。
+bindings は設定の読み込み時に確定し、実行中の書き換えは反映しない。状態依存の動作はフックや `keyevent()` に書く。`bindings` を省略すると既定値を使い、指定すると全体を置き換える。
 
-`+` は順不同、`>` は段階順。`A+B` と `B+A` 等、異なる表記が同じ組へ正規化されて重複するとエラー。同じ文字列キーをLuaテーブル内に二度書いた場合は、Lua自身が後の値で上書きする。
+`+` は順不同、`>` は段階順。`A+B` と `B+A` 等、異なる表記が同じ組へ正規化されて重複するとエラー。
 
 ## 参照するグローバル変数
 

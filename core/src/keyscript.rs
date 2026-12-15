@@ -1,13 +1,11 @@
 //! A persistent, sandboxed Lua VM per input context. Callbacks build bounded
 //! operation lists; the core applies the whole logical input transactionally.
-use crate::config::{self, Chord, Command, Context, KeyOutput, KeyScript, RomajiRule};
+use crate::config::{self, Command, KeyOutput, KeyScript, RomajiRule};
 use mlua::chunk::ChunkMode;
 use mlua::{Lua, MultiValue, Value};
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
-type Bindings = HashMap<(Chord, Context), Command>;
 /// How `default {script = ...}` writes the text of the current key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScriptKind {
@@ -78,7 +76,6 @@ pub(crate) struct Snapshot {
 pub(crate) struct Runtime {
     lua: Lua,
     queue: Rc<RefCell<Queue>>,
-    bindings: Option<Bindings>,
     passthrough: Option<Vec<u32>>,
     ignore: Option<Vec<u32>>,
     trigger_on_press: Option<bool>,
@@ -262,14 +259,17 @@ impl Runtime {
                     "macros has been removed; define keyevent()",
                 ));
             }
-            let bindings = Self::parse_bindings(&lua)?;
+            if !matches!(globals.raw_get::<Value>("bindings")?, Value::Nil) {
+                return Err(mlua::Error::runtime(
+                    "bindings has moved to bindings.tsv (settings.jsonc: \"bindings\": \"bindings.tsv\")",
+                ));
+            }
             let passthrough = Self::parse_key_list(&lua, "passthrough")?;
             let ignore = Self::parse_key_list(&lua, "ignore")?;
             let trigger_on_press = Self::parse_trigger(&lua)?;
             Ok(Self {
                 lua,
                 queue,
-                bindings,
                 passthrough,
                 ignore,
                 trigger_on_press,
@@ -335,41 +335,9 @@ impl Runtime {
         keys.sort_unstable();
         Ok(Some(keys))
     }
-    fn parse_bindings(lua: &Lua) -> mlua::Result<Option<Bindings>> {
-        let Value::Table(table) = lua.globals().raw_get::<Value>("bindings")? else {
-            if matches!(lua.globals().raw_get::<Value>("bindings")?, Value::Nil) {
-                return Ok(None);
-            }
-            return Err(mlua::Error::runtime(
-                "bindings must be a context-keyed table",
-            ));
-        };
-        let mut out = HashMap::new();
-        for pair in table.pairs::<String, mlua::Table>() {
-            let (ctx, map) = pair?;
-            let ctx = match ctx.as_str() {
-                "input" => Context::Input,
-                "conversion" => Context::Conversion,
-                "imeoff" => Context::ImeOff,
-                _ => return Err(mlua::Error::runtime("unknown binding context")),
-            };
-            for pair in map.pairs::<String, String>() {
-                let (key, command) = pair?;
-                let command = Command::parse(&command).map_err(mlua::Error::runtime)?;
-                let chord = config::parse_chord(&key).map_err(mlua::Error::runtime)?;
-                if out.insert((chord, ctx), command).is_some() {
-                    return Err(mlua::Error::runtime(format!("duplicate binding: {key}")));
-                }
-            }
-        }
-        Ok(Some(out))
-    }
     #[cfg(test)]
     pub(super) fn lua(&self) -> &Lua {
         &self.lua
-    }
-    pub fn bindings(&self) -> Option<&Bindings> {
-        self.bindings.as_ref()
     }
     pub fn passthrough(&self) -> Option<&Vec<u32>> {
         self.passthrough.as_ref()

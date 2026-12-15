@@ -5,13 +5,14 @@
 ```json
 {
   "romaji": "romaji.tsv",
+  "bindings": "mejiro-bindings.tsv",
   "keyevent": "mejiro.lua"
 }
 ```
 
-（`~/.kakiume/settings.jsonc`。`mejiro.lua` は `examples/mejiro.lua` をコピーしたもの。）
+（`~/.kakiume/settings.jsonc`。`mejiro.lua` と `mejiro-bindings.tsv` は `examples/` のものをコピーしたもの。）
 
-`mejiro.lua` は `bindings` を持つ。IME オン中の Space・Enter・Escape・Backspace は和音のキーなので、標準の割り当て（変換・確定など）は使わない。IME オフ中は通常のキーで、Henkan で IME オンに戻る。矢印はアプリへ渡る。
+`mejiro-bindings.tsv` はキーの割り当て（[keyevent.md](keyevent.md#bindings-の書き方)）。IME オン中の Space・Enter・Escape・Backspace は和音のキーなので、標準の割り当て（変換・確定など）は使わない。IME オフ中は通常のキーで、Henkan で IME オンに戻る。矢印はアプリへ渡る。
 
 ## 和音の読み方
 

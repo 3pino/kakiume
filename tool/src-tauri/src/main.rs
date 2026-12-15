@@ -4,6 +4,7 @@
 // No console window in release builds on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod bindings;
 mod commands;
 mod conversion;
 mod ime;
@@ -141,6 +142,16 @@ fn main() {
             symbols::symbols_tables,
             symbols::symbols_select,
             symbols::symbols_enable,
+            bindings::bindings_commands,
+            bindings::bindings_load,
+            bindings::bindings_default,
+            bindings::bindings_check,
+            bindings::bindings_save,
+            bindings::bindings_stamp,
+            bindings::bindings_open,
+            bindings::bindings_tables,
+            bindings::bindings_select,
+            bindings::bindings_enable,
             conversion::conversion_load,
             conversion::conversion_save,
             conversion::conversion_install_mozc,

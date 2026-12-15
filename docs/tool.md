@@ -1,14 +1,14 @@
-# Kakiume ツール（学習履歴・ユーザー辞書・ローマ字表の編集）
+# Kakiume ツール（学習履歴・ユーザー辞書・ローマ字表・記号入力・キー割り当ての編集）
 
 `tool/` は学習履歴・ユーザー辞書・文字変換表を編集するGUI（[Tauri](https://tauri.app/) 2）。WindowsとLinuxで同じ実装を使う。画面は Svelte 5 で、部品は [@3pino/ui-kit-web](https://github.com/3pino/ui-kit-web)・見た目は [@3pino/design-system](https://github.com/3pino/design-system)（色相 `--hue: 8`）・土台は [@3pino/app-kit-web](https://github.com/3pino/app-kit-web)。ファイルを読み書きするのは Rust 側（`tool/src-tauri/`。コアを使う）だけで、画面は Tauri のコマンドで頼む。IMEとは直接通信せず、IMEと同じファイル（`learning.tsv`・`user_dictionary.tsv`・`romaji.tsv`）を読み書きする。変更は、各アプリで新しく入力を始めたとき（新しい入力セッションの開始時）に反映される。
 
 ## 起動
 
 - Windows: タスクバーの入力インジケーター（あ/A）を右クリックし、「学習履歴...」「ユーザー辞書...」「設定...」を選ぶ（[windows.md](windows.md#入力モードの表示とメニュー)）。
-- fcitx5: アプリランチャー・メニューの「Kakiume ツール」（右クリックで「学習履歴...」「ユーザー辞書...」「ローマ字表...」「記号入力...」「設定...」）から開く（[fcitx5.md](fcitx5.md#入力モードの表示とメニュー)）。
+- fcitx5: アプリランチャー・メニューの「Kakiume ツール」（右クリックで「学習履歴...」「ユーザー辞書...」「ローマ字表...」「記号入力...」「キー割り当て...」「設定...」）から開く（[fcitx5.md](fcitx5.md#入力モードの表示とメニュー)）。
 - ツールは 1 つしか開かない。起動済みのときにもう一度起動すると（メニュー・コマンドライン）、新しいウィンドウは作らず、開いているウィンドウを前に出して、求めたページ（`--page`）に切り替える。`--settings` は最初の起動のものを使う。単語登録のウィンドウはこれとは別で、ツールとは独立して開く。
 - キー: 入力中・文節編集中・確定の直後に `Ctrl>F7`（`register_word`）で、語を登録する小さなウィンドウが開く（下記「ユーザー辞書」）。
-- コマンドライン: `kakiume-tool [--page history|dictionary|romaji|symbols|conversion|settings] [--settings <settings.jsonc>]`。設定ファイルの既定は `~/.kakiume/settings.jsonc`（[configuration.md](configuration.md)）。ツールは設定からファイルの場所だけを読み、辞書やモデルは読み込まない。単語登録のウィンドウは `kakiume-tool --register [--reading <ひらがな>] [--surface <表記>] [--settings <settings.jsonc>]`。
+- コマンドライン: `kakiume-tool [--page history|dictionary|romaji|symbols|bindings|conversion|settings] [--settings <settings.jsonc>]`。設定ファイルの既定は `~/.kakiume/settings.jsonc`（[configuration.md](configuration.md)）。ツールは設定からファイルの場所だけを読み、辞書やモデルは読み込まない。単語登録のウィンドウは `kakiume-tool --register [--reading <ひらがな>] [--surface <表記>] [--settings <settings.jsonc>]`。
 
 日本語の表示にはOSのフォントを使う（design-system の `--font`。Windows: Yu Gothic UI／Meiryo、Linux: Noto Sans JP など）。
 
@@ -102,6 +102,14 @@ kakiume-dict add-pos ~/.kakiume/ipadic.kdict /path/to/ipadic-utf8 ~/.kakiume/ipa
 ## 記号入力
 
 `settings.jsonc` の `symbols` に指定した `symbols.tsv`（[symbols.md](symbols.md)）を編集する。`settings.jsonc` に指定がないときは、「記号入力を有効にする」から標準の `symbols.tsv` を作成して有効にできる。ローマ字表と同じく、上のツール行の右のボタンで `settings.jsonc` と同じフォルダの記号表ファイルを切り替えられ、右上の「tsv を開く」でファイルを既定のプログラムで開ける。`[[candidates]]`（変換候補）・`[[autocursor]]`（確定後のカーソル位置）・`[[pairs]]`（組み合わせの制約）の 3 つのまとまりごとに、アニメーションつきで開閉しながら行の追加・削除や各項目の編集ができる。入力欄では矢印キーの上下で前後の行やメモ欄へ移り、全体選択中やカーソルが端にあるときは左右キーで同じ行の隣りの項目へ移れる（Enter / Shift+Enter で順に次・前へ移動）。元に戻す・やり直す（Ctrl+Z / Ctrl+Y）・絞り込み・標準に戻すに対応し、保存（Ctrl+S）するとローマ字表と同じく検査のうえ一時ファイル経由で書き込み、IME へ反映する。
+
+## キー割り当て
+
+`settings.jsonc` の `bindings` に指定した `bindings.tsv`（[keyevent.md](keyevent.md#bindings-の書き方)）を編集する。`settings.jsonc` に指定がないときは標準の割り当てを使っているので、画面には標準の割り当てを見せて（編集はできない）、「割り当てを編集する」で標準の内容から `bindings.tsv` を作って有効にする。ローマ字表・記号入力と同じように、右上の「tsv を開く」でファイルを既定のプログラムで開け、ツール行の右のボタンで `settings.jsonc` と同じフォルダの割り当てファイル（`mejiro-bindings.tsv` など）を切り替えられる。
+
+- `input`（入力中）・`conversion`（文節編集中）・`imeoff`（IMEオフ）の 3 つのまとまりごとに、開閉しながら、割り当て（キーとコマンド）の追加・削除・編集ができる。キーは文字で直接書く他に、キーボードのボタンから「キーを押して入力」できる（ローマ字表のキー入力と同じダイアログ。Ctrl や Shift を押したまま押すと `Ctrl>Delete` のようになる）。コマンドは一覧から選ぶ。
+- 編集していない行（コメント・空行を含む）は、書かれていたとおりに残り、編集した行だけを `context<TAB>キー<TAB>コマンド` として書き直す（行末のコメントは消える）。コメントの行はツールでは編集しない。
+- 編集のたびに、IME が読むときと同じ検査（キー名・コマンド名の誤り、同じ context でのキーの重複）を行い、通らない間は保存できない。元に戻す・やり直す（Ctrl+Z / Ctrl+Y）・絞り込み・標準に戻すに対応し、保存（Ctrl+S）は一時ファイル経由で書き込み、保存したあとの反映はローマ字表と同じ。
 
 ## 変換
 

@@ -1,0 +1,13 @@
+# メジロ式（examples/mejiro.lua）用のキーの割り当て。~/.kakiume/ にコピーし、
+# settings.jsonc に "bindings": "mejiro-bindings.tsv" と書く（docs/mejiro.md）。
+# Space・Enter・Escape・Backspace は和音のキーなので割り当てない。
+# 変換・確定・IME オフは、メジロ式の和音から mejiro.lua が呼ぶ。
+
+imeoff	Henkan	ime_on
+
+conversion	Down	candidate_next
+conversion	Up	candidate_prev
+conversion	Left	focus_prev
+conversion	Right	focus_next
+conversion	Shift>Left	segment_shorter
+conversion	Shift>Right	segment_longer

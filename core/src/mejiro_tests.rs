@@ -9,7 +9,11 @@ fn context() -> KakiumeContext {
         source_name: "examples/mejiro.lua".into(),
     };
     let vm = keyscript::Runtime::load(&def).unwrap();
-    s.bindings = vm.bindings().unwrap().clone();
+    s.bindings = bindings_tsv::parse(
+        include_str!("../../examples/mejiro-bindings.tsv"),
+        "examples/mejiro-bindings.tsv",
+    )
+    .unwrap();
     s.passthrough = vm.passthrough().unwrap().clone();
     s.ignore = vm.ignore().unwrap().clone();
     s.trigger_on_press = false;

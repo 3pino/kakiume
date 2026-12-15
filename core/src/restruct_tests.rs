@@ -123,7 +123,7 @@ fn text_tables_default_to_fixed_while_strings_remain_convertible() {
     ] {
         let mut settings = config::test_settings().unwrap();
         settings.bindings.clear();
-        let script = format!("bindings={{}}; function keyevent() insert({value}) end");
+        let script = format!("function keyevent() insert({value}) end");
         settings.key_script = Some(config::KeyScript {
             source_name: "default convert".into(),
             source: Arc::from(script.into_bytes()),
@@ -444,7 +444,7 @@ fn real_dictionary_and_zenz_preserve_restructured_fixed_phrases() {
 fn lua_failure_rolls_back_new_structure_attributes() {
     let mut settings = config::test_settings().unwrap();
     settings.bindings.clear();
-    settings.key_script=Some(config::KeyScript {source_name:"restruct rollback".into(),source:Arc::from("bindings={}; function before_bindings() insert{text='ない',convert=false,restruct=true} end; function after_bindings() error('rollback') end; function keyevent() default() end".as_bytes())});
+    settings.key_script=Some(config::KeyScript {source_name:"restruct rollback".into(),source:Arc::from("function before_bindings() insert{text='ない',convert=false,restruct=true} end; function after_bindings() error('rollback') end; function keyevent() default() end".as_bytes())});
     let mut ctx = KakiumeContext::with_settings(Arc::new(settings));
     ctx.kana.push_str("かか");
     let original = ctx.kana.clone();
@@ -463,7 +463,7 @@ fn lua_insert_and_romaji_tables_share_the_attribute_and_keep_source_deletion() {
     let mut settings = config::test_settings().unwrap();
     settings.dictionary = Some(dictionary());
     settings.bindings.clear();
-    settings.key_script=Some(config::KeyScript {source_name:"restruct test".into(),source:Arc::from(b"bindings={}; function keyevent() insert {text='\xe3\x81\xaa\xe3\x81\x84', reading='\xe3\x81\xaa\xe3\x81\x84', restruct=true} end".as_slice())});
+    settings.key_script=Some(config::KeyScript {source_name:"restruct test".into(),source:Arc::from(b"function keyevent() insert {text='\xe3\x81\xaa\xe3\x81\x84', reading='\xe3\x81\xaa\xe3\x81\x84', restruct=true} end".as_slice())});
     let mut ctx = KakiumeContext::with_settings(Arc::new(settings));
     ctx.handle(&KakiumeKeyEvent {
         kind: TEXT,

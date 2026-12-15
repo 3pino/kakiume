@@ -1,0 +1,271 @@
+//! The key assignments page: `bindings.tsv` as lines of `context<TAB>keys<TAB>command`.
+//! Untouched lines stay verbatim (comments, blank lines, spacing); an edited assignment is
+//! written back tab-separated.
+use crate::commands::{list_tables, open_text_file, Files, TableChoice};
+use crate::symbols::stamp;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use tauri::State;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BindingLineText {
+    /// `blank`, `comment`, or `binding`.
+    kind: String,
+    /// The line as written.
+    text: String,
+    /// `input`, `conversion`, or `imeoff` (for `binding`).
+    context: String,
+    keys: String,
+    command: String,
+    /// Set by the page when it edited a `binding` line.
+    edited: bool,
+}
+
+#[derive(Serialize)]
+pub struct BindingsFile {
+    path: String,
+    stamp: String,
+    lines: Vec<BindingLineText>,
+}
+
+#[derive(Serialize)]
+pub struct CommandName {
+    name: &'static str,
+}
+
+fn lines_of(source: &str) -> Vec<BindingLineText> {
+    source
+        .lines()
+        .map(|line| {
+            let trimmed = line.strip_prefix('\u{feff}').unwrap_or(line).trim();
+            let fields: Vec<&str> = trimmed.split_whitespace().collect();
+            let (kind, context, keys, command) = if trimmed.is_empty() {
+                ("blank", "", "", "")
+            } else if trimmed.starts_with('#') || fields.len() < 3 {
+                ("comment", "", "", "")
+            } else {
+                ("binding", fields[0], fields[1], fields[2])
+            };
+            BindingLineText {
+                kind: kind.into(),
+                text: line.into(),
+                context: context.into(),
+                keys: keys.into(),
+                command: command.into(),
+                edited: false,
+            }
+        })
+        .collect()
+}
+
+fn text_of(lines: &[BindingLineText]) -> Result<String, String> {
+    let mut out = String::new();
+    for (index, line) in lines.iter().enumerate() {
+        if line.kind == "binding" && line.edited {
+            let fields = [&line.context, &line.keys, &line.command];
+            if fields.iter().any(|field| field.is_empty()) {
+                return Err(format!("{} 行目: キーとコマンドを入力してください。", index + 1));
+            }
+            if fields.iter().any(|field| field.contains(char::is_whitespace)) {
+                return Err(format!("{} 行目: 空白は入れられません。", index + 1));
+            }
+            out.push_str(&format!("{}\t{}\t{}", line.context, line.keys, line.command));
+        } else {
+            out.push_str(&line.text);
+        }
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+const NO_BINDINGS: &str = "settings.jsonc に \"bindings\" の指定がありません（標準の割り当てを使っています）。";
+
+fn is_bindings_table(text: &str, name: &str) -> bool {
+    lines_of(text).iter().any(|line| line.kind == "binding")
+        && kakiume_core::check_bindings(text, name).is_ok()
+}
+
+fn tables(files: &Files) -> Vec<TableChoice> {
+    let current = files.bindings();
+    let current_romaji = files.romaji();
+    let current_symbols = files.symbols();
+    let other: Vec<&Path> = files
+        .personal()
+        .into_iter()
+        .flat_map(|found| [&found.learning, &found.user_dictionary, &found.romaji, &found.symbols, &found.final_rules])
+        .flatten()
+        .chain(current_romaji.iter())
+        .chain(current_symbols.iter())
+        .map(PathBuf::as_path)
+        .collect();
+    list_tables(files.folder(), current.as_deref(), &other, is_bindings_table)
+}
+
+fn read(path: &Path) -> Result<String, String> {
+    let name = path.display().to_string();
+    let text = std::fs::read_to_string(path).map_err(|error| format!("{name}: {error}"))?;
+    kakiume_core::check_bindings(&text, &name)?;
+    Ok(text)
+}
+
+/// The command names, in the order of the documentation.
+#[tauri::command]
+pub fn bindings_commands() -> Vec<CommandName> {
+    kakiume_core::command_names().into_iter().map(|name| CommandName { name }).collect()
+}
+
+/// The file the settings name, or `None` when the standard assignments are in use.
+#[tauri::command]
+pub fn bindings_load(files: State<Files>) -> Result<Option<BindingsFile>, String> {
+    let Some(path) = files.bindings() else {
+        return Ok(None);
+    };
+    let stamp = stamp(&path);
+    Ok(Some(BindingsFile {
+        path: path.display().to_string(),
+        stamp,
+        lines: lines_of(&read(&path)?),
+    }))
+}
+
+#[tauri::command]
+pub fn bindings_default() -> Vec<BindingLineText> {
+    lines_of(kakiume_core::default_bindings())
+}
+
+#[tauri::command]
+pub fn bindings_stamp(files: State<Files>) -> Option<String> {
+    files.bindings().map(|path| stamp(&path))
+}
+
+#[tauri::command]
+pub fn bindings_open(files: State<Files>) -> Result<(), String> {
+    let path = files.bindings().ok_or(NO_BINDINGS)?;
+    open_text_file(&path)
+}
+
+#[tauri::command]
+pub fn bindings_tables(files: State<Files>) -> Vec<TableChoice> {
+    tables(&files)
+}
+
+#[tauri::command]
+pub fn bindings_select(files: State<Files>, name: String) -> Result<(), String> {
+    if !tables(&files).iter().any(|table| table.name == name) {
+        return Err(format!("{name}: キーの割り当てとして読めるファイルではありません。"));
+    }
+    let folder = files.folder().ok_or("設定フォルダがわかりません")?;
+    let path = if Path::new(&name).is_absolute() { PathBuf::from(&name) } else { folder.join(&name) };
+    files.choose_bindings(path, &name)
+}
+
+#[tauri::command]
+pub fn bindings_enable(files: State<Files>) -> Result<(), String> {
+    files.enable_bindings()?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn bindings_check(lines: Vec<BindingLineText>) -> Option<String> {
+    let text = match text_of(&lines) {
+        Ok(text) => text,
+        Err(error) => return Some(error),
+    };
+    kakiume_core::check_bindings(&text, "bindings.tsv").err()
+}
+
+#[tauri::command]
+pub fn bindings_save(files: State<Files>, lines: Vec<BindingLineText>) -> Result<(), String> {
+    let path = files.bindings().ok_or(NO_BINDINGS)?;
+    save(&path, &lines)
+}
+
+fn save(path: &Path, lines: &[BindingLineText]) -> Result<(), String> {
+    let text = text_of(lines)?;
+    kakiume_core::check_bindings(&text, &path.display().to_string())?;
+    let temporary = path.with_extension("tsv.tmp");
+    std::fs::write(&temporary, text).map_err(|error| format!("{}: {error}", temporary.display()))?;
+    std::fs::rename(&temporary, path).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SOURCE: &str = "# keys\n\ninput\tSpace\tconvert\ninput  Enter   commit\n# conversion\nconversion\tSpace\tcandidate_next\n";
+
+    #[test]
+    fn untouched_lines_stay_verbatim_and_edited_lines_write_tabs() {
+        let mut lines = lines_of(SOURCE);
+        assert_eq!(text_of(&lines).unwrap(), SOURCE);
+        assert_eq!(lines.iter().filter(|line| line.kind == "binding").count(), 3);
+        lines[3].command = "convert".into();
+        lines[3].edited = true;
+        let out = text_of(&lines).unwrap();
+        assert!(out.contains("input\tEnter\tconvert\n"), "{out}");
+        assert!(out.contains("input\tSpace\tconvert\n"), "{out}");
+    }
+
+    #[test]
+    fn empty_or_spaced_fields_fail_the_check_and_a_duplicate_too() {
+        let mut lines = lines_of(SOURCE);
+        lines[2].keys = String::new();
+        lines[2].edited = true;
+        assert!(bindings_check(lines.clone()).is_some());
+        lines[2].keys = "Shift Left".into();
+        assert!(bindings_check(lines.clone()).is_some());
+        lines[2].keys = "Enter".into();
+        // The same key twice in a context.
+        assert!(bindings_check(lines.clone()).unwrap().contains("duplicate"));
+        lines[2].keys = "Tab".into();
+        assert!(bindings_check(lines.clone()).is_none());
+        lines[2].command = "fly".into();
+        assert!(bindings_check(lines).is_some());
+    }
+
+    #[test]
+    fn the_standard_assignments_are_lines_the_page_can_edit_and_save() {
+        let dir = std::env::temp_dir().join(format!("kakiume-tool-bindings-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("bindings.tsv");
+        let lines = bindings_default();
+        assert!(lines.iter().filter(|line| line.kind == "binding").count() > 20);
+        assert!(bindings_check(lines.clone()).is_none());
+        save(&path, &lines).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), kakiume_core::default_bindings());
+        let names: Vec<&str> = bindings_commands().iter().map(|c| c.name).collect();
+        assert!(names.contains(&"convert") && names.contains(&"register_word"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_table_filter_accepts_binding_files_and_skips_others() {
+        assert!(is_bindings_table(SOURCE, "bindings.tsv"));
+        assert!(!is_bindings_table("# only a comment\n", "empty.tsv"));
+        assert!(!is_bindings_table("[romaji]\nKA\tか\n", "romaji.tsv"));
+        assert!(!is_bindings_table("きょう\t今日\t名詞\n", "user_dictionary.tsv"));
+        assert!(!is_bindings_table("input\tSpace\tfly\n", "bad.tsv"));
+    }
+
+    #[test]
+    fn enabling_writes_the_standard_file_and_names_it_in_the_settings() {
+        let dir = std::env::temp_dir().join(format!("kakiume-tool-bindings-enable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let settings = dir.join("settings.jsonc");
+        std::fs::write(&settings, "{\n  \"romaji\": \"romaji.tsv\"\n}\n").unwrap();
+        let files = Files::new(crate::options::Options {
+            page: crate::options::Page::Bindings,
+            settings: Some(settings.clone()),
+            register: None,
+        });
+        assert_eq!(files.bindings(), None);
+        files.enable_bindings().unwrap();
+        assert_eq!(files.bindings(), Some(dir.join("bindings.tsv")));
+        assert_eq!(std::fs::read_to_string(dir.join("bindings.tsv")).unwrap(), kakiume_core::default_bindings());
+        assert!(std::fs::read_to_string(&settings).unwrap().contains("\"bindings\": \"bindings.tsv\""));
+        assert_eq!(tables(&files), vec![TableChoice { name: "bindings.tsv".into(), current: true }]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

@@ -20,6 +20,8 @@ pub struct Files {
     romaji_choice: Mutex<Option<PathBuf>>,
     /// The symbols table enabled/disabled on the page since the tool started.
     symbols_choice: Mutex<Option<Option<PathBuf>>>,
+    /// The key assignments file chosen or created on the page since the tool started.
+    bindings_choice: Mutex<Option<PathBuf>>,
     /// The compiled dictionary configured on the conversion page since the tool started.
     dictionary_choice: Mutex<Option<PathBuf>>,
 }
@@ -44,6 +46,7 @@ impl Files {
             history: OnceLock::new(),
             romaji_choice: Mutex::new(None),
             symbols_choice: Mutex::new(None),
+            bindings_choice: Mutex::new(None),
             dictionary_choice: Mutex::new(None),
         }
     }
@@ -100,6 +103,35 @@ impl Files {
         let settings = self.settings_path.as_deref().ok_or("設定ファイルの場所がわかりません")?;
         kakiume_core::set_setting(settings, "symbols", setting)?;
         *self.symbols_choice.lock().map_err(|e| e.to_string())? = Some(Some(path));
+        Ok(())
+    }
+
+    /// The key assignments file now in use, or `None` when the settings name none (the standard ones apply).
+    pub fn bindings(&self) -> Option<PathBuf> {
+        if let Some(path) = self.bindings_choice.lock().ok()?.clone() {
+            return Some(path);
+        }
+        self.files.as_ref().ok()?.bindings.clone()
+    }
+
+    /// Starts customizing the key assignments: writes `bindings.tsv` from the standard ones when it does not
+    /// exist yet, and names it in `settings.jsonc` (`"bindings": "bindings.tsv"`).
+    pub fn enable_bindings(&self) -> Result<PathBuf, String> {
+        let folder = self.folder().ok_or("設定フォルダの場所がわかりません")?;
+        let target = folder.join("bindings.tsv");
+        if !target.exists() {
+            std::fs::write(&target, kakiume_core::default_bindings())
+                .map_err(|error| format!("{}: {error}", target.display()))?;
+        }
+        self.choose_bindings(target.clone(), "bindings.tsv")?;
+        Ok(target)
+    }
+
+    /// Writes `settings.jsonc` to name this key assignments file, and uses it from now on.
+    pub fn choose_bindings(&self, path: PathBuf, setting: &str) -> Result<(), String> {
+        let settings = self.settings_path.as_deref().ok_or("設定ファイルの場所がわかりません")?;
+        kakiume_core::set_setting(settings, "bindings", setting)?;
+        *self.bindings_choice.lock().map_err(|e| e.to_string())? = Some(path);
         Ok(())
     }
 

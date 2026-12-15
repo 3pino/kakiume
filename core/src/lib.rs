@@ -1,3 +1,4 @@
+mod bindings_tsv;
 mod composition;
 mod config;
 mod dictionary;
@@ -12,8 +13,9 @@ mod search;
 mod segmenter;
 pub mod userdict;
 pub use config::{
-    add_binary_dictionary, check_romaji, check_symbols, clear_setting,
-    configured_binary_dictionaries, conversion_settings, default_path, default_symbols,
+    add_binary_dictionary, check_bindings, check_romaji, check_symbols, clear_setting,
+    command_names, configured_binary_dictionaries, conversion_settings, default_bindings,
+    default_path, default_symbols,
     dictionary_is_disabled, disabled_dictionaries, folder_custom_dictionaries,
     folder_dictionaries, key_names, personal_files,
     remove_binary_dictionary, save_conversion_settings, set_dictionary_enabled, set_setting,
@@ -80,9 +82,6 @@ impl KakiumeContext {
             .as_ref()
             .ok_or("missing keyevent script")?;
         let runtime = keyscript::Runtime::load(script)?;
-        if runtime.bindings().is_some_and(|b| b != &settings.bindings) {
-            return Err("keyevent bindings must be deterministic across input contexts".into());
-        }
         if runtime
             .passthrough()
             .is_some_and(|p| p != &settings.passthrough)

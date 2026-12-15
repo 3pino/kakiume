@@ -124,12 +124,14 @@ pub fn romaji_tables(files: State<Files>) -> Vec<TableChoice> {
 fn tables(files: &Files) -> Vec<TableChoice> {
     let current = files.romaji();
     let current_symbols = files.symbols();
+    let current_bindings = files.bindings();
     let other: Vec<&Path> = files
         .personal()
         .into_iter()
-        .flat_map(|found| [&found.learning, &found.user_dictionary, &found.symbols, &found.final_rules])
+        .flat_map(|found| [&found.learning, &found.user_dictionary, &found.symbols, &found.final_rules, &found.bindings])
         .flatten()
         .chain(current_symbols.iter())
+        .chain(current_bindings.iter())
         .map(PathBuf::as_path)
         .collect();
     list_tables(files.folder(), current.as_deref(), &other, |text, name| {

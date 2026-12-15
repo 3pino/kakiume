@@ -1594,6 +1594,8 @@ const DEFAULT_FINAL: &str = include_str!("../../examples/final.tsv");
 
 const DEFAULT_SYMBOLS: &str = include_str!("../../examples/symbols.tsv");
 
+const DEFAULT_BINDINGS: &str = include_str!("../../examples/bindings.tsv");
+
 #[cfg(test)]
 fn default_romaji_lua() -> String {
     crate::romaji_tsv::to_lua(DEFAULT_ROMAJI, "examples/romaji.tsv").unwrap()
@@ -1714,6 +1716,15 @@ fn load_final(path: &Path, result: &mut Settings) -> Result<(), String> {
     let source = read_text(path)?;
     let lua = execute_source(crate::romaji_tsv::final_to_lua(&source, &name)?.as_bytes(), &name)?;
     apply_final(result, &returned_table(&lua)?, &name)
+}
+
+// `bindings.tsv`: which key runs which command (the whole table, not additions to the standard one).
+fn load_bindings(path: &Path) -> Result<HashMap<(Chord, Context), Command>, String> {
+    let name = path.display().to_string();
+    if !is_tsv(path) {
+        return Err(format!("{name}: the key assignments are a .tsv file (docs/keyevent.md)"));
+    }
+    crate::bindings_tsv::parse(&read_text(path)?, &name)
 }
 
 // `symbols.tsv`: candidates, autocursor rules, and pair combinations.
@@ -2419,6 +2430,8 @@ pub struct PersonalFiles {
     pub symbols: Option<PathBuf>,
     /// The rules for the end of the input (`final.tsv`), if configured.
     pub final_rules: Option<PathBuf>,
+    /// The key assignments (`bindings.tsv`), if configured.
+    pub bindings: Option<PathBuf>,
 }
 
 /// Checks the text of a `romaji.tsv` the way loading it would (the tool checks while it edits).
@@ -2431,6 +2444,21 @@ pub fn check_romaji(source: &str, name: &str) -> Result<(), String> {
 pub fn check_symbols(source: &str, name: &str) -> Result<(), String> {
     let lua = execute_source(crate::romaji_tsv::symbols_to_lua(source, name)?.as_bytes(), name)?;
     parse_symbol_groups(&returned_table(&lua)?, name).map(|_| ())
+}
+
+/// Checks the text of a `bindings.tsv` the way loading it would (the tool checks while it edits).
+pub fn check_bindings(source: &str, name: &str) -> Result<(), String> {
+    crate::bindings_tsv::parse(source, name).map(|_| ())
+}
+
+/// The bundled standard `examples/bindings.tsv` text.
+pub fn default_bindings() -> &'static str {
+    DEFAULT_BINDINGS
+}
+
+/// The names a binding's command can take, in the order the documentation lists them.
+pub fn command_names() -> Vec<&'static str> {
+    Command::ALL.iter().map(|(_, name)| *name).collect()
 }
 
 /// The bundled standard `examples/symbols.tsv` text.
@@ -2850,6 +2878,7 @@ pub fn personal_files(path: &Path) -> Result<PersonalFiles, String> {
         romaji: path_of("romaji")?,
         symbols: path_of("symbols")?,
         final_rules: path_of("final")?,
+        bindings: path_of("bindings")?,
     })
 }
 
@@ -2862,10 +2891,7 @@ pub fn defaults() -> Result<Settings, String> {
         source: Arc::from(include_bytes!("../../examples/keyevent.lua").as_slice()),
         source_name: "examples/keyevent.lua".into(),
     };
-    result.bindings = crate::keyscript::Runtime::load(&script)?
-        .bindings()
-        .cloned()
-        .ok_or("missing default bindings")?;
+    result.bindings = crate::bindings_tsv::parse(DEFAULT_BINDINGS, "examples/bindings.tsv")?;
     result.passthrough = crate::keyscript::Runtime::load(&script)?
         .passthrough()
         .cloned()
@@ -3013,13 +3039,13 @@ fn load_with_options(
         }
         _ => return Err("symbols must be the path of a symbols.tsv".into()),
     }
-    if !matches!(
-        settings
-            .raw_get::<Value>("bindings")
-            .map_err(|e| e.to_string())?,
-        Value::Nil
-    ) {
-        return Err("put bindings in the keyevent script".into());
+    match settings.get::<Value>("bindings").map_err(|e| e.to_string())? {
+        Value::Nil => (),
+        Value::String(file) => {
+            let path = resolve(&file.to_str().map_err(|e| e.to_string())?, base)?;
+            result.bindings = load_bindings(&path)?;
+        }
+        _ => return Err("bindings must be the path of a bindings.tsv".into()),
     }
     match settings
         .get::<Value>("appearance")
@@ -3133,9 +3159,6 @@ fn load_with_options(
             source_name: file.display().to_string(),
         };
         let runtime = crate::keyscript::Runtime::load(&script)?;
-        if let Some(bindings) = runtime.bindings() {
-            result.bindings = bindings.clone();
-        }
         if let Some(passthrough) = runtime.passthrough() {
             result.passthrough = passthrough.clone();
         }
@@ -3733,8 +3756,9 @@ mod tests {
             assert!(message.contains(error), "{source}: {message}");
         }
         fs::write(dir.join("empty.tsv"), "# romaji\n").unwrap();
-        fs::write(dir.join("controls.lua"), "bindings={input={Space='commit'},conversion={['Ctrl>Enter']='cancel'}}; function keyevent() default() end").unwrap();
-        fs::write(&path, "{\"romaji\": \"empty.tsv\", \"keyevent\": \"controls.lua\", \"appearance\": {\"preedit\": {\"foreground\": \"#123456\", \"background\": \"#F0F0F0\"}}}").unwrap();
+        fs::write(dir.join("keys.tsv"), "# keys\ninput\tSpace\tcommit\nconversion\tCtrl>Enter\tcancel\n").unwrap();
+        fs::write(dir.join("controls.lua"), "function keyevent() default() end").unwrap();
+        fs::write(&path, "{\"romaji\": \"empty.tsv\", \"bindings\": \"keys.tsv\", \"keyevent\": \"controls.lua\", \"appearance\": {\"preedit\": {\"foreground\": \"#123456\", \"background\": \"#F0F0F0\"}}}").unwrap();
         let customized = load(&path, false).unwrap();
         assert_eq!(
             customized.bindings[&(parse_chord("Space").unwrap(), Context::Input)],
@@ -3745,6 +3769,24 @@ mod tests {
             Command::Cancel
         );
         assert_eq!(customized.preedit_style.foreground, Some(0x123456));
+        // The key assignments come from bindings.tsv; the standard ones when none is named.
+        fs::write(&path, "{\"romaji\": \"empty.tsv\", \"bindings\": \"keys.tsv\"}").unwrap();
+        let tsv = load(&path, false).unwrap();
+        assert_eq!(tsv.bindings.len(), 2);
+        assert_eq!(tsv.bindings[&(parse_chord("Space").unwrap(), Context::Input)], Command::Commit);
+        fs::write(&path, "{\"romaji\": \"empty.tsv\"}").unwrap();
+        assert_eq!(load(&path, false).unwrap().bindings, defaults().unwrap().bindings);
+        // ... not in the script (the old way), and not a script (.lua) or a table in the settings.
+        fs::write(dir.join("old.lua"), "bindings={input={Space='commit'}}; function keyevent() default() end").unwrap();
+        fs::write(&path, "{\"romaji\": \"empty.tsv\", \"keyevent\": \"old.lua\"}").unwrap();
+        assert!(load(&path, false).unwrap_err().contains("moved to bindings.tsv"));
+        fs::write(&path, "{\"romaji\": \"empty.tsv\", \"bindings\": \"bindings.lua\"}").unwrap();
+        assert!(load(&path, false).unwrap_err().contains(".tsv"));
+        fs::write(&path, "{\"romaji\": \"empty.tsv\", \"bindings\": {\"input\": {}}}").unwrap();
+        assert!(load(&path, false).unwrap_err().contains("path of a bindings.tsv"));
+        fs::write(dir.join("bad.tsv"), "input\tSpace\n").unwrap();
+        fs::write(&path, "{\"romaji\": \"empty.tsv\", \"bindings\": \"bad.tsv\"}").unwrap();
+        assert!(load(&path, false).unwrap_err().contains("bad.tsv:1:"));
         fs::write(&path, "{\"bindings\": \"bindings.lua\"}").unwrap();
         assert!(load(&path, false).is_err());
         fs::write(

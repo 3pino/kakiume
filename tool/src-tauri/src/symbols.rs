@@ -41,7 +41,7 @@ fn section_name(section: SymbolSection) -> &'static str {
     }
 }
 
-fn stamp(path: &Path) -> String {
+pub fn stamp(path: &Path) -> String {
     let Ok(meta) = std::fs::metadata(path) else {
         return String::new();
     };
@@ -143,12 +143,14 @@ fn is_symbols_table(text: &str, name: &str) -> bool {
 fn tables(files: &Files) -> Vec<TableChoice> {
     let current = files.symbols();
     let current_romaji = files.romaji();
+    let current_bindings = files.bindings();
     let other: Vec<&Path> = files
         .personal()
         .into_iter()
-        .flat_map(|found| [&found.learning, &found.user_dictionary, &found.romaji, &found.final_rules])
+        .flat_map(|found| [&found.learning, &found.user_dictionary, &found.romaji, &found.final_rules, &found.bindings])
         .flatten()
         .chain(current_romaji.iter())
+        .chain(current_bindings.iter())
         .map(PathBuf::as_path)
         .collect();
     list_tables(files.folder(), current.as_deref(), &other, is_symbols_table)

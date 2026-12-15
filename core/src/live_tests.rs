@@ -565,7 +565,11 @@ fn mejiro_undo_works_while_live_conversion_shows_kanji() {
         source_name: "examples/mejiro.lua".into(),
     };
     let vm = keyscript::Runtime::load(&def).unwrap();
-    settings.bindings = vm.bindings().unwrap().clone();
+    settings.bindings = bindings_tsv::parse(
+        include_str!("../../examples/mejiro-bindings.tsv"),
+        "examples/mejiro-bindings.tsv",
+    )
+    .unwrap();
     settings.passthrough = vm.passthrough().unwrap().clone();
     settings.ignore = vm.ignore().unwrap().clone();
     settings.trigger_on_press = false;

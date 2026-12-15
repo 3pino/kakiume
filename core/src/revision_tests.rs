@@ -2,6 +2,13 @@ use super::*;
 use std::fs;
 
 fn configured(romaji: &str, script: &str) -> KakiumeContext {
+    keyed(romaji, None, script)
+}
+// The same with these key assignments (the text of a bindings.tsv; empty for none) instead of the standard ones.
+fn configured_keys(romaji: &str, keys: &str, script: &str) -> KakiumeContext {
+    keyed(romaji, Some(keys), script)
+}
+fn keyed(romaji: &str, keys: Option<&str>, script: &str) -> KakiumeContext {
     let path = std::env::temp_dir().join(format!(
         "kakiume-revision-{}-{:?}",
         std::process::id(),
@@ -10,9 +17,16 @@ fn configured(romaji: &str, script: &str) -> KakiumeContext {
     fs::create_dir_all(&path).unwrap();
     fs::write(
         path.join("settings.jsonc"),
-        "{\"romaji\": \"romaji.tsv\", \"keyevent\": \"keys.lua\"}",
+        if keys.is_some() {
+            "{\"romaji\": \"romaji.tsv\", \"keyevent\": \"keys.lua\", \"bindings\": \"bindings.tsv\"}"
+        } else {
+            "{\"romaji\": \"romaji.tsv\", \"keyevent\": \"keys.lua\"}"
+        },
     )
     .unwrap();
+    if let Some(keys) = keys {
+        fs::write(path.join("bindings.tsv"), keys).unwrap();
+    }
     fs::write(path.join("romaji.tsv"), romaji).unwrap();
     fs::write(path.join("keys.lua"), script).unwrap();
     let settings = config::load(&path.join("settings.jsonc"), false).unwrap();
@@ -43,9 +57,10 @@ fn romaji_is_required_and_replaces_the_entire_table() {
 }
 #[test]
 fn named_sequential_keys_and_digits_are_unambiguous() {
-    let mut c = configured(
+    let mut c = configured_keys(
         "EnterA\tあ\nF12\t十二\nF1N2\t一と二\n",
-        "bindings={}; function keyevent() default() end",
+        "",
+        "function keyevent() default() end",
     );
     assert!(tap(&mut c, config::ENTER_KEY).preedit.is_empty());
     assert_eq!(tap(&mut c, b'A' as u32).preedit, "あ");
@@ -56,9 +71,10 @@ fn named_sequential_keys_and_digits_are_unambiguous() {
 }
 #[test]
 fn failed_named_sequence_replays_once_and_focus_loss_discards_it() {
-    let mut c = configured(
+    let mut c = configured_keys(
         "EnterA\tあ\n",
-        "bindings={}; function keyevent() default(); default() end",
+        "",
+        "function keyevent() default(); default() end",
     );
     tap(&mut c, config::ENTER_KEY);
     assert_eq!(tap(&mut c, b'B' as u32).preedit, "b");
@@ -83,7 +99,7 @@ fn failed_named_sequence_replays_once_and_focus_loss_discards_it() {
 }
 #[test]
 fn imeoff_uses_its_own_binding_table_without_a_command_whitelist() {
-    let mut c = configured("# empty\n", "bindings={input={Muhenkan='ime_off'},imeoff={F1='delete_all',Henkan='ime_on'}}; function keyevent() if key=='F2' then assert(context=='imeoff'); insert('x') else default() end end");
+    let mut c = configured_keys("# empty\n", "input Muhenkan ime_off\nimeoff F1 delete_all\nimeoff Henkan ime_on", "function keyevent() if key=='F2' then assert(context=='imeoff'); insert('x') else default() end end");
     tap(&mut c, config::MUHENKAN_KEY);
     assert_eq!(c.context(), Context::ImeOff);
     assert!(tap(&mut c, config::F1_KEY + 1).preedit.is_empty());
@@ -96,15 +112,16 @@ fn imeoff_uses_its_own_binding_table_without_a_command_whitelist() {
 }
 #[test]
 fn modifier_sets_are_empty_tables_and_numeric_key_globals_use_n_names() {
-    let mut c = configured("# empty\n", "bindings={}; function keyevent() assert(type(modifiers)=='table' and next(modifiers)==nil); assert(type(modifierslr)=='table' and next(modifierslr)==nil); assert(key=='N0') end");
+    let mut c = configured_keys("# empty\n", "", "function keyevent() assert(type(modifiers)=='table' and next(modifiers)==nil); assert(type(modifierslr)=='table' and next(modifierslr)==nil); assert(key=='N0') end");
     tap(&mut c, b'0' as u32);
     assert!(LAST_ERROR.with(|e| e.borrow().as_bytes().is_empty()));
 }
 #[test]
 fn os_modifiers_preserve_stage_order_and_symbol_bindings_have_explicit_priority() {
-    let mut c = configured(
+    let mut c = configured_keys(
         "# empty\n",
-        "bindings={input={['Ctrl>Shift>A']='delete_all'}}; function keyevent() insert('x') end",
+        "input Ctrl>Shift>A delete_all",
+        "function keyevent() insert('x') end",
     );
     // Wrong OS-modifier order does not match, even though both are held.
     event(&mut c, KEY_DOWN, config::LSHIFT_KEY);
@@ -115,7 +132,7 @@ fn os_modifiers_preserve_stage_order_and_symbol_bindings_have_explicit_priority(
     event(&mut c, KEY_DOWN, config::LCTRL_KEY);
     event(&mut c, KEY_DOWN, config::LSHIFT_KEY);
     assert!(tap(&mut c, b'A' as u32).preedit.is_empty());
-    let mut c = configured("# empty\n", "bindings={input={Exclam='delete_all',['Shift>Exclam']='ime_off'}}; function keyevent() insert('x') end");
+    let mut c = configured_keys("# empty\n", "input Exclam delete_all\ninput Shift>Exclam ime_off", "function keyevent() insert('x') end");
     tap(&mut c, b'A' as u32);
     event(&mut c, KEY_DOWN, config::LSHIFT_KEY);
     tap(&mut c, b'!' as u32);
@@ -124,9 +141,10 @@ fn os_modifiers_preserve_stage_order_and_symbol_bindings_have_explicit_priority(
 #[test]
 fn unified_token_matching_handles_mixed_and_held_sequences() {
     // Letter followed by special key (AEnter) and special key followed by letter (EnterA)
-    let mut c = configured(
+    let mut c = configured_keys(
         "AEnter\tあ\nEnterA\tい\nKA\tか\n",
-        "bindings={}; function keyevent() default() end",
+        "",
+        "function keyevent() default() end",
     );
     assert_eq!(tap(&mut c, b'A' as u32).preedit, "a");
     assert_eq!(tap(&mut c, config::ENTER_KEY).preedit, "あ");
@@ -139,9 +157,10 @@ fn unified_token_matching_handles_mixed_and_held_sequences() {
     assert!(c.keyboard.forward.is_empty());
 
     // Holding Enter while tapping B forwards Enter to host and handles B as text
-    let mut c = configured(
+    let mut c = configured_keys(
         "EnterA\tい\n",
-        "bindings={}; function keyevent() default() end",
+        "",
+        "function keyevent() default() end",
     );
     event(&mut c, KEY_DOWN, config::ENTER_KEY);
     assert_eq!(tap(&mut c, b'B' as u32).preedit, "b");

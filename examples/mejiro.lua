@@ -1,5 +1,6 @@
 -- メジロ式（同時押し入力）のキー制御スクリプト。~/.kakiume/mejiro.lua にコピーし、
--- settings.jsonc に "keyevent": "mejiro.lua" を指定する。docs/mejiro.md 参照。
+-- mejiro-bindings.tsv を ~/.kakiume/ にコピーして、settings.jsonc に "keyevent": "mejiro.lua" と
+-- "bindings": "mejiro-bindings.tsv" を指定する。docs/mejiro.md 参照。
 --
 -- どれかのキーを離した時点で、押されているキー全部（key + pressed）を1つの和音として読む。
 -- 各手は「子音 (S K N T)」「母音 (I A U Y)」「追加音 (n t k)」「長音 (l)」。左右とも同じ表を使う。
@@ -39,15 +40,9 @@ trigger = "release"
 -- 矢印はそのままアプリへ。Backspace は和音の親指キー。
 passthrough = {"Left", "Right", "Up", "Down"}
 
--- Space / Enter / Escape / Backspace は和音のキーなので割り当てない。
+-- キーの割り当ては mejiro-bindings.tsv（settings.jsonc の "bindings"）。Space / Enter / Escape /
+-- Backspace は和音のキーなので割り当てない。
 -- 変換・確定・IME オフはメジロ式の和音（下の particle_exceptions）から command() で呼ぶ。
-bindings = {
-  imeoff = {Henkan = "ime_on"},
-  conversion = {
-    Down = "candidate_next", Up = "candidate_prev", Left = "focus_prev", Right = "focus_next",
-    ["Shift>Left"] = "segment_shorter", ["Shift>Right"] = "segment_longer",
-  },
-}
 
 -- 子音の行。a i u e o は あ段〜お段、ya yu yo は や段・ゆ段・よ段。
 local rows = {

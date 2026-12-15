@@ -54,14 +54,18 @@ impl Drop for Fixture {
 }
 
 fn script(source: &str) -> KakiumeContext {
+    keyed(None, source)
+}
+// With these key assignments (the text of a bindings.tsv) instead of the standard ones.
+fn keyed(keys: Option<&str>, source: &str) -> KakiumeContext {
     let mut settings = config::test_settings().unwrap();
+    if let Some(keys) = keys {
+        settings.bindings = bindings_tsv::parse(keys, "documentation example").unwrap();
+    }
     let script = KeyScript {
         source: Arc::from(source.as_bytes()),
         source_name: "documentation example".into(),
     };
-    if let Some(bindings) = keyscript::Runtime::load(&script).unwrap().bindings() {
-        settings.bindings = bindings.clone();
-    }
     if let Some(passthrough) = keyscript::Runtime::load(&script).unwrap().passthrough() {
         settings.passthrough = passthrough.clone();
     }
@@ -94,6 +98,7 @@ fn json_fences_in_docs_are_settings_the_loader_accepts() {
     fs::write(fixture.0.join("romaji.tsv"), "# romaji\n").unwrap();
     fs::write(fixture.0.join("symbols.tsv"), "[symbols]\n").unwrap();
     fs::write(fixture.0.join("final.tsv"), "n\tん\n").unwrap();
+    fs::write(fixture.0.join("bindings.tsv"), include_str!("../../examples/bindings.tsv")).unwrap();
     let mini = fixture.0.join("ipadic-utf8");
     fs::create_dir_all(&mini).unwrap();
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/ipadic-mini");
@@ -122,7 +127,7 @@ fn json_fences_in_docs_are_settings_the_loader_accepts() {
 #[test]
 fn the_example_settings_json_loads() {
     let fixture = Fixture::new();
-    for file in ["romaji.tsv", "final.tsv", "symbols.tsv"] {
+    for file in ["romaji.tsv", "final.tsv", "symbols.tsv", "bindings.tsv"] {
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples").join(file);
         fs::copy(source, fixture.0.join(file)).unwrap();
     }
@@ -144,7 +149,10 @@ fn lua_fences_in_docs_use_the_current_loaders() {
                 .map(str::trim)
                 .find(|line| !line.is_empty() && !line.starts_with("--"))
                 .unwrap();
-            let result = if first.starts_with("bindings") || first.starts_with("function ") {
+            let result = if first.starts_with("bindings")
+                || first.starts_with("function ")
+                || first.starts_with("local ")
+            {
                 let script = KeyScript {
                     source: Arc::from(source.as_bytes()),
                     source_name: name.to_string(),
@@ -174,7 +182,7 @@ fn lua_fences_in_docs_use_the_current_loaders() {
             count += 1;
         }
     }
-    assert!(count >= 9);
+    assert!(count >= 7);
 }
 
 // The ```tsv fences are romaji.tsv files: each must load as a whole table.
@@ -233,6 +241,26 @@ fn symbols_fences_in_docs_load_as_symbol_tables() {
                     && !settings.autocursor.is_empty()
                     && !settings.symbol_pairs.is_empty()
             );
+            count += 1;
+        }
+    }
+    assert!(count >= 1);
+}
+
+// The ```bindings fences are bindings.tsv files.
+#[test]
+fn bindings_fences_in_docs_load_as_key_assignments() {
+    let fixture = Fixture::new();
+    let mut count = 0;
+    for (name, document) in DOCS {
+        for rest in document.split("```bindings\n").skip(1) {
+            let source = rest.split("```").next().unwrap();
+            fs::write(fixture.0.join("doc.tsv"), source).unwrap();
+            fs::write(fixture.0.join("romaji.tsv"), "# romaji\n").unwrap();
+            fs::write(fixture.0.join("settings.jsonc"), "{\"romaji\": \"romaji.tsv\", \"bindings\": \"doc.tsv\"}").unwrap();
+            let settings = config::load(&fixture.0.join("settings.jsonc"), false)
+                .unwrap_or_else(|error| panic!("{name}: {error}\n{source}"));
+            assert!(!settings.bindings.is_empty());
             count += 1;
         }
     }
@@ -302,7 +330,7 @@ fn documented_text_api_and_shift_symbol_exception_are_real() {
     let result = event(&mut c, TEXT, b' ' as u32, 0);
     assert_eq!(result.commit, "か ");
     assert!(!c.in_conversion());
-    let mut c = script("bindings={input={At='delete_all'}}; function keyevent() default() end");
+    let mut c = keyed(Some("input At delete_all"), "function keyevent() default() end");
     for ch in "ka".chars() {
         event(&mut c, TEXT, ch as u32, 0);
     }
@@ -314,7 +342,7 @@ fn documented_text_api_and_shift_symbol_exception_are_real() {
 }
 #[test]
 fn documented_off_state_and_lua_error_status_are_real() {
-    let mut c = script("bindings={input={A='delete_all',Muhenkan='ime_off'}}; seen=false; ran=false; function before_bindings() if key=='A' then seen=not ime_enabled and binding_command==nil end end; function keyevent() ran=true end");
+    let mut c = keyed(Some("input A delete_all\ninput Muhenkan ime_off"), "seen=false; ran=false; function before_bindings() if key=='A' then seen=not ime_enabled and binding_command==nil end end; function keyevent() ran=true end");
     tap(&mut c, config::MUHENKAN_KEY);
     assert!(!event(&mut c, KEY_DOWN, b'A' as u32, 0).consumed);
     assert!(!event(&mut c, KEY_UP, b'A' as u32, 0).consumed);
