@@ -42,7 +42,7 @@
       <div class="page-tools">
         <TextInput class="filter" bind:value={history.filter} placeholder="絞り込み" aria-label="絞り込み" />
         <span class="grow"></span>
-        <label class="toggle-label" title="すべてのアプリで新しい学習を止める。履歴は変換に使い続ける。">
+        <label class="toggle-label" title="すべてのアプリで新しい学習を停止する。履歴は変換に使い続ける。">
           <Toggle label="学習を一時停止" checked={history.paused} onchange={(paused) => history.setPaused(paused)} />
           学習を一時停止
         </label>

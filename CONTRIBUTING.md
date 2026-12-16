@@ -25,6 +25,7 @@ IME として動かすには、アダプタをビルドして入れます: Linux
 
 ```sh
 npx --yes -p github:3pino/works#v0.17.3 release-version check   # 版がすべての場所でそろっているか
+git config core.hooksPath .githooks                             # 一度だけ。commit の前に check-typos --staged（誤字・画面の言葉）を動かす
 npx --yes -p github:3pino/works#v0.17.3 check-docs              # Markdown のリンク
 npx --yes -p github:3pino/works#v0.17.3 check-typos             # 誤字・文言の決まり
 cargo test --manifest-path core/Cargo.toml --no-default-features --locked   # コア（推論なし）
