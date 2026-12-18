@@ -1,6 +1,7 @@
 mod bindings_tsv;
 mod composition;
 mod config;
+pub mod diag;
 mod dictionary;
 mod input;
 mod keyboard;
@@ -19,7 +20,7 @@ pub use config::{
     dictionary_is_disabled, disabled_dictionaries, folder_custom_dictionaries,
     folder_dictionaries, key_names, personal_files,
     remove_binary_dictionary, save_conversion_settings, set_dictionary_enabled, set_setting,
-    set_setting_json, upsert_binary_dictionary, ConversionSettings, PersonalFiles,
+    set_setting_json, setting_string, upsert_binary_dictionary, ConversionSettings, PersonalFiles,
 };
 pub use dictionary::Dictionary;
 pub use keyboard::ForwardEvent;
@@ -38,8 +39,28 @@ use std::sync::{Arc, OnceLock};
 static DEFAULT_SETTINGS: OnceLock<Result<Arc<Settings>, String>> = OnceLock::new();
 thread_local! { static LAST_ERROR: RefCell<CString> = RefCell::new(CString::default()); }
 fn last_error(message: &str) {
+    if !message.is_empty() {
+        diag::warn(message);
+    }
     LAST_ERROR
         .with(|e| *e.borrow_mut() = CString::new(message.replace('\0', "?")).expect("sanitized"));
+}
+
+/// Appends one line to the bounded per-process diagnostic log (`~/.kakiume/diag`).
+/// Callers must never pass typed text, preedit, commits, or secrets.
+/// # Safety
+/// `message` is null or a valid NUL-terminated UTF-8 string.
+#[no_mangle]
+pub unsafe extern "C" fn kakiume_diag_log(level: u32, message: *const c_char) {
+    if message.is_null() {
+        return;
+    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let text = CStr::from_ptr(message).to_string_lossy();
+        if !text.is_empty() {
+            diag::log(diag::Level::from_u32(level), &text);
+        }
+    }));
 }
 /// Valid until the next creation, key dispatch or poll on this thread.
 #[no_mangle]
@@ -351,11 +372,25 @@ fn create(settings: Result<Arc<Settings>, String>) -> *mut KakiumeContext {
 #[no_mangle]
 pub extern "C" fn kakiume_context_create() -> *mut KakiumeContext {
     catch_unwind(|| {
+        let mut loaded_now = false;
         let settings = DEFAULT_SETTINGS.get_or_init(|| {
+            loaded_now = true;
             config::default_path()
                 .and_then(|p| config::load_light(&p, true))
                 .map(Arc::new)
         });
+        if loaded_now {
+            match settings {
+                Ok(s) => diag::info(&format!(
+                    "settings_loaded policy={} trigger={} bindings={} backend={:?}",
+                    if s.modifiers_pass { "pass" } else { "hold" },
+                    if s.trigger_on_press { "press" } else { "release" },
+                    s.bindings.len(),
+                    s.conversion.backend,
+                )),
+                Err(err) => diag::error(&format!("settings_load_failed: {err}")),
+            }
+        }
         create(settings.as_ref().map(Arc::clone).map_err(Clone::clone))
     })
     .unwrap_or_else(|_| {

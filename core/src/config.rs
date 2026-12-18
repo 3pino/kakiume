@@ -1303,7 +1303,7 @@ fn is_japanese_exempt_symbol(sym: &str) -> bool {
     matches!(sym, "ー" | "-" | "～")
 }
 
-fn home() -> Result<PathBuf, String> {
+pub(crate) fn home() -> Result<PathBuf, String> {
     let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     env::var_os(key)
         .map(PathBuf::from)
@@ -1479,6 +1479,17 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
         let _ = fs::remove_file(&temp);
         format!("{}: {e}", path.display())
     })
+}
+
+/// Reads a top-level string field from `settings.jsonc` (`None` when absent or `null`).
+pub fn setting_string(path: &Path, field: &str) -> Result<Option<String>, String> {
+    let source = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let name = path.display().to_string();
+    let parsed = parse_jsonc(&source, &name)?;
+    Ok(parsed
+        .get(field)
+        .and_then(|v| v.as_str())
+        .map(ToOwned::to_owned))
 }
 
 /// Sets a text field of a `settings.jsonc` (`romaji`, ...) and writes the file back. Only that value

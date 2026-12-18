@@ -182,6 +182,14 @@ uint8_t kakiume_learning_paused(const KakiumeContext *context);
 /* Returns 1 on success; 0 when learning is disabled or the journal cannot be
  * written (kakiume_last_error). */
 uint8_t kakiume_set_learning_paused(KakiumeContext *context, uint8_t paused);
+/* Diagnostic log levels matching kakiume_diag_log. */
+enum {
+    KAKIUME_LOG_INFO = 0,
+    KAKIUME_LOG_WARN = 1,
+    KAKIUME_LOG_ERROR = 2
+};
+/* Always-on bounded diagnostic log (~/.kakiume/diag). Never pass typed text or secrets. */
+void kakiume_diag_log(uint32_t level, const char *message);
 void kakiume_result_destroy(KakiumeResult *result);
 
 #ifdef __cplusplus

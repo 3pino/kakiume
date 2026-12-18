@@ -39,8 +39,9 @@ static volatile LONG g_config_error_reported = 0;
 
 static void report_config_error();
 
-// Explicit opt-in: KAKIUME_TRACE must be an absolute file path. Never write
-// preedit or committed text; virtual keys and codepoints are still sensitive.
+// Explicit opt-in: KAKIUME_TRACE must be an absolute file path for full raw traces.
+// Always-on logs go to ~/.kakiume/diag via kakiume_diag_log and mask printable
+// character keys so typed prose and passwords are never written to disk.
 static HANDLE trace_file() {
     static HANDLE file = [] {
         wchar_t path[MAX_PATH]{};
@@ -52,24 +53,56 @@ static HANDLE trace_file() {
     }();
     return file;
 }
-static bool trace_enabled() { return trace_file() != INVALID_HANDLE_VALUE; }
-static void trace(const char* format, ...) {
-    HANDLE file = trace_file();
-    if (file == INVALID_HANDLE_VALUE) return;
-    char line[512]{};
-    int prefix = std::snprintf(line, sizeof(line), "%llu pid=%lu tid=%lu ",
-        static_cast<unsigned long long>(GetTickCount64()), GetCurrentProcessId(), GetCurrentThreadId());
-    if (prefix < 0 || prefix >= static_cast<int>(sizeof(line))) return;
+static bool explicit_trace_enabled() { return trace_file() != INVALID_HANDLE_VALUE; }
+static void trace_level(uint32_t level, const char* format, ...) {
+    char msg[512]{};
     va_list args;
     va_start(args, format);
-    int n = std::vsnprintf(line + prefix, sizeof(line) - prefix - 2, format, args);
+    int mn = std::vsnprintf(msg, sizeof(msg), format, args);
     va_end(args);
-    if (n < 0) return;
-    size_t used = static_cast<size_t>(prefix) + static_cast<size_t>(n);
-    if (used > sizeof(line) - 2) used = sizeof(line) - 2;
-    line[used++] = '\n';
+    if (mn < 0) return;
+    kakiume_diag_log(level, msg);
+
+    HANDLE file = trace_file();
+    if (file == INVALID_HANDLE_VALUE) return;
+    char line[600]{};
+    int n = std::snprintf(line, sizeof(line), "%llu pid=%lu tid=%lu %s\n",
+        static_cast<unsigned long long>(GetTickCount64()), GetCurrentProcessId(), GetCurrentThreadId(), msg);
+    if (n <= 0) return;
+    size_t used = static_cast<size_t>(n);
+    if (used >= sizeof(line)) used = sizeof(line) - 1;
     DWORD written = 0;
     WriteFile(file, line, static_cast<DWORD>(used), &written, nullptr);
+}
+#define trace(...) trace_level(KAKIUME_LOG_INFO, __VA_ARGS__)
+#define trace_warn(...) trace_level(KAKIUME_LOG_WARN, __VA_ARGS__)
+#define trace_err(...) trace_level(KAKIUME_LOG_ERROR, __VA_ARGS__)
+
+static const char* diag_vk(WPARAM vk, char (&buf)[24]) {
+    if (explicit_trace_enabled() || kakiume_diag_control_vk(vk)) {
+        std::snprintf(buf, sizeof(buf), "%u", static_cast<unsigned>(vk));
+        return buf;
+    }
+    return "char";
+}
+static unsigned long long diag_lparam(WPARAM vk, LPARAM lparam) {
+    unsigned long long raw = static_cast<unsigned long long>(lparam) & 0xffffffffull;
+    if (explicit_trace_enabled() || kakiume_diag_control_vk(vk)) return raw;
+    return raw & ~0x00ff0000ull; // Drop hardware scan code for character keys.
+}
+static const char* diag_code(uint32_t code, char (&buf)[24]) {
+    if (explicit_trace_enabled() || kakiume_diag_control_code(code)) {
+        std::snprintf(buf, sizeof(buf), "%u", static_cast<unsigned>(code));
+        return buf;
+    }
+    return "char";
+}
+static const char* diag_physical(uint32_t physical, uint32_t code, char (&buf)[24]) {
+    if (explicit_trace_enabled() || kakiume_diag_control_code(code)) {
+        std::snprintf(buf, sizeof(buf), "%u", static_cast<unsigned>(physical));
+        return buf;
+    }
+    return "char";
 }
 
 class Service;
@@ -255,7 +288,7 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
     }
 
     void abort_edit(Session* current, TfEditCookie cookie) {
-        trace("abort session=%p composition=%d", current, current->composition ? 1 : 0);
+        trace_warn("abort session=%p composition=%d", current, current->composition ? 1 : 0);
         hide_candidates();
         if (current->composition) {
             ComPtr<ITfRange> range;
@@ -369,8 +402,10 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
             if (toggle >= 0) service_->refresh_mode();
             if (!output && polling_) return S_OK;
             if (!output) { service_->abort_edit(current, cookie); return E_FAIL; }
-            trace("core session=%p kind=%u code=%u mods=%u status=%u consumed=%u preedit_bytes=%zu commit_bytes=%zu choices=%zu composition=%d sensitive=%d core_ms=%llu",
-                current, event_.kind, event_.codepoint, event_.modifiers, output->status, output->consumed,
+            char code_buf[24]{};
+            trace("core session=%p ime=%d kind=%u code=%s mods=%u status=%u consumed=%u preedit_bytes=%zu commit_bytes=%zu choices=%zu composition=%d sensitive=%d core_ms=%llu",
+                current, service_->ime_on_ ? 1 : 0, event_.kind, diag_code(event_.codepoint, code_buf), event_.modifiers,
+                output->status, output->consumed,
                 std::strlen(output->preedit), std::strlen(output->commit), output->candidate_count, current->composition ? 1 : 0,
                 sensitive_ ? 1 : 0,
                 static_cast<unsigned long long>(GetTickCount64() - started));
@@ -437,7 +472,7 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
                     if (SUCCEEDED(hr)) {
                         hr = kakiume_write_composition_text(range.Get(), cookie, preedit);
                         if (SUCCEEDED(hr)) host_changed = true;
-                        if (SUCCEEDED(hr) && trace_enabled()) {
+                        if (SUCCEEDED(hr) && explicit_trace_enabled()) {
                             // Diagnostic only (reads the host synchronously; text is never recorded).
                             wchar_t back[512]{};
                             ULONG got = 0;
@@ -467,7 +502,7 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
             service_->open_registration(current->core);
             kakiume_result_destroy(output);
             if (FAILED(hr)) {
-                trace("edit_failed session=%p hr=%08lx host_changed=%d ms=%llu", current,
+                trace_err("edit_failed session=%p hr=%08lx host_changed=%d ms=%llu", current,
                     static_cast<unsigned long>(hr), host_changed ? 1 : 0,
                     static_cast<unsigned long long>(GetTickCount64() - started));
                 service_->abort_edit(current, cookie);
@@ -698,7 +733,7 @@ public:
         const char* surface = nullptr;
         if (!kakiume_take_registration(core, &reading, &surface)) return;
         if (!kakiume_launch_registration(g_module, wide(reading), wide(surface)))
-            trace("register_word_launch_failed error=%lu", GetLastError());
+            trace_err("register_word_launch_failed error=%lu", GetLastError());
     }
     // A question from the core (the forget_last confirmation) is shown like the
     // candidates, beside the composition or the caret, and hidden once answered.
@@ -813,7 +848,7 @@ public:
             if (FAILED(hr)) keys->UnadviseKeyEventSink(client_);
         }
         if (FAILED(hr)) {
-            trace("activate_failed service=%p hr=%08lx", this, static_cast<unsigned long>(hr));
+            trace_err("activate_failed service=%p hr=%08lx", this, static_cast<unsigned long>(hr));
             manager_.Reset(); client_ = TF_CLIENTID_NULL; return hr;
         }
         updates_class_ = L"kakiume-updates-" + std::to_wstring(reinterpret_cast<uintptr_t>(this));
@@ -824,13 +859,13 @@ public:
         if (RegisterClassW(&wc))
             updates_window_ = CreateWindowExW(0, updates_class_.c_str(), L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, g_module, this);
         if (!updates_window_) {
-            trace("activate_window_failed service=%p error=%lu", this, GetLastError());
+            trace_err("activate_window_failed service=%p error=%lu", this, GetLastError());
             Deactivate();
             return E_FAIL;
         }
         input_message_hook_ = SetWindowsHookExW(WH_GETMESSAGE, input_message_proc, g_module, GetCurrentThreadId());
         if (!input_message_hook_) {
-            trace("input_delivery_failed error=%lu", GetLastError());
+            trace_err("input_delivery_failed error=%lu", GetLastError());
             Deactivate();
             return E_FAIL;
         }
@@ -867,7 +902,7 @@ public:
         g_input_services.erase(std::remove(g_input_services.begin(),g_input_services.end(),this),g_input_services.end());
         if (input_message_hook_) {
             if (UnhookWindowsHookEx(input_message_hook_)) InterlockedDecrement(&g_locks);
-            else trace("input_unhook_failed error=%lu", GetLastError()); // Keep DLL pinned on failure.
+            else trace_warn("input_unhook_failed error=%lu", GetLastError()); // Keep DLL pinned on failure.
             input_message_hook_ = nullptr;
         }
         if (updates_window_) { KillTimer(updates_window_, 1); DestroyWindow(updates_window_); updates_window_ = nullptr; }
@@ -931,15 +966,16 @@ public:
     // Actual retrieval of a keyboard message from this UI thread. TSF test and
     // key callbacks may repeat or be skipped by hosts, so they never run Lua.
     bool native_input(MSG& message) {
-        if (!manager_ || !foreground_) { trace("native_skip reason=inactive vk=%u", static_cast<unsigned>(message.wParam)); return false; }
+        char vk_buf[24]{};
+        if (!manager_ || !foreground_) { trace("native_skip reason=inactive vk=%s", diag_vk(message.wParam, vk_buf)); return false; }
         DWORD pid = 0;
         DWORD thread = kakiume_focused_keyboard_thread(&pid);
         if (pid != GetCurrentProcessId() || thread != GetCurrentThreadId()) {
-            trace("native_skip reason=focus vk=%u", static_cast<unsigned>(message.wParam)); return false;
+            trace("native_skip reason=focus vk=%s", diag_vk(message.wParam, vk_buf)); return false;
         }
         ComPtr<ITfDocumentMgr> document; ComPtr<ITfContext> context;
         if (FAILED(manager_->GetFocus(&document)) || !document || FAILED(document->GetTop(&context)) || !context) {
-            trace("native_skip reason=document vk=%u", static_cast<unsigned>(message.wParam)); return false;
+            trace("native_skip reason=document vk=%s", diag_vk(message.wParam, vk_buf)); return false;
         }
         bool up = message.message == WM_KEYUP || message.message == WM_SYSKEYUP;
         BOOL eaten = FALSE;
@@ -972,11 +1008,15 @@ public:
         }
         kakiume_context_destroy(terminated);
         if (host_consumed) {
-            trace("key_host_consumed vk=%u", static_cast<unsigned>(vk));
+            char vk_buf[24]{};
+            trace("key_host_consumed vk=%s", diag_vk(vk, vk_buf));
             return S_OK;
         }
         bool mapped = event_for_key(vk, up, &event, flags);
-        if (!mapped) trace("key_unmapped vk=%u up=%d", static_cast<unsigned>(vk), up ? 1 : 0);
+        if (!mapped) {
+            char vk_buf[24]{};
+            trace("key_unmapped vk=%s up=%d", diag_vk(vk, vk_buf), up ? 1 : 0);
+        }
         if (up) {
             auto it = current->captured_codes.find(event.physical);
             if (it != current->captured_codes.end()) { event.codepoint = it->second; mapped = true; }
@@ -989,15 +1029,21 @@ public:
                 bool fresh = it->first == event.physical && !(flags & (1LL << 30));
                 bool released = !(GetAsyncKeyState(static_cast<int>(it->first & 0xff)) & 0x8000);
                 if (fresh || released) {
-                    trace("key_stale context=%p physical=%u code=%u fresh=%d released=%d", context,
-                        it->first, it->second, fresh ? 1 : 0, released ? 1 : 0);
+                    char phys_buf[24]{}, code_buf[24]{};
+                    trace_warn("key_stale context=%p physical=%s code=%s fresh=%d released=%d", context,
+                        diag_physical(it->first, it->second, phys_buf), diag_code(it->second, code_buf),
+                        fresh ? 1 : 0, released ? 1 : 0);
                     kakiume_cancel_physical_key(current->core, it->first);
                     it = current->captured_codes.erase(it);
                 } else ++it;
             }
         }
-        trace("key_dispatch context=%p up=%d physical=%u code=%u mods=%u", context,
-            up ? 1 : 0, event.physical, event.codepoint, event.modifiers);
+        {
+            char phys_buf[24]{}, code_buf[24]{};
+            trace("key_dispatch context=%p up=%d physical=%s code=%s mods=%u", context,
+                up ? 1 : 0, diag_physical(event.physical, event.codepoint, phys_buf),
+                diag_code(event.codepoint, code_buf), event.modifiers);
+        }
         auto input_serial = current->serial;
         Edit* edit = new (std::nothrow) Edit(this, context, event, false, input_serial);
         if (!edit) return E_OUTOFMEMORY;
@@ -1025,7 +1071,7 @@ public:
                 UINT sent = SendInput(count, edit->replay.data(), sizeof(INPUT));
                 trace("replay_sent count=%u sent=%u", count, sent);
                 if (sent != count) {
-                    trace("replay_failed sent=%u count=%u error=%lu", sent, count, GetLastError());
+                    trace_err("replay_failed sent=%u count=%u error=%lu", sent, count, GetLastError());
                     OutputDebugStringW(L"kakiume: key replay failed (possibly UIPI); input was not retried.\n");
                     // Release modifiers from any successfully injected prefix.
                     // Do not inject printable keys or retry a possibly completed shortcut.
@@ -1082,9 +1128,11 @@ static LRESULT CALLBACK input_message_proc(int code, WPARAM removed, LPARAM data
         if (kakiume_actual_key_message(code, removed, message)) {
             bool replay = kakiume_is_own_replay(static_cast<ULONG_PTR>(GetMessageExtraInfo()));
             bool up = message.message == WM_KEYUP || message.message == WM_SYSKEYUP;
-            trace("native_message vk=%u up=%d lparam=%08llx tagged=%d", static_cast<unsigned>(message.wParam), up ? 1 : 0,
-                static_cast<unsigned long long>(message.lParam) & 0xffffffffull, replay ? 1 : 0);
-            if (replay) trace("replay_bypass vk=%u up=%d", static_cast<unsigned>(message.wParam), up ? 1 : 0);
+            char vk_buf[24]{};
+            const char* vk_label = diag_vk(message.wParam, vk_buf);
+            trace("native_message vk=%s up=%d lparam=%08llx tagged=%d", vk_label, up ? 1 : 0,
+                diag_lparam(message.wParam, message.lParam), replay ? 1 : 0);
+            if (replay) trace("replay_bypass vk=%s up=%d", vk_label, up ? 1 : 0);
             else {
                 std::vector<ComPtr<Service>> services;
                 for (auto* service : g_input_services) services.emplace_back(service);

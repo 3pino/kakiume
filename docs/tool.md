@@ -20,7 +20,7 @@
 
 ## 設定ページと版
 
-設定ページは、他の 3pino のアプリと同じ部品（@3pino/app-kit-web の `SettingsField`・`UpdateSettings`）で作る。テーマ、ファイルの場所（設定ファイル・学習履歴・ユーザー辞書・辞書）、設定フォルダと settings.jsonc を開くボタン、「アプリについて」のバージョンの行。
+設定ページは、他の 3pino のアプリと同じ部品（@3pino/app-kit-web の `SettingsField`・`UpdateSettings`）で作る。テーマ、ファイルの場所（設定ファイル・学習履歴・ユーザー辞書・辞書）、設定フォルダと settings.jsonc を開くボタン、「アプリについて」のバージョンの行と「ログ」の行（[debugging.md](debugging.md)。常時記録している診断ログ・設定・IME 登録状態をまとめて **保存**・**コピー**・**ログを消去** する）。
 
 版は GitHub の Releases で管理する。Kakiume は IME 本体（コア・アドオン）とツールで 1 つの版（`0.1.0` の形）。
 

@@ -194,3 +194,27 @@ static inline DWORD kakiume_focused_keyboard_thread(DWORD* process) {
         return GetWindowThreadProcessId(gui.hwndFocus, process);
     return thread;
 }
+
+// Control, navigation, modifier and IME keys safe to identify in always-on logs;
+// letters, digits and symbols are masked so typed text and passwords never land on disk.
+static inline bool kakiume_diag_control_vk(WPARAM vk) {
+    if (vk >= VK_F1 && vk <= VK_F24) return true;
+    switch (vk) {
+    case VK_BACK: case VK_TAB: case VK_RETURN: case VK_SHIFT: case VK_CONTROL:
+    case VK_MENU: case VK_PAUSE: case VK_CAPITAL: case VK_KANA: case VK_KANJI:
+    case VK_ESCAPE: case VK_CONVERT: case VK_NONCONVERT: case VK_ACCEPT:
+    case VK_MODECHANGE: case VK_SPACE: case VK_PRIOR: case VK_NEXT: case VK_END:
+    case VK_HOME: case VK_LEFT: case VK_UP: case VK_RIGHT: case VK_DOWN:
+    case VK_INSERT: case VK_DELETE: case VK_LWIN: case VK_RWIN: case VK_APPS:
+    case VK_NUMLOCK: case VK_SCROLL: case VK_LSHIFT: case VK_RSHIFT:
+    case VK_LCONTROL: case VK_RCONTROL: case VK_LMENU: case VK_RMENU:
+    case 0xF3: case 0xF4: case VK_PROCESSKEY:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static inline bool kakiume_diag_control_code(uint32_t code) {
+    return code == ' ' || code < 0x20u || code >= 0x110000u;
+}

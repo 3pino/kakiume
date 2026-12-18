@@ -1,6 +1,8 @@
 // fcitx5 input method engine for kakiume. All conversion logic lives in the Rust
 // core (C ABI, include/kakiume.h); this file only translates between fcitx5 and it.
 #include <dlfcn.h>
+#include <cstdarg>
+#include <cstdio>
 #include <string.h>
 #include <unistd.h>
 #include <time.h>
@@ -37,6 +39,27 @@ FCITX_DEFINE_LOG_CATEGORY(kakiume_log, "kakiume");
 #define KAKIUME_ERROR() FCITX_LOGC(kakiume_log, Error)
 // Debug logs never contain typed text or preedit contents, only codes and sizes.
 #define KAKIUME_DEBUG() FCITX_LOGC(kakiume_log, Debug)
+
+void diag_log(uint32_t level, const char* format, ...) {
+    char msg[512]{};
+    va_list args;
+    va_start(args, format);
+    int n = std::vsnprintf(msg, sizeof(msg), format, args);
+    va_end(args);
+    if (n > 0) kakiume_diag_log(level, msg);
+}
+
+bool diag_control_code(uint32_t code) {
+    return code == ' ' || code < 0x20u || code >= 0x110000u;
+}
+
+const char* diag_code(uint32_t code, char (&buf)[24]) {
+    if (diag_control_code(code)) {
+        std::snprintf(buf, sizeof(buf), "%u", static_cast<unsigned>(code));
+        return buf;
+    }
+    return "char";
+}
 
 constexpr uint64_t kPollIntervalUs = 16000; // Same cadence as the Windows adapter.
 constexpr int kPageSize = 10;
@@ -112,7 +135,11 @@ public:
         instance_->userInterfaceManager().registerAction("kakiume-mode", &mode_action_);
         // Keeps the shared worker and model alive while no input context exists.
         keepalive_ = kakiume_context_create();
-        if (!keepalive_) KAKIUME_ERROR() << "settings error: " << kakiume_last_error();
+        if (!keepalive_) {
+            const char* err = kakiume_last_error();
+            KAKIUME_ERROR() << "settings error: " << err;
+            diag_log(KAKIUME_LOG_ERROR, "settings error: %s", err ? err : "");
+        }
         else if (ResultPtr warmup{kakiume_set_ime_enabled(keepalive_, 1)}) {}
     }
     ~KakiumeEngine() override {
@@ -124,6 +151,7 @@ public:
         auto* ic = event.inputContext();
         ic->statusArea().addAction(fcitx::StatusGroup::InputMethod, &mode_action_);
         update_mode(ic, ic->propertyFor(&factory_));
+        diag_log(KAKIUME_LOG_INFO, "activate enabled=%d", ic->propertyFor(&factory_)->enabled ? 1 : 0);
     }
 
     // The tray shows the mode as the logo (hiragana / direct input); the text stays for the label-only UIs.
@@ -148,10 +176,24 @@ public:
                                                flags.test(fcitx::CapabilityFlag::Sensitive));
         ResultPtr result(kakiume_handle_physical_key(state->core, &input));
         if (!result) {
-            KAKIUME_ERROR() << "key dispatch failed: " << kakiume_last_error();
+            const char* err = kakiume_last_error();
+            KAKIUME_ERROR() << "key dispatch failed: " << err;
+            diag_log(KAKIUME_LOG_ERROR, "key dispatch failed: %s", err ? err : "");
             return;
         }
         bool consumed = result->consumed != 0 && result->status == 0;
+        char code_buf[24]{};
+        char phys_buf[24]{};
+        const char* code_str = diag_code(input.codepoint, code_buf);
+        const char* phys_str = diag_code(input.codepoint, phys_buf);
+        if (diag_control_code(input.codepoint)) {
+            std::snprintf(phys_buf, sizeof(phys_buf), "%u", static_cast<unsigned>(input.physical));
+            phys_str = phys_buf;
+        }
+        diag_log(KAKIUME_LOG_INFO,
+                 "key ime=%d kind=%u code=%s mods=%u physical=%s status=%u consumed=%d preedit_bytes=%zu commit_bytes=%zu candidates=%zu",
+                 state->enabled ? 1 : 0, input.kind, code_str, input.modifiers, phys_str,
+                 result->status, int(result->consumed), strlen(result->preedit), strlen(result->commit), result->candidate_count);
         KAKIUME_DEBUG() << "key kind=" << input.kind << " code=" << input.codepoint << " mods=" << input.modifiers
                         << " physical=" << input.physical << " status=" << result->status
                         << " consumed=" << int(result->consumed) << " preedit_bytes=" << strlen(result->preedit)
@@ -189,7 +231,11 @@ private:
     bool ensure_core(KakiumeState* state) {
         if (state->core) return true;
         state->core = kakiume_context_create();
-        if (!state->core) KAKIUME_ERROR() << "cannot create context: " << kakiume_last_error();
+        if (!state->core) {
+            const char* err = kakiume_last_error();
+            KAKIUME_ERROR() << "cannot create context: " << err;
+            diag_log(KAKIUME_LOG_ERROR, "cannot create context: %s", err ? err : "");
+        }
         else if (!state->enabled) {
             ResultPtr off(kakiume_set_ime_enabled(state->core, 0)); // Nothing to commit yet.
         }
@@ -270,12 +316,16 @@ private:
             if (forward.physical == 0) { // A key the core made up (chord layouts' Enter/Tab).
                 fcitx::Key key = kakiume_virtual_key(forward.codepoint, forward.modifiers);
                 if (key.isValid()) ic->forwardKey(key, forward.kind == KAKIUME_KEY_UP);
-                else KAKIUME_ERROR() << "no key for virtual code " << forward.codepoint;
+                else {
+                    KAKIUME_ERROR() << "no key for virtual code " << forward.codepoint;
+                    diag_log(KAKIUME_LOG_WARN, "no key for virtual code %u", forward.codepoint);
+                }
                 continue;
             }
             auto it = state->captured.find(forward.physical);
             if (it == state->captured.end()) {
                 KAKIUME_ERROR() << "forward for unknown key token " << forward.physical;
+                diag_log(KAKIUME_LOG_WARN, "forward for unknown key token");
                 continue;
             }
             fcitx::Key base = it->second;

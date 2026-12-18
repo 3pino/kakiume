@@ -16,6 +16,7 @@
   import { theme, parseTheme } from '../lib/theme.svelte';
   import { ui } from '../lib/ui.svelte';
   import { updater } from '../lib/updater.svelte';
+  import DiagnosticsSettings from './DiagnosticsSettings.svelte';
 
   const found = $derived(paths());
   const none = '（無効）';
@@ -91,5 +92,6 @@
       <div class="setting-row-name">Kakiume ツール</div>
     </div>
     <UpdateSettings {updater} appName="Kakiume" notify={(text) => ui.toast(text)} />
+    <DiagnosticsSettings />
   </Section>
 </Page>
