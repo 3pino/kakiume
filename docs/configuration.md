@@ -42,6 +42,8 @@ Linux で fcitx5 を再起動する方法は環境による。
 
 `keyevent = "keyevent.lua"` で制御スクリプトを指定する。通常文字の表は `romaji.tsv` のまま継続する。新スクリプトには引数なしの `keyevent()` を定義し、必要なら `before_bindings()` / `after_bindings()` を追加する。キーの割り当てはスクリプトではなく `bindings.tsv`（`settings.jsonc` の `bindings`）に書く。省略時は標準の割り当てを使う。スクリプトに Lua の `bindings` を書くとエラーになる。
 
+`modifiers_policy` は、Ctrl・Alt・Win・Shift の扱い（`"hold"` が既定、`"pass"`）。`"pass"` は、押した時点で修飾キーをアプリへ渡し、bindings に無い Ctrl・Alt・Win 付きのキー（Ctrl+W など）をそのままアプリへ渡す。詳しくは [keyevent.md](keyevent.md)。
+
 仕様・操作関数・配送・リピート・制限は **[keyevent.md](keyevent.md)** を参照。標準は [`examples/keyevent.lua`](../examples/keyevent.lua)、モードの例は [`examples/macros2.lua`](../examples/macros2.lua)。
 
 ## 同時押しレイアウト（メジロ式）

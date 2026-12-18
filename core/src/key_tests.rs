@@ -7,17 +7,23 @@ fn script(source: &str) -> KakiumeContext {
 }
 // The same with these key assignments (the text of a bindings.tsv; empty for none) instead of the standard ones.
 fn keyed(keys: &str, source: &str) -> KakiumeContext {
-    build(Some(keys), source, None)
+    build(Some(keys), source, None, false)
+}
+// `"modifiers_policy": "pass"` in settings.jsonc.
+fn keyed_pass(keys: &str, source: &str) -> KakiumeContext {
+    build(Some(keys), source, None, true)
 }
 fn script_with(source: &str, dictionary: Option<crate::dictionary::Dictionary>) -> KakiumeContext {
-    build(None, source, dictionary)
+    build(None, source, dictionary, false)
 }
 fn build(
     keys: Option<&str>,
     source: &str,
     dictionary: Option<crate::dictionary::Dictionary>,
+    modifiers_pass: bool,
 ) -> KakiumeContext {
     let mut s = config::test_settings().unwrap();
+    s.modifiers_pass = modifiers_pass;
     if let Some(keys) = keys {
         s.bindings = crate::bindings_tsv::parse(keys, "test bindings").unwrap();
     }
@@ -1079,11 +1085,10 @@ fn drain_live(c: &mut KakiumeContext) {
 fn script_modifiers_policy_pass_hands_ctrl_shortcuts_to_the_host_without_a_replay() {
     // Ctrl>Delete makes Ctrl a possible prefix. Held back, Ctrl+W is replayed behind the
     // modifier, which some hosts (fcitx5 on Wayland) turn into a bare W.
-    for (script, replayed) in [
-        ("function keyevent() default() end", true),
-        ("modifiers_policy = \"pass\"\nfunction keyevent() default() end", false),
-    ] {
-        let mut c = keyed("input Ctrl>Delete forget_last", script);
+    for (pass, replayed) in [(false, true), (true, false)] {
+        let script = "function keyevent() default() end";
+        let keys = "input Ctrl>Delete forget_last";
+        let mut c = if pass { keyed_pass(keys, script) } else { keyed(keys, script) };
         assert_eq!(c.keyboard.hold_modifiers, replayed);
         down(&mut c, config::LCTRL_KEY);
         let w = event(&mut c, KEY_DOWN, b'W' as u32, config::CTRL);
@@ -1096,14 +1101,6 @@ fn script_modifiers_policy_pass_hands_ctrl_shortcuts_to_the_host_without_a_repla
         event(&mut c, KEY_UP, config::DELETE_KEY, config::CTRL);
         up(&mut c, config::LCTRL_KEY);
     }
-}
-#[test]
-fn script_modifiers_policy_must_be_pass_or_hold() {
-    let def = KeyScript {
-        source: Arc::from(&b"modifiers_policy = \"x\""[..]),
-        source_name: "t.lua".into(),
-    };
-    assert!(keyscript::Runtime::load(&def).is_err());
 }
 #[test]
 fn two_plain_keys_in_order_fire_when_the_second_is_released_not_the_first() {

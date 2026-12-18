@@ -561,6 +561,9 @@ pub struct Settings {
     pub ignore: Vec<u32>,
     /// Plain keys run when pressed instead of when released (`trigger = "press"`).
     pub trigger_on_press: bool,
+    /// `modifiers_policy = "pass"` in settings.jsonc: modifier keys reach the application at once
+    /// and OS shortcuts (Ctrl+W) are not replayed. `false` (`"hold"`) holds a possible prefix back.
+    pub modifiers_pass: bool,
     pub dictionary: Option<Dictionary>,
     pub(crate) dictionary_loader: Option<Arc<LazyDictionary>>,
     pub conversion: crate::neural::Options,
@@ -3152,6 +3155,11 @@ fn load_with_options(
         result.dictionary = plan.load()?;
     }
     reject_macros(&settings)?;
+    result.modifiers_pass = match field_string(&settings, "modifiers_policy")?.as_deref() {
+        None | Some("hold") => false,
+        Some("pass") => true,
+        Some(_) => return Err("modifiers_policy must be \"pass\" or \"hold\"".into()),
+    };
     if let Some(file) = field_string(&settings, "keyevent")? {
         let file = resolve(&file, base)?;
         let script = KeyScript {
@@ -3935,6 +3943,18 @@ mod tests {
         assert!(load(&path, false)
             .unwrap_err()
             .contains("instruction limit"));
+        for (text, pass) in [
+            ("", false),
+            (", \"modifiers_policy\": \"hold\"", false),
+            (", \"modifiers_policy\": \"pass\"", true),
+        ] {
+            fs::write(&path, format!("{{\"romaji\": \"empty.tsv\"{text}}}")).unwrap();
+            assert_eq!(load(&path, false).unwrap().modifiers_pass, pass, "{text}");
+        }
+        for text in ["\"x\"", "true"] {
+            fs::write(&path, format!("{{\"romaji\": \"empty.tsv\", \"modifiers_policy\": {text}}}")).unwrap();
+            assert!(load(&path, false).unwrap_err().contains("modifiers_policy"), "{text}");
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 

@@ -79,7 +79,6 @@ pub(crate) struct Runtime {
     passthrough: Option<Vec<u32>>,
     ignore: Option<Vec<u32>>,
     trigger_on_press: Option<bool>,
-    modifiers_pass: Option<bool>,
     name: String,
 }
 fn argument(mut args: MultiValue) -> mlua::Result<Value> {
@@ -268,14 +267,12 @@ impl Runtime {
             let passthrough = Self::parse_key_list(&lua, "passthrough")?;
             let ignore = Self::parse_key_list(&lua, "ignore")?;
             let trigger_on_press = Self::parse_trigger(&lua)?;
-            let modifiers_pass = Self::parse_modifiers(&lua)?;
             Ok(Self {
                 lua,
                 queue,
                 passthrough,
                 ignore,
                 trigger_on_press,
-                modifiers_pass,
                 name: script.source_name.clone(),
             })
         };
@@ -295,20 +292,6 @@ impl Runtime {
             _ => Err(mlua::Error::runtime(
                 "trigger must be \"press\" or \"release\"",
             )),
-        }
-    }
-    // `modifiers_policy = "pass"` starts with modifier keys delivered at once; "hold" (the default)
-    // holds back a possible prefix until the next key decides.
-    fn parse_modifiers(lua: &Lua) -> mlua::Result<Option<bool>> {
-        let invalid = || mlua::Error::runtime("modifiers_policy must be \"pass\" or \"hold\"");
-        match lua.globals().raw_get::<Value>("modifiers_policy")? {
-            Value::Nil => Ok(None),
-            Value::String(text) => match &*text.to_str()? {
-                "pass" => Ok(Some(true)),
-                "hold" => Ok(Some(false)),
-                _ => Err(invalid()),
-            },
-            _ => Err(invalid()),
         }
     }
     // A list of main-key names (`passthrough`, `ignore`). Modifiers are not allowed:
@@ -364,9 +347,6 @@ impl Runtime {
     }
     pub fn trigger_on_press(&self) -> Option<bool> {
         self.trigger_on_press
-    }
-    pub fn modifiers_pass(&self) -> Option<bool> {
-        self.modifiers_pass
     }
     pub fn begin(&mut self) -> Result<(), String> {
         self.queue.borrow_mut().used = 0;

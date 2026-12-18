@@ -21,6 +21,6 @@ end
 -- function after_bindings() end
 --
 -- 配送方針の初期値は modifiers_hold、IMEオン／オフとの自動連動なし。
--- 初期値は、スクリプトの先頭に modifiers_policy = "pass" と書いて変えられる（Ctrl+W などの OS のショートカットを、
+-- 初期値は、settings.jsonc に "modifiers_policy": "pass" と書いて変えられる（Ctrl+W などの OS のショートカットを、
 -- そのままアプリへ渡す。再送で修飾キーが落ちるホスト（fcitx5 の Wayland）向け）。
 -- imeoff 入力ではLuaフックを呼ばない。配送方針の変更はbindings.tsvでも指定できる。

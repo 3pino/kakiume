@@ -379,7 +379,9 @@ command("modifiers_hold")
 `hold` 時: Ctrl キーなどを押した直後はアプリに伝えず、もし bindings が拾わないと気づいたときにのみ、まとめて伝える。
   メリット: bindingsが発動したとき、Ctrl 単押しで発動する機能を、アプリが発動しなくなる。
 
-スクリプトに `modifiers_policy = "pass"` と書くと、初期値を `pass` にする（既定は `"hold"`）。`pass` のあいだは、bindings に無い OS のショートカット（Ctrl・Alt・Win を押しながらのキー。Ctrl+W など）を、コアが捕まえず、押した時点でアプリへそのまま渡す（`before_bindings()` / `keyevent()` は呼ばない）。`hold` では、捕まえたあとに再送するので、再送で修飾キーが落ちるホスト（fcitx5 の Wayland で、Ctrl+W が W だけになる）がある。そのときは `pass` にする。
+`settings.jsonc` に `"modifiers_policy": "pass"` と書くと、初期値を `pass` にする（既定は `"hold"`。Lua には書かない）。`pass` のあいだは、bindings に無い OS のショートカット（Ctrl・Alt・Win を押しながらのキー。Ctrl+W など）を、コアが捕まえず、押した時点でアプリへそのまま渡す（`before_bindings()` / `keyevent()` は呼ばない）。`hold` では、捕まえたあとに再送するので、再送で修飾キーが落ちるホスト（fcitx5 の Wayland で、Ctrl+W が W だけになる）がある。そのときは `pass` にする。
+
+Windows では、Chromium 系のアプリ（Edge、Orca など）で、`hold` のとき Ctrl+Shift+N などのアプリ本体のショートカットが効かないことを確認している（`pass` では効く）。一方、Windows で `pass` にするとホットキーが効かなくなる報告があり、原因を調べている（Edge・VS Code・WinForms では再現していない）。
 
 アダプタ実装用のC APIは [architecture.md](architecture.md#アダプタの入力配送) を参照。
 
