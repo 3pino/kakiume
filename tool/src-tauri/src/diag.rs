@@ -417,18 +417,23 @@ pub fn diag_export(
     })
 }
 
-#[tauri::command]
-pub fn diag_open_export(exported: State<ExportedLog>, path: String) -> Result<(), String> {
+fn export_folder_for_path<'a>(exported: &'a Option<PathBuf>, path: &str) -> Result<&'a Path, String> {
     let saved = exported
-        .0
-        .lock()
-        .map_err(|e| e.to_string())?
-        .clone()
+        .as_deref()
         .ok_or_else(|| "保存したログが見つかりません".to_owned())?;
-    if saved != Path::new(&path) {
+    if saved != Path::new(path) {
         return Err("保存したログ以外のファイルは開けません".to_owned());
     }
-    crate::commands::open_path_in_os(&saved, true)
+    saved
+        .parent()
+        .ok_or_else(|| "保存フォルダが見つかりません".to_owned())
+}
+
+#[tauri::command]
+pub fn diag_open_export(exported: State<ExportedLog>, path: String) -> Result<(), String> {
+    let guard = exported.0.lock().map_err(|e| e.to_string())?;
+    let dir = export_folder_for_path(&guard, &path)?;
+    crate::commands::open_path_in_os(dir, false)
 }
 
 #[tauri::command]
@@ -487,5 +492,14 @@ mod tests {
         let cleared = build_report("0.11.4", &files).unwrap();
         assert!(cleared.contains("（ログはまだありません）"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn export_folder_for_path_returns_parent_directory() {
+        let saved = Some(PathBuf::from("/tmp/downloads/kakiume-log.txt"));
+        let dir = export_folder_for_path(&saved, "/tmp/downloads/kakiume-log.txt").unwrap();
+        assert_eq!(dir, Path::new("/tmp/downloads"));
+        assert!(export_folder_for_path(&saved, "/tmp/other.txt").is_err());
+        assert!(export_folder_for_path(&None, "/tmp/downloads/kakiume-log.txt").is_err());
     }
 }

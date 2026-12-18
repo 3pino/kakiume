@@ -49,9 +49,10 @@ function button(selector: string) {
 }
 
 describe('診断ログの設定行', () => {
-  it('「ログ」行で保存・コピー・消去ボタンを表示する', () => {
+  it('「ログ」行で保存・コピー・消去ボタンを表示し、説明文を出さない', () => {
     render();
     expect(document.querySelector('.setting-row-name')?.textContent).toBe('ログ');
+    expect(document.querySelector('.setting-row-description')).toBeNull();
     expect(button('.diagnostics-send').textContent?.trim()).toBe('保存');
     expect(button('.diagnostics-copy').textContent?.trim()).toBe('コピー');
     const clear = button('.diagnostics-clear');
@@ -60,7 +61,7 @@ describe('診断ログの設定行', () => {
     expect(clear.querySelector('svg')).not.toBeNull();
   });
 
-  it('保存中は操作を無効にし、完了後に通知と開くアクションを出す', async () => {
+  it('保存中は操作を無効にし、完了後に保存フォルダを開いて通知を出す', async () => {
     let finish!: (value: { path: string; name: string }) => void;
     h.exportLog.mockImplementationOnce(
       () => new Promise<{ path: string; name: string }>((resolve) => {
@@ -73,6 +74,7 @@ describe('診断ログの設定行', () => {
     flushSync();
     expect([...document.querySelectorAll('button')].every((b) => b.disabled)).toBe(true);
     finish({ path: '/tmp/kakiume-log-1.txt', name: 'kakiume-log-1.txt' });
+    await vi.waitFor(() => expect(h.openExport).toHaveBeenCalledWith('/tmp/kakiume-log-1.txt'));
     await vi.waitFor(() => expect(h.toast).toHaveBeenCalledTimes(1));
     expect(h.toast).toHaveBeenCalledWith(
       'kakiume-log-1.txt を保存しました',

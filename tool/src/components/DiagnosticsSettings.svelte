@@ -26,6 +26,7 @@
   function save() {
     void run(async () => {
       const saved = await api.diagExport();
+      await api.diagOpenExport(saved.path).catch((e) => ui.toast(`保存フォルダを開けませんでした: ${errorText(e)}`, 'error'));
       ui.toast(`${saved.name} を保存しました`, 'info', {
         label: '開く',
         run: () => void api.diagOpenExport(saved.path).catch((e) => ui.toast(errorText(e), 'error')),
@@ -61,10 +62,7 @@
   }
 </script>
 
-<SettingRow
-  name="ログ"
-  description="キー配列や状態の動作ログを常に記録します（入力した文字や確定文字列は記録しません）。"
->
+<SettingRow name="ログ">
   {#snippet control()}
     <div class="diagnostics-actions">
       <Button class="diagnostics-send" variant="primary" icon={Download} disabled={busy} onclick={save}>保存</Button>
