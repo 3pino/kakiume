@@ -12,6 +12,7 @@
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Modal from '@3pino/ui-kit-web/Modal.svelte';
   import NavBar, { type NavBarItem } from '@3pino/ui-kit-web/NavBar.svelte';
+  import { watchTabSlide } from '@3pino/ui-kit-web/slide.svelte';
   import { isBackKey, startBackNav, type BackNav } from '@3pino/app-kit-web/core/backNav';
   import { startContextMenuGuard } from '@3pino/app-kit-web/core/contextMenu';
   import { isTauri } from '@3pino/app-kit-web/core/platform';
@@ -53,6 +54,14 @@
     { id: 'conversion', label: '変換', icon: Sparkles },
     { id: 'settings', label: '設定', icon: Settings, alert: showUpdateBadge(updater.state) ? UPDATE_BADGE_LABEL : null },
   ]);
+
+  let mainEl = $state<HTMLElement>();
+  watchTabSlide({
+    host: () => mainEl,
+    tab: () => page,
+    order: () => items.map((i) => i.id),
+    vertical: () => true,
+  });
 
   onMount(() => {
     // 右クリックの WebView の既定のメニューは出さない。拡大（Ctrl+ホイールなど）は止める
@@ -173,7 +182,7 @@
   <Register reading={start.register.reading} surface={start.register.surface} />
 {:else if start}
   <div class="shell">
-    <main class="shell-main">
+    <main class="shell-main" bind:this={mainEl}>
       {#if page === 'history'}
         <HistoryPage />
       {:else if page === 'dictionary'}

@@ -4,9 +4,9 @@
   import Download from '@lucide/svelte/icons/download';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
   import Save from '@lucide/svelte/icons/save';
-  import Settings from '@lucide/svelte/icons/settings';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
+  import { watchSubSlide } from '@3pino/ui-kit-web/slide.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SegmentedButton from '@3pino/ui-kit-web/SegmentedButton.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
@@ -24,6 +24,7 @@
 
   type Subpage = 'main' | 'extra' | 'custom';
   let { subpage = $bindable<Subpage>('main') }: { subpage?: Subpage } = $props();
+  watchSubSlide(() => subpage, (s) => (s === 'main' ? 0 : 1));
 
   const BACKEND_OPTIONS = [
     { value: 'zenz', label: 'zenz' },
@@ -219,17 +220,9 @@
       </div>
     {/if}
 
-    <SettingRow name="追加辞書" description={extraSummary()} onclick={() => (subpage = 'extra')}>
-      {#snippet control()}
-        <span class="settings-operation-icon" aria-hidden="true"><Settings size={18} /></span>
-      {/snippet}
-    </SettingRow>
+    <SettingRow name="追加辞書" description={extraSummary()} onclick={() => (subpage = 'extra')} />
 
-    <SettingRow name="カスタム追加辞書" description={customSummary()} onclick={() => (subpage = 'custom')}>
-      {#snippet control()}
-        <span class="settings-operation-icon" aria-hidden="true"><Settings size={18} /></span>
-      {/snippet}
-    </SettingRow>
+    <SettingRow name="カスタム追加辞書" description={customSummary()} onclick={() => (subpage = 'custom')} />
 
     {#if conversion.saving && conversion.installing}
       <div class="progress-box">
@@ -459,10 +452,6 @@
 {/if}
 
 <style>
-  .settings-operation-icon {
-    display: flex;
-    color: var(--text-muted);
-  }
   .conv-alerts {
     display: flex;
     flex-direction: column;
