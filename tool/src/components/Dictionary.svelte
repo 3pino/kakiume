@@ -25,6 +25,18 @@
     document.querySelector<HTMLInputElement>(`[data-key="${last.key}"] input`)?.focus();
   }
 
+  // 一番下の行の入力欄で Enter を押したら、行を足す（空の行では足さない）
+  function onRowKey(e: KeyboardEvent, r: Row) {
+    if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
+    // 日本語入力の変換中の Enter は、確定の操作
+    if (e.isComposing || e.keyCode === 229) return;
+    if (!(e.target instanceof HTMLInputElement)) return;
+    if (dictionary.visible[dictionary.visible.length - 1]?.key !== r.key) return;
+    e.preventDefault();
+    if (r.word.reading === '' && r.word.surface === '' && r.word.comment === '') return;
+    void add();
+  }
+
   onMount(() => {
     void dictionary.load();
     void dictionary.loadPos();
@@ -76,7 +88,8 @@
           <VirtualList bind:this={list} items={dictionary.visible} rowHeight={34} key={(r) => r.key}>
             {#snippet row(r)}
               {@const bad = dictionary.problems.has(r.key)}
-              <div class="table-row dictionary-columns" data-key={r.key}>
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
+              <div class="table-row dictionary-columns" data-key={r.key} onkeydown={(e) => onRowKey(e, r)}>
                 <input class="input" bind:value={r.word.reading} oninput={() => dictionary.check()} aria-label="読み" aria-invalid={bad || undefined} />
                 <input class="input" bind:value={r.word.surface} oninput={() => dictionary.check()} aria-label="表記" aria-invalid={bad || undefined} />
                 <select class="select" bind:value={r.word.pos} onchange={() => dictionary.check()} aria-label="品詞">
