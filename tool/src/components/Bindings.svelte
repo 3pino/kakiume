@@ -183,7 +183,7 @@
 
   {#if bindings.disabled}
     <div class="page-notes bind-disabled">
-      <p class="empty">
+      <p class="page-empty">
         いまは標準の割り当てを使っています（settings.jsonc に bindings の指定がありません）。自分の割り当てにするには、標準の割り当てから bindings.tsv を作って、編集できるようにします。
       </p>
       <div class="bind-disabled-action">

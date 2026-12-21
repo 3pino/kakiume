@@ -291,7 +291,7 @@
 
   {#if symbols.disabled}
     <div class="page-notes sym-disabled">
-      <p class="empty">
+      <p class="page-empty">
         settings.jsonc で記号入力（symbols）が無効になっています。有効にすると、標準の symbols.tsv を使って記号・括弧の変換と自動カーソル移動が使えます。
       </p>
       <div class="sym-disabled-action">

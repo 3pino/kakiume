@@ -3,6 +3,7 @@
 @import '@3pino/design-system';
 /* UI の文字は選択させない（入力欄の中身と、`.selectable` を付けたものだけ選べる） */
 @import '@3pino/design-system/no-select.css';
+@import '@3pino/design-system/parts.css';
 
 /* アプリの色味（アイコンの package.json の icons の --hue・scripts/make-ime-icons.mjs の HUE と同じ値にする） */
 :root {
@@ -48,11 +49,8 @@
   display: flex;
   flex-direction: column;
 }
-.grow {
-  flex: 1;
-  min-width: 0;
-}
-.empty {
+/* 表の画面の「まだありません」。余白をとって中央に置く（parts.css の .empty は、余白なしで左寄せ） */
+.page-empty {
   margin: var(--space-8) 0;
   text-align: center;
   color: var(--text-muted);

@@ -1000,7 +1000,7 @@
 
   {#if romaji.disabled}
     <div class="page-notes">
-      <p class="empty">settings.jsonc に "romaji": "romaji.tsv" の指定がありません（docs/romaji.md）。</p>
+      <p class="page-empty">settings.jsonc に "romaji": "romaji.tsv" の指定がありません（docs/romaji.md）。</p>
     </div>
   {:else}
     <!-- スクロールしない上の部分だけに色を付ける（規則のカードはページの地の上に置く） -->
@@ -1079,7 +1079,7 @@
             {@render groupView(group, index)}
           {/each}
           {#if romaji.loaded && romaji.ruleCount === 0}
-            <p class="empty">規則はまだありません。</p>
+            <p class="page-empty">規則はまだありません。</p>
           {/if}
           {#if !filtering}
             {@const addGroupId = cellId(ADD_GROUP)}

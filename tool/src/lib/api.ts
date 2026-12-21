@@ -232,7 +232,6 @@ export const api = {
   diagExport: () => invoke<DiagExport>('diag_export'),
   diagOpenExport: (path: string) => invoke<void>('diag_open_export', { path }),
   diagClear: () => invoke<void>('diag_clear'),
-  openDevtools: () => invoke<void>('open_devtools'),
   quit: () => invoke<void>('quit'),
 };
 

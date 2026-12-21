@@ -13,11 +13,9 @@
   import Modal from '@3pino/ui-kit-web/Modal.svelte';
   import NavBar, { type NavBarItem } from '@3pino/ui-kit-web/NavBar.svelte';
   import { watchTabSlide } from '@3pino/ui-kit-web/slide.svelte';
-  import { isBackKey, startBackNav, type BackNav } from '@3pino/app-kit-web/core/backNav';
-  import { startContextMenuGuard } from '@3pino/app-kit-web/core/contextMenu';
   import { isTauri } from '@3pino/app-kit-web/core/platform';
-  import { startZoomGuard } from '@3pino/app-kit-web/core/viewport';
-  import { showUpdateBadge, startUpdateWatch, UPDATE_BADGE_LABEL } from '@3pino/app-kit-web/updater';
+  import { startAppShell } from '@3pino/app-kit-web/shell';
+  import { showUpdateBadge, UPDATE_BADGE_LABEL } from '@3pino/app-kit-web/updater';
   import ConfirmDialog from '@3pino/app-kit-web/shell/ConfirmDialog.svelte';
   import Toasts from '@3pino/app-kit-web/shell/Toasts.svelte';
   import { api, errorText, type Page, type Start } from './lib/api';
@@ -42,8 +40,6 @@
   let failure = $state<string | null>(null);
   let page = $state<Page>('history');
   let conversionSub = $state<'main' | 'extra' | 'custom'>('main');
-  let backNav: BackNav | undefined;
-  let stopWatch: (() => void) | undefined;
 
   const items: NavBarItem[] = $derived([
     { id: 'history', label: '学習履歴', icon: History },
@@ -63,71 +59,45 @@
     vertical: () => true,
   });
 
-  onMount(() => {
-    // 右クリックの WebView の既定のメニューは出さない。拡大（Ctrl+ホイールなど）は止める
-    const stopMenu = startContextMenuGuard();
-    const stopZoom = startZoomGuard();
-    // Ctrl+Shift+I: Web インスペクター（見えない・調べたいとき） / Alt+←: サブページから戻る
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'i') {
-        e.preventDefault();
-        void api.openDevtools();
-        return;
-      }
-      if (isBackKey(e) && page === 'conversion' && conversionSub !== 'main') {
-        e.preventDefault();
-        conversionSub = 'main';
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    backNav = startBackNav(
-      {
-        depth: () => (page === 'conversion' && conversionSub !== 'main' ? 1 : 0),
-        back: () => {
-          if (page === 'conversion' && conversionSub !== 'main') {
-            conversionSub = 'main';
-            return true;
-          }
-          return false;
-        },
+  // 画面の枠の起動（app-kit-web の startAppShell）: 右クリックのメニューと拡大を止める、Ctrl+Shift+I（Web インスペクター）、Alt+← と戻る操作でサブページから戻る、更新の確認。
+  // 更新の確認は、単語登録の小さなウィンドウでは行わない（起動の情報を読んだあとで決める）。起動時・6 時間おき・フォーカスが戻ったときに確認し、同じ版は 1 回だけ知らせる
+  startAppShell({
+    nav: {
+      depth: () => (page === 'conversion' && conversionSub !== 'main' ? 1 : 0),
+      back: () => {
+        if (page === 'conversion' && conversionSub !== 'main') {
+          conversionSub = 'main';
+          return true;
+        }
+        return false;
       },
-      history,
-      window,
-      { depthKey: 'kakiumeDepth' },
-    );
-    backNav.sync();
+    },
+    depthKey: 'kakiumeDepth',
+    backNav: 'always',
+    devtoolsF12: false,
+    update: () =>
+      start && !start.register
+        ? {
+            updater,
+            keyPrefix: 'kakiume-tool',
+            notify: (version) =>
+              ui.toast(`新しいバージョン v${version} があります`, 'info', { label: '設定を開く', run: () => (page = 'settings') }, 15_000),
+          }
+        : null,
+  });
+
+  onMount(() => {
     if (isTauri()) {
       loadStart().then(
         (s) => {
           start = s;
           page = s.page;
-          // 単語登録の小さなウィンドウでは確認しない。起動時・6 時間おき・フォーカスが戻ったときに確認し、同じ版は 1 回だけ知らせる
-          if (!s.register)
-            stopWatch = startUpdateWatch({
-              updater,
-              keyPrefix: 'kakiume-tool',
-              notify: (version) =>
-                ui.toast(`新しいバージョン v${version} があります`, 'info', { label: '設定を開く', run: () => (page = 'settings') }, 15_000),
-            });
         },
         (e) => (failure = errorText(e)),
       );
     } else {
       failure = 'Kakiume ツールは Tauri 版（Windows・Linux）でだけ動きます。';
     }
-    return () => {
-      stopMenu();
-      stopZoom();
-      window.removeEventListener('keydown', onKeyDown);
-      backNav?.stop();
-      stopWatch?.();
-    };
-  });
-
-  $effect(() => {
-    void page;
-    void conversionSub;
-    backNav?.sync();
   });
 
   // 未保存のユーザー辞書・ローマ字表の編集があるまま閉じようとしたら、確認する（単語登録のウィンドウには編集がない）
@@ -177,7 +147,7 @@
 </script>
 
 {#if failure}
-  <p class="empty">{failure}</p>
+  <p class="page-empty">{failure}</p>
 {:else if start?.register}
   <Register reading={start.register.reading} surface={start.register.surface} />
 {:else if start}

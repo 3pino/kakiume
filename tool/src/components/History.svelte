@@ -36,7 +36,7 @@
   </PanelBar>
 
   {#if history.disabled}
-    <div class="page-notes"><p class="empty">学習は無効です（settings.jsonc の learning）。</p></div>
+    <div class="page-notes"><p class="page-empty">学習は無効です（settings.jsonc の learning）。</p></div>
   {:else}
     <div class="page-head">
       <div class="page-tools">
@@ -55,7 +55,7 @@
       <div class="table">
         <div class="table-head history-columns"><span></span><span>表記</span><span>読み</span></div>
         {#if history.loaded && history.visible.length === 0}
-          <p class="empty">{history.filter ? '一致する履歴がありません。' : '履歴はまだありません。'}</p>
+          <p class="page-empty">{history.filter ? '一致する履歴がありません。' : '履歴はまだありません。'}</p>
         {:else}
           <VirtualList items={history.visible} rowHeight={28} key={(commit) => commit.id}>
             {#snippet row(commit)}

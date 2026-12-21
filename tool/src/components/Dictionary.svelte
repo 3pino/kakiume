@@ -43,7 +43,7 @@
   </PanelBar>
 
   {#if dictionary.disabled}
-    <div class="page-notes"><p class="empty">ユーザー辞書は無効です（settings.jsonc の user_dictionary）。</p></div>
+    <div class="page-notes"><p class="page-empty">ユーザー辞書は無効です（settings.jsonc の user_dictionary）。</p></div>
   {:else}
     <div class="page-head">
     <div class="page-tools">
@@ -71,7 +71,7 @@
       <div class="table">
         <div class="table-head dictionary-columns"><span>読み</span><span>表記</span><span>品詞</span><span>コメント</span><span></span></div>
         {#if dictionary.loaded && dictionary.visible.length === 0}
-          <p class="empty">{dictionary.filter ? '一致する語がありません。' : '語はまだ登録されていません。'}</p>
+          <p class="page-empty">{dictionary.filter ? '一致する語がありません。' : '語はまだ登録されていません。'}</p>
         {:else}
           <VirtualList bind:this={list} items={dictionary.visible} rowHeight={34} key={(r) => r.key}>
             {#snippet row(r)}
