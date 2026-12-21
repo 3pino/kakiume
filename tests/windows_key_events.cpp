@@ -45,6 +45,22 @@ int main() {
     assert(!kakiume_host_consumed_press(VK_PROCESSKEY,false,true));  // Composing: kakiume handles it.
     assert(!kakiume_host_consumed_press(VK_PROCESSKEY,true,false));  // Releases are never host-consumed.
     assert(!kakiume_host_consumed_press(VK_RETURN,false,false));     // Ordinary keys are unaffected.
+    {   // A held key's replayed press would be an auto-repeat: it is released first, in front of the batch.
+        KakiumeForwardEvent ctrl{KAKIUME_KEY_DOWN,KAKIUME_KEY_LCTRL,0,VK_LCONTROL|(0x1du<<8)};
+        KakiumeForwardEvent n_down{KAKIUME_KEY_DOWN,'N',0,'N'|(0x31u<<8)};
+        KakiumeForwardEvent n_up=n_down; n_up.kind=KAKIUME_KEY_UP;
+        std::vector<INPUT> replay{kakiume_replay_input(ctrl),kakiume_replay_input(n_down),kakiume_replay_input(n_up)};
+        auto fresh=kakiume_fresh_press(replay,'N',true);
+        assert(fresh.size()==4);
+        assert(fresh[0].ki.wVk=='N' && (fresh[0].ki.dwFlags & KEYEVENTF_KEYUP) && kakiume_is_own_replay(fresh[0].ki.dwExtraInfo));
+        assert(fresh[1].ki.wVk==VK_LCONTROL && !(fresh[1].ki.dwFlags & KEYEVENTF_KEYUP));
+        assert(fresh[2].ki.wVk=='N' && !(fresh[2].ki.dwFlags & KEYEVENTF_KEYUP));
+        assert(fresh[3].ki.wVk=='N' && (fresh[3].ki.dwFlags & KEYEVENTF_KEYUP));
+        assert(kakiume_fresh_press(replay,'N',false).size()==3);           // Not held: already a new press.
+        assert(kakiume_fresh_press(replay,VK_LCONTROL,true).size()==3);    // Modifiers are never released first.
+        assert(kakiume_fresh_press(replay,'M',true).size()==3);            // The pressed key is not in the batch.
+        assert(kakiume_fresh_press(replay,0,true).size()==3);
+    }
     MSG message{}; message.message=WM_KEYDOWN;
     assert(!kakiume_actual_key_message(HC_ACTION,PM_NOREMOVE,message)); // Peeks never execute input.
     assert(!kakiume_actual_key_message(-1,PM_REMOVE,message));

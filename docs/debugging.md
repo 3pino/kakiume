@@ -42,7 +42,7 @@ Kakiume は普段から `~/.kakiume/diag` に動作ログを自動で残す（�
 | `edit_done` | ホストへの編集適用成功。`host_changed` と編集セッション処理時間 `ms` |
 | `edit_failed` / `abort` | ホスト反映の失敗とセッション破棄。`hr` はHRESULT |
 | `input_delivery_ready` / `input_delivery_failed` / `input_unhook_failed` | UIスレッドの実配送フック（`WH_GETMESSAGE`）の登録・解除結果 |
-| `replay_send` / `replay_sent` | 編集ロック外の再送要求数と `SendInput` の送信数 |
+| `replay_send` / `replay_sent` | 編集ロック外の再送要求数と `SendInput` の送信数。`fresh=1` は、押したままのキーをリピートとして届かせないため、先頭にそのキーの解放を足したこと |
 | `replay_bypass` | 取り出し時に自分のタグを確認した再送キーを、コアへ戻さずホストへ渡した記録。`vk`・`up` |
 | `replay_failed` | `SendInput` の送信数不足。`sent` / `count` / Win32 `error` |
 | `composition_terminated` | ホストからの未確定入力終了通知 |

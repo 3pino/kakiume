@@ -6,6 +6,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <vector>
 #include "kakiume.h"
 
 // Tag only our own injections; never ignore other applications' synthetic input.
@@ -174,6 +175,37 @@ static inline INPUT kakiume_replay_input(const KakiumeForwardEvent& event) {
     if (event.physical & (1u << 24)) input.ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
     input.ki.dwExtraInfo = kKakiumeReplayTag;
     return input;
+}
+
+static inline bool kakiume_modifier_vk(WORD vk) {
+    switch (vk) {
+    case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT: case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL:
+    case VK_MENU: case VK_LMENU: case VK_RMENU: case VK_LWIN: case VK_RWIN:
+        return true;
+    default:
+        return false;
+    }
+}
+// A replayed press of a key the user still holds reaches the host as an auto-repeat (lParam bit 30:
+// the system already counts the key as down). Hosts drop repeated presses for shortcuts (Orca's
+// Ctrl+Shift+N, Chromium accelerators), so the key is released first and the press arrives as a new
+// one. The release goes in front of everything, so it carries no modifiers. Modifiers are left alone:
+// a lone Win release opens the Start menu, and the host reads their state from the system.
+static inline std::vector<INPUT> kakiume_fresh_press(const std::vector<INPUT>& replay, WORD vk, bool held) {
+    std::vector<INPUT> result;
+    result.reserve(replay.size() + 1);
+    if (held && vk != 0 && !kakiume_modifier_vk(vk)) {
+        for (const INPUT& input : replay) {
+            if (input.type == INPUT_KEYBOARD && input.ki.wVk == vk && !(input.ki.dwFlags & KEYEVENTF_KEYUP)) {
+                INPUT release = input;
+                release.ki.dwFlags |= KEYEVENTF_KEYUP;
+                result.push_back(release);
+                break;
+            }
+        }
+    }
+    result.insert(result.end(), replay.begin(), replay.end());
+    return result;
 }
 
 // Only an actual retrieval (PM_REMOVE) is one keyboard input. Peeks and TSF

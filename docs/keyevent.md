@@ -381,7 +381,7 @@ command("modifiers_hold")
 
 `settings.jsonc` に `"modifiers_policy": "pass"` と書くと、初期値を `pass` にする（既定は `"hold"`。Lua には書かない）。`pass` のあいだは、bindings に無い OS のショートカット（Ctrl・Alt・Win を押しながらのキー。Ctrl+W など）を、コアが捕まえず、押した時点でアプリへそのまま渡す（`before_bindings()` / `keyevent()` は呼ばない）。`hold` では、捕まえたあとに再送するので、再送で修飾キーが落ちるホスト（fcitx5 の Wayland で、Ctrl+W が W だけになる）がある。そのときは `pass` にする。
 
-Windows では、Chromium 系のアプリ（Edge、Orca など）で、`hold` のとき Ctrl+Shift+N などのアプリ本体のショートカットが効かないことを確認している（`pass` では効く）。一方、Windows で `pass` にするとホットキーが効かなくなる報告があり、原因を調べている（Edge・VS Code・WinForms では再現していない）。
+Windows の `hold` では、再送した主キーが、ユーザーが押したままのキーなので、アプリへ自動リピート（lParam のビット30）として届く。リピートの押下を無視するアプリ（Orca の Ctrl+Shift+N・Ctrl+Shift+C など、Chromium 系のショートカット）では、IMEオンのとき効かなかった（`pass` では効く）。そこで、再送の先頭にそのキーの解放を足し、主キーの押下を新しい押下として届ける。修飾キーには足さない（Win の単独の解放はスタートメニューを開くため）。OS のリピートで届くキーはそのままリピートで再送する。一方、Windows で `pass` にするとホットキーが効かなくなる報告があり、原因を調べている（Edge・VS Code・WinForms では再現していない）。
 
 アダプタ実装用のC APIは [architecture.md](architecture.md#アダプタの入力配送) を参照。
 

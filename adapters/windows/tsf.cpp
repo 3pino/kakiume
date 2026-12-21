@@ -1066,9 +1066,15 @@ public:
             DWORD foreground_thread = kakiume_focused_keyboard_thread(&foreground_process);
             if (!edit->replay.empty() && is_focused(context) && foreground_process == GetCurrentProcessId() &&
                 foreground_thread == GetCurrentThreadId()) {
-                UINT count = static_cast<UINT>(edit->replay.size());
-                trace("replay_send count=%u", count);
-                UINT sent = SendInput(count, edit->replay.data(), sizeof(INPUT));
+                // The key just pressed is still down, so its replayed press would arrive as an
+                // auto-repeat. A real auto-repeat (bit 30 of the message) stays one.
+                WORD pressed_vk = static_cast<WORD>(event.physical & 0xff);
+                bool autorepeat = (static_cast<UINT_PTR>(flags) & (1u << 30)) != 0;
+                bool held = !up && !autorepeat && (GetAsyncKeyState(pressed_vk) & 0x8000) != 0;
+                std::vector<INPUT> replay = kakiume_fresh_press(edit->replay, pressed_vk, held);
+                UINT count = static_cast<UINT>(replay.size());
+                trace("replay_send count=%u fresh=%d", count, count > edit->replay.size() ? 1 : 0);
+                UINT sent = SendInput(count, replay.data(), sizeof(INPUT));
                 trace("replay_sent count=%u sent=%u", count, sent);
                 if (sent != count) {
                     trace_err("replay_failed sent=%u count=%u error=%lu", sent, count, GetLastError());
@@ -1077,11 +1083,11 @@ public:
                     // Do not inject printable keys or retry a possibly completed shortcut.
                     std::vector<INPUT> cleanup;
                     for (UINT i = 0; i < sent; ++i) {
-                        const auto& k = edit->replay[i].ki;
+                        const auto& k = replay[i].ki;
                         if (!(k.dwFlags & KEYEVENTF_KEYUP) && (k.wVk == VK_LCONTROL || k.wVk == VK_RCONTROL ||
                             k.wVk == VK_LSHIFT || k.wVk == VK_RSHIFT || k.wVk == VK_LMENU || k.wVk == VK_RMENU ||
                             k.wVk == VK_LWIN || k.wVk == VK_RWIN)) {
-                            INPUT release = edit->replay[i]; release.ki.dwFlags |= KEYEVENTF_KEYUP; cleanup.push_back(release);
+                            INPUT release = replay[i]; release.ki.dwFlags |= KEYEVENTF_KEYUP; cleanup.push_back(release);
                         }
                     }
                     if (!cleanup.empty()) SendInput(static_cast<UINT>(cleanup.size()), cleanup.data(), sizeof(INPUT));
