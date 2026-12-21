@@ -2,7 +2,7 @@
 
 Kakiume の開発・リリースの手順です。利用の説明は [README.md](README.md) にあります。
 
-構成は 3 つです（詳しくは [docs/architecture.md](docs/architecture.md)）。
+構成は 3 つです（詳しくは [development/architecture.md](development/architecture.md)）。
 
 | 場所 | 中身 |
 | --- | --- |
@@ -54,7 +54,7 @@ git commit -am "v0.2.0" && git push
 git tag -a v0.2.0 -m "..." && git push origin v0.2.0
 ```
 
-配布物・署名・ほかのアプリとの違い（AppImage と Android が無い、など）は [docs/release.md](docs/release.md)。共通の流れは [3pino/works の docs/release.md](https://github.com/3pino/works/blob/main/docs/release.md)。
+配布物・署名・ほかのアプリとの違い（AppImage と Android が無い、など）は [development/release.md](development/release.md)。共通の流れは [3pino/works の docs/release.md](https://github.com/3pino/works/blob/main/docs/release.md)。
 
 ## 文書
 

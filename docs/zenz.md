@@ -145,7 +145,7 @@ cargo test --manifest-path core/Cargo.toml --release timing -- --ignored --nocap
 
 ### アダプタ向け C ABI
 
-物理打鍵は `kakiume_handle_physical_key` に押下・解放を渡す。戻り値はその時点の表示で、推論結果を待たない。キー再送キューの処理は [architecture.md](architecture.md#アダプタの入力配送) を参照。`kakiume_has_pending` が真の間、UI スレッドから `kakiume_poll` を呼ぶ（Windows はメッセージ専用ウィンドウの16msタイマー）。戻り値が非NULLなら通常の結果と同様に表示・破棄する。poll の結果はキーを消費せず、確定文字列も返さない。NULL は表示変更なし。
+物理打鍵は `kakiume_handle_physical_key` に押下・解放を渡す。戻り値はその時点の表示で、推論結果を待たない。キー再送キューの処理は [architecture.md](../development/architecture.md#アダプタの入力配送) を参照。`kakiume_has_pending` が真の間、UI スレッドから `kakiume_poll` を呼ぶ（Windows はメッセージ専用ウィンドウの16msタイマー）。戻り値が非NULLなら通常の結果と同様に表示・破棄する。poll の結果はキーを消費せず、確定文字列も返さない。NULL は表示変更なし。
 
 フォーカス喪失時は `kakiume_suspend` で古い結果を無効化する。コンテキストを複数スレッドから同時使用しない。Windows はフォーカス中の既存 composition にだけ TSF 編集セッションで反映し、破棄・取消後のコンテキストを非同期更新で再作成しない。
 

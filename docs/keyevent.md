@@ -383,7 +383,7 @@ command("modifiers_hold")
 
 Windows の `hold` では、再送した主キーが、ユーザーが押したままのキーなので、アプリへ自動リピート（lParam のビット30）として届く。リピートの押下を無視するアプリ（Orca の Ctrl+Shift+N・Ctrl+Shift+C など、Chromium 系のショートカット）では、IMEオンのとき効かなかった（`pass` では効く）。そこで、再送の先頭にそのキーの解放を足し、主キーの押下を新しい押下として届ける。修飾キーには足さない（Win の単独の解放はスタートメニューを開くため）。OS のリピートで届くキーはそのままリピートで再送する。一方、Windows で `pass` にするとホットキーが効かなくなる報告があり、原因を調べている（Edge・VS Code・WinForms では再現していない）。
 
-アダプタ実装用のC APIは [architecture.md](architecture.md#アダプタの入力配送) を参照。
+アダプタ実装用のC APIは [architecture.md](../development/architecture.md#アダプタの入力配送) を参照。
 
 ## 状態と制限
 

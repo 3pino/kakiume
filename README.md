@@ -29,7 +29,7 @@
 
 ## 文書
 
-- [アーキテクチャ](docs/architecture.md)
+- [アーキテクチャ](development/architecture.md)
 - 設定: [設定ファイル](docs/configuration.md)・[キー名](docs/key-names.md)・[文字変換表](docs/romaji.md)・[記号入力](docs/symbols.md)・[Lua のキー制御](docs/keyevent.md)・[メジロ式](docs/mejiro.md)・[zenz とライブ変換](docs/zenz.md)
 - OS ごと: [Windows（TSF）](docs/windows.md)・[fcitx5](docs/fcitx5.md)・[入力のトレース](docs/debugging.md)
 - [Kakiume ツール](docs/tool.md)

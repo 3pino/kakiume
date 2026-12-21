@@ -21,8 +21,8 @@ git tag -a v0.2.0 -m "..." && git push origin v0.2.0                 # ここか
 
 - `kakiume_<版>_x64-setup.exe`: **Windows のインストーラー**（NSIS）。x64 と、32 ビットのアプリ用の x86（推論なし）の TSF の DLL、ツールを入れて、登録まで行う（管理者権限の確認が出る）。外すと登録も解除する。`tool/src-tauri/windows/hooks.nsh` と、同梱の `register.ps1`。
 - `kakiume_<版>_amd64.deb`: **Linux のパッケージ**。Ubuntu 26.04 以降（fcitx5 5.1.19 以降）用。`tool/src-tauri/tauri.conf.json` の `bundle.linux.deb` と `scripts/stage-deb.sh`（アドオンを集める）で作る。
-- 手で展開して入れる版も付く: `kakiume_<版>_linux-x64.tar.gz`（`./install.sh`。root なしで `~/.local` へ）と `kakiume_<版>_windows.zip`（`register.cmd`。[windows.md](windows.md)）。
-- それぞれの `.sha256`。どれも辞書・zenz のモデルは含まない（[zenz.md](zenz.md)・[configuration.md](configuration.md)）。
+- 手で展開して入れる版も付く: `kakiume_<版>_linux-x64.tar.gz`（`./install.sh`。root なしで `~/.local` へ）と `kakiume_<版>_windows.zip`（`register.cmd`。[windows.md](../docs/windows.md)）。
+- それぞれの `.sha256`。どれも辞書・zenz のモデルは含まない（[zenz.md](../docs/zenz.md)・[configuration.md](../docs/configuration.md)）。
 
 ほかのアプリとの違い:
 
