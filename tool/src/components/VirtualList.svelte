@@ -24,9 +24,11 @@
   const last = $derived(Math.min(items.length, Math.ceil((top + height) / rowHeight) + overscan));
   const shown = $derived(items.slice(first, last));
 
-  /** 末尾の行まで動かす（追加した行を見せる） */
+  /** Render the last row on the next tick without waiting for the scroll event. */
   export function scrollToEnd(): void {
-    if (scroller) scroller.scrollTop = items.length * rowHeight;
+    if (!scroller) return;
+    scroller.scrollTop = items.length * rowHeight;
+    top = scroller.scrollTop;
   }
 </script>
 
