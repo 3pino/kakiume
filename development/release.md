@@ -1,6 +1,8 @@
 # リリース
 
-Kakiume は、3pino Works の共通の手順で GitHub Releases に出す（共通の流れ・決まりは [3pino/works の docs/release.md](https://github.com/3pino/works/blob/main/docs/release.md)）。ここには Kakiume だけのことを書く。
+最終更新: v0.11.12
+
+Kakiume は、3pino Works の共通の手順で GitHub Releases に出す（共通の流れ・決まりは [3pino/works の docs/release.md](https://github.com/3pino/works/blob/main/docs/release.md)）。ここでは Kakiume 固有の手順を扱う。
 
 ## 版
 
@@ -24,9 +26,9 @@ git tag -a v0.2.0 -m "..." && git push origin v0.2.0                 # ここか
 - 手で展開して入れる版も付く: `kakiume_<版>_linux-x64.tar.gz`（`./install.sh`。root なしで `~/.local` へ）と `kakiume_<版>_windows.zip`（`register.cmd`。[windows.md](../docs/windows.md)）。
 - それぞれの `.sha256`。どれも辞書・zenz のモデルは含まない（[zenz.md](../docs/zenz.md)・[configuration.md](../docs/configuration.md)）。
 
-ほかのアプリとの違い:
+他のアプリとの違い:
 
-- **AppImage は出さない**。IME（fcitx5 のアドオン）はシステムへ入れるので、持ち運べる形にできない。`latest.json` は `.deb` とインストーラーの 2 つだけ（`release-publish` の `bundles: deb nsis`）
+- **AppImage は出さない**。IME（fcitx5 のアドオン）はシステムへ入れるので、持ち運べる形にできない。`latest.json` は `.deb` とインストーラーの 2 形式のみ（`release-publish` の `bundles: deb nsis`）
 - **Android は無い**
 - **`tauri-action` を使わない**。C++ のアドオン・TSF の DLL（x64・x86）と、ツールの Tauri を合わせて 1 つの `.deb`・インストーラーにするので、ビルドは `release.yml` に書き、できたものを `gh release upload` で下書きへ載せる
 - Linux のビルドは `ubuntu-26.04`。fcitx5 の API が版で違うので、ビルドした環境より古い fcitx5 では動かない
@@ -38,4 +40,4 @@ git tag -a v0.2.0 -m "..." && git push origin v0.2.0                 # ここか
 
 ## 手で動かす
 
-Actions の「Release」を手で実行すると、公開せずにビルドだけして、配布物を成果物に置く（試用と、ビルドのキャッシュを温めるため）。
+Actions の「Release」を手で実行すると、配布物をワークフローの成果物に保存し、公開しない。

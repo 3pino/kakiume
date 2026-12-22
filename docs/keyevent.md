@@ -1,5 +1,7 @@
 # Lua によるキー制御
 
+最終更新: v0.11.12
+
 通常の文字変換表は `romaji.tsv`、キーの割り当て（bindings）は `bindings.tsv`、キー制御は `keyevent` スクリプトに分離する。
 
 ```json
@@ -75,10 +77,10 @@ conversion	Shift>Right	segment_longer
 ```
 
 - 読み込みで、context の不明・列の過不足・コマンド名やキー名の誤り・重複はエラーになる（行番号を付けて通知する）。
-- Lua のスクリプトに `bindings = {...}` を書く方法は、やめた。グローバルの `bindings` があるスクリプトは、「`bindings.tsv` へ移してほしい」というエラーになる。例: [mejiro-bindings.tsv](../examples/mejiro-bindings.tsv)。
+- Lua のスクリプトには `bindings = {...}` を書けない。グローバルの `bindings` があるスクリプトは、「`bindings.tsv` へ移してほしい」というエラーになる。`bindings.tsv` の例: [mejiro-bindings.tsv](../examples/mejiro-bindings.tsv)。
 
 - 同時押しは `+` で順不同、`>` で段階順を指定する。キー数に上限はない（同じキーは重複できない）。解放時に主キーと修飾キーを正確に照合する。A↓B↓A↑B↑は単押し2回、A↓B↓B↑A↑はA修飾のB。修飾付き入力に単独バインドを無条件適用しない。記号は現在の配列に従い、キー名は [key-names.md](key-names.md) を参照。
-- `context` は `input`（入力中）、`conversion`（文節編集中）、`imeoff`（IMEオフ）。`command` は `convert`、`candidate_next`、`candidate_prev`、`segment_shorter`、`segment_longer`、`focus_prev`、`focus_next`、`delete_char`、`delete_all`、`ime_off`、`ime_on`、`katakana`、`hiragana`、`half_katakana`、`alphabet`、`half_alphabet`、`commit`、`cancel`、`forget_candidate`、`forget_last`、`register_word`。キー名は `docs/key-names.md` の名前に加え、`Enter`、`Backspace`、`Escape`、`Up`、`Down`、`Left`、`Right`、`Henkan`、`Muhenkan`、`Zenhan` を指定できる。異なるキー表記が同一コンテキストの同じ組み合わせへ正規化されるとエラー。bindings はローマ字表・`keyevent()` より常に優先する。入力が空等でコマンドを適用できない場合は `default()` へ戻す。配送切り替えの `modifiers_pass` / `modifiers_hold` も利用できる。
+- `context` は `input`（入力中）、`conversion`（文節編集中）、`imeoff`（IMEオフ）。`command` は `convert`、`candidate_next`、`candidate_prev`、`segment_shorter`、`segment_longer`、`focus_prev`、`focus_next`、`delete_char`、`delete_all`、`ime_off`、`ime_on`、`katakana`、`hiragana`、`half_katakana`、`alphabet`、`half_alphabet`、`commit`、`cancel`、`forget_candidate`、`forget_last`、`register_word`。キー名は [key-names.md](key-names.md) の名前に加え、`Enter`、`Backspace`、`Escape`、`Up`、`Down`、`Left`、`Right`、`Henkan`、`Muhenkan`、`Zenhan` を指定できる。異なるキー表記が同一コンテキストの同じ組み合わせへ正規化されるとエラー。bindings はローマ字表・`keyevent()` より常に優先する。入力が空等でコマンドを適用できない場合は `default()` へ戻す。配送切り替えの `modifiers_pass` / `modifiers_hold` も利用できる。
 - 入力中の `passthrough` 指定キー（既定は矢印とBackspace）は、bindings に一致しなければフックを呼ばずアプリへそのまま渡す。長押しもできる。詳細は [keyevent.md](keyevent.md#入力中にアプリへそのまま渡すキー)。
 - 既定では入力中の Backspace (`delete_char`) は元の入力の末尾1文字を消し（OR範囲は丸ごと）、Escape (`delete_all`) は未確定文字列を破棄する。いずれも確定しない。`ime_off` は未確定入力・変換中をすべて破棄して英語モードへ切り替え、`Henkan` や `Zenhan` (`ime_on`) で再開できる（入力がない状態でも受け付ける）。変換中の `katakana` は読みを全角カタカナの候補にして選択する。Enter 等で確定するまで入力欄に確定しない。IMEオフ状態は入力コンテキストごとに保持する。
 - Space も他の保持キーと同じ。複合規則の先頭になる場合、単独コマンドは解放時まで保留され、`Space+E` 等が成立した場合は実行しない。単独バインドを使わず押したSpaceは通常の半角スペースとして扱う。Enter・Backspace の動作も `bindings` の設定のみで決まり、コアには専用の削除・確定イベントはない。
@@ -331,10 +333,10 @@ IMEコマンドのリピート試行時も前後フックを呼ぶが、`keyeven
 
 | `bindings` の書き方 | 動く時点 | 理由 |
 | --- | --- | --- |
-| `Space = "convert"` のように、他のキーと組まない単独のキー | 押した時 | 他のキーと組み合わさらない |
-| `["Shift>Left"]` のように、修飾キー（Shift・Ctrl・Alt・Win）を `>` で続けた主キー | 主キーを押した時 | 修飾キーは単押しにならないので、押した時に決められる |
-| `["Enter>Space"]`・`["A>B"]` のように、修飾キーでないキーどうしの段階順 | 後ろのキー（Space・B）を離した時。前のキー（Enter・A）は、まだ押している | `Enter↓ Space↓ Enter↑ Space↑`（続けて打ったときの重なり）は、2 回の単押し。Space を押した時には、その区別が付かない |
-| `["Space+E"]`・`["Ctrl+Space"]` のように、`+` で結んだ同時押し | どれかのキーを離した時 | どちらを先に押したかも、離すまで決まらない（修飾キーを含んでいても、`+` は同じ） |
+| `Space` のように、他のキーと組まない単独のキー | 押した時 | 他のキーと組み合わさらない |
+| `Shift>Left` のように、修飾キー（Shift・Ctrl・Alt・Win）を `>` で続けた主キー | 主キーを押した時 | 修飾キーは単押しにならないので、押した時に決められる |
+| `Enter>Space`・`A>B` のように、修飾キーでないキーどうしの段階順 | 後ろのキー（Space・B）を離した時。前のキー（Enter・A）は、まだ押している | `Enter↓ Space↓ Enter↑ Space↑`（続けて打ったときの重なり）は、2 回の単押し。Space を押した時には、その区別が付かない |
+| `Space+E`・`Ctrl+Space` のように、`+` で結んだ同時押し | どれかのキーを離した時 | どちらを先に押したかも、離すまで決まらない（修飾キーを含んでいても、`+` は同じ） |
 | `delete_char` など、繰り返せるコマンドのキー | 押した時に 1 回、押し続けると繰り返す | 適用できないとき（入力が空の Backspace）は、アプリへ渡す |
 
 `trigger = "release"`（既定）では、上の「押した時」も、すべて離した時になる。
@@ -364,7 +366,7 @@ passthrough = {"Left", "Right", "Up", "Down", "Backspace"}
 
 入力の開始時に `context = "imeoff"` なら、その表のbindingsを照合し、該当コマンドを実行する。未登録・適用不可のキーはアプリへ配送する。`before_bindings()` / `after_bindings()` / `keyevent()` は呼ばない。オンへ戻る入力もこの経路で処理する。
 
-標準では `Henkan = "ime_on"` で日本語モードへ戻る。`input` の `ime_off` は未確定入力と属性・保留中の変換を全消去し、確定文字列を出さずに英語モードへ移る。物理キーの観測・修飾キー候補の配送方針は継続する。
+標準では `Henkan`（`ime_on`）で日本語モードへ戻る。`input` の `ime_off` は未確定入力と属性・保留中の変換を全消去し、確定文字列を出さずに英語モードへ移る。物理キーの観測・修飾キー候補の配送方針は継続する。
 
 ## 修飾キー候補の配送
 
@@ -381,9 +383,7 @@ command("modifiers_hold")
 
 `settings.jsonc` に `"modifiers_policy": "pass"` と書くと、初期値を `pass` にする（既定は `"hold"`。Lua には書かない）。`pass` のあいだは、bindings に無い OS のショートカット（Ctrl・Alt・Win を押しながらのキー。Ctrl+W など）を、コアが捕まえず、押した時点でアプリへそのまま渡す（`before_bindings()` / `keyevent()` は呼ばない）。`hold` では、捕まえたあとに再送するので、再送で修飾キーが落ちるホスト（fcitx5 の Wayland で、Ctrl+W が W だけになる）がある。そのときは `pass` にする。
 
-Windows の `hold` では、再送した主キーが、ユーザーが押したままのキーなので、アプリへ自動リピート（lParam のビット30）として届く。リピートの押下を無視するアプリ（Orca の Ctrl+Shift+N・Ctrl+Shift+C など、Chromium 系のショートカット）では、IMEオンのとき効かなかった（`pass` では効く）。そこで、再送の先頭にそのキーの解放を足し、主キーの押下を新しい押下として届ける。修飾キーには足さない（Win の単独の解放はスタートメニューを開くため）。OS のリピートで届くキーはそのままリピートで再送する。一方、Windows で `pass` にするとホットキーが効かなくなる報告があり、原因を調べている（Edge・VS Code・WinForms では再現していない）。
-
-アダプタ実装用のC APIは [architecture.md](../development/architecture.md#アダプタの入力配送) を参照。
+Windows の `hold` では、再送した主キーが、ユーザーが押したままのキーなので、アプリへ自動リピート（lParam のビット30）として届く。リピートの押下を無視するアプリ（Orca の Ctrl+Shift+N・Ctrl+Shift+C など、Chromium 系のショートカット）では、IMEオンのとき効かなかった（`pass` では効く）。そこで、再送の先頭にそのキーの解放を足し、主キーの押下を新しい押下として届ける。修飾キーには足さない（Win の単独の解放はスタートメニューを開くため）。OS のリピートで届くキーはそのままリピートで再送する。Windows の `pass` では、環境によってホットキーが効かない場合がある。
 
 ## 状態と制限
 

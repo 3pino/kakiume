@@ -1,6 +1,8 @@
 # Kakiume ツール（学習履歴・ユーザー辞書・ローマ字表・記号入力・キー割り当ての編集）
 
-`tool/` は学習履歴・ユーザー辞書・文字変換表を編集するGUI（[Tauri](https://tauri.app/) 2）。WindowsとLinuxで同じ実装を使う。画面は Svelte 5 で、部品は [@3pino/ui-kit-web](https://github.com/3pino/ui-kit-web)・見た目は [@3pino/design-system](https://github.com/3pino/design-system)（色相 `--hue: 8`）・土台は [@3pino/app-kit-web](https://github.com/3pino/app-kit-web)。ファイルを読み書きするのは Rust 側（`tool/src-tauri/`。コアを使う）だけで、画面は Tauri のコマンドで頼む。IMEとは直接通信せず、IMEと同じファイル（`learning.tsv`・`user_dictionary.tsv`・`romaji.tsv`）を読み書きする。変更は、各アプリで新しく入力を始めたとき（新しい入力セッションの開始時）に反映される。
+最終更新: v0.11.12
+
+Kakiume ツールは学習履歴・ユーザー辞書・文字変換表・記号・キー割り当て・変換設定を編集する GUI。WindowsとLinuxで使える。IMEとは直接通信せず、IMEと同じファイル（`learning.tsv`・`user_dictionary.tsv`・`romaji.tsv` など）を読み書きする。変更は、各アプリで新しく入力を始めたとき（新しい入力セッションの開始時）に反映される。
 
 ## 起動
 
@@ -10,24 +12,21 @@
 - キー: 入力中・文節編集中・確定の直後に `Ctrl>F7`（`register_word`）で、語を登録する小さなウィンドウが開く（下記「ユーザー辞書」）。
 - コマンドライン: `kakiume-tool [--page history|dictionary|romaji|symbols|bindings|conversion|settings] [--settings <settings.jsonc>]`。設定ファイルの既定は `~/.kakiume/settings.jsonc`（[configuration.md](configuration.md)）。ツールは設定からファイルの場所だけを読み、辞書やモデルは読み込まない。単語登録のウィンドウは `kakiume-tool --register [--reading <ひらがな>] [--surface <表記>] [--settings <settings.jsonc>]`。
 
-日本語の表示にはOSのフォントを使う（design-system の `--font`。Windows: Yu Gothic UI／Meiryo、Linux: Noto Sans JP など）。
+日本語の表示にはOSのフォントを使う（Windows: Yu Gothic UI／Meiryo、Linux: Noto Sans JP など）。
 
 ## テーマとアイコン
 
 - テーマは「設定」ページで 自動（システムに合わせる）・ライト・ダーク から選ぶ（Disnans と同じ）。選びはツールの WebView に保存され、単語登録のウィンドウにも効く。
-- アイコンは、リポジトリ直下の `icon.svg`（Lucide の 24x24 の線画）から作る。ダークの面の色と accent（色相 8）の線を、角丸の正方形に載せる。fcitx5 では `cmake --install` が、アプリアイコン（`kakiume-tool`）と fcitx5 の入力メソッドのアイコン（`fcitx_kakiume`）を `<prefix>/share/icons/hicolor/` へ、`kakiume-tool.desktop` を `<prefix>/share/applications/` へ置く（Wayland のタスクバーは、ウィンドウのアイコンではなく、アプリ ID `kakiume-tool` の .desktop とアイコンテーマから引く）。導入後にアイコンが変わらないときは、ツールを開き直す。
-`cd tool && npm run icons`（inkscape が必要）で作り直す。アプリのアイコン（`tool/src-tauri/icons/`）とファビコン（`tool/public/icon.svg`）は 3pino Works 共通の `make-app-icons` が、IME のアイコン（fcitx5 の `adapters/fcitx5/icons/`、Windows の言語バーの `adapters/windows/icons/`）は `tool/scripts/make-ime-icons.mjs` が作る。色相を変えるときは、`tool/src/app.css` の `--hue`、`tool/package.json` の `icons` の `--hue`、`make-ime-icons.mjs` の `HUE` を同じ値にする。
+- Linux で導入後にアイコンが変わらないときは、ツールを開き直す。アイコンの作成方法は [開発用の手順](../development/build.md#ツール)。
 
 ## 設定ページと版
 
-設定ページは、他の 3pino のアプリと同じ部品（@3pino/app-kit-web の `SettingsField`・`UpdateSettings`）で作る。テーマ、ファイルの場所（設定ファイル・学習履歴・ユーザー辞書・辞書）、設定フォルダと settings.jsonc を開くボタン、「アプリについて」のバージョンの行と「ログ」の行（[debugging.md](debugging.md)。常時記録している診断ログ・設定・IME 登録状態をまとめて **保存**・**コピー**・**ログを消去** する）。
+設定ページには、テーマ、ファイルの場所（設定ファイル・学習履歴・ユーザー辞書・辞書）、設定フォルダと settings.jsonc を開くボタン、「アプリについて」のバージョンの行と「ログ」の行（[debugging.md](debugging.md)。常時記録している診断ログ・設定・IME 登録状態をまとめて **保存**・**コピー**・**ログを消去** する）。
 
-版は GitHub の Releases で管理する。Kakiume は IME 本体（コア・アドオン）とツールで 1 つの版（`0.1.0` の形）。
+Kakiume は IME 本体（コア・アドオン）とツールで 1 つの版で、配布元は GitHub の [Releases](https://github.com/3pino/kakiume/releases)。
 
-- 版の上げ方・配布物・リリースの手順は [release.md](../development/release.md)。
-- ツールは起動時・6 時間おき・フォーカスが戻ったとき（前回の確認から 1 時間以上）に、最新のリリースの版を GitHub に問い合わせる（未認証の API なので、間をあけている）。新しい版があれば、トーストと、ナビゲーションの「設定」の点で知らせ、設定ページの「バージョン」の行から手で確認もできる。単語登録のウィンドウでは確認しない。
-- 新しい版の確認は、認証なしの GitHub API を使うので、**リポジトリが公開（public）でないと見つからない**（非公開だと「リリースなし」と同じ扱いになり、通知は出ない。リリースの配布物のダウンロードにも GitHub へのログインが要る）。
-- 「アップデート」を押すと、**Windows** では、署名つきの更新（`latest.json`）からインストーラーをダウンロードして実行する（管理者権限の確認が出る。インストーラーが IME 本体もツールも入れるので、版はずれない。使用中の DLL は上書きせず、新しいフォルダに入れて切り替えるので、アプリを開いたままでもよい。切り替わるのはアプリを開き直してから）。**Linux** でも、同じ更新から .deb をダウンロードして入れ替える（管理者の認証が出る。アドオンも .deb に入っているので版はずれない。入れ終わると、ツールが fcitx5 を再起動して反映する。下の「保存したあとの反映」と同じ方法）。.deb でなく `install.sh`（tar.gz）で入れた場合は、アップデーターが使えないので、新しい版の通知も出ない（リリースのページで手で入れ直す）。
+- 新しい版は、設定ページの「バージョン」の行の「アップデートを確認」で確認する（v0.11.12 は起動時などにも自動で確認して知らせる）。
+- 「アップデート」を押すと、**Windows** では、署名つきの更新（`latest.json`）からインストーラーをダウンロードして実行する（管理者権限の確認が出る。インストーラーが IME 本体もツールも入れるので、版はずれない。使用中の DLL は上書きせず、新しいフォルダに入れて切り替えるので、アプリを開いたままでもよい。切り替わるのはアプリを開き直してから）。**Linux** でも、同じ更新から .deb をダウンロードして入れ替える（管理者の認証が出る。アドオンも .deb に入っているので版はずれない。入れ終わると、ツールが fcitx5 を再起動して反映する。下の「保存したあとの反映」と同じ方法）。.deb でなく `install.sh`（tar.gz）で入れた場合は、アップデーターが使えないので、リリースのページから手で入れ直す。
 
 ## 学習履歴
 
@@ -118,13 +117,6 @@ kakiume-dict add-pos ~/.kakiume/ipadic.kdict /path/to/ipadic-utf8 ~/.kakiume/ipa
 - **辞書とモデルの導入・追加辞書・カスタム追加辞書**: 「Mozc 最新辞書」のインストール／更新ボタンで `google/mozc` の最新 `src/data/dictionary_oss/` を取得して `dictionaries/mozc.kdict` をコンパイル・配置できる。「zenz v3.2 モデル（GGUF）」のインストールボタンで `zenz-v3.2-small-Q5_K_M.gguf` を `models/` へダウンロードして `conversion` に設定する（進捗表示つき）。「追加辞書」ボタンからは別画面へ遷移し、単漢字・絵文字・顔文字・記号・読み修正（`google/mozc`）、英語読み（JMdict + CMUdict）、UT 辞書（基本・SudachiDict・NEologd・SKK/EDICT2/Canna）、漢方・生薬（KNApSAcK KAMPO）、医療・医薬品（万病・百薬）、インターネットミーム・サブカル辞書の取得・再取得・ON/OFF 切り替え（`disabled_dictionaries`）・削除を行える（いずれも「保存」を押して反映）。その下の「カスタム追加辞書」ボタンからも別画面へ遷移し、`custom-dictionaries/` フォルダ（未作成時は自動作成）内の自作 `.tsv` 辞書の追加（ファイル選択・ドラッグ＆ドロップ）・フォルダを開く操作・ON/OFF 切り替え・削除を行える（「保存」を押して反映）。
 - **変換設定の編集**: `backend`（zenz / 辞書のみ）・`model`・`model_version`（v3.2）・`margin`・`threads`・`gpu_layers`・`inference_limit`・`candidates`・`live_window`・`live_context`・`english`・`numbers` を GUI で編集し、保存（Ctrl+S）で既存のコメントや他の設定を保ったまま `settings.jsonc` へ書き込んで IME へ反映する。
 
-## ビルド
+## 必要な環境
 
-```sh
-cd tool && npm ci && npm run build                        # 画面を tool/dist へ（Node.js が必要）
-cargo build --release --manifest-path src-tauri/Cargo.toml --features custom-protocol   # tool/src-tauri/target/release/kakiume-tool
-```
-
-`--features custom-protocol` は、`tool/dist` を実行ファイルに埋め込む（付けないと、開発サーバー `npm run dev` を見に行く）。開発中は `cd tool && npm run tauri:dev`。確認するのは `npm run check`・`npm test`（画面）と `cargo test --manifest-path tool/src-tauri/Cargo.toml`（Rust 側）。
-
-Windows の `adapters/windows/build.ps1` は `kakiume-tool.exe` も作り、`register.ps1` が `kakiume_tsf.dll` と同じフォルダへ配置する（メニューはそこから起動する）。fcitx5 は `cmake --install` で `<prefix>/bin/kakiume-tool` へ配置する。Linux では webkit2gtk 4.1（`libwebkit2gtk-4.1-dev`）が必要。Windows は WebView2（Windows 11 には入っている）が必要。
+Linux は WebKitGTK 4.1、Windows は WebView2（Windows 11 には入っている）が必要。ソースからのビルドは [開発用の手順](../development/build.md#ツール)。
