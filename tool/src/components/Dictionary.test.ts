@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import Dictionary from './Dictionary.svelte';
 import { dictionary } from '../lib/dictionary.svelte';
@@ -25,10 +25,20 @@ async function render(words: Word[] = [word, word]) {
   await vi.waitFor(() => expect(document.querySelectorAll('.table-row').length).toBeGreaterThan(0));
 }
 
+beforeEach(() => {
+  // jsdom has no layout or resize notifications; the list still reads clientHeight.
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  });
+});
+
 afterEach(async () => {
   if (instance) await unmount(instance);
   instance = undefined;
   document.body.innerHTML = '';
+  vi.unstubAllGlobals();
 });
 
 function rows() {
@@ -129,6 +139,8 @@ it.each(['Enter', 'ArrowDown'])('adds a row with %s at the bottom and focuses it
 
 it.each(['Enter', 'ArrowDown'])('clears the filter and focuses the new last row with %s on a filtered result', async (key) => {
   await render([word, ...Array.from({ length: 30 }, (_, i) => ({ ...word, reading: 'いぬ', surface: `犬${i}` }))]);
+  expect(document.querySelector('.virtual-list')?.clientHeight).toBe(0);
+  expect(rows().length).toBeLessThan(dictionary.rows.length);
   dictionary.filter = '猫';
   await tick();
   expect(rows()).toHaveLength(1);
@@ -138,5 +150,10 @@ it.each(['Enter', 'ArrowDown'])('clears the filter and focuses the new last row 
   expect(dictionary.filter).toBe('');
   expect(dictionary.rows).toHaveLength(32);
   const added = dictionary.rows.at(-1)!;
-  await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector(`[data-key="${added.key}"] input`)));
+  await vi.waitFor(() => {
+    const lastRow = rows().at(-1)!;
+    expect(lastRow.getAttribute('data-key')).toBe(String(added.key));
+    const [newReading] = fields(lastRow);
+    expect(document.activeElement).toBe(newReading);
+  });
 });
