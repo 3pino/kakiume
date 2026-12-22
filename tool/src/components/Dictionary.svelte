@@ -15,26 +15,42 @@
 
   let list: ReturnType<typeof VirtualList<Row>> | undefined = $state();
 
-  // 語を足したら、その行まで動かして、読みの欄にカーソルを置く
+  // Scroll to the new row and focus its reading field.
   async function add() {
     dictionary.add(posLabels()[0]);
+    const key = dictionary.rows[dictionary.rows.length - 1].key;
     await tick();
     list?.scrollToEnd();
     await tick();
-    const last = dictionary.rows[dictionary.rows.length - 1];
-    document.querySelector<HTMLInputElement>(`[data-key="${last.key}"] input`)?.focus();
+    document.querySelector<HTMLInputElement>(`[data-key="${key}"] input`)?.focus();
   }
 
-  // 一番下の行の入力欄で Enter を押したら、行を足す（空の行では足さない）
   function onRowKey(e: KeyboardEvent, r: Row) {
-    if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
-    // 日本語入力の変換中の Enter は、確定の操作
+    if (e.defaultPrevented || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
     if (e.isComposing || e.keyCode === 229) return;
-    if (!(e.target instanceof HTMLInputElement)) return;
-    if (dictionary.visible[dictionary.visible.length - 1]?.key !== r.key) return;
+    // Keep the native key handling of non-text controls, including the POS select.
+    const input = e.target;
+    if (!(input instanceof HTMLInputElement)) return;
+
+    if (e.key === 'Enter' || e.key === 'ArrowDown') {
+      if (dictionary.visible[dictionary.visible.length - 1]?.key !== r.key) return;
+      e.preventDefault();
+      if (r.word.reading === '' && r.word.surface === '' && r.word.comment === '') return;
+      void add();
+      return;
+    }
+
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    const right = e.key === 'ArrowRight';
+    if (input.selectionStart !== input.selectionEnd || input.selectionStart !== (right ? input.value.length : 0)) return;
+    const next = right ? input.nextElementSibling : input.previousElementSibling;
+    if (!(next instanceof HTMLInputElement) && !(next instanceof HTMLSelectElement)) return;
     e.preventDefault();
-    if (r.word.reading === '' && r.word.surface === '' && r.word.comment === '') return;
-    void add();
+    next.focus();
+    if (next instanceof HTMLInputElement) {
+      const caret = right ? 0 : next.value.length;
+      next.setSelectionRange(caret, caret);
+    }
   }
 
   onMount(() => {
