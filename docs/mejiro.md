@@ -1,5 +1,7 @@
 # メジロ式（同時押し入力）
 
+最終更新: v0.11.12
+
 ローマ字入力の代わりに、同時押しの和音でかなを入力する。専用の機能はコアにはなく、Lua のキー制御スクリプト [`examples/mejiro.lua`](../examples/mejiro.lua) だけで動く。Windows・Linux で同じファイルを使う。
 
 ```json
@@ -29,7 +31,7 @@
 
 ## 同梱の割り当て
 
-移行前の配列（左 `QWER>` / `LSATG` / `ZX.VB` / `e_rb`、右 `dUIDJ` / `HNOCY` / `FM,PK`）を、次のように読む。
+想定するキーボード配列（左 `QWER>` / `LSATG` / `ZX.VB` / `e_rb`、右 `dUIDJ` / `HNOCY` / `FM,PK`）を、次のように読む。
 ```
 QWER>  dUIDJ
 LSATG  HNOCY
@@ -44,7 +46,7 @@ SKNAU  UANKS
     tkkt
 ```
 
-親指の `e` `_` `r` `b`（Escape / Space / Enter / Backspace）は追加音 `t` `k` `k` `t`。`Z` と `K`（mod-tap の Shift）は無視する。`>` (Tab) は左の `U`、`d` (Delete) は右の `U` と同じで、`G`（`H`）と一方だけ押しても両方押しても `U` 1つとして読む（右 `Delete` 単独は undo）。`Muhenkan`（`e_` 同時押し）は左の `tk`、`Henkan`（`rb` 同時押し）は右の `tk` として読むので、ファームウェアのコンボはそのままでよい。
+親指の `e` `_` `r` `b`（Escape / Space / Enter / Backspace）は追加音 `t` `k` `k` `t`。`Z` と `K`（mod-tap の Shift）は無視する。`>` (Tab) は左の `U`、`d` (Delete) は右の `U` と同じで、`G`（`H`）と一方だけ押しても両方押しても `U` 1つとして読む（右 `Delete` 単独は undo）。`Muhenkan`（キーボードのファームウェアで `e_` 同時押し）は左の `tk`、`Henkan`（`rb` 同時押し）は右の `tk` として読むので、ファームウェアのコンボはそのままでよい。
 
 ## 制限
 

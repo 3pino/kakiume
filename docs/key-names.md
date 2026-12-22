@@ -1,6 +1,8 @@
 # キー名
 
-`romaji`、制御スクリプトの bindings、`key` / `modifiers` は同じ正規キー名を使う。大文字・小文字を区別する。
+最終更新: v0.11.12
+
+`romaji.tsv`、`bindings.tsv`、制御スクリプトの `key` / `modifiers` は同じ正規キー名を使う。大文字・小文字を区別する。
 
 ## 連続入力と組み合わせ
 
