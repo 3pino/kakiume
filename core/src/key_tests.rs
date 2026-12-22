@@ -1235,3 +1235,177 @@ fn symbol_pairs_sync_across_clauses_and_ignore_unrelated_symbols() {
     }
     assert_eq!(c.preedit(), "蚊,蚊.");
 }
+
+#[test]
+fn win_v_with_swallowed_v_never_replays_win_in_either_ime_mode() {
+    for source in [
+        include_str!("../../examples/keyevent.lua"),
+        "function keyevent() default() end",
+    ] {
+        for win in [config::LWIN_KEY, config::RWIN_KEY] {
+            for off in [false, true] {
+                for v_up_before_win_up in [false, true] {
+                    let mut c = script(source);
+                    if off {
+                        tap(&mut c, config::MUHENKAN_KEY);
+                        assert!(!c.ime_enabled);
+                    }
+                    // Windows consumes V down for Clipboard History before WH_GETMESSAGE sees it.
+                    let w_down = event(&mut c, KEY_DOWN, win, config::WIN);
+                    assert!(!w_down.consumed, "win={win} off={off}");
+                    assert!(c.keyboard.forward.is_empty());
+                    if v_up_before_win_up {
+                        let v_up = event(&mut c, KEY_UP, b'V' as u32, config::WIN);
+                        assert!(!v_up.consumed);
+                    }
+                    let w_up = event(&mut c, KEY_UP, win, 0);
+                    assert!(!w_up.consumed, "win={win} off={off}");
+                    assert!(
+                        c.keyboard.forward.is_empty(),
+                        "standalone Win replay must not be queued (win={win} off={off})"
+                    );
+                    if !v_up_before_win_up {
+                        let v_up = event(&mut c, KEY_UP, b'V' as u32, 0);
+                        assert!(!v_up.consumed);
+                    }
+                    assert_eq!(c.keyboard.pressed_count(), 0);
+                    // Subsequent standalone Win tap also passes natively, and typing works.
+                    assert!(!event(&mut c, KEY_DOWN, win, config::WIN).consumed);
+                    assert!(!event(&mut c, KEY_UP, win, 0).consumed);
+                    assert!(c.keyboard.forward.is_empty());
+                    assert_eq!(c.keyboard.pressed_count(), 0);
+                    if !off {
+                        tap(&mut c, b'K' as u32);
+                        tap(&mut c, b'A' as u32);
+                        assert_eq!(c.preedit(), "か");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn win_v_when_v_reaches_core_and_other_win_combos_pass_through() {
+    for win in [config::LWIN_KEY, config::RWIN_KEY] {
+        for off in [false, true] {
+            for win_up_first in [false, true] {
+                let mut c = script(include_str!("../../examples/keyevent.lua"));
+                if off {
+                    tap(&mut c, config::MUHENKAN_KEY);
+                }
+                assert!(!event(&mut c, KEY_DOWN, win, config::WIN).consumed);
+                // Press V and repeat/hold it while Win is down.
+                for _ in 0..3 {
+                    assert!(!event(&mut c, KEY_DOWN, b'V' as u32, config::WIN).consumed);
+                }
+                if win_up_first {
+                    assert!(!event(&mut c, KEY_UP, win, 0).consumed);
+                    assert!(!event(&mut c, KEY_UP, b'V' as u32, 0).consumed);
+                } else {
+                    assert!(!event(&mut c, KEY_UP, b'V' as u32, config::WIN).consumed);
+                    assert!(!event(&mut c, KEY_UP, win, 0).consumed);
+                }
+                assert!(c.keyboard.forward.is_empty());
+                assert!(c.preedit().is_empty(), "win={win} off={off} win_up_first={win_up_first}");
+                assert_eq!(c.keyboard.pressed_count(), 0);
+            }
+        }
+    }
+    // Win+Shift+S, Win+Alt+D, Win+Ctrl+Left (companion key swallowed by Windows):
+    // neither Win nor the second modifier is held or replayed.
+    for mod_key in [config::LSHIFT_KEY, config::RSHIFT_KEY, config::LALT_KEY, config::LCTRL_KEY] {
+        for off in [false, true] {
+            for win_up_first in [false, true] {
+                let mut c = script(include_str!("../../examples/keyevent.lua"));
+                if off {
+                    tap(&mut c, config::MUHENKAN_KEY);
+                }
+                assert!(!event(&mut c, KEY_DOWN, config::LWIN_KEY, config::WIN).consumed);
+                assert!(!event(&mut c, KEY_DOWN, mod_key, config::WIN | keyboard::modifier(mod_key)).consumed);
+                if win_up_first {
+                    assert!(!event(&mut c, KEY_UP, config::LWIN_KEY, keyboard::modifier(mod_key)).consumed);
+                    assert!(!event(&mut c, KEY_UP, mod_key, 0).consumed);
+                } else {
+                    assert!(!event(&mut c, KEY_UP, mod_key, config::WIN).consumed);
+                    assert!(!event(&mut c, KEY_UP, config::LWIN_KEY, 0).consumed);
+                }
+                assert!(c.keyboard.forward.is_empty(), "mod_key={mod_key} off={off}");
+                assert_eq!(c.keyboard.pressed_count(), 0);
+            }
+        }
+    }
+    // Shift pressed before Win (e.g. Shift+Win+S with S swallowed): releasing Win
+    // must neither replay Win nor prematurely emit Shift down.
+    let mut c = script(include_str!("../../examples/keyevent.lua"));
+    assert!(event(&mut c, KEY_DOWN, config::LSHIFT_KEY, config::SHIFT).consumed);
+    assert!(!event(&mut c, KEY_DOWN, config::LWIN_KEY, config::SHIFT | config::WIN).consumed);
+    assert!(!event(&mut c, KEY_UP, config::LWIN_KEY, config::SHIFT).consumed);
+    assert!(c.keyboard.forward.is_empty());
+    assert!(event(&mut c, KEY_UP, config::LSHIFT_KEY, 0).consumed);
+    assert_eq!(
+        forwarded(&mut c),
+        [(KEY_DOWN, config::LSHIFT_KEY), (KEY_UP, config::LSHIFT_KEY)]
+    );
+    assert_eq!(c.keyboard.pressed_count(), 0);
+    // Win+Left (Left is in passthrough) and Win+. (symbol) also pass through directly.
+    let mut c = script(include_str!("../../examples/keyevent.lua"));
+    assert!(!event(&mut c, KEY_DOWN, config::LWIN_KEY, config::WIN).consumed);
+    assert!(!event(&mut c, KEY_DOWN, config::LEFT_KEY, config::WIN).consumed);
+    assert!(!event(&mut c, KEY_UP, config::LEFT_KEY, config::WIN).consumed);
+    assert!(!event(&mut c, KEY_DOWN, b'.' as u32, config::WIN).consumed);
+    assert!(!event(&mut c, KEY_UP, b'.' as u32, config::WIN).consumed);
+    assert!(!event(&mut c, KEY_UP, config::LWIN_KEY, 0).consumed);
+    assert!(c.keyboard.forward.is_empty());
+    assert_eq!(c.keyboard.pressed_count(), 0);
+}
+
+#[test]
+fn explicit_win_bindings_keep_working_only_for_their_bound_key_and_mode() {
+    let mut c = keyed(
+        "input Win>Space convert\ninput Muhenkan ime_off\nimeoff LWin>Space ime_on",
+        "function keyevent() default() end",
+    );
+    // In input mode, generic Win binding still captures LWin and RWin.
+    assert!(event(&mut c, KEY_DOWN, config::LWIN_KEY, config::WIN).consumed);
+    assert!(event(&mut c, KEY_UP, config::LWIN_KEY, 0).consumed);
+    c.keyboard.forward.clear();
+    assert!(event(&mut c, KEY_DOWN, config::RWIN_KEY, config::WIN).consumed);
+    assert!(event(&mut c, KEY_UP, config::RWIN_KEY, 0).consumed);
+    c.keyboard.forward.clear();
+    // In imeoff mode, only LWin is bound: RWin passes straight through.
+    tap(&mut c, config::MUHENKAN_KEY);
+    assert!(!c.ime_enabled);
+    assert!(event(&mut c, KEY_DOWN, config::LWIN_KEY, config::WIN).consumed);
+    assert!(event(&mut c, KEY_UP, config::LWIN_KEY, 0).consumed);
+    c.keyboard.forward.clear();
+    assert!(!event(&mut c, KEY_DOWN, config::RWIN_KEY, config::WIN).consumed);
+    assert!(!event(&mut c, KEY_UP, config::RWIN_KEY, 0).consumed);
+    assert!(c.keyboard.forward.is_empty());
+    assert_eq!(c.keyboard.pressed_count(), 0);
+    // An input-only Win binding does not capture Win when IME is off.
+    let mut c = keyed(
+        "input Win>Space convert\ninput Muhenkan ime_off",
+        "function keyevent() default() end",
+    );
+    tap(&mut c, config::MUHENKAN_KEY);
+    assert!(!event(&mut c, KEY_DOWN, config::LWIN_KEY, config::WIN).consumed);
+    assert!(!event(&mut c, KEY_UP, config::LWIN_KEY, 0).consumed);
+    assert!(c.keyboard.forward.is_empty());
+    assert_eq!(c.keyboard.pressed_count(), 0);
+    // Ctrl+C / Shift+Enter remain unchanged without Win held.
+    let mut c = script(include_str!("../../examples/keyevent.lua"));
+    assert!(event(&mut c, KEY_DOWN, config::LCTRL_KEY, config::CTRL).consumed);
+    assert!(event(&mut c, KEY_DOWN, b'C' as u32, config::CTRL).consumed);
+    assert!(event(&mut c, KEY_UP, b'C' as u32, config::CTRL).consumed);
+    assert_eq!(
+        forwarded(&mut c),
+        [
+            (KEY_DOWN, config::LCTRL_KEY),
+            (KEY_DOWN, b'C' as u32),
+            (KEY_UP, b'C' as u32),
+        ]
+    );
+    assert!(event(&mut c, KEY_UP, config::LCTRL_KEY, 0).consumed);
+    assert_eq!(forwarded(&mut c), [(KEY_UP, config::LCTRL_KEY)]);
+}

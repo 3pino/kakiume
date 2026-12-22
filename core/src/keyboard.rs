@@ -230,6 +230,10 @@ impl Keyboard {
     pub fn cancel(&mut self, physical: u32) {
         self.pressed.retain(|p| p.event.physical != physical);
     }
+    #[cfg(test)]
+    pub(crate) fn pressed_count(&self) -> usize {
+        self.pressed.len()
+    }
     // A new key press makes keys that were ignored count again, so they join the next chord.
     fn restore_ignored(&mut self) {
         for p in self.pressed.iter_mut().filter(|p| p.ignored) {
@@ -301,15 +305,37 @@ impl KakiumeContext {
             .max_by_key(|((chord, _), _)| (chord.groups.len(), chord.groups.clone()))
             .map(|(_, c)| *c)
     }
+    fn binding_uses_prefix(&self, key: u32) -> bool {
+        let generic = base(key);
+        let is_mod = modifier(key) != 0;
+        self.settings.bindings.keys().any(|(c, ctx)| {
+            (!is_mod || self.ime_enabled || *ctx == Context::ImeOff)
+                && c.groups.iter().enumerate().any(|(i, group)| {
+                    (group.contains(&key) || (is_mod && group.contains(&generic)))
+                        && (i + 1 < c.groups.len() || group.len() > 1)
+                })
+        })
+    }
     fn modifier_candidate(&self, key: u32) -> bool {
+        if modifier(key) == config::WIN {
+            return self.binding_uses_prefix(key);
+        }
         if modifier(key) != 0 {
             return true;
         }
-        self.settings.bindings.keys().any(|(c, _)| {
-            c.groups.iter().enumerate().any(|(i, group)| {
-                group.contains(&key) && (i + 1 < c.groups.len() || group.len() > 1)
-            })
-        })
+        self.binding_uses_prefix(key)
+    }
+    fn held_bound_win(&self) -> bool {
+        self.keyboard
+            .pressed
+            .iter()
+            .any(|p| modifier(p.event.codepoint) == config::WIN && !p.passed)
+    }
+    fn held_passed_win(&self) -> bool {
+        self.keyboard
+            .pressed
+            .iter()
+            .any(|p| modifier(p.event.codepoint) == config::WIN && p.passed)
     }
     pub(super) fn wants(&self, event: &KakiumeKeyEvent) -> bool {
         if !valid(event.codepoint)
@@ -387,11 +413,29 @@ impl KakiumeContext {
         }
         let prefix = self.modifier_candidate(event.codepoint);
         let stroke = self.probe_stroke(event);
+        // Leave unbound Win keys (and modifiers pressed behind a passed Win key) alone:
+        // Windows shell hotkeys (Win+V, Win+Shift+S, ...) consume the companion key
+        // before WH_GETMESSAGE sees it, so replaying Win on release opens the Start menu.
+        if modifier(event.codepoint) == config::WIN
+            && !prefix
+            && self.binding(&stroke).is_none()
+        {
+            return false;
+        }
+        if modifier(event.codepoint) != 0
+            && stroke.mask & config::WIN != 0
+            && self.held_passed_win()
+            && !self.held_bound_win()
+            && self.binding(&stroke).is_none()
+        {
+            return false;
+        }
         if self.ime_enabled && !prefix {
+            let unbound_win_shortcut = stroke.mask & config::WIN != 0 && !self.held_bound_win();
             // `modifiers_policy = "pass"`: the modifiers already went to the application, so an OS
             // shortcut with them (Ctrl+W) goes there as it is. Capturing it and replaying it later
             // loses the modifier in some hosts (fcitx5 on Wayland: a bare W is typed).
-            if !self.keyboard.hold_modifiers
+            if (!self.keyboard.hold_modifiers || unbound_win_shortcut)
                 && self.binding(&stroke).is_none()
                 && self.confirm.is_none()
                 && !self.passthrough_needs_replay(&stroke)
@@ -540,14 +584,21 @@ impl KakiumeContext {
         let press = &self.keyboard.pressed[index];
         let captured = !press.passed;
         if !press.used && press.repeat.is_none() && !press.stopped && !press.fired {
+            let passed = press.passed;
             let s = self.keyboard.stroke(index, event.modifiers, false);
-            for p in &s.keys[..s.keys.len() - 1] {
-                if let Some(p) = self.keyboard.press_mut(p.id) {
-                    p.used = true;
-                }
-            }
             let binding = self.binding(&s);
-            self.dispatch(&s, binding, &mut commit);
+            // Do not dispatch a passed key with no matching binding: it was already
+            // delivered to the host (e.g. Win+V releasing Win before V, or Shift+Win+S
+            // releasing Win before Shift), so dispatching it could emit stray text,
+            // run Lua hooks, or flush an earlier held modifier.
+            if !(passed && binding.is_none()) {
+                for p in &s.keys[..s.keys.len() - 1] {
+                    if let Some(p) = self.keyboard.press_mut(p.id) {
+                        p.used = true;
+                    }
+                }
+                self.dispatch(&s, binding, &mut commit);
+            }
         }
         // Replayed downs own their releases too: an original up must not
         // overtake the queued injected down in the host's message stream.

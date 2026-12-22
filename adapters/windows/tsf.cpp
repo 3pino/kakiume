@@ -1071,26 +1071,34 @@ public:
                 WORD pressed_vk = static_cast<WORD>(event.physical & 0xff);
                 bool autorepeat = (static_cast<UINT_PTR>(flags) & (1u << 30)) != 0;
                 bool held = !up && !autorepeat && (GetAsyncKeyState(pressed_vk) & 0x8000) != 0;
-                std::vector<INPUT> replay = kakiume_fresh_press(edit->replay, pressed_vk, held);
-                UINT count = static_cast<UINT>(replay.size());
-                trace("replay_send count=%u fresh=%d", count, count > edit->replay.size() ? 1 : 0);
-                UINT sent = SendInput(count, replay.data(), sizeof(INPUT));
-                trace("replay_sent count=%u sent=%u", count, sent);
-                if (sent != count) {
-                    trace_err("replay_failed sent=%u count=%u error=%lu", sent, count, GetLastError());
-                    OutputDebugStringW(L"kakiume: key replay failed (possibly UIPI); input was not retried.\n");
-                    // Release modifiers from any successfully injected prefix.
-                    // Do not inject printable keys or retry a possibly completed shortcut.
-                    std::vector<INPUT> cleanup;
-                    for (UINT i = 0; i < sent; ++i) {
-                        const auto& k = replay[i].ki;
-                        if (!(k.dwFlags & KEYEVENTF_KEYUP) && (k.wVk == VK_LCONTROL || k.wVk == VK_RCONTROL ||
-                            k.wVk == VK_LSHIFT || k.wVk == VK_RSHIFT || k.wVk == VK_LMENU || k.wVk == VK_RMENU ||
-                            k.wVk == VK_LWIN || k.wVk == VK_RWIN)) {
-                            INPUT release = replay[i]; release.ki.dwFlags |= KEYEVENTF_KEYUP; cleanup.push_back(release);
+                std::vector<INPUT> fresh = kakiume_fresh_press(edit->replay, pressed_vk, held);
+                bool added_fresh = fresh.size() > edit->replay.size();
+                std::vector<INPUT> replay = kakiume_drop_standalone_win_tap(fresh);
+                bool dropped_win = replay.size() < fresh.size();
+                if (replay.empty()) {
+                    trace("replay_skip reason=standalone_win");
+                } else {
+                    UINT count = static_cast<UINT>(replay.size());
+                    trace("replay_send count=%u fresh=%d win_dropped=%d", count, added_fresh ? 1 : 0,
+                        dropped_win ? 1 : 0);
+                    UINT sent = SendInput(count, replay.data(), sizeof(INPUT));
+                    trace("replay_sent count=%u sent=%u", count, sent);
+                    if (sent != count) {
+                        trace_err("replay_failed sent=%u count=%u error=%lu", sent, count, GetLastError());
+                        OutputDebugStringW(L"kakiume: key replay failed (possibly UIPI); input was not retried.\n");
+                        // Release modifiers from any successfully injected prefix.
+                        // Do not inject printable keys or retry a possibly completed shortcut.
+                        std::vector<INPUT> cleanup;
+                        for (UINT i = 0; i < sent; ++i) {
+                            const auto& k = replay[i].ki;
+                            if (!(k.dwFlags & KEYEVENTF_KEYUP) && (k.wVk == VK_LCONTROL || k.wVk == VK_RCONTROL ||
+                                k.wVk == VK_LSHIFT || k.wVk == VK_RSHIFT || k.wVk == VK_LMENU || k.wVk == VK_RMENU ||
+                                k.wVk == VK_LWIN || k.wVk == VK_RWIN)) {
+                                INPUT release = replay[i]; release.ki.dwFlags |= KEYEVENTF_KEYUP; cleanup.push_back(release);
+                            }
                         }
+                        if (!cleanup.empty()) SendInput(static_cast<UINT>(cleanup.size()), cleanup.data(), sizeof(INPUT));
                     }
-                    if (!cleanup.empty()) SendInput(static_cast<UINT>(cleanup.size()), cleanup.data(), sizeof(INPUT));
                 }
             }
         }
