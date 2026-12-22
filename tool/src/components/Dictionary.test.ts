@@ -20,9 +20,12 @@ let instance: ReturnType<typeof mount> | undefined;
 
 async function render(words: Word[] = [word, word]) {
   dictionary.filter = '';
+  dictionary.loaded = false;
   vi.mocked(api.dictionaryLoad).mockResolvedValue({ words: words.map((w) => ({ ...w })), skipped: 0 });
   instance = mount(Dictionary, { target: document.body });
-  await vi.waitFor(() => expect(document.querySelectorAll('.table-row').length).toBeGreaterThan(0));
+  // The singleton can still contain rows from the previous test until onMount loads the fixture.
+  await vi.waitFor(() => expect(dictionary.loaded).toBe(true));
+  await tick();
 }
 
 beforeEach(() => {
