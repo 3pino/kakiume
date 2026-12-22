@@ -55,7 +55,7 @@
     { value: 'strict', label: 'strict' },
   ];
   const SHIFT_HINT =
-    '既定: Shift で出た文字をそのまま打つ / ignore: Shift を無視 / fallback: Shift>キー の規則を優先し、なければキーの規則 / strict: Shift>キー の規則だけ';
+    '既定: Shift で出た文字をそのまま打つ / ignore: Shift を無視 / fallback: Shift>キー の規則を優先し、なければキーの規則 / strict: Shift>キー の規則のみ';
 
   /** 使う表を切り替える。編集中の変更は捨てることになるので、確認する */
   async function chooseTable(name: string) {

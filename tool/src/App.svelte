@@ -96,7 +96,7 @@
         (e) => (failure = errorText(e)),
       );
     } else {
-      failure = 'Kakiume ツールは Tauri 版（Windows・Linux）でだけ動きます。';
+      failure = 'Kakiume ツールは Tauri 版（Windows・Linux）でのみ動きます。';
     }
   });
 
