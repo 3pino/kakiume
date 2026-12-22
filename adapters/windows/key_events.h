@@ -207,6 +207,28 @@ static inline std::vector<INPUT> kakiume_fresh_press(const std::vector<INPUT>& r
     result.insert(result.end(), replay.begin(), replay.end());
     return result;
 }
+// Drops any synthesized Win press immediately followed by its own release (no intervening key).
+// On Windows, WH_GETMESSAGE runs after win32k tracks physical Win presses, and shell hotkeys
+// (Win+V, Win+Shift+S, ...) consume the companion key before it reaches the thread queue.
+// Replaying such a Win pair with SendInput makes win32k open the Start menu (or toggle it twice).
+static inline std::vector<INPUT> kakiume_drop_standalone_win_tap(const std::vector<INPUT>& replay) {
+    std::vector<INPUT> result;
+    result.reserve(replay.size());
+    for (const INPUT& input : replay) {
+        if (!result.empty() && input.type == INPUT_KEYBOARD && result.back().type == INPUT_KEYBOARD) {
+            WORD vk = input.ki.wVk;
+            bool is_win = vk == VK_LWIN || vk == VK_RWIN;
+            bool prev_down = result.back().ki.wVk == vk && !(result.back().ki.dwFlags & KEYEVENTF_KEYUP);
+            bool curr_up = (input.ki.dwFlags & KEYEVENTF_KEYUP) != 0;
+            if (is_win && prev_down && curr_up) {
+                result.pop_back();
+                continue;
+            }
+        }
+        result.push_back(input);
+    }
+    return result;
+}
 
 // Only an actual retrieval (PM_REMOVE) is one keyboard input. Peeks and TSF
 // test callbacks may repeat and never execute logical input.

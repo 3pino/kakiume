@@ -61,6 +61,36 @@ int main() {
         assert(kakiume_fresh_press(replay,'M',true).size()==3);            // The pressed key is not in the batch.
         assert(kakiume_fresh_press(replay,0,true).size()==3);
     }
+    {   // Synthesized standalone Win press+release pairs are dropped so they never open the Start menu.
+        assert(event_for_key(VK_LWIN,false,&e,0x015b0001) && e.codepoint==KAKIUME_KEY_LWIN);
+        auto lwin_phys=e.physical;
+        assert(event_for_key(VK_RWIN,false,&e,0x015c0001) && e.codepoint==KAKIUME_KEY_RWIN);
+        auto rwin_phys=e.physical;
+        KakiumeForwardEvent lwin_down{KAKIUME_KEY_DOWN,KAKIUME_KEY_LWIN,0,lwin_phys};
+        KakiumeForwardEvent lwin_up{KAKIUME_KEY_UP,KAKIUME_KEY_LWIN,0,lwin_phys};
+        KakiumeForwardEvent rwin_down{KAKIUME_KEY_DOWN,KAKIUME_KEY_RWIN,0,rwin_phys};
+        KakiumeForwardEvent rwin_up{KAKIUME_KEY_UP,KAKIUME_KEY_RWIN,0,rwin_phys};
+        KakiumeForwardEvent shift_down{KAKIUME_KEY_DOWN,KAKIUME_KEY_LSHIFT,0,VK_LSHIFT|(0x2au<<8)};
+        KakiumeForwardEvent ctrl_down{KAKIUME_KEY_DOWN,KAKIUME_KEY_LCTRL,0,VK_LCONTROL|(0x1du<<8)};
+        KakiumeForwardEvent ctrl_up=ctrl_down; ctrl_up.kind=KAKIUME_KEY_UP;
+        KakiumeForwardEvent v_down{KAKIUME_KEY_DOWN,'V',0,'V'|(0x2fu<<8)};
+        KakiumeForwardEvent v_up=v_down; v_up.kind=KAKIUME_KEY_UP;
+        INPUT lwin_in=kakiume_replay_input(lwin_down);
+        assert(lwin_in.ki.wVk==VK_LWIN && (lwin_in.ki.dwFlags & KEYEVENTF_EXTENDEDKEY));
+        assert(kakiume_drop_standalone_win_tap({lwin_in,kakiume_replay_input(lwin_up)}).empty());
+        assert(kakiume_drop_standalone_win_tap({kakiume_replay_input(rwin_down),kakiume_replay_input(rwin_up)}).empty());
+        assert(kakiume_drop_standalone_win_tap({lwin_in,kakiume_replay_input(rwin_down),kakiume_replay_input(rwin_up),kakiume_replay_input(lwin_up)}).empty());
+        auto shift_only=kakiume_drop_standalone_win_tap({kakiume_replay_input(shift_down),lwin_in,kakiume_replay_input(lwin_up)});
+        assert(shift_only.size()==1 && shift_only[0].ki.wVk==VK_LSHIFT && !(shift_only[0].ki.dwFlags & KEYEVENTF_KEYUP));
+        auto combo=kakiume_drop_standalone_win_tap({lwin_in,kakiume_replay_input(v_down),kakiume_replay_input(v_up)});
+        assert(combo.size()==3);
+        auto full_combo=kakiume_drop_standalone_win_tap({lwin_in,kakiume_replay_input(v_down),kakiume_replay_input(v_up),kakiume_replay_input(lwin_up)});
+        assert(full_combo.size()==4);
+        assert(kakiume_drop_standalone_win_tap({kakiume_replay_input(lwin_up)}).size()==1);
+        assert(kakiume_drop_standalone_win_tap({lwin_in}).size()==1);
+        assert(kakiume_drop_standalone_win_tap({kakiume_replay_input(ctrl_down),kakiume_replay_input(ctrl_up)}).size()==2);
+        assert(kakiume_drop_standalone_win_tap({lwin_in,kakiume_replay_input(rwin_up)}).size()==2);
+    }
     MSG message{}; message.message=WM_KEYDOWN;
     assert(!kakiume_actual_key_message(HC_ACTION,PM_NOREMOVE,message)); // Peeks never execute input.
     assert(!kakiume_actual_key_message(-1,PM_REMOVE,message));
