@@ -249,7 +249,7 @@
     <Section title="変換方式・モデル">
       <SettingRow
         name="バックエンド"
-        description="zenz はローカルのニューラル変換を併用し、辞書のみは辞書評価だけを使います。"
+        description="zenz はローカルのニューラル変換を併用し、「辞書のみ」は辞書評価に限ります。"
       >
         {#snippet control()}
           <SegmentedButton
