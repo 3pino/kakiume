@@ -26,15 +26,17 @@ IME として動かすには、アダプタをビルドして入れます。依�
 ## 検証
 
 ```sh
-npx --yes -p github:3pino/works#v0.21.0 release-version check   # 版がすべての場所でそろっているか
+npx --yes -p github:3pino/works#v0.22.0 release-version check   # 版がすべての場所でそろっているか
 git config core.hooksPath .githooks                             # 初回のみ。commit の前に check-typos --staged（誤字・画面の言葉）を動かす
-npx --yes -p github:3pino/works#v0.21.0 check-docs              # Markdown のリンク
-npx --yes -p github:3pino/works#v0.21.0 check-typos             # 誤字・文言の決まり
+npx --yes -p github:3pino/works#v0.22.0 check-docs              # Markdown のリンク
+npx --yes -p github:3pino/works#v0.22.0 check-typos             # 誤字・文言の決まり
 cargo test --manifest-path core/Cargo.toml --no-default-features --locked   # コア（推論なし）
 (cd tool && npm run check && npm test && npm run build)                     # ツールの画面
 cargo test --manifest-path tool/src-tauri/Cargo.toml --locked               # ツールの Rust 側
 ctest --test-dir build/fcitx5 --output-on-failure                           # fcitx5 のアドオン（ビルドしたあと）
 ```
+
+push の前には、`.githooks/pre-push` が CI の検査のうちコンパイルの要らないものを動かします。
 
 [zenz の実モデル検証](development/build.md#zenz) と [診断・計測](development/diagnostics.md) は別手順です。Windows のアダプタの試験は `adapters/windows/build.ps1` が実行します。
 
@@ -50,8 +52,8 @@ ctest --test-dir build/fcitx5 --output-on-failure                           # fc
 ## リリース
 
 ```sh
-npx --yes -p github:3pino/works#v0.21.0 check-pins                  # 共通のリポジトリと actions/* が最新か
-npx --yes -p github:3pino/works#v0.21.0 release-version bump 0.2.0  # 版を持つファイル（scripts/version-files.txt）を全部 0.2.0 に
+npx --yes -p github:3pino/works#v0.22.0 check-pins                  # 共通のリポジトリと actions/* が最新か
+npx --yes -p github:3pino/works#v0.22.0 release-version bump 0.2.0  # 版を持つファイル（scripts/version-files.txt）を全部 0.2.0 に
 git commit -am "v0.2.0" && git push
 git tag -a v0.2.0 -m "..." && git push origin v0.2.0
 ```
