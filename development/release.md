@@ -28,7 +28,7 @@ git tag -a v0.2.0 -m "..." && git push origin v0.2.0                 # ここか
 
 他のアプリとの違い:
 
-- **AppImage は出さない**。IME（fcitx5 のアドオン）はシステムへ入れるので、持ち運べる形にできない。`latest.json` は `.deb` とインストーラーの 2 形式のみ（`release-publish` の `bundles: deb nsis`）
+- `latest.json` は `.deb` とインストーラーの 2 形式のみ（`release-publish` の `bundles: deb nsis`）
 - **Android は無い**
 - **`tauri-action` を使わない**。C++ のアドオン・TSF の DLL（x64・x86）と、ツールの Tauri を合わせて 1 つの `.deb`・インストーラーにするので、ビルドは `release.yml` に書き、できたものを `gh release upload` で下書きへ載せる
 - Linux のビルドは `ubuntu-26.04`。fcitx5 の API が版で違うので、ビルドした環境より古い fcitx5 では動かない
