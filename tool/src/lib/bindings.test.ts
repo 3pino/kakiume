@@ -3,7 +3,7 @@ import { bindingTexts, commandLabel, CONTEXTS } from './bindings';
 
 describe('bindings', () => {
   it('names the commands in Japanese and keeps unknown ones as they are', () => {
-    expect(commandLabel('convert')).toBe('変換を始める (convert)');
+    expect(commandLabel('convert')).toBe('変換を開始 (convert)');
     expect(commandLabel('something_new')).toBe('something_new');
   });
 
@@ -12,6 +12,6 @@ describe('bindings', () => {
   });
 
   it('filters on the keys, the command and its Japanese name', () => {
-    expect(bindingTexts('Ctrl>Delete', 'forget_last')).toEqual(['Ctrl>Delete', 'forget_last', '直前の学習を消す']);
+    expect(bindingTexts('Ctrl>Delete', 'forget_last')).toEqual(['Ctrl>Delete', 'forget_last', '直前の学習を削除']);
   });
 });

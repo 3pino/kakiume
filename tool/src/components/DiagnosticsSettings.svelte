@@ -45,17 +45,17 @@
   async function clear() {
     if (busy) return;
     const ok = await ui.confirm({
-      title: '診断ログを消しますか？',
-      body: 'これまでの記録を消します。不具合が起きる前に消しておくと、送るログが短くなります。',
-      okLabel: '消す',
+      title: '診断ログを削除しますか？',
+      body: 'これまでの記録を削除します。不具合の再現前に削除すると、送るログが短くなります。',
+      okLabel: '削除',
     });
     if (!ok) return;
     busy = true;
     try {
       await api.diagClear();
-      ui.toast('診断ログを消しました');
+      ui.toast('診断ログを削除しました');
     } catch (e) {
-      ui.toast(`消せませんでした: ${errorText(e)}`, 'error');
+      ui.toast(`削除できませんでした: ${errorText(e)}`, 'error');
     } finally {
       busy = false;
     }

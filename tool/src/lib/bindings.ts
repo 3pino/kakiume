@@ -3,12 +3,12 @@ import type { BindingContext } from './api';
 
 export const CONTEXTS: { id: BindingContext; title: string; hint: string }[] = [
   { id: 'input', title: '入力中（input）', hint: 'ひらがなを入力しているあいだ（まだ変換していないとき）の割り当てです。' },
-  { id: 'conversion', title: '文節編集中（conversion）', hint: '変換を始めて、文節を選んでいるあいだの割り当てです。' },
+  { id: 'conversion', title: '文節編集中（conversion）', hint: '文節の選択中の割り当てです。' },
   { id: 'imeoff', title: 'IMEオフ（imeoff）', hint: 'IMEがオフのときの割り当てです。IMEオンに戻すキーなどを書きます。' },
 ];
 
 const LABELS: Record<string, string> = {
-  convert: '変換を始める',
+  convert: '変換を開始',
   candidate_next: '次の候補',
   candidate_prev: '前の候補',
   segment_shorter: '文節を縮める',
@@ -28,12 +28,12 @@ const LABELS: Record<string, string> = {
   cancel: '取り消し',
   modifiers_pass: '修飾キーをそのまま渡す',
   modifiers_hold: '修飾キーを保留する',
-  forget_candidate: '候補の学習を消す',
-  forget_last: '直前の学習を消す',
+  forget_candidate: '候補の学習を削除',
+  forget_last: '直前の学習を削除',
   register_word: '単語登録',
 };
 
-/** コマンドの、画面に出す名前（`変換を始める (convert)`）。知らないコマンドは名前のまま */
+/** コマンドの、画面に出す名前（`変換を開始 (convert)`）。知らないコマンドは名前のまま */
 export function commandLabel(name: string): string {
   const label = LABELS[name];
   return label ? `${label} (${name})` : name;

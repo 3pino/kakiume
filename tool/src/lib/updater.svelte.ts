@@ -3,7 +3,7 @@
 //   インストーラーが IME 本体（TSF の DLL）もツールも一緒に入れるので、版はずれない。
 // - Linux: .deb を同じアップデーターで入れ替える（管理者の認証が出る）。IME 本体（アドオン）も .deb に入っているので、版はずれない。
 //   tar.gz（install.sh）で入れた場合は、アップデーターが対応する版を見つけられないので、手で入れ替える。
-// - その他の OS（配っていない）: GitHub の最新リリースを見て知らせるだけ（githubUpdateBackend。「アップデート」はリリースのページを開く）。
+// - その他の OS（配っていない）: GitHub の最新リリースを見て通知するのみ（githubUpdateBackend。「アップデート」はリリースのページを開く）。
 import { isNewer } from '@3pino/app-kit-web/core/semver';
 import { isTauri, osName } from '@3pino/app-kit-web/core/platform';
 import { createGithubUpdateBackend, Updater, type UpdateBackend, type DesktopUpdate } from '@3pino/app-kit-web/updater';
@@ -117,7 +117,7 @@ export const updater = {
   openReleasePage,
 };
 
-/** 開けなかったときは、黙らずに知らせる（ブラウザの起動に失敗した・開く URL の権限がない、など） */
+/** 開けなかったときは、黙らずにエラーを表示する（ブラウザの起動に失敗した・開く URL の権限がない、など） */
 async function openReleasePage(): Promise<void> {
   try {
     await core.openReleasePage();

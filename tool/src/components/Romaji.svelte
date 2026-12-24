@@ -79,7 +79,7 @@
     typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const canSlide = () => !drag && !reducedMotion();
 
-  // 保存の結果などの知らせは、アプリ内の通知（トースト）で見せる。保存の途中（再起動を待つ間）は出さず、タブ切り替えで再表示しないよう消費時に消す
+  // 保存の結果などは、アプリ内の通知（トースト）で表示する。保存の途中（再起動を待つ間）は出さず、タブ切り替えで再表示しないよう消費時に消す
   $effect(() => {
     const text = romaji.notice;
     if (text !== '' && !romaji.saving) {
@@ -803,7 +803,7 @@
     data-field="keys"
     data-index={index}
     aria-label={`キー: ${text || '未設定'}`}
-    title="Enter でキーを入力、Delete でこの項目を消す"
+    title="Enter でキーを入力、Delete でこの項目を削除"
     onclick={() => void select({ line: l.key, field: 'keys', index })}
     ondblclick={() => void begin({ line: l.key, field: 'keys', index })}
   >
@@ -1030,7 +1030,7 @@
           {:else}
             <StatusLine kind="warn">
               ファイルが外で変更されました。編集中の変更があるため、読み込んでいません。
-              <Button onclick={() => romaji.discard()}>変更を捨てて読み直す</Button>
+              <Button onclick={() => romaji.discard()}>変更を破棄して再読み込み</Button>
             </StatusLine>
           {/if}
         </div>
