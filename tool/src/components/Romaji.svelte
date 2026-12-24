@@ -803,7 +803,7 @@
     data-field="keys"
     data-index={index}
     aria-label={`キー: ${text || '未設定'}`}
-    title="Enter でキーを入力、Delete でこの項目を消す"
+    title="Enter でキーを入力、Delete でこの項目を削除"
     onclick={() => void select({ line: l.key, field: 'keys', index })}
     ondblclick={() => void begin({ line: l.key, field: 'keys', index })}
   >
@@ -1030,7 +1030,7 @@
           {:else}
             <StatusLine kind="warn">
               ファイルが外で変更されました。編集中の変更があるため、読み込んでいません。
-              <Button onclick={() => romaji.discard()}>変更を捨てて読み直す</Button>
+              <Button onclick={() => romaji.discard()}>変更を破棄して再読み込み</Button>
             </StatusLine>
           {/if}
         </div>

@@ -422,12 +422,12 @@
 
     <Section title="候補の絞り込み">
       <SettingRow
-        name="英語の辞書語を候補に出す"
+        name="英語の辞書語を候補に表示"
         description="オフにすると「PC」「the」など英字を含む辞書の語を候補から除きます。"
       >
         {#snippet control()}
           <Toggle
-            label="英語の辞書語を候補に出す"
+            label="英語の辞書語を候補に表示"
             checked={d.english}
             onchange={(v) => (d.english = v)}
           />
@@ -435,12 +435,12 @@
       </SettingRow>
 
       <SettingRow
-        name="数字を含む辞書語を候補に出す"
+        name="数字を含む辞書語を候補に表示"
         description="オフにすると「1」「5回」などアラビア数字を含む辞書の語を除きます。"
       >
         {#snippet control()}
           <Toggle
-            label="数字を含む辞書語を候補に出す"
+            label="数字を含む辞書語を候補に表示"
             checked={d.numbers}
             onchange={(v) => (d.numbers = v)}
           />

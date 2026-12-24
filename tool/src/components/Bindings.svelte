@@ -229,7 +229,7 @@
           {:else}
             <StatusLine kind="warn">
               ファイルが外で変更されました。編集中の変更があるため、読み込んでいません。
-              <Button onclick={() => bindings.discard()}>変更を捨てて読み直す</Button>
+              <Button onclick={() => bindings.discard()}>変更を破棄して再読み込み</Button>
             </StatusLine>
           {/if}
         </div>

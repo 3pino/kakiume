@@ -96,7 +96,7 @@ class DictionaryStore {
       await api.dictionarySave(this.rows.map((r) => $state.snapshot(r.word)));
       this.saved = snapshot(this.rows);
       this.error = null;
-      this.notice = '保存しました。新しく入力を始めると反映されます。';
+      this.notice = '保存しました。次の入力から反映されます。';
       return true;
     } catch (e) {
       this.error = errorText(e);
