@@ -79,7 +79,7 @@
     typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const canSlide = () => !drag && !reducedMotion();
 
-  // 保存の結果などの知らせは、アプリ内の通知（トースト）で見せる。保存の途中（再起動を待つ間）は出さず、タブ切り替えで再表示しないよう消費時に消す
+  // 保存の結果などは、アプリ内の通知（トースト）で表示する。保存の途中（再起動を待つ間）は出さず、タブ切り替えで再表示しないよう消費時に消す
   $effect(() => {
     const text = romaji.notice;
     if (text !== '' && !romaji.saving) {

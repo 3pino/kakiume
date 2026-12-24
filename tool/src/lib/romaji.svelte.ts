@@ -98,7 +98,7 @@ class RomajiStore {
   path = $state<string | null>(null);
   /** 読み込んだときのファイルの更新の印 */
   private stamp = '';
-  /** 編集中に、ファイルが外で変わった（読み直すと編集中の変更が消えるので、知らせるだけ） */
+  /** 編集中に、ファイルが外で変わった（読み直すと編集中の変更が消えるので、表示のみ） */
   external = $state(false);
   /** 保存している間（IME の読み直しを含む） */
   saving = $state(false);
@@ -303,7 +303,7 @@ class RomajiStore {
   }
 
   /**
-   * ウィンドウに戻ったときなどに、外での変更を取り込む。編集中の変更がないときだけ読み直す（あるときは `external` で知らせる）
+   * ウィンドウに戻ったときなどに、外での変更を取り込む。編集中の変更がないときだけ読み直す（あるときは `external` で伝える）
    */
   async syncOutside(): Promise<void> {
     if (this.disabled || !this.loaded || this.saving || !(await this.changedOutside())) return;

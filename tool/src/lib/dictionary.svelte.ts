@@ -16,7 +16,7 @@ class DictionaryStore {
   loaded = $state(false);
   filter = $state('');
   error = $state<string | null>(null);
-  /** 保存したあとなどの知らせ */
+  /** 保存したあとなどの通知 */
   notice = $state('');
   /** 行（key）ごとの、保存できない理由 */
   problems = $state.raw<Map<number, string>>(new Map());
