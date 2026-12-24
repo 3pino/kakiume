@@ -10,7 +10,7 @@
 #   kakiume_<版>_x64-setup.exe   … Windows 10/11 のインストーラー。x64 と、32 ビットのアプリ用の x86 を TSF に登録する。
 #   kakiume_<版>_linux-x64.tar.gz・kakiume_<版>_windows.zip … 手で展開して入れる版（install.sh・register.cmd）
 #   それぞれの .sha256（.deb とインストーラーは、更新の署名の .sig も）
-# アプリの更新は latest.json を読む（.deb とインストーラーだけ。AppImage は出さない: IME はシステムへ入れるため）。
+# アプリの更新は latest.json を読む（.deb とインストーラーのみ）。
 # 手動で実行（Run workflow）すると、公開せずにビルドだけして、配布物を Actions の成果物に置く（動作の確認と、ビルドのキャッシュを温めるため。
 # キャッシュはブランチごとで、タグのビルドは、既定のブランチ（master）のキャッシュを読める）。
 # Windows のコード署名はしていない（SmartScreen が警告を出す。更新の署名とは別）。
