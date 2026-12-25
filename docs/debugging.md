@@ -24,6 +24,6 @@ Kakiume は `~/.3pino-works/kakiume/logs` に診断ログを残します（1 フ
 
 ## fcitx5
 
-fcitx5 の詳細ログは `fcitx5 --verbose 'kakiume=5'` で有効にできます。KDE Plasma の Wayland などでは既存の fcitx5 を手動起動で置き換えず、[環境に合った再起動手順](configuration.md#windows-と-linux-の違い) を参照してください。
+fcitx5 の詳細ログは `fcitx5 --verbose 'kakiume=5'` で有効にできます。設定を読み込めない理由は、詳細ログにのみ出ます。詳細ログの理由には、設定やスクリプトの文章が含まれることがあります。KDE Plasma の Wayland などでは既存の fcitx5 を手動起動で置き換えず、[環境に合った再起動手順](configuration.md#windows-と-linux-の違い) を参照してください。
 
 実装のトレース項目と変換の計測は [開発用の診断と計測](../development/diagnostics.md) を参照してください。

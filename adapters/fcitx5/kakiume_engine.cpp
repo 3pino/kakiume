@@ -37,7 +37,8 @@ namespace {
 
 FCITX_DEFINE_LOG_CATEGORY(kakiume_log, "kakiume");
 #define KAKIUME_ERROR() FCITX_LOGC(kakiume_log, Error)
-// Debug logs never contain typed text, preedit contents or error messages, only masked codes and sizes.
+// Debug logs (off unless `--verbose 'kakiume=5'`) never contain typed text or preedit contents, only masked
+// codes and sizes. They are also the only log with the core's error messages, which can quote the user's files.
 #define KAKIUME_DEBUG() FCITX_LOGC(kakiume_log, Debug)
 
 void diag_log(uint32_t level, const char* format, ...) {
@@ -138,8 +139,8 @@ public:
         // Keeps the shared worker and model alive while no input context exists.
         keepalive_ = kakiume_context_create();
         if (!keepalive_) {
-            // No message in either log: it can quote the user's files.
             KAKIUME_ERROR() << "settings error";
+            KAKIUME_DEBUG() << "settings error: " << kakiume_last_error();
             diag_log(KAKIUME_LOG_ERROR, "settings error");
         }
         else if (ResultPtr warmup{kakiume_set_ime_enabled(keepalive_, 1)}) {}
@@ -179,6 +180,7 @@ public:
         ResultPtr result(kakiume_handle_physical_key(state->core, &input));
         if (!result) {
             KAKIUME_ERROR() << "key dispatch failed";
+            KAKIUME_DEBUG() << "key dispatch failed: " << kakiume_last_error();
             diag_log(KAKIUME_LOG_ERROR, "key dispatch failed");
             return;
         }
@@ -234,6 +236,7 @@ private:
         state->core = kakiume_context_create();
         if (!state->core) {
             KAKIUME_ERROR() << "cannot create context";
+            KAKIUME_DEBUG() << "cannot create context: " << kakiume_last_error();
             diag_log(KAKIUME_LOG_ERROR, "cannot create context");
         }
         else if (!state->enabled) {
