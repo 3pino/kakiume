@@ -146,6 +146,24 @@
     return () => off?.();
   });
 
+  // 開発者 CLI（3pino-works dev kakiume）の dom と eval に答える。モバイルの表示は無いので、mobile は非対応を返す
+  onMount(() => {
+    if (!isTauri()) return;
+    let active = true;
+    let stop: (() => void) | undefined;
+    void import('@3pino/app-kit-web/dev')
+      .then(({ startDevCliBridge }) => startDevCliBridge())
+      .then((unlisten) => {
+        if (active) stop = unlisten;
+        else unlisten();
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      stop?.();
+    };
+  });
+
   async function saveAndClose() {
     const saved =
       (!dictionary.dirty || (await dictionary.save())) &&

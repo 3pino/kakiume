@@ -1,6 +1,6 @@
 # Kakiume ツール（学習履歴・ユーザー辞書・ローマ字表・記号入力・キー割り当ての編集）
 
-最終更新: v0.11.13
+最終更新: v0.11.14-beta.1
 
 Kakiume ツールは学習履歴・ユーザー辞書・文字変換表・記号・キー割り当て・変換設定を編集する GUI。WindowsとLinuxで使える。IMEとは直接通信せず、IMEと同じファイル（`learning.tsv`・`user_dictionary.tsv`・`romaji.tsv` など）を読み書きする。変更は、各アプリで新しく入力を始めたとき（新しい入力セッションの開始時）に反映される。
 
@@ -13,6 +13,12 @@ Kakiume ツールは学習履歴・ユーザー辞書・文字変換表・記号
 - コマンドライン: `kakiume-tool [--page history|dictionary|romaji|symbols|bindings|conversion|settings] [--settings <settings.jsonc>]`。設定ファイルの既定は `~/.kakiume/settings.jsonc`（[configuration.md](configuration.md)）。ツールは設定からファイルの場所だけを読み、辞書やモデルは読み込まない。単語登録のウィンドウは `kakiume-tool --register [--reading <ひらがな>] [--surface <表記>] [--settings <settings.jsonc>]`。
 
 日本語の表示にはOSのフォントを使う（Windows: Yu Gothic UI／Meiryo、Linux: Noto Sans JP など）。
+
+## 開発者 CLI
+
+Pinohub の `3pino-works dev kakiume` で、起動中のツールの画面の撮影（`screenshot`）、要素の取得（`dom`）、JavaScript の実行（`eval`）ができる。`mobile` は使えない。対象は、先に起動したツールか単語登録のウィンドウ。
+
+> ツールの起動中は、同じデバイスであなたが動かす他のプログラムも、ツールを操作して学習履歴やユーザー辞書を読めます。
 
 ## テーマとアイコン
 
