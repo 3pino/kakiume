@@ -22,7 +22,8 @@ Windows・Linux ともに、起動時にユーザーのホームディレクト�
 Linux で fcitx5 を再起動する方法は環境による。
 
 - **KDE Plasma (Wayland)**: fcitx5 は KWin が起動して入力メソッドとして接続する（`kwinrc` の `[Wayland] InputMethod=fcitx5-wayland-launcher`）。`fcitx5 -r` や手動起動した fcitx5 は KWin と接続されず、**どのアプリでも日本語が入力できなくなる**。再起動は「システム設定 → キーボード → 仮想キーボード」で一度「なし」にして適用し、もう一度 Fcitx 5 を選んで適用する。または再ログインする。
-- **それ以外（X11 など）**: `fcitx5-remote -r` または fcitx5 の再起動で足りる。
+- **それ以外（X11・GNOME など）**: fcitx5 を再起動する（`fcitx5 -rd`）。`fcitx5-remote -r` は fcitx5 自体の設定を読み直すのみで、Kakiume の設定は反映されない。
+- どちらも、`kakiume-tool --reload-ime`（[tool.md](tool.md)）でも再起動できる。
 
 どちらの OS でも、構文エラー・ファイルの不在は起動時に通知する。
 

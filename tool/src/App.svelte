@@ -22,6 +22,7 @@
   import { bindings } from './lib/bindings.svelte';
   import { conversion } from './lib/conversion.svelte';
   import { dictionary } from './lib/dictionary.svelte';
+  import { checkImeStale } from './lib/imeStale';
   import { loadStart } from './lib/start.svelte';
   import { romaji } from './lib/romaji.svelte';
   import { symbols } from './lib/symbols.svelte';
@@ -109,6 +110,16 @@
     } else {
       failure = 'Kakiume ツールは Tauri 版（Windows・Linux）でのみ動きます。';
     }
+  });
+
+  // Says when fcitx5 still runs the version before an update: at the start and when the window gets the focus again
+  // (not in the word registration window)
+  $effect(() => {
+    if (!start || start.register) return;
+    const check = () => void checkImeStale();
+    check();
+    window.addEventListener('focus', check);
+    return () => window.removeEventListener('focus', check);
   });
 
   // 未保存のユーザー辞書・ローマ字表の編集があるまま閉じようとしたら、確認する（単語登録のウィンドウには編集がない）

@@ -1,6 +1,15 @@
-//! The command line: `kakiume-tool [--page history|dictionary|romaji|symbols|bindings|conversion|settings] [--settings <settings.jsonc>]`
-//! and `kakiume-tool --register [--reading <hiragana>] [--surface <text>] [--settings <settings.jsonc>]`.
+//! The command line: `kakiume-tool [--page history|dictionary|romaji|symbols|bindings|conversion|settings] [--settings <settings.jsonc>]`,
+//! `kakiume-tool --register [--reading <hiragana>] [--surface <text>] [--settings <settings.jsonc>]`
+//! and `kakiume-tool --reload-ime`.
 use std::path::PathBuf;
+
+/// `kakiume-tool --reload-ime`, on its own: no window, only the restart of the input method
+/// (`ime::reload_from_command_line`). Pinohub runs it after it installed Kakiume.
+pub const RELOAD_IME: &str = "--reload-ime";
+
+pub fn is_reload_ime(args: &[String]) -> bool {
+    args == [RELOAD_IME]
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
@@ -46,7 +55,7 @@ pub struct Options {
     pub register: Option<(String, String)>,
 }
 
-const USAGE: &str = "usage: kakiume-tool [--page history|dictionary|romaji|symbols|bindings|conversion|settings] [--settings settings.jsonc]\n       kakiume-tool --register [--reading <hiragana>] [--surface <text>] [--settings settings.jsonc]";
+const USAGE: &str = "usage: kakiume-tool [--page history|dictionary|romaji|symbols|bindings|conversion|settings] [--settings settings.jsonc]\n       kakiume-tool --register [--reading <hiragana>] [--surface <text>] [--settings settings.jsonc]\n       kakiume-tool --reload-ime";
 
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
     let mut options = Options {
@@ -106,6 +115,16 @@ mod tests {
         assert_eq!(parse_all(&["--page", "bindings"]).unwrap().page, Page::Bindings);
         assert!(parse_all(&["--page", "other"]).is_err());
         assert!(parse_all(&["--page"]).is_err());
+    }
+
+    #[test]
+    fn the_reload_of_the_input_method_is_asked_alone() {
+        let args = |args: &[&str]| args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
+        assert!(is_reload_ime(&args(&["--reload-ime"])));
+        assert!(!is_reload_ime(&args(&[])));
+        // With other options it is an unknown one (the usage error)
+        assert!(!is_reload_ime(&args(&["--reload-ime", "--page", "settings"])));
+        assert!(parse_all(&["--reload-ime", "--page", "settings"]).is_err());
     }
 
     #[test]

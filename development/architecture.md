@@ -144,6 +144,19 @@ C ABI に `kakiume_poll` / `kakiume_has_pending` / `kakiume_suspend` を追加�
 - `reset`（フォーカス喪失・入力メソッド切替）は、未確定があればコアのコンテキストを作り直して破棄する。なければ保留中の物理キーを取り消して `kakiume_suspend` する。IME のオン／オフ状態は作り直したコンテキストへ引き継ぐ。新しい入力コンテキストはオフで始まる。
 - 状態表示エリアの項目は1つ（モードのロゴ）。パネル（KDE の kimpanel）は項目ごとのクリックが1種類で、メニューを持つ項目はクリックでメニューを開くため、ツールのメニューは `kakiume-tool.desktop` のアクションに置く。ツールは `<prefix>/bin/kakiume-tool` を絶対パスで起動する。
 
+### fcitx5 の再起動
+
+アドオンの .so と設定（`DEFAULT_SETTINGS`）は fcitx5 のプロセスに読み込まれるので、更新や設定の保存は再起動で反映する（[`tool/src-tauri/src/ime.rs`](../tool/src-tauri/src/ime.rs)。`ReloadConfig`（`fcitx5-remote -r`）は fcitx5 自体の設定のみ）。
+
+- KWin が接続した fcitx5 は自分で再起動できない（`CanRestart` が偽）。KWin が起動した子プロセス（環境変数 `WAYLAND_SOCKET` がある）も、Fcitx 5 Wayland Launcher が D-Bus でソケットを渡した fcitx5（親は KWin でない）も同じ。このうち KWin の仮想キーボード（`org.kde.kwin.VirtualKeyboard` の `enabled`）が入のものは、仮想キーボードを切って入れ直す。
+  - 入れる前に、残った fcitx5 を `Controller1.Exit` で終わらせる（`fcitx5 -k`、切っている間に `fcitx5-remote` などで D-Bus が起動したもの）。残ると KWin の fcitx5 が起動できない。
+  - 成功は、新しい fcitx5 が現れて `CanRestart` が偽（KWin に接続した）になること。Launcher はソケットを少し遅れて渡すので、期限まで待って判定する。接続していなければ、2 回まで入れ直す。
+  - KWin は入・切を `kwinrc` に保存するので、切ったあとは入ったことを確認するまで入れ直す。切る前に印（`~/.3pino-works/kakiume/local/virtual-keyboard-off`）を残し、入を確認したら消す。途中で強制終了されて印が残り、切のままなら、次の再起動かツールの起動で入れる。仮想キーボードが「なし」（`available` が偽）なら入れない。
+- KWin が接続していない fcitx5（X11・GNOME・sway）は D-Bus の `Controller1.Restart`。fcitx5 が `fcitx5 -r` を起動して入れ替わる。前のプロセスが終わり新しい fcitx5 が現れることを確認する。fcitx5 が動いていなければ何もしない。
+- 再起動はロック（`local/reload.lock`）で 1 つずつ行う。ツールの画面からの再起動は、同じプログラムを `--reload-ime` で起動して行う（途中でウィンドウを閉じても止まらない）。
+- `kakiume-tool --reload-ime` の終了コード（0、3、1・4・5、オプションの無い版は 2）は Pinohub が読む（0 と 2 以外は手での再起動が必要）。変えるときは Pinohub の `apps/after_install.rs` も変える。
+- ツールは、fcitx5 の `/proc/<pid>/maps` に削除済みの `kakiume.so`・`libkakiume_core.so` があれば、更新前の版のままと判断し、自動で再起動する（起動ごとに 1 回）。
+
 ## ビルドと検証方針
 
 Rust コアは `staticlib` と `cdylib` としてビルドできる。C++ テストと Windows アダプタは `cdylib` を使用する（`staticlib` は Lua のネイティブライブラリの追加リンクが必要）。公開 C ヘッダーは `include/kakiume.h` で管理する。C ABI 経由で「入力 → 未確定文字列 → 確定」を確認する C++ テストプログラムは `tests/ffi_smoke.cpp` に置く。
