@@ -1,6 +1,6 @@
 # アーキテクチャ
 
-最終更新: v0.11.12
+最終更新: v0.11.14-beta.1
 
 ## 目的
 
@@ -66,7 +66,7 @@ Enter、変換後の通常入力・キー出力・コード出力は、選択中
 
 zenz とは「学習が下書きを作り、zenz が検証する」分担にする。zenz は教師強制で下書きの全位置の logits を1回で得るので、下書きと食い違う位置をすべて列挙し、各位置の確信度の差（zenzの最良トークンと下書きトークンの logit 差）を付ける。学習を再現した範囲（文節・単語・文節の組）は保護範囲として最低限の差を持ち、それに満たない修正は採らずに次の食い違いを調べる。差が十分大きい修正（文脈上明らかな誤り）は従来どおり採用する。保護に必要な差は学習の強さに比例する。
 
-語の登録（`register_word`）は、コアが読みと表記の候補を決め（入力中は読みだけ、文節編集中はフォーカス中の文節、確定直後はその文節。`registration_draft`）、`kakiume_take_registration` で1回だけ返す。アダプタは受け取ったら `kakiume-tool --register --reading … --surface …` を起動するだけで、ウィンドウは編集ツールのクレートにある（ユーザー辞書ファイルを直接読み書きする）。
+語の登録（`register_word`）は、コアが読みと表記の候補を決め（入力中は読みだけ、文節編集中はフォーカス中の文節、確定直後はその文節。`registration_draft`）、`kakiume_take_registration` で1回だけ返す。アダプタは受け取ったら `kakiume-tool --register --reading … --surface …` を起動するだけで、ウィンドウは編集ツールのクレートにある（ユーザー辞書ファイルを直接読み書きする）。そのウィンドウには枠が無く、題名をドラッグして動かす。Windows では、素早いクリックの後も動かせるように、tauri-kit の `with_window_drag_fix` を入れる（tao の不具合 [tauri-apps/tao#1470](https://github.com/tauri-apps/tao/issues/1470) の回避。修正の [tauri-apps/tao#1472](https://github.com/tauri-apps/tao/pull/1472) を含む tao を使うようになったら外す）。
 
 履歴の削除確認（`forget_last`）は、コアが問いを `kakiume_notice` で返し、次のキーを答えとして受ける。アダプタは各結果のあとに問いをキャレット付近へ表示・消去するだけでよい。
 
