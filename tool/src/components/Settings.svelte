@@ -8,6 +8,9 @@
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
+  import { watchSubSlide } from '@3pino/ui-kit-web/slide.svelte';
+  import DiagnosticsPage from '@3pino/app-kit-web/diag/DiagnosticsPage.svelte';
+  import DiagnosticsRow from '@3pino/app-kit-web/diag/DiagnosticsRow.svelte';
   import SettingsField from '@3pino/app-kit-web/settings/SettingsField.svelte';
   import UpdateSettings from '@3pino/app-kit-web/updater/UpdateSettings.svelte';
   import type { SettingBinding, SettingControl } from '@3pino/app-kit-web/settings';
@@ -16,7 +19,9 @@
   import { theme, parseTheme } from '../lib/theme.svelte';
   import { ui } from '../lib/ui.svelte';
   import { updater } from '../lib/updater.svelte';
-  import DiagnosticsSettings from './DiagnosticsSettings.svelte';
+
+  let { subpage = $bindable<'main' | 'diag'>('main') }: { subpage?: 'main' | 'diag' } = $props();
+  watchSubSlide(() => subpage, (s) => (s === 'main' ? 0 : 1));
 
   const found = $derived(paths());
   const none = '（無効）';
@@ -60,6 +65,12 @@
   }
 </script>
 
+{#if subpage === 'diag'}
+  <DiagnosticsPage
+    onback={() => (subpage = 'main')}
+    notify={(text, kind, action) => ui.toast(text, kind, action)}
+  />
+{:else}
 <Page title="設定">
   <Section title="外観">
     <SettingsField label="テーマ" binding={themeBinding} spec={themeSpec} />
@@ -92,6 +103,7 @@
       <div class="setting-row-name">Kakiume ツール</div>
     </div>
     <UpdateSettings {updater} appName="Kakiume" notify={(text) => ui.toast(text)} />
-    <DiagnosticsSettings />
+    <DiagnosticsRow onclick={() => (subpage = 'diag')} />
   </Section>
 </Page>
+{/if}

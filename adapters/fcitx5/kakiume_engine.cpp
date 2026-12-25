@@ -138,7 +138,7 @@ public:
         if (!keepalive_) {
             const char* err = kakiume_last_error();
             KAKIUME_ERROR() << "settings error: " << err;
-            diag_log(KAKIUME_LOG_ERROR, "settings error: %s", err ? err : "");
+            diag_log(KAKIUME_LOG_ERROR, "settings error"); // No message: it can quote the user's files.
         }
         else if (ResultPtr warmup{kakiume_set_ime_enabled(keepalive_, 1)}) {}
     }
@@ -178,7 +178,7 @@ public:
         if (!result) {
             const char* err = kakiume_last_error();
             KAKIUME_ERROR() << "key dispatch failed: " << err;
-            diag_log(KAKIUME_LOG_ERROR, "key dispatch failed: %s", err ? err : "");
+            diag_log(KAKIUME_LOG_ERROR, "key dispatch failed");
             return;
         }
         bool consumed = result->consumed != 0 && result->status == 0;
@@ -234,7 +234,7 @@ private:
         if (!state->core) {
             const char* err = kakiume_last_error();
             KAKIUME_ERROR() << "cannot create context: " << err;
-            diag_log(KAKIUME_LOG_ERROR, "cannot create context: %s", err ? err : "");
+            diag_log(KAKIUME_LOG_ERROR, "cannot create context");
         }
         else if (!state->enabled) {
             ResultPtr off(kakiume_set_ime_enabled(state->core, 0)); // Nothing to commit yet.

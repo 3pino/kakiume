@@ -142,11 +142,6 @@ export type ConversionProgress = {
   total: number | null;
 };
 
-export type DiagExport = {
-  path: string;
-  name: string;
-};
-
 export const api = {
   start: () => invoke<Start>('start'),
   /** 学習が無効なら null */
@@ -228,10 +223,6 @@ export const api = {
    */
   reloadIme: () => invoke<'done' | 'manual'>('reload_ime'),
   openSettings: (target: 'folder' | 'file') => invoke<void>('open_settings', { target }),
-  diagBuildReport: () => invoke<string>('diag_build_report'),
-  diagExport: () => invoke<DiagExport>('diag_export'),
-  diagOpenExport: (path: string) => invoke<void>('diag_open_export', { path }),
-  diagClear: () => invoke<void>('diag_clear'),
   quit: () => invoke<void>('quit'),
 };
 

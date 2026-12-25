@@ -40,8 +40,8 @@ static volatile LONG g_config_error_reported = 0;
 static void report_config_error();
 
 // Explicit opt-in: KAKIUME_TRACE must be an absolute file path for full raw traces.
-// Always-on logs go to ~/.kakiume/diag via kakiume_diag_log and mask printable
-// character keys so typed prose and passwords are never written to disk.
+// Always-on logs go to ~/.3pino-works/kakiume/logs via kakiume_diag_log and mask printable
+// character keys so typed prose and passwords are never written to them.
 static HANDLE trace_file() {
     static HANDLE file = [] {
         wchar_t path[MAX_PATH]{};
@@ -61,10 +61,13 @@ static void trace_level(uint32_t level, const char* format, ...) {
     int mn = std::vsnprintf(msg, sizeof(msg), format, args);
     va_end(args);
     if (mn < 0) return;
-    kakiume_diag_log(level, msg);
-
     HANDLE file = trace_file();
-    if (file == INVALID_HANDLE_VALUE) return;
+    // While the raw trace is on, `msg` holds unmasked keys: it goes to the trace file only,
+    // never to the diagnostic log (which the report sends).
+    if (file == INVALID_HANDLE_VALUE) {
+        kakiume_diag_log(level, msg);
+        return;
+    }
     char line[600]{};
     int n = std::snprintf(line, sizeof(line), "%llu pid=%lu tid=%lu %s\n",
         static_cast<unsigned long long>(GetTickCount64()), GetCurrentProcessId(), GetCurrentThreadId(), msg);

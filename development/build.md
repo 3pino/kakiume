@@ -1,8 +1,10 @@
 # ビルドと検証
 
-最終更新: v0.11.12
+最終更新: v0.11.13
 
 開発の要点は [CONTRIBUTING](../CONTRIBUTING.md)、利用者向けの導入は [README](../README.md#インストール)。配布物の作成とアダプタの検証は [Release ワークフロー](../.github/workflows/release.yml)、コア（推論なし）とツールの検証は [CI ワークフロー](../.github/workflows/ci.yml) を参照する。
+
+コアとツールのビルドには Rust 1.98 以降が必要。
 
 ## ツール
 
