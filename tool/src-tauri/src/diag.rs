@@ -17,7 +17,8 @@ pub fn config() -> DiagConfig {
         .server_url(|_| tauri_plugin_pinohub::config::server_url())
         .context(|ctx| Some(context(&ctx.app.state::<Files>())))
         .extra_sections(|ctx| sections(&ctx.app.state::<Files>()))
-        // The multi-process clear leaves crash.log, and knows nothing of the old log folder.
+        // The multi-process clear removes crash.log too (clearing it again is harmless), but knows
+        // nothing of the old log folder.
         .clear_extra(|ctx| {
             if let Some(dir) = ctx.logs_dir {
                 let _ = diag_log::clear_crash_log(dir);
