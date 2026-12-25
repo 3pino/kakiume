@@ -222,6 +222,8 @@ export const api = {
    * 再起動するしかない）
    */
   reloadIme: () => invoke<'done' | 'manual'>('reload_ime'),
+  /** Whether fcitx5 still runs Kakiume as it was before an update (always false on Windows) */
+  imeStale: () => invoke<boolean>('ime_stale'),
   openSettings: (target: 'folder' | 'file') => invoke<void>('open_settings', { target }),
   quit: () => invoke<void>('quit'),
 };

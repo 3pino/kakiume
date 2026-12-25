@@ -13,7 +13,7 @@ Ubuntu 26.04 以降の fcitx5（5.1.19 以降）向け。設定は Windows と�
 
 導入後は [fcitx5 を再起動](configuration.md#windows-と-linux-の違い)し、`fcitx5-configtool` で「Kakiume」を入力メソッドに追加します。`~/.kakiume` に [設定ファイルと文字変換表](configuration.md) を用意し、必要に応じて [辞書とモデル](zenz.md) を導入します。アンインストールしても `~/.kakiume` は残ります。
 
-`.deb` は [Kakiume ツール](tool.md#設定ページと版)からも更新できます。`tar.gz` は新しい配布物を展開して `./install.sh` を実行します。
+`.deb` は [Kakiume ツール](tool.md#設定ページと版)と Pinohub からも更新できます。どちらも、入れたあとに fcitx5 を再起動します。`tar.gz` は新しい配布物を展開して `./install.sh` を実行します。
 
 ## 入力モードの表示とメニュー
 

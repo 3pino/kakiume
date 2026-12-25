@@ -75,7 +75,12 @@ fn focus_main_window(window: &tauri::WebviewWindow) {
 }
 
 fn main() {
-    let options = match options::parse(std::env::args().skip(1)) {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // Before anything else: no window, and no single instance (a running tool is not asked)
+    if options::is_reload_ime(&args) {
+        std::process::exit(ime::reload_from_command_line());
+    }
+    let options = match options::parse(args) {
         Ok(options) => options,
         Err(error) => {
             eprintln!("{error}");
@@ -168,6 +173,7 @@ fn main() {
             conversion::conversion_open_custom_dictionaries_folder,
             conversion::conversion_install_zenz,
             ime::reload_ime,
+            ime::ime_stale,
             commands::open_settings,
             // Ctrl+Shift+I: the web inspector (opens only; it closes from its own window)
             tauri_kit::commands::open_devtools,

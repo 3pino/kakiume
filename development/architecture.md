@@ -144,6 +144,17 @@ C ABI に `kakiume_poll` / `kakiume_has_pending` / `kakiume_suspend` を追加�
 - `reset`（フォーカス喪失・入力メソッド切替）は、未確定があればコアのコンテキストを作り直して破棄する。なければ保留中の物理キーを取り消して `kakiume_suspend` する。IME のオン／オフ状態は作り直したコンテキストへ引き継ぐ。新しい入力コンテキストはオフで始まる。
 - 状態表示エリアの項目は1つ（モードのロゴ）。パネル（KDE の kimpanel）は項目ごとのクリックが1種類で、メニューを持つ項目はクリックでメニューを開くため、ツールのメニューは `kakiume-tool.desktop` のアクションに置く。ツールは `<prefix>/bin/kakiume-tool` を絶対パスで起動する。
 
+### fcitx5 の再起動
+
+アドオンの .so と設定（`DEFAULT_SETTINGS`）は fcitx5 のプロセスに読み込まれるので、更新や設定の保存は再起動で反映する（[`tool/src-tauri/src/ime.rs`](../tool/src-tauri/src/ime.rs)。`ReloadConfig`（`fcitx5-remote -r`）は fcitx5 自体の設定のみ）。
+
+- KWin が起動した fcitx5（環境変数 `WAYLAND_SOCKET` がある）は自分で再起動できず（`CanRestart` が偽）、KWin の仮想キーボード（`org.kde.kwin.VirtualKeyboard` の `enabled`）を切って入れ直す。KWin はこの値を `kwinrc` に保存するので、切ったあとは結果に関係なく入れ直し、入ったことを確認するまで繰り返す。
+- それ以外（X11・GNOME・sway）は D-Bus の `Controller1.Restart`。fcitx5 が `fcitx5 -r` を起動して入れ替わる。
+- どちらも、前のプロセスが終わり新しい fcitx5 が現れることを確認する。fcitx5 が動いていなければ何もしない。
+- ツールの画面からの再起動は、同じプログラムを `--reload-ime` で起動して行う（途中でウィンドウを閉じても、仮想キーボードが切れたままにならない）。
+- `kakiume-tool --reload-ime` の終了コード（0・1・3、オプションの無い版は 2）は Pinohub が読む。変えるときは Pinohub の `apps/after_install.rs` も変える。
+- ツールは、fcitx5 の `/proc/<pid>/maps` に削除済みの `kakiume.so`・`libkakiume_core.so` があれば、更新前の版のままと判断する。
+
 ## ビルドと検証方針
 
 Rust コアは `staticlib` と `cdylib` としてビルドできる。C++ テストと Windows アダプタは `cdylib` を使用する（`staticlib` は Lua のネイティブライブラリの追加リンクが必要）。公開 C ヘッダーは `include/kakiume.h` で管理する。C ABI 経由で「入力 → 未確定文字列 → 確定」を確認する C++ テストプログラムは `tests/ffi_smoke.cpp` に置く。
