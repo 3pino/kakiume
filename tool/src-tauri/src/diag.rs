@@ -414,7 +414,7 @@ mod tests {
   // 秘密の下書き
   "romaji": "romaji.tsv", "keyevent": "keys.lua", "bindings": "bindings.tsv",
   "api_key": "sk-himitsu",
-  "user_dictionary": "user.tsv"
+  "user_dictionary": { "path": "user.tsv" }
 }"#,
         )
         .unwrap();
@@ -439,6 +439,7 @@ mod tests {
 
         assert!(!text.contains("秘密"), "{text}");
         assert!(!text.contains("sk-himitsu"), "{text}");
+        assert!(!text.contains("設定エラー"), "{text}");
         assert!(text.contains("core_error at=composition.rs:1"));
         assert!(text.contains("imeoff\tEnter>Space\time_on"));
         assert!(text.contains("\"keyevent\": \"keys.lua\""));
