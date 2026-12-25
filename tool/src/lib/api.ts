@@ -169,7 +169,7 @@ export const api = {
   romajiOpen: () => invoke<void>('romaji_open'),
   /** 使える文字変換表（設定フォルダの .tsv で、表として読めるもの） */
   romajiTables: () => invoke<RomajiTable[]>('romaji_tables'),
-  /** 使う表を切り替える（settings.jsonc の romaji を書き換える）。読み直しは呼び出し側 */
+  /** 使う表を切り替える（settings.jsonc の romaji を書き換える）。再読み込みは呼び出し側で行う */
   romajiSelect: (name: string) => invoke<void>('romaji_select', { name }),
   /** settings.jsonc に symbols がなければ null */
   symbolsLoad: () => invoke<SymbolsFile | null>('symbols_load'),
@@ -180,7 +180,7 @@ export const api = {
   symbolsOpen: () => invoke<void>('symbols_open'),
   /** 使える記号表（設定フォルダの .tsv で、記号表として読めるもの） */
   symbolsTables: () => invoke<SymbolTable[]>('symbols_tables'),
-  /** 使う記号表を切り替える（settings.jsonc の symbols を書き換える）。読み直しは呼び出し側 */
+  /** 使う記号表を切り替える（settings.jsonc の symbols を書き換える）。再読み込みは呼び出し側で行う */
   symbolsSelect: (name: string) => invoke<void>('symbols_select', { name }),
   symbolsEnable: () => invoke<void>('symbols_enable'),
   /** settings.jsonc に bindings がなければ（標準の割り当てを使っているので）null */
@@ -196,7 +196,7 @@ export const api = {
   bindingsOpen: () => invoke<void>('bindings_open'),
   /** 使える割り当てのファイル（設定フォルダの .tsv で、割り当てとして読めるもの） */
   bindingsTables: () => invoke<BindingTable[]>('bindings_tables'),
-  /** 使うファイルを切り替える（settings.jsonc の bindings を書き換える）。読み直しは呼び出し側 */
+  /** 使うファイルを切り替える（settings.jsonc の bindings を書き換える）。再読み込みは呼び出し側で行う */
   bindingsSelect: (name: string) => invoke<void>('bindings_select', { name }),
   /** 標準の割り当てから bindings.tsv を作って（なければ）、settings.jsonc の bindings に書く */
   bindingsEnable: () => invoke<void>('bindings_enable'),

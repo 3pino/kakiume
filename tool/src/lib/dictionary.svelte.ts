@@ -62,7 +62,7 @@ class DictionaryStore {
     }
   }
 
-  /** 編集のたびに、保存できない行を確認する（遅れて届いた古い答えは捨てる） */
+  /** 編集のたびに、保存できない行を確認する（遅れて届いた古い結果は捨てる） */
   async check(): Promise<void> {
     const ticket = ++this.checking;
     const rows = [...this.rows];

@@ -100,7 +100,7 @@ class RomajiStore {
   private stamp = '';
   /** 編集中に、ファイルが外で変わった（読み直すと編集中の変更が消えるので、表示のみ） */
   external = $state(false);
-  /** 保存している間（IME の読み直しを含む） */
+  /** 保存している間（IME の再起動を含む） */
   saving = $state(false);
   /** settings.jsonc に romaji の指定がない */
   disabled = $state(false);
@@ -116,7 +116,7 @@ class RomajiStore {
   names = $state.raw<KeyName[]>([]);
   private checking = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
-  // 元に戻す・やり直す: 直す前の行の写し。同じ `tag` の続けての変更（見出しの入力中など）は 1 回にまとめる
+  // 元に戻す・やり直す: 変更前の行のコピー。同じ `tag` の続けての変更（見出しの入力中など）は 1 回にまとめる
   private undoStack: Line[][] = [];
   private redoStack: Line[][] = [];
   private lastTag: string | null = null;
@@ -462,7 +462,7 @@ class RomajiStore {
     this.timer = setTimeout(() => void this.check(), 250);
   }
 
-  /** 編集のたびに、保存できるかを確認する（遅れて届いた古い答えは捨てる） */
+  /** 編集のたびに、保存できるかを確認する（遅れて届いた古い結果は捨てる） */
   async check(): Promise<void> {
     const ticket = ++this.checking;
     try {
