@@ -120,6 +120,9 @@ fn main() {
     builder
         .plugin(tauri_plugin_opener::init())
         .with_updater()
+        // Windows: a quick click on the title of the word registration window (it has no title bar) must not stop
+        // later drags. Workaround for tauri-apps/tao#1470; remove once a tao with tauri-apps/tao#1472 is used
+        .with_window_drag_fix()
         .manage(Files::new(options))
         .plugin(tauri_plugin_diag::init(diag::config()))
         // `3pino-works dev kakiume`. The endpoint belongs to the first process that opens it: the tool,
