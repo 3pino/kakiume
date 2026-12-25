@@ -89,9 +89,8 @@ static const char* diag_vk(WPARAM vk, char (&buf)[24]) {
     return "char";
 }
 static unsigned long long diag_lparam(WPARAM vk, LPARAM lparam) {
-    unsigned long long raw = static_cast<unsigned long long>(lparam) & 0xffffffffull;
-    if (explicit_trace_enabled() || kakiume_diag_control_vk(vk)) return raw;
-    return raw & ~0x00ff0000ull; // Drop hardware scan code for character keys.
+    if (explicit_trace_enabled()) return static_cast<unsigned long long>(lparam) & 0xffffffffull;
+    return kakiume_diag_lparam(vk, lparam);
 }
 static const char* diag_code(uint32_t code, char (&buf)[24]) {
     if (explicit_trace_enabled() || kakiume_diag_control_code(code)) {
@@ -161,8 +160,9 @@ static std::wstring wide(const char* utf8) {
 }
 
 static void report_config_error() {
+    // The reason can quote the user's files: it is shown on screen, not written to the debug output.
     std::wstring message = L"Failed to load ~/.kakiume/settings.jsonc:\n" + wide(kakiume_last_error());
-    OutputDebugStringW(message.c_str());
+    OutputDebugStringW(L"kakiume: failed to load ~/.kakiume/settings.jsonc\n");
     if (InterlockedCompareExchange(&g_config_error_reported, 1, 0) == 0)
         MessageBoxW(nullptr, message.c_str(), L"Kakiume configuration error", MB_OK | MB_ICONERROR);
 }

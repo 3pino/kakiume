@@ -17,10 +17,13 @@ pub fn config() -> DiagConfig {
         .server_url(|_| tauri_plugin_pinohub::config::server_url())
         .context(|ctx| Some(context(&ctx.app.state::<Files>())))
         .extra_sections(|ctx| sections(&ctx.app.state::<Files>()))
-        // The multi-process clear leaves crash.log.
+        // The multi-process clear leaves crash.log, and knows nothing of the old log folder.
         .clear_extra(|ctx| {
             if let Some(dir) = ctx.logs_dir {
                 let _ = diag_log::clear_crash_log(dir);
+            }
+            if let Some(home) = home_dir() {
+                remove_old_logs(&Path::new(&home).join(".kakiume").join("diag"));
             }
         });
     // The same folder as the IME, `KAKIUME_DIAG_DIR` included.
@@ -32,6 +35,21 @@ pub fn config() -> DiagConfig {
 
 fn home_dir() -> Option<String> {
     diag_log::current_home_dir()
+}
+
+/// Deletes the logs of earlier versions (`~/.kakiume/diag/p-*.log`), which can hold error
+/// messages and keys. An application not restarted since the update may still write there.
+fn remove_old_logs(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("p-") && name.ends_with(".log") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// A path as `~/…` under the home folder. Elsewhere an absolute path is cut to its file name,
@@ -381,6 +399,25 @@ mod tests {
             label_text("custom-dictionaries/a.tsv", home),
             "custom-dictionaries/a.tsv"
         );
+    }
+
+    #[test]
+    fn delete_removes_the_old_log_files_only() {
+        let dir = std::env::temp_dir().join(format!("kakiume-tool-old-logs-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        for name in ["p-1-100.log", "p-1-100.1.log", "note.txt", "other.log"] {
+            fs::write(dir.join(name), "x").unwrap();
+        }
+        remove_old_logs(&dir);
+        let mut left: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["note.txt", "other.log"]);
+        remove_old_logs(&dir.join("missing"));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// Every file that can hold the user's text is filled with a marker, and none may reach the report.

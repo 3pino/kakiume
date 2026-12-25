@@ -269,6 +269,17 @@ static inline bool kakiume_diag_control_vk(WPARAM vk) {
     }
 }
 
+// The yen and ISO backslash keys are numbered among the named keys but type a character.
 static inline bool kakiume_diag_control_code(uint32_t code) {
-    return code == ' ' || code < 0x20u || code >= 0x110000u;
+    return code == ' ' || code < 0x20u ||
+        (code >= 0x110000u && code != KAKIUME_KEY_YEN && code != KAKIUME_KEY_INTL_BACKSLASH);
+}
+
+// lParam for always-on logs. The scan code identifies the key, so it stays only for control keys.
+// VK_PROCESSKEY is safe to name, but its scan code says which key was typed (see
+// kakiume_resolve_process_key).
+static inline unsigned long long kakiume_diag_lparam(WPARAM vk, LPARAM lparam) {
+    unsigned long long raw = static_cast<unsigned long long>(lparam) & 0xffffffffull;
+    if (vk != VK_PROCESSKEY && kakiume_diag_control_vk(vk)) return raw;
+    return raw & ~0x01ff0000ull; // Scan code and extended-key bit (keypad / is an extended key).
 }

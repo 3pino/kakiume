@@ -9,7 +9,8 @@
 pub use diag_log::Level;
 
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 const DIAG_DIR_ENV: &str = "KAKIUME_DIAG_DIR";
 const SCOPE: &str = "ime";
@@ -23,6 +24,39 @@ pub fn default_dir() -> Result<PathBuf, String> {
 }
 
 static GLOBAL: OnceLock<Option<diag_log::MultiProcessLog>> = OnceLock::new();
+static BACKOFF: Mutex<Backoff> = Mutex::new(Backoff {
+    failures: 0,
+    until: None,
+});
+
+const MAX_FAILURES: u32 = 3;
+const PAUSE: Duration = Duration::from_secs(5 * 60);
+
+/// A process that cannot write the log (a sandbox that may not create files) would otherwise
+/// retry on every line, on the thread that handles the keys: `diag-log` waits about 20 ms each
+/// time on Windows.
+struct Backoff {
+    /// Failed writes in a row.
+    failures: u32,
+    until: Option<Instant>,
+}
+
+impl Backoff {
+    fn write(&mut self, now: Instant, write: impl FnOnce() -> bool) {
+        if self.until.is_some_and(|until| now < until) {
+            return;
+        }
+        if write() {
+            self.failures = 0;
+            self.until = None;
+        } else {
+            self.failures = self.failures.saturating_add(1);
+            if self.failures >= MAX_FAILURES {
+                self.until = Some(now + PAUSE);
+            }
+        }
+    }
+}
 
 pub fn log(level: Level, message: &str) {
     let writer = GLOBAL.get_or_init(|| {
@@ -31,9 +65,11 @@ pub fn log(level: Level, message: &str) {
         }
         default_dir().ok().map(diag_log::MultiProcessLog::new)
     });
-    if let Some(writer) = writer {
+    if let (Some(writer), Ok(mut backoff)) = (writer, BACKOFF.lock()) {
         // Logging must never disturb input.
-        let _ = writer.append(level, SCOPE, message);
+        backoff.write(Instant::now(), || {
+            writer.append(level, SCOPE, message).is_ok()
+        });
     }
 }
 
@@ -47,4 +83,36 @@ pub fn warn(message: &str) {
 
 pub fn error(message: &str) {
     log(Level::Error, message);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_failures_pause_writing() {
+        let mut backoff = Backoff {
+            failures: 0,
+            until: None,
+        };
+        let start = Instant::now();
+        let mut tries = 0;
+        let mut write = |backoff: &mut Backoff, now, ok| {
+            backoff.write(now, || {
+                tries += 1;
+                ok
+            });
+            tries
+        };
+        // A success in between starts the count again.
+        for ok in [false, false, true, false, false, false] {
+            write(&mut backoff, start, ok);
+        }
+        assert_eq!(write(&mut backoff, start, false), 6);
+        // After the pause one try is made; its failure pauses again, its success resumes.
+        assert_eq!(write(&mut backoff, start + PAUSE, false), 7);
+        assert_eq!(write(&mut backoff, start + PAUSE, true), 7);
+        assert_eq!(write(&mut backoff, start + PAUSE * 2, true), 8);
+        assert_eq!(write(&mut backoff, start + PAUSE * 2, true), 9);
+    }
 }
