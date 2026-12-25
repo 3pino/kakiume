@@ -28,7 +28,8 @@ if [[ $uninstall -eq 1 ]]; then
 fi
 
 mkdir -p "$prefix"
-cp -r "$here/lib" "$here/bin" "$here/share" "$prefix/"
+# 新しいファイルに置き換える（上書きすると、動いている fcitx5 が読み込んでいる .so を書き換え、更新前の版のままだともわからない）
+cp -r --remove-destination "$here/lib" "$here/bin" "$here/share" "$prefix/"
 mkdir -p "$prefix/share/fcitx5/addon" "$prefix/share/applications"
 cat > "$prefix/share/fcitx5/addon/kakiume.conf" <<CONF
 [Addon]

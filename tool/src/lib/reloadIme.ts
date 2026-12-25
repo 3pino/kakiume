@@ -16,6 +16,6 @@ export async function reloadImeNotice(done: string): Promise<string> {
       ? `${done}（入力先のアプリを再起動すると反映されます）`
       : `${done}（反映するには fcitx5 を再起動してください）`;
   } catch (e) {
-    return `${done}（IME の再起動に失敗しました: ${errorText(e)}）`;
+    return `${done}（fcitx5 の再起動に失敗しました: ${errorText(e)}）`;
   }
 }

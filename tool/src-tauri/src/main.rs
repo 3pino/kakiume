@@ -88,6 +88,7 @@ fn main() {
         }
     };
     let register = options.register.is_some();
+    ime::restore_at_start();
     // The tool is one window: starting it again (from the menu, or the desktop file) brings the running
     // one to the front, on the requested page. The word registration window is not part of this,
     // so it neither waits for nor blocks the tool. Registered before the other plugins, so a second

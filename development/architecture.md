@@ -148,12 +148,14 @@ C ABI に `kakiume_poll` / `kakiume_has_pending` / `kakiume_suspend` を追加�
 
 アドオンの .so と設定（`DEFAULT_SETTINGS`）は fcitx5 のプロセスに読み込まれるので、更新や設定の保存は再起動で反映する（[`tool/src-tauri/src/ime.rs`](../tool/src-tauri/src/ime.rs)。`ReloadConfig`（`fcitx5-remote -r`）は fcitx5 自体の設定のみ）。
 
-- KWin が起動した fcitx5（環境変数 `WAYLAND_SOCKET` がある）は自分で再起動できず（`CanRestart` が偽）、KWin の仮想キーボード（`org.kde.kwin.VirtualKeyboard` の `enabled`）を切って入れ直す。KWin はこの値を `kwinrc` に保存するので、切ったあとは結果に関係なく入れ直し、入ったことを確認するまで繰り返す。
-- それ以外（X11・GNOME・sway）は D-Bus の `Controller1.Restart`。fcitx5 が `fcitx5 -r` を起動して入れ替わる。
-- どちらも、前のプロセスが終わり新しい fcitx5 が現れることを確認する。fcitx5 が動いていなければ何もしない。
-- ツールの画面からの再起動は、同じプログラムを `--reload-ime` で起動して行う（途中でウィンドウを閉じても、仮想キーボードが切れたままにならない）。
-- `kakiume-tool --reload-ime` の終了コード（0・1・3、オプションの無い版は 2）は Pinohub が読む。変えるときは Pinohub の `apps/after_install.rs` も変える。
-- ツールは、fcitx5 の `/proc/<pid>/maps` に削除済みの `kakiume.so`・`libkakiume_core.so` があれば、更新前の版のままと判断する。
+- KWin が接続した fcitx5 は自分で再起動できない（`CanRestart` が偽）。KWin が起動した子プロセス（環境変数 `WAYLAND_SOCKET` がある）も、Fcitx 5 Wayland Launcher が D-Bus でソケットを渡した fcitx5（親は KWin でない）も同じ。このうち KWin の仮想キーボード（`org.kde.kwin.VirtualKeyboard` の `enabled`）が入のものは、仮想キーボードを切って入れ直す。
+  - 入れる前に、残った fcitx5 を `Controller1.Exit` で終わらせる（`fcitx5 -k`、切っている間に `fcitx5-remote` などで D-Bus が起動したもの）。残ると KWin の fcitx5 が起動できない。
+  - 成功は、新しい fcitx5 が現れて `CanRestart` が偽（KWin に接続した）になること。Launcher はソケットを少し遅れて渡すので、期限まで待って判定する。接続していなければ、2 回まで入れ直す。
+  - KWin は入・切を `kwinrc` に保存するので、切ったあとは入ったことを確認するまで入れ直す。切る前に印（`~/.3pino-works/kakiume/local/virtual-keyboard-off`）を残し、入を確認したら消す。途中で強制終了されて印が残り、切のままなら、次の再起動かツールの起動で入れる。仮想キーボードが「なし」（`available` が偽）なら入れない。
+- KWin が接続していない fcitx5（X11・GNOME・sway）は D-Bus の `Controller1.Restart`。fcitx5 が `fcitx5 -r` を起動して入れ替わる。前のプロセスが終わり新しい fcitx5 が現れることを確認する。fcitx5 が動いていなければ何もしない。
+- 再起動はロック（`local/reload.lock`）で 1 つずつ行う。ツールの画面からの再起動は、同じプログラムを `--reload-ime` で起動して行う（途中でウィンドウを閉じても止まらない）。
+- `kakiume-tool --reload-ime` の終了コード（0、3、1・4・5、オプションの無い版は 2）は Pinohub が読む（0 と 2 以外は手での再起動が必要）。変えるときは Pinohub の `apps/after_install.rs` も変える。
+- ツールは、fcitx5 の `/proc/<pid>/maps` に削除済みの `kakiume.so`・`libkakiume_core.so` があれば、更新前の版のままと判断し、自動で再起動する（起動ごとに 1 回）。
 
 ## ビルドと検証方針
 
