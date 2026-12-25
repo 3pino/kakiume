@@ -115,7 +115,7 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .with_updater()
         .manage(Files::new(options))
-        .manage(diag::ExportedLog::default())
+        .plugin(tauri_plugin_diag::init(diag::config()))
         .invoke_handler(tauri::generate_handler![
             commands::start,
             commands::history_load,
@@ -166,10 +166,6 @@ fn main() {
             conversion::conversion_install_zenz,
             ime::reload_ime,
             commands::open_settings,
-            diag::diag_build_report,
-            diag::diag_export,
-            diag::diag_open_export,
-            diag::diag_clear,
             // Ctrl+Shift+I: the web inspector (opens only; it closes from its own window)
             tauri_kit::commands::open_devtools,
             commands::quit,

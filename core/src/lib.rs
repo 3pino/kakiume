@@ -14,7 +14,7 @@ mod search;
 mod segmenter;
 pub mod userdict;
 pub use config::{
-    add_binary_dictionary, check_bindings, check_romaji, check_symbols, clear_setting,
+    add_binary_dictionary, check_bindings, check_romaji, check_symbols, clear_setting, settings_value,
     command_names, configured_binary_dictionaries, conversion_settings, default_bindings,
     default_path, default_symbols,
     dictionary_is_disabled, disabled_dictionaries, folder_custom_dictionaries,
@@ -38,16 +38,21 @@ use std::sync::{Arc, OnceLock};
 
 static DEFAULT_SETTINGS: OnceLock<Result<Arc<Settings>, String>> = OnceLock::new();
 thread_local! { static LAST_ERROR: RefCell<CString> = RefCell::new(CString::default()); }
+/// Keeps `message` for `kakiume_last_error`. The diagnostic log gets only where it came from:
+/// messages can quote typed text, scripts, tables, dictionaries and paths.
+#[track_caller]
 fn last_error(message: &str) {
     if !message.is_empty() {
-        diag::warn(message);
+        let at = std::panic::Location::caller();
+        let file = at.file().rsplit(['/', '\\']).next().unwrap_or_default();
+        diag::warn(&format!("core_error at={file}:{}", at.line()));
     }
     LAST_ERROR
         .with(|e| *e.borrow_mut() = CString::new(message.replace('\0', "?")).expect("sanitized"));
 }
 
-/// Appends one line to the bounded per-process diagnostic log (`~/.kakiume/diag`).
-/// Callers must never pass typed text, preedit, commits, or secrets.
+/// Appends one line to the bounded per-process diagnostic log (`~/.3pino-works/kakiume/logs`).
+/// Callers must never pass typed text, preedit, commits, error messages, or secrets.
 /// # Safety
 /// `message` is null or a valid NUL-terminated UTF-8 string.
 #[no_mangle]
@@ -388,7 +393,7 @@ pub extern "C" fn kakiume_context_create() -> *mut KakiumeContext {
                     s.bindings.len(),
                     s.conversion.backend,
                 )),
-                Err(err) => diag::error(&format!("settings_load_failed: {err}")),
+                Err(_) => diag::error("settings_load_failed"),
             }
         }
         create(settings.as_ref().map(Arc::clone).map_err(Clone::clone))

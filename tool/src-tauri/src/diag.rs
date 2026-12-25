@@ -1,84 +1,215 @@
-//! Diagnostic report builder, export, and log clearing for `kakiume-tool`.
+//! What Kakiume puts into the shared diagnostic report (`tauri-plugin-diag`): the state of the
+//! IME and an excerpt of the settings. The report is sent to the server when the user asks, so
+//! nothing here may carry typed text, candidates, dictionary words, script bodies, error messages
+//! or the user name in a path.
 use crate::commands::Files;
-use serde::Serialize;
-use std::fs::{self, File, OpenOptions};
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use tauri::{Manager, State};
+use serde_json::Value;
+use std::path::Path;
+use tauri::Manager;
+use tauri_plugin_diag::{diag_log, DiagConfig, ReportSection};
 
-const MAX_CONFIG_BYTES: usize = 16 * 1024;
-
-pub struct ExportedLog(pub Mutex<Option<PathBuf>>);
-
-impl Default for ExportedLog {
-    fn default() -> Self {
-        Self(Mutex::new(None))
-    }
-}
-
-#[derive(Serialize)]
-pub struct DiagExport {
-    pub path: String,
-    pub name: String,
-}
-
-fn diag_dir(files: &Files) -> Result<PathBuf, String> {
-    match files.folder() {
-        Some(folder) => Ok(folder.join("diag")),
-        None => kakiume_core::diag::default_dir(),
+pub fn config() -> DiagConfig {
+    let config = DiagConfig::new("kakiume", "Kakiume", env!("CARGO_PKG_VERSION"))
+        // The IME writes from each host process.
+        .multi_process(true)
+        // Panic messages can quote the text being converted.
+        .strip_crash_body(true)
+        .server_url(|_| tauri_plugin_pinohub::config::server_url())
+        .context(|ctx| Some(context(&ctx.app.state::<Files>())))
+        .extra_sections(|ctx| sections(&ctx.app.state::<Files>()))
+        // The multi-process clear leaves crash.log, and knows nothing of the old log folder.
+        .clear_extra(|ctx| {
+            if let Some(dir) = ctx.logs_dir {
+                let _ = diag_log::clear_crash_log(dir);
+            }
+            if let Some(home) = home_dir() {
+                remove_old_logs(&Path::new(&home).join(".kakiume").join("diag"));
+            }
+        });
+    // The same folder as the IME, `KAKIUME_DIAG_DIR` included.
+    match kakiume_core::diag::default_dir() {
+        Ok(dir) => config.logs_dir_override(dir),
+        Err(_) => config,
     }
 }
 
 fn home_dir() -> Option<String> {
-    let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    std::env::var(key).ok().filter(|s| !s.is_empty())
+    diag_log::current_home_dir()
 }
 
-fn redact_home(text: &str) -> String {
-    let Some(home) = home_dir() else {
-        return text.to_owned();
+/// Deletes the logs of earlier versions (`~/.kakiume/diag/p-*.log`), which can hold error
+/// messages and keys. An application not restarted since the update may still write there.
+fn remove_old_logs(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
     };
-    let trimmed = home.trim_end_matches(['/', '\\']);
-    if trimmed.is_empty() {
-        return text.to_owned();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("p-") && name.ends_with(".log") {
+            let _ = std::fs::remove_file(entry.path());
+        }
     }
-    let mut out = text.replace(trimmed, "~");
-    if cfg!(windows) {
-        let slashed = trimmed.replace('\\', "/");
-        out = out.replace(&slashed, "~");
+}
+
+/// A path as `~/…` under the home folder. Elsewhere an absolute path is cut to its file name,
+/// because its folders can name the user.
+fn label_text(text: &str, home: Option<&str>) -> String {
+    let home = home.map(|h| h.trim_end_matches(['/', '\\']));
+    if let Some(rest) = home
+        .filter(|h| !h.is_empty())
+        .and_then(|h| text.strip_prefix(h))
+    {
+        if rest.is_empty() || rest.starts_with(['/', '\\']) {
+            return format!("~{rest}");
+        }
+    }
+    let absolute = text.starts_with(['/', '\\']) || text.as_bytes().get(1) == Some(&b':');
+    if absolute || text.split(['/', '\\']).any(|part| part == "..") {
+        text.rsplit(['/', '\\'])
+            .find(|part| !part.is_empty())
+            .unwrap_or_default()
+            .to_owned()
+    } else {
+        text.to_owned()
+    }
+}
+
+fn label(path: &Path) -> String {
+    label_text(&path.to_string_lossy(), home_dir().as_deref())
+}
+
+fn path_label(path: Option<&Path>) -> String {
+    path.map_or_else(|| "（無効）".to_owned(), label)
+}
+
+fn keyevent_setting(files: &Files) -> Option<String> {
+    files
+        .settings_path
+        .as_deref()
+        .and_then(|p| kakiume_core::setting_string(p, "keyevent").ok().flatten())
+}
+
+fn context(files: &Files) -> String {
+    let mut out = vec![format!("OS: {}", platform::os_summary())];
+    out.push(format!(
+        "設定ファイル: {}",
+        path_label(files.settings_path.as_deref())
+    ));
+    if files.files.is_err() {
+        out.push("設定エラー: あり".to_owned());
+    }
+    out.push(format!(
+        "ローマ字表: {}",
+        path_label(files.romaji().as_deref())
+    ));
+    out.push(format!(
+        "記号入力: {}",
+        path_label(files.symbols().as_deref())
+    ));
+    out.push(format!(
+        "キー割り当て: {}",
+        files
+            .bindings()
+            .as_deref()
+            .map_or_else(|| "（標準）".to_owned(), label)
+    ));
+    out.push(format!(
+        "keyevent: {}",
+        keyevent_setting(files).map_or_else(
+            || "（標準）".to_owned(),
+            |script| label_text(&script, home_dir().as_deref())
+        )
+    ));
+    if let Some(settings_path) = files.settings_path.as_deref() {
+        match kakiume_core::conversion_settings(settings_path) {
+            Ok(conv) => out.push(format!(
+                "文字変換: backend={:?} model={} (存在={})",
+                conv.backend,
+                label(&conv.model_resolved),
+                conv.model_resolved.exists()
+            )),
+            Err(_) => out.push("文字変換: エラー".to_owned()),
+        }
+    }
+    let dicts: Vec<String> = files.dictionaries().iter().map(|p| label(p)).collect();
+    out.push(format!(
+        "辞書: {}",
+        if dicts.is_empty() {
+            "（なし）".to_owned()
+        } else {
+            dicts.join(", ")
+        }
+    ));
+    out.push(format!(
+        "学習履歴: {}",
+        path_label(files.personal().and_then(|p| p.learning.as_deref()))
+    ));
+    out.push(format!(
+        "ユーザー辞書: {}",
+        path_label(files.personal().and_then(|p| p.user_dictionary.as_deref()))
+    ));
+    for (k, v) in platform::ime_status() {
+        out.push(format!("{k}: {v}"));
+    }
+    out.join("\n")
+}
+
+/// Settings values are numbers, switches, names and paths.
+fn label_paths(value: &mut Value, home: Option<&str>) {
+    match value {
+        Value::String(text) if text.contains(['/', '\\']) => *text = label_text(text, home),
+        Value::Array(items) => items.iter_mut().for_each(|v| label_paths(v, home)),
+        Value::Object(map) => map.values_mut().for_each(|v| label_paths(v, home)),
+        _ => {}
+    }
+}
+
+/// Only the assignment rows that name a known command: comments and broken rows can hold anything.
+fn bindings_excerpt(text: &str) -> String {
+    let commands = kakiume_core::command_names();
+    let rows: Vec<String> = text
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let (context, key, command) = (fields.next()?, fields.next()?, fields.next()?);
+            (["input", "conversion", "imeoff"].contains(&context) && commands.contains(&command))
+                .then(|| format!("{context}\t{key}\t{command}"))
+        })
+        .collect();
+    rows.join("\n")
+}
+
+/// The settings (comments dropped) and key assignments. Scripts and tables are not included:
+/// they hold the user's own phrases.
+fn sections(files: &Files) -> Vec<ReportSection> {
+    let mut out = Vec::new();
+    if let Some(mut settings) = files
+        .settings_path
+        .as_deref()
+        .and_then(|p| kakiume_core::settings_value(p).ok())
+    {
+        label_paths(&mut settings, home_dir().as_deref());
+        out.push(ReportSection {
+            title: "settings.jsonc".to_owned(),
+            body: serde_json::to_string_pretty(&settings).unwrap_or_default(),
+        });
+    }
+    if let Some(text) = files
+        .bindings()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+    {
+        out.push(ReportSection {
+            title: "bindings".to_owned(),
+            body: bindings_excerpt(&text),
+        });
     }
     out
 }
 
-fn read_snippet(path: &Path) -> String {
-    match fs::read_to_string(path) {
-        Ok(text) => {
-            let clean = redact_home(text.trim_end());
-            if clean.len() <= MAX_CONFIG_BYTES {
-                clean
-            } else {
-                let mut end = MAX_CONFIG_BYTES;
-                while !clean.is_char_boundary(end) {
-                    end -= 1;
-                }
-                format!("{}\n... (省略)", &clean[..end])
-            }
-        }
-        Err(err) => format!("（読めませんでした: {err}）"),
-    }
-}
-
-fn path_label(path: Option<&Path>) -> String {
-    match path {
-        Some(p) => redact_home(&p.display().to_string()),
-        None => "（無効）".to_owned(),
-    }
-}
-
 #[cfg(windows)]
 mod platform {
-    use super::redact_home;
+    use super::label;
     use std::ffi::c_void;
     use std::path::Path;
 
@@ -181,7 +312,7 @@ mod platform {
     pub fn ime_status() -> Vec<(String, String)> {
         let sub = r"Software\Classes\CLSID\{409a49a3-d87c-4712-a15a-191d31f1d130}\InprocServer32";
         let mut out = Vec::new();
-        for (label, sam) in [
+        for (name, sam) in [
             ("IME 登録 (x64)", KEY_READ | KEY_WOW64_64KEY),
             ("IME 登録 (x86)", KEY_READ | KEY_WOW64_32KEY),
         ] {
@@ -190,12 +321,12 @@ mod platform {
                 .or_else(|| read_reg_sz(HKEY_LOCAL_MACHINE, sub, None, sam).map(|p| ("HKLM", p)));
             let value = match found {
                 Some((hive, path)) => {
-                    let exists = Path::new(&path).exists();
-                    format!("{hive} {} (存在={exists})", redact_home(&path))
+                    let path = Path::new(&path);
+                    format!("{hive} {} (存在={})", label(path), path.exists())
                 }
                 None => "（未登録）".to_owned(),
             };
-            out.push((label.to_owned(), value));
+            out.push((name.to_owned(), value));
         }
         out
     }
@@ -207,7 +338,11 @@ mod platform {
     use std::process::Command;
 
     pub fn os_summary() -> String {
-        let mut parts = vec![format!("{} {}", std::env::consts::OS, std::env::consts::ARCH)];
+        let mut parts = vec![format!(
+            "{} {}",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        )];
         if let Ok(os_release) = fs::read_to_string("/etc/os-release") {
             if let Some(name) = os_release.lines().find_map(|l| {
                 l.strip_prefix("PRETTY_NAME=")
@@ -233,273 +368,120 @@ mod platform {
         let fcitx5 = Command::new("busctl")
             .args(["--user", "--auto-start=no", "status", "org.fcitx.Fcitx5"])
             .output()
-            .map(|o| if o.status.success() { "動作中" } else { "停止" })
+            .map(|o| {
+                if o.status.success() {
+                    "動作中"
+                } else {
+                    "停止"
+                }
+            })
             .unwrap_or("不明");
         vec![("fcitx5".to_owned(), fcitx5.to_owned())]
     }
-}
-
-pub fn build_report(version: &str, files: &Files) -> Result<String, String> {
-    let mut out = Vec::new();
-    out.push("Kakiume 診断ログ".to_owned());
-    out.push(format!(
-        "作成: {}",
-        kakiume_core::diag::local_timestamp_string()
-    ));
-    out.push(format!("版: v{version}"));
-    out.push(format!("OS: {}", platform::os_summary()));
-
-    out.push(String::new());
-    out.push("---- 状態 ----".to_owned());
-    out.push(format!(
-        "設定ファイル: {}",
-        path_label(files.settings_path.as_deref())
-    ));
-    if let Err(err) = &files.files {
-        out.push(format!("設定エラー: {}", redact_home(err)));
-    }
-    let romaji = files.romaji();
-    let symbols = files.symbols();
-    let bindings = files.bindings();
-    out.push(format!("ローマ字表: {}", path_label(romaji.as_deref())));
-    out.push(format!("記号入力: {}", path_label(symbols.as_deref())));
-    out.push(format!(
-        "キー割り当て: {}",
-        bindings
-            .as_deref()
-            .map(|p| redact_home(&p.display().to_string()))
-            .unwrap_or_else(|| "（標準）".to_owned())
-    ));
-    let keyevent_setting = files
-        .settings_path
-        .as_deref()
-        .and_then(|p| kakiume_core::setting_string(p, "keyevent").ok().flatten());
-    out.push(format!(
-        "keyevent: {}",
-        keyevent_setting.as_deref().unwrap_or("（標準）")
-    ));
-    if let Some(settings_path) = files.settings_path.as_deref() {
-        match kakiume_core::conversion_settings(settings_path) {
-            Ok(conv) => {
-                let model = redact_home(&conv.model_resolved.display().to_string());
-                let model_exists = conv.model_resolved.exists();
-                out.push(format!(
-                    "文字変換: backend={:?} model={model} (存在={model_exists})",
-                    conv.backend
-                ));
-            }
-            Err(err) => out.push(format!("文字変換: エラー ({})", redact_home(&err))),
-        }
-    }
-    let dicts: Vec<String> = files
-        .dictionaries()
-        .iter()
-        .map(|p| redact_home(&p.display().to_string()))
-        .collect();
-    out.push(format!(
-        "辞書: {}",
-        if dicts.is_empty() {
-            "（なし）".to_owned()
-        } else {
-            dicts.join(", ")
-        }
-    ));
-    out.push(format!(
-        "学習履歴: {}",
-        path_label(files.personal().and_then(|p| p.learning.as_deref()))
-    ));
-    out.push(format!(
-        "ユーザー辞書: {}",
-        path_label(files.personal().and_then(|p| p.user_dictionary.as_deref()))
-    ));
-    for (k, v) in platform::ime_status() {
-        out.push(format!("{k}: {v}"));
-    }
-
-    out.push(String::new());
-    out.push("---- 設定ファイルの内容 ----".to_owned());
-    if let Some(settings_path) = files.settings_path.as_deref() {
-        if settings_path.exists() {
-            out.push("[settings.jsonc]".to_owned());
-            out.push(read_snippet(settings_path));
-        }
-    }
-    if let Some(bindings_path) = bindings.as_deref() {
-        if bindings_path.exists() {
-            out.push(String::new());
-            out.push("[bindings]".to_owned());
-            out.push(read_snippet(bindings_path));
-        }
-    }
-    if let Some(ref script) = keyevent_setting {
-        let script_path = Path::new(script);
-        let resolved = if script_path.is_absolute() {
-            Some(script_path.to_path_buf())
-        } else {
-            files.folder().map(|f| f.join(script_path))
-        };
-        if let Some(path) = resolved.filter(|p| p.exists()) {
-            out.push(String::new());
-            out.push(format!("[{script}]"));
-            out.push(read_snippet(&path));
-        }
-    }
-
-    out.push(String::new());
-    out.push("---- ログ（古い順） ----".to_owned());
-    let dir = diag_dir(files)?;
-    let logs = kakiume_core::diag::read_dir(&dir)?;
-    if logs.trim().is_empty() {
-        out.push("（ログはまだありません）".to_owned());
-    } else {
-        out.push(redact_home(logs.trim_end()));
-    }
-    out.push(String::new());
-    Ok(out.join("\n"))
-}
-
-fn reserve_export_file(dir: &Path, stem: &str, ext: &str) -> Result<(PathBuf, File), String> {
-    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    for n in 0..100 {
-        let name = if n == 0 {
-            format!("{stem}.{ext}")
-        } else {
-            format!("{stem}-{n}.{ext}")
-        };
-        let candidate = dir.join(&name);
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-        {
-            Ok(file) => return Ok((candidate, file)),
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(err) => return Err(format!("{}: {err}", candidate.display())),
-        }
-    }
-    Err("保存先のファイル名を作れませんでした".to_owned())
-}
-
-#[tauri::command]
-pub fn diag_build_report(app: tauri::AppHandle, files: State<Files>) -> Result<String, String> {
-    let version = app.package_info().version.to_string();
-    build_report(&version, &files)
-}
-
-#[tauri::command]
-pub fn diag_export(
-    app: tauri::AppHandle,
-    files: State<Files>,
-    exported: State<ExportedLog>,
-) -> Result<DiagExport, String> {
-    let version = app.package_info().version.to_string();
-    let text = build_report(&version, &files)?;
-    let dir = app
-        .path()
-        .download_dir()
-        .or_else(|_| app.path().desktop_dir())
-        .unwrap_or_else(|_| std::env::temp_dir());
-    let stem = format!("kakiume-log-{}", kakiume_core::diag::export_stamp());
-    let (path, mut file) = reserve_export_file(&dir, &stem, "txt")?;
-    file.write_all(text.as_bytes())
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| format!("{stem}.txt"));
-    let path_str = path.display().to_string();
-    if let Ok(mut guard) = exported.0.lock() {
-        *guard = Some(path);
-    }
-    Ok(DiagExport {
-        path: path_str,
-        name,
-    })
-}
-
-fn export_folder_for_path<'a>(exported: &'a Option<PathBuf>, path: &str) -> Result<&'a Path, String> {
-    let saved = exported
-        .as_deref()
-        .ok_or_else(|| "保存したログが見つかりません".to_owned())?;
-    if saved != Path::new(path) {
-        return Err("保存したログ以外のファイルは開けません".to_owned());
-    }
-    saved
-        .parent()
-        .ok_or_else(|| "保存フォルダが見つかりません".to_owned())
-}
-
-#[tauri::command]
-pub fn diag_open_export(exported: State<ExportedLog>, path: String) -> Result<(), String> {
-    let guard = exported.0.lock().map_err(|e| e.to_string())?;
-    let dir = export_folder_for_path(&guard, &path)?;
-    crate::commands::open_path_in_os(dir, false)
-}
-
-#[tauri::command]
-pub fn diag_clear(files: State<Files>) -> Result<(), String> {
-    let dir = diag_dir(&files)?;
-    kakiume_core::diag::clear_dir(&dir)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::options::{Options, Page};
+    use std::fs;
+    use tauri_plugin_diag::{LogSource, ReportInput, ReportMeta};
 
     #[test]
-    fn reserve_export_file_avoids_collisions() {
-        let dir = std::env::temp_dir().join(format!("kakiume-tool-diag-export-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let (p1, _) = reserve_export_file(&dir, "kakiume-log", "txt").unwrap();
-        let (p2, _) = reserve_export_file(&dir, "kakiume-log", "txt").unwrap();
-        assert_eq!(p1.file_name().unwrap(), "kakiume-log.txt");
-        assert_eq!(p2.file_name().unwrap(), "kakiume-log-1.txt");
-        let _ = fs::remove_dir_all(&dir);
+    fn labels_paths_without_the_user_name() {
+        let home = Some("/home/alice");
+        assert_eq!(label_text("/home/alice/.kakiume/a", home), "~/.kakiume/a");
+        assert_eq!(label_text("/home/alice2/x.tsv", home), "x.tsv");
+        assert_eq!(label_text("/mnt/alice/dict/x.kdict", home), "x.kdict");
+        assert_eq!(label_text(r"D:\Users\alice\keys.lua", home), "keys.lua");
+        assert_eq!(label_text("../alice/keys.lua", home), "keys.lua");
+        assert_eq!(
+            label_text("custom-dictionaries/a.tsv", home),
+            "custom-dictionaries/a.tsv"
+        );
     }
 
     #[test]
-    fn build_report_includes_settings_bindings_and_diag_logs() {
-        let dir = std::env::temp_dir().join(format!("kakiume-tool-diag-report-{}", std::process::id()));
+    fn delete_removes_the_old_log_files_only() {
+        let dir = std::env::temp_dir().join(format!("kakiume-tool-old-logs-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("diag")).unwrap();
-        fs::write(dir.join("romaji.tsv"), "a あ\n").unwrap();
-        fs::write(dir.join("bindings.tsv"), "imeoff\tEnter>Space\time_on\n").unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        for name in ["p-1-100.log", "p-1-100.1.log", "note.txt", "other.log"] {
+            fs::write(dir.join(name), "x").unwrap();
+        }
+        remove_old_logs(&dir);
+        let mut left: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["note.txt", "other.log"]);
+        remove_old_logs(&dir.join("missing"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Every file that can hold the user's text is filled with a marker, and none may reach the report.
+    #[test]
+    fn typed_text_and_dictionaries_stay_out_of_the_report() {
+        let dir = std::env::temp_dir().join(format!(
+            "kakiume-tool-diag-report-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let logs = dir.join("logs");
+        fs::create_dir_all(dir.join("custom-dictionaries")).unwrap();
+        fs::write(dir.join("romaji.tsv"), "a\t秘密の表記\n").unwrap();
+        fs::write(
+            dir.join("keys.lua"),
+            "function keyevent() insert('秘密の定型文') end\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("bindings.tsv"),
+            "# 秘密のメモ\nimeoff\tEnter>Space\time_on\t# 秘密の注記\ninput\ta\t秘密の行\n",
+        )
+        .unwrap();
+        fs::write(dir.join("user.tsv"), "よみ\t秘密の単語\t名詞\n").unwrap();
+        fs::write(dir.join("learning.tsv"), "秘密の履歴\n").unwrap();
+        fs::write(dir.join("custom-dictionaries/a.tsv"), "よみ\t秘密の語\n").unwrap();
         let settings = dir.join("settings.jsonc");
         fs::write(
             &settings,
-            r#"{ "romaji": "romaji.tsv", "bindings": "bindings.tsv" }"#,
+            r#"{
+  // 秘密の下書き
+  "romaji": "romaji.tsv", "keyevent": "keys.lua", "bindings": "bindings.tsv",
+  "api_key": "sk-himitsu",
+  "user_dictionary": { "path": "user.tsv" }
+}"#,
         )
         .unwrap();
-        fs::write(
-            dir.join("diag/p-1-100.log"),
-            "2026-12-18 14:00:00.000 I [notepad.exe:100:1] native_message vk=13 up=0\n",
-        )
-        .unwrap();
+        diag_log::MultiProcessLog::new(&logs)
+            .warn("ime", "core_error at=composition.rs:1")
+            .unwrap();
 
         let files = Files::new(Options {
             page: Page::Settings,
             settings: Some(settings),
             register: None,
         });
-        let report = build_report("0.11.4", &files).unwrap();
-        assert!(report.contains("Kakiume 診断ログ"));
-        assert!(report.contains("版: v0.11.4"));
-        assert!(report.contains("Enter>Space"));
-        assert!(report.contains("native_message vk=13 up=0"));
+        let mut input =
+            ReportInput::new(ReportMeta::new("kakiume", "Kakiume", "0.0.0", "linux", "x"));
+        input.context = Some(context(&files));
+        input.extra_sections = sections(&files);
+        input.log_source = LogSource::MultiProcess {
+            dir: logs,
+            max_bytes: 64 * 1024,
+        };
+        let text = diag_log::build_report(input).unwrap().text;
 
-        kakiume_core::diag::clear_dir(&dir.join("diag")).unwrap();
-        let cleared = build_report("0.11.4", &files).unwrap();
-        assert!(cleared.contains("（ログはまだありません）"));
+        assert!(!text.contains("秘密"), "{text}");
+        assert!(!text.contains("sk-himitsu"), "{text}");
+        assert!(!text.contains("設定エラー"), "{text}");
+        assert!(text.contains("core_error at=composition.rs:1"));
+        assert!(text.contains("imeoff\tEnter>Space\time_on"));
+        assert!(text.contains("\"keyevent\": \"keys.lua\""));
+        // The folder is outside home, so only file names are written.
+        assert!(!text.contains(&dir.display().to_string()), "{text}");
         let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn export_folder_for_path_returns_parent_directory() {
-        let saved = Some(PathBuf::from("/tmp/downloads/kakiume-log.txt"));
-        let dir = export_folder_for_path(&saved, "/tmp/downloads/kakiume-log.txt").unwrap();
-        assert_eq!(dir, Path::new("/tmp/downloads"));
-        assert!(export_folder_for_path(&saved, "/tmp/other.txt").is_err());
-        assert!(export_folder_for_path(&None, "/tmp/downloads/kakiume-log.txt").is_err());
     }
 }

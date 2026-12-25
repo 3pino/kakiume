@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import BookA from '@lucide/svelte/icons/book-a';
@@ -40,6 +40,7 @@
   let failure = $state<string | null>(null);
   let page = $state<Page>('history');
   let conversionSub = $state<'main' | 'extra' | 'custom'>('main');
+  let settingsSub = $state<'main' | 'diag'>('main');
 
   const items: NavBarItem[] = $derived([
     { id: 'history', label: '学習履歴', icon: History },
@@ -61,15 +62,25 @@
 
   // 画面の枠の起動（app-kit-web の startAppShell）: 右クリックのメニューと拡大を止める、Ctrl+Shift+I（Web インスペクター）、Alt+← と戻る操作でサブページから戻る、更新の確認。
   // 更新の確認は、単語登録の小さなウィンドウでは行わない（起動の情報を読んだあとで決める）。起動時・6 時間おき・フォーカスが戻ったときに確認し、同じ版の通知は 1 回のみ
+  const inSubPage = () =>
+    (page === 'conversion' && conversionSub !== 'main') || (page === 'settings' && settingsSub !== 'main');
+  function leaveSubPage(): boolean {
+    if (!inSubPage()) return false;
+    conversionSub = 'main';
+    settingsSub = 'main';
+    return true;
+  }
   startAppShell({
     nav: {
-      depth: () => (page === 'conversion' && conversionSub !== 'main' ? 1 : 0),
-      back: () => {
-        if (page === 'conversion' && conversionSub !== 'main') {
-          conversionSub = 'main';
-          return true;
-        }
-        return false;
+      depth: () => ui.shell.backDepth(inSubPage() ? 1 : 0),
+      back: () => ui.shell.back(leaveSubPage),
+    },
+    // 確認（診断ログの削除を含む）を開いている間の戻る操作は、確認だけを閉じる
+    confirmLayer: {
+      request: () => ui.shell.confirmReq,
+      pushLayer: (close) => {
+        const remove = untrack(() => ui.shell.addPluginBack(close));
+        return () => untrack(remove);
       },
     },
     depthKey: 'kakiumeDepth',
@@ -130,6 +141,7 @@
     void listen<Page>('kakiume://page', (event) => {
       page = event.payload;
       conversionSub = 'main';
+      settingsSub = 'main';
     }).then((unlisten) => (off = unlisten));
     return () => off?.();
   });
@@ -166,7 +178,7 @@
       {:else if page === 'conversion'}
         <ConversionPage bind:subpage={conversionSub} />
       {:else}
-        <SettingsPage />
+        <SettingsPage bind:subpage={settingsSub} />
       {/if}
     </main>
     <NavBar
@@ -177,6 +189,7 @@
       onselect={(id) => {
         page = id as Page;
         if (id === 'conversion') conversionSub = 'main';
+        if (id === 'settings') settingsSub = 'main';
       }}
     />
   </div>

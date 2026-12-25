@@ -37,7 +37,8 @@ namespace {
 
 FCITX_DEFINE_LOG_CATEGORY(kakiume_log, "kakiume");
 #define KAKIUME_ERROR() FCITX_LOGC(kakiume_log, Error)
-// Debug logs never contain typed text or preedit contents, only codes and sizes.
+// Debug logs (off unless `--verbose 'kakiume=5'`) never contain typed text or preedit contents, only masked
+// codes and sizes. They are also the only log with the core's error messages, which can quote the user's files.
 #define KAKIUME_DEBUG() FCITX_LOGC(kakiume_log, Debug)
 
 void diag_log(uint32_t level, const char* format, ...) {
@@ -49,8 +50,10 @@ void diag_log(uint32_t level, const char* format, ...) {
     if (n > 0) kakiume_diag_log(level, msg);
 }
 
+// The yen and ISO backslash keys are numbered among the named keys but type a character.
 bool diag_control_code(uint32_t code) {
-    return code == ' ' || code < 0x20u || code >= 0x110000u;
+    return code == ' ' || code < 0x20u ||
+        (code >= 0x110000u && code != KAKIUME_KEY_YEN && code != KAKIUME_KEY_INTL_BACKSLASH);
 }
 
 const char* diag_code(uint32_t code, char (&buf)[24]) {
@@ -136,9 +139,9 @@ public:
         // Keeps the shared worker and model alive while no input context exists.
         keepalive_ = kakiume_context_create();
         if (!keepalive_) {
-            const char* err = kakiume_last_error();
-            KAKIUME_ERROR() << "settings error: " << err;
-            diag_log(KAKIUME_LOG_ERROR, "settings error: %s", err ? err : "");
+            KAKIUME_ERROR() << "settings error";
+            KAKIUME_DEBUG() << "settings error: " << kakiume_last_error();
+            diag_log(KAKIUME_LOG_ERROR, "settings error");
         }
         else if (ResultPtr warmup{kakiume_set_ime_enabled(keepalive_, 1)}) {}
     }
@@ -176,9 +179,9 @@ public:
                                                flags.test(fcitx::CapabilityFlag::Sensitive));
         ResultPtr result(kakiume_handle_physical_key(state->core, &input));
         if (!result) {
-            const char* err = kakiume_last_error();
-            KAKIUME_ERROR() << "key dispatch failed: " << err;
-            diag_log(KAKIUME_LOG_ERROR, "key dispatch failed: %s", err ? err : "");
+            KAKIUME_ERROR() << "key dispatch failed";
+            KAKIUME_DEBUG() << "key dispatch failed: " << kakiume_last_error();
+            diag_log(KAKIUME_LOG_ERROR, "key dispatch failed");
             return;
         }
         bool consumed = result->consumed != 0 && result->status == 0;
@@ -194,8 +197,8 @@ public:
                  "key ime=%d kind=%u code=%s mods=%u physical=%s status=%u consumed=%d preedit_bytes=%zu commit_bytes=%zu candidates=%zu",
                  state->enabled ? 1 : 0, input.kind, code_str, input.modifiers, phys_str,
                  result->status, int(result->consumed), strlen(result->preedit), strlen(result->commit), result->candidate_count);
-        KAKIUME_DEBUG() << "key kind=" << input.kind << " code=" << input.codepoint << " mods=" << input.modifiers
-                        << " physical=" << input.physical << " status=" << result->status
+        KAKIUME_DEBUG() << "key kind=" << input.kind << " code=" << code_str << " mods=" << input.modifiers
+                        << " physical=" << phys_str << " status=" << result->status
                         << " consumed=" << int(result->consumed) << " preedit_bytes=" << strlen(result->preedit)
                         << " commit_bytes=" << strlen(result->commit) << " candidates=" << result->candidate_count;
         if (result->status == 0) apply(ic, state, *result);
@@ -232,9 +235,9 @@ private:
         if (state->core) return true;
         state->core = kakiume_context_create();
         if (!state->core) {
-            const char* err = kakiume_last_error();
-            KAKIUME_ERROR() << "cannot create context: " << err;
-            diag_log(KAKIUME_LOG_ERROR, "cannot create context: %s", err ? err : "");
+            KAKIUME_ERROR() << "cannot create context";
+            KAKIUME_DEBUG() << "cannot create context: " << kakiume_last_error();
+            diag_log(KAKIUME_LOG_ERROR, "cannot create context");
         }
         else if (!state->enabled) {
             ResultPtr off(kakiume_set_ime_enabled(state->core, 0)); // Nothing to commit yet.
@@ -317,14 +320,14 @@ private:
                 fcitx::Key key = kakiume_virtual_key(forward.codepoint, forward.modifiers);
                 if (key.isValid()) ic->forwardKey(key, forward.kind == KAKIUME_KEY_UP);
                 else {
-                    KAKIUME_ERROR() << "no key for virtual code " << forward.codepoint;
-                    diag_log(KAKIUME_LOG_WARN, "no key for virtual code %u", forward.codepoint);
+                    KAKIUME_ERROR() << "no key for virtual code";
+                    diag_log(KAKIUME_LOG_WARN, "no key for virtual code");
                 }
                 continue;
             }
             auto it = state->captured.find(forward.physical);
             if (it == state->captured.end()) {
-                KAKIUME_ERROR() << "forward for unknown key token " << forward.physical;
+                KAKIUME_ERROR() << "forward for unknown key token";
                 diag_log(KAKIUME_LOG_WARN, "forward for unknown key token");
                 continue;
             }

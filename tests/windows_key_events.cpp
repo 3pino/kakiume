@@ -115,6 +115,14 @@ int main() {
     assert(kakiume_diag_control_code(' '));
     assert(kakiume_diag_control_code(KAKIUME_KEY_ENTER));
     assert(!kakiume_diag_control_code('A'));
+    assert(!kakiume_diag_control_code(KAKIUME_KEY_YEN));
+    assert(!kakiume_diag_control_code(KAKIUME_KEY_INTL_BACKSLASH));
+    // IMM hosts deliver typed keys as VK_PROCESSKEY: its scan code must not be logged.
+    assert((kakiume_diag_lparam(VK_PROCESSKEY,0x001e0001) & 0x00ff0000)==0); // 'A'
+    assert(kakiume_diag_lparam(VK_PROCESSKEY,0x01350001)==1);                // keypad /
+    assert(kakiume_diag_lparam('A',0x001e0001)==1);
+    assert(kakiume_diag_lparam(VK_PACKET,0x00610001)==1);                    // the scan code is the character
+    assert(kakiume_diag_lparam(VK_RETURN,0x001c0001)==0x001c0001);
     HHOOK hook=SetWindowsHookExW(WH_GETMESSAGE,pass_hook,GetModuleHandleW(nullptr),GetCurrentThreadId());
     assert(hook && UnhookWindowsHookEx(hook));
     std::puts("PASS: native key identity, tagged replay, PM_REMOVE-only classification and thread hook lifecycle (no injected keys)");

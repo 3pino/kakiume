@@ -1481,6 +1481,12 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     })
 }
 
+/// The whole `settings.jsonc` as JSON, comments dropped (the diagnostic report).
+pub fn settings_value(path: &Path) -> Result<serde_json::Value, String> {
+    let source = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    parse_jsonc(&source, &path.display().to_string())
+}
+
 /// Reads a top-level string field from `settings.jsonc` (`None` when absent or `null`).
 pub fn setting_string(path: &Path, field: &str) -> Result<Option<String>, String> {
     let source = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;

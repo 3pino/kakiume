@@ -40,8 +40,8 @@ static volatile LONG g_config_error_reported = 0;
 static void report_config_error();
 
 // Explicit opt-in: KAKIUME_TRACE must be an absolute file path for full raw traces.
-// Always-on logs go to ~/.kakiume/diag via kakiume_diag_log and mask printable
-// character keys so typed prose and passwords are never written to disk.
+// Always-on logs go to ~/.3pino-works/kakiume/logs via kakiume_diag_log and mask printable
+// character keys so typed prose and passwords are never written to them.
 static HANDLE trace_file() {
     static HANDLE file = [] {
         wchar_t path[MAX_PATH]{};
@@ -61,10 +61,13 @@ static void trace_level(uint32_t level, const char* format, ...) {
     int mn = std::vsnprintf(msg, sizeof(msg), format, args);
     va_end(args);
     if (mn < 0) return;
-    kakiume_diag_log(level, msg);
-
     HANDLE file = trace_file();
-    if (file == INVALID_HANDLE_VALUE) return;
+    // While the raw trace is on, `msg` holds unmasked keys: it goes to the trace file only,
+    // never to the diagnostic log (which the report sends).
+    if (file == INVALID_HANDLE_VALUE) {
+        kakiume_diag_log(level, msg);
+        return;
+    }
     char line[600]{};
     int n = std::snprintf(line, sizeof(line), "%llu pid=%lu tid=%lu %s\n",
         static_cast<unsigned long long>(GetTickCount64()), GetCurrentProcessId(), GetCurrentThreadId(), msg);
@@ -86,9 +89,8 @@ static const char* diag_vk(WPARAM vk, char (&buf)[24]) {
     return "char";
 }
 static unsigned long long diag_lparam(WPARAM vk, LPARAM lparam) {
-    unsigned long long raw = static_cast<unsigned long long>(lparam) & 0xffffffffull;
-    if (explicit_trace_enabled() || kakiume_diag_control_vk(vk)) return raw;
-    return raw & ~0x00ff0000ull; // Drop hardware scan code for character keys.
+    if (explicit_trace_enabled()) return static_cast<unsigned long long>(lparam) & 0xffffffffull;
+    return kakiume_diag_lparam(vk, lparam);
 }
 static const char* diag_code(uint32_t code, char (&buf)[24]) {
     if (explicit_trace_enabled() || kakiume_diag_control_code(code)) {
@@ -158,8 +160,9 @@ static std::wstring wide(const char* utf8) {
 }
 
 static void report_config_error() {
+    // The reason can quote the user's files: it is shown on screen, not written to the debug output.
     std::wstring message = L"Failed to load ~/.kakiume/settings.jsonc:\n" + wide(kakiume_last_error());
-    OutputDebugStringW(message.c_str());
+    OutputDebugStringW(L"kakiume: failed to load ~/.kakiume/settings.jsonc\n");
     if (InterlockedCompareExchange(&g_config_error_reported, 1, 0) == 0)
         MessageBoxW(nullptr, message.c_str(), L"Kakiume configuration error", MB_OK | MB_ICONERROR);
 }
