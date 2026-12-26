@@ -137,19 +137,17 @@
 
     {#if conversion.installing}
       <div class="progress-box">
-        <div class="progress-text">
+        <StatusLine kind="muted" busy>
           {conversion.progress
             ? formatProgress(conversion.progress)
-            : '追加辞書の準備中…'}
-        </div>
+            : '追加辞書の準備中'}
+        </StatusLine>
         {#if conversion.progress && progressPercent(conversion.progress) !== null}
           <progress
             class="progress-bar"
             max="100"
             value={progressPercent(conversion.progress)}
           ></progress>
-        {:else}
-          <progress class="progress-bar"></progress>
         {/if}
       </div>
     {/if}

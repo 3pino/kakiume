@@ -164,14 +164,11 @@
       {#snippet control()}
         <Button
           icon={Download}
+          busy={conversion.installing === 'mozc'}
           disabled={!conversion.page?.editable || !!conversion.installing || conversion.saving}
           onclick={installMozc}
         >
-          {conversion.installing === 'mozc'
-            ? '導入中…'
-            : conversion.page?.dictionaryExists
-              ? '最新に更新'
-              : '最新をインストール'}
+          {conversion.page?.dictionaryExists ? '最新に更新' : '最新をインストール'}
         </Button>
       {/snippet}
     </SettingRow>
@@ -185,37 +182,32 @@
       {#snippet control()}
         <Button
           icon={Download}
+          busy={conversion.installing === 'zenz'}
           disabled={!conversion.page?.editable || !!conversion.installing || conversion.saving}
           onclick={installZenz}
         >
-          {conversion.installing === 'zenz'
-            ? '取得中…'
-            : conversion.page?.options.modelExists
-              ? '再取得'
-              : 'インストール'}
+          {conversion.page?.options.modelExists ? '再取得' : 'インストール'}
         </Button>
       {/snippet}
     </SettingRow>
 
     {#if conversion.installing && !conversion.saving}
       <div class="progress-box">
-        <div class="progress-text">
+        <StatusLine kind="muted" busy>
           {conversion.progress
             ? formatProgress(conversion.progress)
             : conversion.installing === 'mozc'
-              ? 'Mozc 辞書の準備中…'
+              ? 'Mozc 辞書の準備中'
               : conversion.installing === 'zenz'
-                ? 'zenz モデルの準備中…'
-                : '追加辞書の準備中…'}
-        </div>
+                ? 'zenz モデルの準備中'
+                : '追加辞書の準備中'}
+        </StatusLine>
         {#if conversion.progress && progressPercent(conversion.progress) !== null}
           <progress
             class="progress-bar"
             max="100"
             value={progressPercent(conversion.progress)}
           ></progress>
-        {:else}
-          <progress class="progress-bar"></progress>
         {/if}
       </div>
     {/if}
@@ -226,19 +218,17 @@
 
     {#if conversion.saving && conversion.installing}
       <div class="progress-box">
-        <div class="progress-text">
+        <StatusLine kind="muted" busy>
           {conversion.progress
             ? formatProgress(conversion.progress)
-            : '追加辞書の準備中…'}
-        </div>
+            : '追加辞書の準備中'}
+        </StatusLine>
         {#if conversion.progress && progressPercent(conversion.progress) !== null}
           <progress
             class="progress-bar"
             max="100"
             value={progressPercent(conversion.progress)}
           ></progress>
-        {:else}
-          <progress class="progress-bar"></progress>
         {/if}
       </div>
     {/if}
