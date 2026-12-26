@@ -186,6 +186,34 @@ int main() {
             CHECK(del_down && del_up);
             return true;
         },
+        // Holding Delete: fcitx5 sends each repeat as another press, and each reaches the
+        // application as a press and release, with nothing typed and while typing.
+        [&] {
+            const Key del(FcitxKey_Delete, KeyStates(), 119);
+            const Key repeated(FcitxKey_Delete, KeyStates(KeyState::Repeat), 119);
+            auto hold_delete = [&] {
+                g_forwarded.clear();
+                for (int i = 0; i < 4; ++i) {
+                    KeyEvent down(ic, i == 0 ? del : repeated, false);
+                    ic->keyEvent(down);
+                    CHECK(down.filtered());
+                }
+                KeyEvent up(ic, del, true);
+                ic->keyEvent(up);
+                CHECK(g_forwarded.size() == 8);
+                for (size_t i = 0; i < g_forwarded.size(); ++i)
+                    CHECK(g_forwarded[i].first == del.toString() && g_forwarded[i].second == (i % 2 == 1));
+            };
+            hold_delete();
+            type("ka");
+            const std::string typed = preedit();
+            CHECK(!typed.empty());
+            hold_delete();
+            CHECK(preedit() == typed);
+            tap("Escape");
+            CHECK(preedit().empty());
+            return true;
+        },
         // Escape cancels a conversion and Backspace edits input; reset must clear the panel.
         [&] { type("ka"); CHECK(!preedit().empty()); CHECK(tap("BackSpace") || true); return true; },
         [&] { ic->reset(); CHECK(preedit().empty()); return true; },
