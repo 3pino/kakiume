@@ -14,7 +14,7 @@ dependencies = [
 [[package]]
 name = "app-paths"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.13.0#5b8c9f01a9fcec2af552c2b984a61137ac5e818d"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.14.0#0232ba881d0d9c14b2092b75ef9d2b473111a2b2"
 dependencies = [
  "serde",
  "serde_json",
@@ -113,7 +113,7 @@ dependencies = [
 [[package]]
 name = "diag-log"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.13.0#5b8c9f01a9fcec2af552c2b984a61137ac5e818d"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.14.0#0232ba881d0d9c14b2092b75ef9d2b473111a2b2"
 dependencies = [
  "app-paths",
  "libc",
