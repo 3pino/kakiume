@@ -1,6 +1,6 @@
 # 設定ファイル
 
-最終更新: v0.11.12
+最終更新: v0.11.14-beta.2
 
 Windows・Linux ともに、起動時にユーザーのホームディレクトリにある `~/.kakiume/settings.jsonc` を読み込む。Windows の `~` は `%USERPROFILE%`、Linux では `$HOME`。同じ設定ファイル一式を両環境へコピーして利用できる。変更の反映方法は OS で異なる（下記「Windows と Linux の違い」）。
 
@@ -24,6 +24,7 @@ Linux で fcitx5 を再起動する方法は環境による。
 - **KDE Plasma (Wayland)**: fcitx5 は KWin が起動して入力メソッドとして接続する（`kwinrc` の `[Wayland] InputMethod=fcitx5-wayland-launcher`）。`fcitx5 -r` や手動起動した fcitx5 は KWin と接続されず、**どのアプリでも日本語が入力できなくなる**。再起動は「システム設定 → キーボード → 仮想キーボード」で一度「なし」にして適用し、もう一度 Fcitx 5 を選んで適用する。または再ログインする。
 - **それ以外（X11・GNOME など）**: fcitx5 を再起動する（`fcitx5 -rd`）。`fcitx5-remote -r` は fcitx5 自体の設定を読み直すのみで、Kakiume の設定は反映されない。
 - どちらも、`kakiume-tool --reload-ime`（[tool.md](tool.md)）でも再起動できる。
+- [Kakiume ツール](tool.md#設定ページと版)は、`~/.kakiume/settings.jsonc` が変わった後にフォーカスを戻すと、fcitx5 を自動で再起動する。
 
 どちらの OS でも、構文エラー・ファイルの不在は起動時に通知する。
 
