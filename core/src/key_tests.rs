@@ -758,53 +758,201 @@ fn empty_binding_repeat_delegates_to_host_but_keeps_ordered_release() {
         [KEY_DOWN, KEY_UP]
     );
 }
-const DELETE_TAP: [(u32, u32); 2] = [(KEY_DOWN, config::DELETE_KEY), (KEY_UP, config::DELETE_KEY)];
+fn native_tap(key: u32) -> [(u32, u32); 2] {
+    [(KEY_DOWN, key), (KEY_UP, key)]
+}
+// The bundled settings with something typed, converted if asked.
+fn typed(text_typed: &str, convert: bool) -> KakiumeContext {
+    let mut c = KakiumeContext::default();
+    text(&mut c, text_typed);
+    if convert {
+        tap(&mut c, b' ' as u32);
+    }
+    assert_eq!(c.in_conversion(), convert);
+    c
+}
 
 #[test]
-fn a_held_delete_keeps_reaching_the_application() {
+fn a_held_key_keeps_reaching_the_application() {
+    use config::{DELETE_KEY, END_KEY, ENTER_KEY, HOME_KEY, PAGEDOWN_KEY, PAGEUP_KEY, TAB_KEY};
     // With nothing typed, while typing, and while converting.
-    for (typed, convert) in [("", false), ("ka", false), ("ka", true)] {
-        let mut c = KakiumeContext::default();
-        text(&mut c, typed);
-        if convert {
-            tap(&mut c, b' ' as u32);
+    let states: [(&str, bool, &[u32]); 3] = [
+        (
+            "",
+            false,
+            &[DELETE_KEY, HOME_KEY, END_KEY, PAGEUP_KEY, PAGEDOWN_KEY, TAB_KEY, ENTER_KEY],
+        ),
+        (
+            "ka",
+            false,
+            &[DELETE_KEY, HOME_KEY, END_KEY, PAGEUP_KEY, PAGEDOWN_KEY, TAB_KEY],
+        ),
+        ("ka", true, &[DELETE_KEY, HOME_KEY, END_KEY]),
+    ];
+    for (text_typed, convert, keys) in states {
+        for &key in keys {
+            let mut c = typed(text_typed, convert);
+            let preedit = c.preedit();
+            // The press and three OS repeats.
+            for _ in 0..4 {
+                let out = down(&mut c, key);
+                assert!(out.consumed && out.commit.is_empty());
+                assert_eq!(forwarded(&mut c), native_tap(key), "{key:#x} {text_typed} {convert}");
+            }
+            assert!(up(&mut c, key).consumed);
+            assert!(forwarded(&mut c).is_empty());
+            assert_eq!(c.preedit(), preedit);
+            assert_eq!(c.in_conversion(), convert);
         }
-        assert_eq!(c.in_conversion(), convert);
-        let preedit = c.preedit();
-        // The press and three OS repeats.
-        for _ in 0..4 {
-            assert!(down(&mut c, config::DELETE_KEY).consumed);
-            assert_eq!(forwarded(&mut c), DELETE_TAP);
-        }
-        assert!(up(&mut c, config::DELETE_KEY).consumed);
-        assert!(forwarded(&mut c).is_empty());
-        assert_eq!(c.preedit(), preedit);
-        assert_eq!(c.in_conversion(), convert);
     }
 }
 
 #[test]
-fn a_held_delete_with_a_modifier_is_sent_once() {
-    for (held, mods) in [
-        (config::LSHIFT_KEY, config::SHIFT),
-        (config::LCTRL_KEY, config::CTRL),
-    ] {
-        let mut c = KakiumeContext::default();
-        down(&mut c, held);
-        event(&mut c, KEY_DOWN, config::DELETE_KEY, mods);
-        let mut expected = vec![(KEY_DOWN, held)];
-        expected.extend(DELETE_TAP);
-        assert_eq!(forwarded(&mut c), expected);
-        event(&mut c, KEY_DOWN, config::DELETE_KEY, mods);
+fn a_held_space_with_nothing_typed_keeps_inserting_spaces() {
+    let mut c = KakiumeContext::default();
+    for _ in 0..4 {
+        assert_eq!(down(&mut c, b' ' as u32).commit, " ");
+    }
+    assert_eq!(up(&mut c, b' ' as u32).commit, "");
+    assert!(forwarded(&mut c).is_empty());
+}
+
+#[test]
+fn a_held_enter_or_space_the_ime_used_sends_nothing() {
+    // Enter commits what is typed or converted, and the hold adds no line break.
+    for convert in [false, true] {
+        let mut c = typed("ka", convert);
+        assert_eq!(down(&mut c, config::ENTER_KEY).commit, "か");
+        for _ in 0..3 {
+            let out = down(&mut c, config::ENTER_KEY);
+            assert!(out.consumed && out.commit.is_empty());
+        }
+        up(&mut c, config::ENTER_KEY);
         assert!(forwarded(&mut c).is_empty());
     }
-    // Shift pressed during the hold: the repeats would be Shift>Delete.
+    // Space converts; its hold inserts no space and moves no candidate.
+    let mut c = typed("ka", false);
+    let shown = down(&mut c, b' ' as u32).preedit;
+    for _ in 0..3 {
+        let out = down(&mut c, b' ' as u32);
+        assert!(out.commit.is_empty());
+        assert_eq!(out.preedit, shown);
+    }
+    assert!(c.in_conversion() && forwarded(&mut c).is_empty());
+}
+
+#[test]
+fn keys_of_the_candidate_list_and_keys_the_ime_passes_on_while_typing_are_sent_once() {
+    let sent_once = |c: &mut KakiumeContext, key: u32| {
+        down(c, key);
+        assert_eq!(forwarded(c), native_tap(key), "{key:#x}");
+        for _ in 0..3 {
+            assert!(down(c, key).commit.is_empty());
+        }
+        up(c, key);
+        assert!(forwarded(c).is_empty(), "{key:#x}");
+    };
+    for key in [config::TAB_KEY, config::PAGEUP_KEY, config::PAGEDOWN_KEY] {
+        let mut c = typed("ka", true);
+        sent_once(&mut c, key);
+        assert!(c.in_conversion());
+    }
+    // Without a binding Enter goes to the application while typing, once.
+    let mut c = keyed("", "trigger='press'; function keyevent() default() end");
+    text(&mut c, "ka");
+    sent_once(&mut c, config::ENTER_KEY);
+}
+
+#[test]
+fn a_hold_ends_when_the_input_changes() {
+    for key in [config::HOME_KEY, config::ENTER_KEY] {
+        let mut c = KakiumeContext::default();
+        down(&mut c, key);
+        assert_eq!(forwarded(&mut c), native_tap(key));
+        text(&mut c, "ka");
+        down(&mut c, key);
+        assert!(forwarded(&mut c).is_empty());
+        assert_eq!(c.preedit(), "か");
+        // Back to nothing typed, the same hold stays ended.
+        tap(&mut c, config::ESCAPE_KEY);
+        assert_eq!(c.preedit(), "");
+        down(&mut c, key);
+        assert!(forwarded(&mut c).is_empty());
+    }
+}
+
+#[test]
+fn a_hold_the_core_forgot_is_not_followed() {
+    // An adapter drops the held keys when the application resets the input, so the next
+    // repeat looks like a new press: it acts once, as a press does, and no more.
+    let enter = |c: &mut KakiumeContext, kind: u32| {
+        c.handle_physical(ForwardEvent {
+            kind,
+            codepoint: config::ENTER_KEY,
+            modifiers: 0,
+            physical: 36,
+            base: 0,
+        })
+    };
+    let mut c = typed("ka", false);
+    assert_eq!(enter(&mut c, KEY_DOWN).commit, "か");
+    c.keyboard.cancel(36);
+    c.keyboard.suspend();
+    for _ in 0..3 {
+        enter(&mut c, KEY_DOWN);
+    }
+    assert_eq!(forwarded(&mut c), native_tap(config::ENTER_KEY));
+    // After the release the key is followed again.
+    enter(&mut c, KEY_UP);
+    for _ in 0..3 {
+        enter(&mut c, KEY_DOWN);
+    }
+    assert_eq!(forwarded(&mut c).len(), 6);
+}
+
+#[test]
+fn a_held_key_with_a_modifier_is_sent_once() {
+    for key in [
+        config::DELETE_KEY,
+        config::HOME_KEY,
+        config::TAB_KEY,
+        config::ENTER_KEY,
+    ] {
+        for (held, mods) in [
+            (config::LSHIFT_KEY, config::SHIFT),
+            (config::LCTRL_KEY, config::CTRL),
+        ] {
+            let mut c = KakiumeContext::default();
+            down(&mut c, held);
+            event(&mut c, KEY_DOWN, key, mods);
+            let mut expected = vec![(KEY_DOWN, held)];
+            expected.extend(native_tap(key));
+            assert_eq!(forwarded(&mut c), expected, "{key:#x}");
+            event(&mut c, KEY_DOWN, key, mods);
+            assert!(forwarded(&mut c).is_empty(), "{key:#x}");
+        }
+        // Shift pressed during the hold: the repeats would be another shortcut.
+        let mut c = KakiumeContext::default();
+        down(&mut c, key);
+        down(&mut c, config::LSHIFT_KEY);
+        forwarded(&mut c);
+        event(&mut c, KEY_DOWN, key, config::SHIFT);
+        assert!(forwarded(&mut c).is_empty(), "{key:#x}");
+    }
     let mut c = KakiumeContext::default();
-    down(&mut c, config::DELETE_KEY);
     down(&mut c, config::LSHIFT_KEY);
-    forwarded(&mut c);
-    event(&mut c, KEY_DOWN, config::DELETE_KEY, config::SHIFT);
-    assert!(forwarded(&mut c).is_empty());
+    assert_eq!(event(&mut c, KEY_DOWN, b' ' as u32, config::SHIFT).commit, " ");
+    assert_eq!(event(&mut c, KEY_DOWN, b' ' as u32, config::SHIFT).commit, "");
+}
+
+#[test]
+fn a_held_character_is_typed_once() {
+    let mut c = KakiumeContext::default();
+    for _ in 0..4 {
+        down(&mut c, b'A' as u32);
+    }
+    up(&mut c, b'A' as u32);
+    assert_eq!(c.preedit(), "あ");
 }
 
 #[test]

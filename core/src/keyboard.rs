@@ -28,6 +28,24 @@ pub(crate) fn valid(key: u32) -> bool {
         || (config::F1_KEY..config::F1_KEY + 24).contains(&key)
 }
 
+const SPACE: u32 = ' ' as u32;
+
+// Whether a held key that reached the application keeps reaching it, by the input state
+// (context, something typed) at its press.
+fn holds_into_host(key: u32, (context, composing): (Context, bool)) -> bool {
+    match key {
+        config::DELETE_KEY | config::HOME_KEY | config::END_KEY => true,
+        // These move among the candidates while converting.
+        config::TAB_KEY | config::PAGEUP_KEY | config::PAGEDOWN_KEY => {
+            context != Context::Conversion
+        }
+        // While something is typed, these are the IME's.
+        config::ENTER_KEY | SPACE => !composing,
+        // Characters act once per press.
+        _ => false,
+    }
+}
+
 // What a key typed with Shift is, under the `shiftMode` of the table.
 enum Shifted {
     Same,
@@ -55,8 +73,9 @@ struct Press {
     delivered: bool, // Host has an outstanding down (original or queued).
     passed: bool,    // This physical press was delivered originally, not replayed.
     repeat: Option<(Context, Command)>,
-    // A plain Delete that reached the application: the OS repeats of the hold reach it too.
-    repeats_to_host: bool,
+    // The press reached the application and the hold follows it there, for as long as the
+    // input state (context, something typed) stays what it was at the press.
+    host_hold: Option<(Context, bool)>,
     stopped: bool,
     // Already ran when pressed (`trigger = "press"`): the release does nothing, and
     // later strokes do not count it as a held key.
@@ -171,6 +190,9 @@ pub(crate) struct Keyboard {
     pub hold_modifiers: bool,
     pub forward: VecDeque<ForwardEvent>,
     sequence: Vec<Press>,
+    // Physical keys whose press was forgotten (reset, focus loss) with no release seen
+    // since. Their next press may be a repeat of that hold, so it is not followed.
+    dropped: Vec<u32>,
 }
 impl Default for Keyboard {
     fn default() -> Self {
@@ -180,6 +202,7 @@ impl Default for Keyboard {
             hold_modifiers: true,
             forward: VecDeque::new(),
             sequence: Vec::new(),
+            dropped: Vec::new(),
         }
     }
 }
@@ -230,7 +253,16 @@ impl Keyboard {
     }
     // Retain delivery obligations, but never finish an interrupted chord on refocus.
     pub fn cancel(&mut self, physical: u32) {
-        self.pressed.retain(|p| p.event.physical != physical);
+        self.forget(|p| p.event.physical != physical);
+    }
+    // Forgets the presses that `keep` rejects, though their keys may still be held.
+    fn forget(&mut self, keep: impl Fn(&Press) -> bool) {
+        for physical in self.pressed.iter().filter(|p| !keep(p)).map(|p| p.event.physical) {
+            if physical != 0 && !self.dropped.contains(&physical) {
+                self.dropped.push(physical);
+            }
+        }
+        self.pressed.retain(keep);
     }
     #[cfg(test)]
     pub(crate) fn pressed_count(&self) -> usize {
@@ -249,7 +281,7 @@ impl Keyboard {
     pub fn suspend(&mut self) {
         self.forward.clear();
         self.sequence.clear();
-        self.pressed.retain(|p| p.delivered);
+        self.forget(|p| p.delivered);
         for p in &mut self.pressed {
             p.used = true;
             p.claimed = true;
@@ -369,7 +401,7 @@ impl KakiumeContext {
             delivered: false,
             passed: false,
             repeat: None,
-            repeats_to_host: false,
+            host_hold: None,
             stopped: false,
             fired: false,
             ignored: false,
@@ -478,6 +510,7 @@ impl KakiumeContext {
             self.settings.preload_async();
         }
         if event.kind == KEY_UP {
+            self.keyboard.dropped.retain(|&physical| physical != event.physical);
             if let Some(index) = self.keyboard.index(&event) {
                 event.codepoint = self.keyboard.pressed[index].event.codepoint;
             }
@@ -509,7 +542,7 @@ impl KakiumeContext {
                 delivered: false,
                 passed: false,
                 repeat: None,
-                repeats_to_host: false,
+                host_hold: None,
                 stopped: false,
                 fired: false,
                 ignored: false,
@@ -531,9 +564,7 @@ impl KakiumeContext {
                 if captured && p.delivered {
                     let mut e = p.event;
                     e.kind = KEY_DOWN;
-                    if p.repeat.is_some()
-                        && (!self.raw.is_empty() || !self.kana.is_empty() || self.in_conversion())
-                    {
+                    if p.repeat.is_some() && self.composing() {
                         e.kind = KEY_UP;
                         self.keyboard.pressed[index].delivered = false;
                     }
@@ -558,7 +589,7 @@ impl KakiumeContext {
                 delivered: !captured,
                 passed: !captured,
                 repeat: None,
-                repeats_to_host: false,
+                host_hold: None,
                 stopped: false,
                 fired: false,
                 ignored: false,
@@ -698,15 +729,43 @@ impl KakiumeContext {
             p.stopped = true;
         }
     }
+    // Something is being typed or converted.
+    fn composing(&self) -> bool {
+        !self.raw.is_empty() || !self.kana.is_empty() || self.in_conversion()
+    }
+    fn input_state(&self) -> (Context, bool) {
+        (self.context(), self.composing())
+    }
+    // The press of this stroke reached the application: decide whether its hold does, too.
+    fn follow_hold(&mut self, s: &Stroke) {
+        let main = s.main();
+        let state = self.input_state();
+        if s.keys.len() == 1
+            && s.mask == 0
+            && !s.repeat
+            && holds_into_host(main.event.codepoint, state)
+            && !self.keyboard.dropped.contains(&main.event.physical)
+        {
+            if let Some(p) = self.keyboard.press_mut(main.id) {
+                p.host_hold = Some(state);
+            }
+        }
+    }
     fn repeat_key(&mut self, index: usize, mods: u32, commit: &mut String) {
+        let state = self.input_state();
         let p = &self.keyboard.pressed[index];
-        // Sent as a press and release each time, so no key stays down in the application.
-        // A modifier added during the hold would make it another shortcut (Shift>Delete).
-        if p.repeats_to_host {
-            if mods == 0 {
-                let event = p.event;
-                for kind in [KEY_DOWN, KEY_UP] {
-                    self.keyboard.forward.push_back(ForwardEvent { kind, ..event });
+        if let Some(at_press) = p.host_hold {
+            let event = p.event;
+            if p.stopped || at_press != state {
+                self.keyboard.pressed[index].stopped = true;
+            } else if mods == 0 {
+                // What the press did, again (a modifier added during the hold would make it
+                // another shortcut, Shift>Delete). Space is text; the other keys are sent as a
+                // press and release, so that no key stays down in the application.
+                if !self.ime_enabled || !self.emit_key(event.codepoint, 0, commit) {
+                    for kind in [KEY_DOWN, KEY_UP] {
+                        self.keyboard.forward.push_back(ForwardEvent { kind, ..event });
+                    }
                 }
             }
             return;
@@ -780,7 +839,7 @@ impl KakiumeContext {
                 delivered: false,
                 passed: false,
                 repeat: None,
-                repeats_to_host: false,
+                host_hold: None,
                 stopped: false,
                 fired: false,
                 ignored: false,
@@ -1192,6 +1251,7 @@ impl KakiumeContext {
             }
             if char::from_u32(code).is_some_and(|c| !c.is_control()) {
                 self.emit_key(code, event.modifiers, commit);
+                self.follow_hold(s);
                 self.keyboard.mark_claimed(s);
                 return;
             }
@@ -1303,16 +1363,7 @@ impl KakiumeContext {
             }
             self.forward_one(p, p.id == s.main().id && !s.repeat);
         }
-        let main = s.main();
-        if main.event.codepoint == config::DELETE_KEY
-            && s.keys.len() == 1
-            && s.mask == 0
-            && !s.repeat
-        {
-            if let Some(p) = self.keyboard.press_mut(main.id) {
-                p.repeats_to_host = true;
-            }
-        }
+        self.follow_hold(s);
         self.keyboard.mark_claimed(s);
     }
 }

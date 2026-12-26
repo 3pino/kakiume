@@ -186,32 +186,64 @@ int main() {
             CHECK(del_down && del_up);
             return true;
         },
-        // Holding Delete: fcitx5 sends each repeat as another press, and each reaches the
-        // application as a press and release, with nothing typed and while typing.
+        // Holding a key that types nothing: fcitx5 sends each repeat as another press, and each
+        // reaches the application, as a press and release (Space as committed text).
         [&] {
-            const Key del(FcitxKey_Delete, KeyStates(), 119);
-            const Key repeated(FcitxKey_Delete, KeyStates(KeyState::Repeat), 119);
-            auto hold_delete = [&] {
+            // A press, three repeats and the release.
+            auto hold = [&](KeySym sym, int code) {
                 g_forwarded.clear();
                 for (int i = 0; i < 4; ++i) {
-                    KeyEvent down(ic, i == 0 ? del : repeated, false);
+                    KeyEvent down(ic, Key(sym, i ? KeyStates(KeyState::Repeat) : KeyStates(), code), false);
                     ic->keyEvent(down);
                     CHECK(down.filtered());
                 }
-                KeyEvent up(ic, del, true);
+                KeyEvent up(ic, Key(sym, KeyStates(), code), true);
                 ic->keyEvent(up);
+            };
+            auto four_taps = [&](KeySym sym, int code) {
+                hold(sym, code);
+                const std::string name = Key(sym, KeyStates(), code).toString();
                 CHECK(g_forwarded.size() == 8);
                 for (size_t i = 0; i < g_forwarded.size(); ++i)
-                    CHECK(g_forwarded[i].first == del.toString() && g_forwarded[i].second == (i % 2 == 1));
+                    CHECK(g_forwarded[i].first == name && g_forwarded[i].second == (i % 2 == 1));
             };
-            hold_delete();
+            const std::pair<KeySym, int> keys[] = {
+                {FcitxKey_Delete, 119}, {FcitxKey_Home, 110}, {FcitxKey_End, 115}, {FcitxKey_Page_Up, 112},
+                {FcitxKey_Page_Down, 117}, {FcitxKey_Tab, 23}, {FcitxKey_Return, 36}};
+            for (const auto& [sym, code] : keys) four_taps(sym, code);
+            size_t commits = g_commits.size();
+            hold(FcitxKey_space, 65);
+            CHECK(g_forwarded.empty());
+            CHECK(g_commits.size() == commits + 4 && g_commits.back() == " ");
+            // While typing, Delete still reaches the application; Enter only commits.
             type("ka");
             const std::string typed = preedit();
             CHECK(!typed.empty());
-            hold_delete();
+            four_taps(FcitxKey_Delete, 119);
             CHECK(preedit() == typed);
-            tap("Escape");
-            CHECK(preedit().empty());
+            commits = g_commits.size();
+            hold(FcitxKey_Return, 36);
+            CHECK(g_forwarded.empty());
+            CHECK(g_commits.size() == commits + 1 && g_commits.back() == typed);
+            return true;
+        },
+        // The application resets the input while Enter is still held after committing: the next
+        // repeat counts as a new press, and no further line breaks follow.
+        [&] {
+            type("ka");
+            const Key enter(FcitxKey_Return, KeyStates(), 36);
+            const Key repeated(FcitxKey_Return, KeyStates(KeyState::Repeat), 36);
+            KeyEvent down(ic, enter, false);
+            ic->keyEvent(down);
+            g_forwarded.clear();
+            ic->reset();
+            for (int i = 0; i < 3; ++i) {
+                KeyEvent again(ic, repeated, false);
+                ic->keyEvent(again);
+            }
+            KeyEvent up(ic, enter, true);
+            ic->keyEvent(up);
+            CHECK(g_forwarded.size() == 2); // One press and release, as for any new press.
             return true;
         },
         // Escape cancels a conversion and Backspace edits input; reset must clear the panel.
