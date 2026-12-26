@@ -2454,6 +2454,11 @@ pub struct PersonalFiles {
     pub bindings: Option<PathBuf>,
 }
 
+/// Whether the input method can load this `settings.jsonc` and the files it names: what it does when it starts.
+pub fn check_settings(path: &Path) -> Result<(), String> {
+    load_light(path, true).map(|_| ())
+}
+
 /// Checks the text of a `romaji.tsv` the way loading it would (the tool checks while it edits).
 pub fn check_romaji(source: &str, name: &str) -> Result<(), String> {
     let lua = execute_source(crate::romaji_tsv::to_lua(source, name)?.as_bytes(), name)?;

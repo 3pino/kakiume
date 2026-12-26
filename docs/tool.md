@@ -30,7 +30,7 @@ Pinohub の `3pino-works dev kakiume` で、起動中のツールの画面の撮
 
 設定ページには、テーマ、ファイルの場所（設定ファイル・学習履歴・ユーザー辞書・辞書）、設定フォルダと settings.jsonc を開くボタン、「アプリについて」のバージョンの行と「診断ログ」の行（[debugging.md](debugging.md)）。
 
-Linux は、`~/.kakiume/settings.jsonc` が変わった後にツールのウィンドウへフォーカスを戻すと、fcitx5 を自動で再起動する。Windows は、入力中のアプリを再起動すると反映される。
+Linux は、`~/.kakiume/settings.jsonc` が変わった後にツールのウィンドウへフォーカスを戻すと、fcitx5 を自動で再起動する。設定ファイルと、そこで指定したファイルを読み込めない間は再起動しない。Windows は、入力中のアプリを再起動すると反映される。
 
 Kakiume は IME 本体（コア・アドオン）とツールで 1 つの版で、配布元は GitHub の [Releases](https://github.com/3pino/kakiume/releases)。
 

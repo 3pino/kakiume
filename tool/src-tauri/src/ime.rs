@@ -561,15 +561,19 @@ mod linux {
 
     /// What a running fcitx5 has not taken yet, from each one's maps and start: the libraries an update replaced, or
     /// settings.jsonc, which Kakiume reads once in each fcitx5.
-    fn outdated(fcitx5: &[(String, Option<SystemTime>)], settings: Option<SystemTime>) -> Option<String> {
+    fn outdated(fcitx5: &[(String, Option<SystemTime>)], settings: Option<&Path>) -> Option<String> {
         if fcitx5.iter().any(|(maps, _)| old_libraries(maps)) {
             return Some("libraries".into());
         }
-        let changed = settings?;
+        let settings = settings?;
+        let changed = changed_at(settings)?;
         // One that has not loaded Kakiume yet reads the file when it does
-        fcitx5
+        let read_before = fcitx5
             .iter()
-            .any(|(maps, started)| kakiume_libraries(maps).next().is_some() && started.is_some_and(|started| changed > started))
+            .any(|(maps, started)| kakiume_libraries(maps).next().is_some() && started.is_some_and(|started| changed > started));
+        // Restarted on settings it cannot load (a mistake, a file half written), Kakiume takes no input: the fcitx5
+        // that runs keeps the settings it has until the file is fixed
+        (read_before && kakiume_core::check_settings(settings).is_ok())
             .then(|| format!("settings {:?}", changed.duration_since(UNIX_EPOCH).unwrap_or_default()))
     }
 
@@ -587,7 +591,7 @@ mod linux {
             })
             .collect();
         // The file fcitx5 reads, whatever `--settings` this tool got
-        outdated(&fcitx5, kakiume_core::default_path().ok().and_then(|path| changed_at(&path)))
+        outdated(&fcitx5, kakiume_core::default_path().ok().as_deref())
     }
 
     #[cfg(test)]
@@ -922,21 +926,42 @@ mod linux {
 
         #[test]
         fn a_fcitx5_that_read_settings_before_they_changed_is_outdated() {
-            let at = |seconds| UNIX_EPOCH + Duration::from_secs(seconds);
+            let dir = std::env::temp_dir().join(format!("kakiume-outdated-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("romaji.tsv"), "k\tか\n").unwrap();
+            let settings = dir.join("settings.jsonc");
+            // A later write is another time of change
+            let write = |text: &str| {
+                std::thread::sleep(Duration::from_millis(20));
+                std::fs::write(&settings, text).unwrap();
+            };
             let line = |path: &str| format!("73aa75b64000-73aa75b6c000 r-xp 00007000 103:02 36831249    {path}\n");
             let loaded = line("/usr/lib/x86_64-linux-gnu/fcitx5/libkakiume_core.so");
             let replaced = line("/usr/lib/x86_64-linux-gnu/fcitx5/libkakiume_core.so (deleted)");
             let without = line("/home/u/.kakiume/models/zenz.gguf");
-            let one = |maps: &str, started| [(maps.to_owned(), Some(at(started)))];
-            let settings = outdated(&one(&loaded, 100), Some(at(200))).expect("changed after the start");
-            // Another change is another name, so that the tool restarts fcitx5 for it too
-            assert_ne!(outdated(&one(&loaded, 100), Some(at(300))), Some(settings));
+            let started_long_ago = |maps: &str| [(maps.to_owned(), Some(UNIX_EPOCH))];
+            let started_since = [(loaded.clone(), Some(SystemTime::now() + Duration::from_secs(3600)))];
+            let asked = || outdated(&started_long_ago(&loaded), Some(&settings));
+
+            write(r#"{"romaji": "romaji.tsv"}"#);
+            let first = asked().expect("changed after the start");
             // Restarted since, or Kakiume not loaded yet, or no settings.jsonc
-            assert_eq!(outdated(&one(&loaded, 201), Some(at(200))), None);
-            assert_eq!(outdated(&one(&without, 100), Some(at(200))), None);
-            assert_eq!(outdated(&one(&loaded, 100), None), None);
-            assert_eq!(outdated(&[], Some(at(200))), None);
-            assert_eq!(outdated(&one(&replaced, 300), Some(at(200))).as_deref(), Some("libraries"));
+            assert_eq!(outdated(&started_since, Some(&settings)), None);
+            assert_eq!(outdated(&started_long_ago(&without), Some(&settings)), None);
+            assert_eq!(outdated(&started_long_ago(&loaded), Some(&dir.join("none.jsonc"))), None);
+            assert_eq!(outdated(&[], Some(&settings)), None);
+
+            // It cannot be loaded, half written or naming a file that is not there: fcitx5 keeps what it has
+            for broken in [r#"{"romaji": "#, r#"{"romaji": "none.tsv"}"#] {
+                write(broken);
+                assert_eq!(asked(), None, "{broken}");
+            }
+            // An update's libraries are taken all the same
+            assert_eq!(outdated(&started_long_ago(&replaced), Some(&settings)).as_deref(), Some("libraries"));
+            // Fixed: another change, so the tool restarts fcitx5 for it
+            write(r#"{"romaji": "romaji.tsv"}"#);
+            assert!(asked().is_some_and(|change| change != first));
+            std::fs::remove_dir_all(&dir).unwrap();
         }
 
         #[test]
