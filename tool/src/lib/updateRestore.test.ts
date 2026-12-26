@@ -133,6 +133,20 @@ describe('unsaved edits kept across an update', () => {
     expect(dictionary.dirty).toBe(false);
   });
 
+  it('lets a registered word that was taken in be removed after a failed save', async () => {
+    const { dictionary } = await launch(null);
+    await dictionary.load();
+    dictionary.rows[0].word.surface = '寝子';
+    api.dictionaryLoad.mockImplementation(async () => words('猫', 'ネコ'));
+    api.dictionarySave.mockRejectedValueOnce('full');
+    expect(await dictionary.save()).toBe(false);
+    expect(surfaces(dictionary)).toEqual(['寝子', 'ネコ']);
+    dictionary.remove(dictionary.rows[1].key);
+    expect(await dictionary.save()).toBe(true);
+    expect(api.dictionarySave.mock.calls[1][0].map((w: { surface: string }) => w.surface)).toEqual(['寝子']);
+    expect(surfaces(dictionary)).toEqual(['寝子']);
+  });
+
   it('brings the table back with the words registered in the meantime', async () => {
     const before = await launch(null);
     await before.dictionary.load();

@@ -138,9 +138,12 @@ class DictionaryStore {
     try {
       // Words registered while the table was edited stay, and show in the table
       const file = await api.dictionaryLoad();
-      const added = addedOutside(JSON.parse(this.saved) as Word[], file?.words ?? [], this.rows);
+      const base = JSON.parse(this.saved) as Word[];
+      const added = addedOutside(base, file?.words ?? [], this.rows);
       if (added.length > 0) {
         this.rows.push(...added);
+        // Seen by the table from here on: removed from it, after a failed save too, they are not taken in again
+        this.saved = JSON.stringify([...base, ...added.map((r) => r.word)]);
         await this.check();
       }
     } catch (e) {
