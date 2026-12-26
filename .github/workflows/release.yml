@@ -46,7 +46,7 @@ jobs:
             - Windows: `kakiume_*_x64-setup.exe`（署名していないので、SmartScreen の警告が出ます）。手で入れるなら `kakiume_*_windows.zip`
             - Ubuntu 26.04 以降（fcitx5）: `kakiume_*_amd64.deb`。手で入れるなら `kakiume_*_linux-x64.tar.gz`
 
-            インストーラー・.deb で入れたものは、ツールが新しい版を見つけて入れ替えます。
+            ${{ contains(github.ref_name, '-beta.') && 'ベータ版は、ツールの「アップデートを確認」には出ません。Pinohub の「ベータ版」をオンにして入れるか、上の配布物を使います。' || 'インストーラー・.deb で入れたものは、ツールが新しい版を見つけて入れ替えます。' }}
 
   # Ubuntu 26.04 の fcitx5。ビルドした環境の fcitx5・glibc より古い環境では動かない（fcitx5 の API が違う）
   linux:
