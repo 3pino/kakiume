@@ -75,19 +75,27 @@ impl Drop for InstallGuard {
 /// Tells the installation that is running that an update is about to quit the tool
 static INTERRUPT: LazyLock<watch::Sender<()>> = LazyLock::new(|| watch::channel(()).0);
 
-/// One installation with downloads: the only one at a time, and work that an update asks about before it quits
-struct Installation {
+/// One installation with downloads: the only one at a time, and work that an update asks about before it quits. `W`
+/// is what registers that work: the plugin's guard, or nothing in the tests, which have no app
+struct Installation<W = WorkGuard> {
     interrupted: watch::Receiver<()>,
-    _work: WorkGuard,
+    _work: W,
     _guard: InstallGuard,
 }
 
 impl Installation {
     fn start(app: &AppHandle) -> Result<Self, String> {
+        Self::holding(|| app.update_restart().begin(WorkKind::Download))
+    }
+}
+
+impl<W> Installation<W> {
+    /// `work` is registered only once this is the only installation
+    fn holding(work: impl FnOnce() -> W) -> Result<Self, String> {
         let guard = InstallGuard::acquire()?;
         Ok(Self {
             interrupted: INTERRUPT.subscribe(),
-            _work: app.update_restart().begin(WorkKind::Download),
+            _work: work(),
             _guard: guard,
         })
     }
@@ -1526,6 +1534,47 @@ mod tests {
         assert!(!ut_basic_removed.installed);
         assert!(!ut_basic_removed.enabled);
 
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // One test for all of it: the lock, the interruption and the temporary files are the process's
+    #[test]
+    fn an_update_stops_the_download_and_removes_its_temporary_files() {
+        let dir = std::env::temp_dir().join(format!("kakiume-interrupt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, folder, left) = (dir.join(".model.tmp"), dir.join(".mozc.tmp"), dir.join(".compiling.tmp"));
+
+        // A download as the installers run it, waiting for a server that does not answer
+        let (started, ready) = std::sync::mpsc::channel();
+        let download = {
+            let (file, folder) = (file.clone(), folder.clone());
+            std::thread::spawn(move || {
+                let mut installation = Installation::holding(|| ()).unwrap();
+                let _folder = TempPath::new(folder.clone());
+                std::fs::create_dir_all(folder.join("inner")).unwrap();
+                let _file = TempPath::new(file.clone());
+                std::fs::write(&file, "part").unwrap();
+                started.send(()).unwrap();
+                tauri::async_runtime::block_on(installation.unless_interrupted(std::future::pending::<()>()))
+            })
+        };
+        ready.recv().unwrap();
+        assert!(Installation::holding(|| ()).is_err());
+        // Left by a step that does not stop when asked (a dictionary being compiled)
+        let _left = TempPath::new(left.clone());
+        std::fs::write(&left, "part").unwrap();
+        // A file that was put in place is not temporary any more
+        let kept = dir.join("model.gguf");
+        std::fs::write(&kept, "all").unwrap();
+        TempPath::new(kept.clone()).persist();
+
+        interrupt_installation();
+        assert!(!file.exists() && !folder.exists() && !left.exists());
+        assert!(kept.exists());
+        assert_eq!(download.join().unwrap(), Err("中断しました".to_owned()));
+        // The next one can start, and is not told to stop by the last interruption
+        let mut next = Installation::holding(|| ()).unwrap();
+        assert_eq!(tauri::async_runtime::block_on(next.unless_interrupted(async { 1 })), Ok(1));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
