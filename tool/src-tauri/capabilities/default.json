@@ -9,6 +9,7 @@
     "core:window:allow-set-size",
     "core:window:allow-start-dragging",
     "updater:default",
+    "update-restart:default",
     "diag:default",
     "dev:default",
     "process:allow-restart",

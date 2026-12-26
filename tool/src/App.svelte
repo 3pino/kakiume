@@ -14,6 +14,7 @@
   import NavBar, { type NavBarItem } from '@3pino/ui-kit-web/NavBar.svelte';
   import { watchTabSlide } from '@3pino/ui-kit-web/slide.svelte';
   import { isTauri } from '@3pino/app-kit-web/core/platform';
+  import { updateRestart } from '@3pino/app-kit-web/core/updateRestart';
   import { startAppShell } from '@3pino/app-kit-web/shell';
   import { showUpdateBadge, UPDATE_BADGE_LABEL } from '@3pino/app-kit-web/updater';
   import ConfirmDialog from '@3pino/app-kit-web/shell/ConfirmDialog.svelte';
@@ -27,6 +28,7 @@
   import { romaji } from './lib/romaji.svelte';
   import { symbols } from './lib/symbols.svelte';
   import { ui } from './lib/ui.svelte';
+  import { hasUnsavedEdits, keepEdits } from './lib/updateRestore';
   import { updater } from './lib/updater.svelte';
   import BindingsPage from './components/Bindings.svelte';
   import ConversionPage from './components/Conversion.svelte';
@@ -98,12 +100,28 @@
         : null,
   });
 
+  // After an update started the tool again, brings back the page and the unsaved edits, before anything is shown.
+  // The page wins over the one on the command line
+  async function bringBack(): Promise<void> {
+    updateRestart.screen('page', () => page, (value) => (page = value));
+    updateRestart.screen('conversionSub', () => conversionSub, (value) => (conversionSub = value));
+    updateRestart.screen('settingsSub', () => settingsSub, (value) => (settingsSub = value));
+    await keepEdits(updateRestart);
+  }
+
+  // While there are unsaved edits, an update asks before it quits the tool
+  $effect(() => {
+    if (start && !start.register) updateRestart.work('unsaved', hasUnsavedEdits());
+  });
+
   onMount(() => {
     if (isTauri()) {
       loadStart().then(
-        (s) => {
-          start = s;
+        async (s) => {
           page = s.page;
+          // The word registration window saves and restores nothing (src-tauri/src/main.rs)
+          if (!s.register) await bringBack();
+          start = s;
         },
         (e) => (failure = errorText(e)),
       );

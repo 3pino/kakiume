@@ -152,7 +152,7 @@
   });
 
   onMount(() => {
-    void symbols.load();
+    void symbols.open();
     const onFocus = () => void symbols.syncOutside();
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey) {

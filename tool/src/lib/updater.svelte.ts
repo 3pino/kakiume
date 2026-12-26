@@ -1,9 +1,11 @@
-// kakiume の新しい版の確認（土台 @3pino/app-kit-web/updater の Updater をつないだもの）。
-// - Windows: インストーラー（NSIS）を Tauri のアップデーターで入れ替える。署名つきの latest.json（リリースに添付）を見る。
-//   インストーラーが IME 本体（TSF の DLL）もツールも一緒に入れるので、版はずれない。
-// - Linux: .deb を同じアップデーターで入れ替える（管理者の認証が出る）。IME 本体（アドオン）も .deb に入っているので、版はずれない。
-//   tar.gz（install.sh）で入れた場合は、アップデーターが対応する版を見つけられないので、手で入れ替える。
-// - その他の OS（配っていない）: GitHub の最新リリースを見て通知するのみ（githubUpdateBackend。「アップデート」はリリースのページを開く）。
+// Looks for a new version of Kakiume (app-kit-web's Updater). Before it is installed, the tool saves what is unsaved and
+// quits, and the new version brings it back (tauri-plugin-update-restart of 3pino/tauri-kit).
+// - Windows: Tauri's updater runs the installer (NSIS) named in the signed latest.json of the release. It installs the
+//   IME (the TSF DLL) and the tool together, so their versions never differ.
+// - Linux: the same updater installs the .deb (asks for the password). The addon is in the .deb too. An install by
+//   install.sh (tar.gz) finds no matching version and is replaced by hand.
+// - Other systems (not distributed): only the latest GitHub release is looked at (githubUpdateBackend), and
+//   "アップデート" opens its page.
 import { isNewer } from '@3pino/app-kit-web/core/semver';
 import { isTauri, osName } from '@3pino/app-kit-web/core/platform';
 import { createGithubUpdateBackend, Updater, type UpdateBackend, type DesktopUpdate } from '@3pino/app-kit-web/updater';
@@ -68,34 +70,24 @@ export function githubUpdateBackend(): UpdateBackend {
 }
 
 /**
- * Windows・Linux（.deb）: Tauri のアップデーター（latest.json の署名を確認して、インストーラー・.deb を入れる）。
- * 3pino Works 共通の createGithubUpdateBackend に、Linux で入れたあとの fcitx5 の再起動を足したもの
+ * Windows and Linux (.deb): the shared createGithubUpdateBackend (Tauri's updater, which checks the signature of
+ * latest.json), with the restart of fcitx5 after an install on Linux
  */
 export function tauriUpdateBackend(): UpdateBackend {
   const base = createGithubUpdateBackend({ repo: REPO, kind: () => 'desktop' });
+  if (osName() !== 'linux') return base;
   return {
     ...base,
-    async checkDesktop(): Promise<DesktopUpdate | null> {
-      const update = await base.checkDesktop();
-      if (!update || osName() !== 'linux') return update;
-      // Linux: .deb を入れたあと、fcitx5 を再起動して新しい IME 本体を読ませる（失敗しても更新は済んでいるので、止めない）
-      return {
-        version: update.version,
-        body: update.body,
-        close: () => update.close(),
-        async downloadAndInstall(onEvent) {
-          await update.downloadAndInstall(onEvent);
-          await api.reloadIme().catch(() => undefined);
-        },
-      };
-    },
+    // After the .deb is installed and before the tool restarts, fcitx5 restarts to load the new addon. When that
+    // fails the tool restarts all the same, and tries again (lib/imeStale.ts)
+    afterInstall: async () => void (await api.reloadIme()),
   };
 }
 
 /** アプリから入れ替える（Windows はインストーラー、Linux は .deb。disnans と同じ）。.deb でなく install.sh で入れた Linux は、アップデーターが対応する版を見つけられないので、手で入れ替える */
 const selfUpdate = osName() === 'windows' || osName() === 'linux';
 
-const core = new Updater(selfUpdate ? tauriUpdateBackend() : githubUpdateBackend(), isTauri());
+const core = new Updater(selfUpdate ? tauriUpdateBackend() : githubUpdateBackend(), isTauri(), { confirm: ui.confirm });
 
 /**
  * 設定の部品（UpdateSettings）と裏の確認（updateWatch）が使うインターフェース。Updater と同じ形。

@@ -19,6 +19,16 @@ export type PendingCustomAdd = {
   content?: string;
 };
 
+/** The unsaved edits kept across an update. A new version reads what an older one saved: keep it readable */
+export type ConversionEdits = {
+  /** The edited settings; null when they are unchanged */
+  options: ConversionOptions | null;
+  extraActions: Record<string, PendingExtraAction>;
+  enabled: Record<string, boolean>;
+  customAdds: Record<string, PendingCustomAdd>;
+  customRemovals: Record<string, true>;
+};
+
 export const DEFAULT_CONVERSION_VALUES: Omit<
   ConversionOptions,
   'model' | 'modelResolved' | 'modelExists'
@@ -157,6 +167,33 @@ class ConversionStore {
     if (next.options.backend !== prevBackend) this.draft.backend = next.options.backend;
     this.draft.modelResolved = next.options.modelResolved;
     this.draft.modelExists = next.options.modelExists;
+  }
+
+  unsaved(): ConversionEdits | null {
+    if (!this.dirty) return null;
+    return {
+      options: this.optionsDirty ? $state.snapshot(this.draft) : null,
+      extraActions: $state.snapshot(this.pendingExtraActions),
+      enabled: $state.snapshot(this.pendingEnabled),
+      customAdds: $state.snapshot(this.pendingCustomAdds),
+      customRemovals: $state.snapshot(this.pendingCustomRemovals),
+    };
+  }
+
+  /** After an update: reads the state as it is now and puts the kept edits back, still unsaved. Throws when it cannot
+   * be read, which keeps the edits for a later save */
+  async restoreEdits(edits: ConversionEdits): Promise<void> {
+    await this.load(true);
+    if (!this.page) throw new Error(this.error ?? 'conversion page not loaded');
+    if (edits.options) {
+      // Where the model is and whether it is there: as of now
+      const { modelResolved, modelExists } = this.page.options;
+      this.draft = { ...copy(this.page.options), ...edits.options, modelResolved, modelExists };
+    }
+    this.pendingExtraActions = edits.extraActions;
+    this.pendingEnabled = edits.enabled;
+    this.pendingCustomAdds = edits.customAdds;
+    this.pendingCustomRemovals = edits.customRemovals;
   }
 
   async load(preserveDraft = false): Promise<void> {

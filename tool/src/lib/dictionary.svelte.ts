@@ -2,6 +2,8 @@ import { api, errorText, type Word } from './api';
 import { matches } from './filter';
 
 export type Row = { key: number; word: Word };
+/** The unsaved edits kept across an update. A new version reads what an older one saved: keep it readable */
+export type DictionaryEdits = { words: Word[] };
 
 let nextKey = 0;
 const row = (word: Word): Row => ({ key: nextKey++, word });
@@ -25,6 +27,8 @@ class DictionaryStore {
   /** 閉じようとしたとき、未保存の変更を確認している */
   askBeforeClose = $state(false);
   private checking = 0;
+  /** Edits brought back after an update that the page has not shown yet */
+  private restored = false;
 
   dirty = $derived(snapshot(this.rows) !== this.saved);
   /** 保存できない最初の行と理由 */
@@ -35,6 +39,25 @@ class DictionaryStore {
   visible = $derived(
     this.rows.filter((r) => matches(this.filter, [r.word.reading, r.word.surface, r.word.comment])),
   );
+
+  /** When the page opens: reads the file, except the first time after edits were brought back */
+  async open(): Promise<void> {
+    const keep = this.restored && this.dirty;
+    this.restored = false;
+    if (!keep) await this.load();
+  }
+
+  unsaved(): DictionaryEdits | null {
+    return this.dirty ? { words: this.rows.map((r) => $state.snapshot(r.word)) } : null;
+  }
+
+  /** After an update: reads the file as it is now and puts the kept edits back, still unsaved */
+  async restoreEdits(edits: DictionaryEdits): Promise<void> {
+    await this.load();
+    this.rows = edits.words.map(row);
+    this.restored = true;
+    await this.check();
+  }
 
   async load(): Promise<void> {
     try {

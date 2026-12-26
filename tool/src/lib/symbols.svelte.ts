@@ -3,6 +3,9 @@ import { matches } from './filter';
 import { reloadImeNotice } from './reloadIme';
 
 export type SymbolLine = SymbolLineText & { key: number };
+/** The unsaved edits kept across an update, and the stamp of the file they were made on. A new version reads what an
+ * older one saved: keep it readable */
+export type SymbolsEdits = { lines: SymbolLineText[]; stamp: string };
 
 const HISTORY = 200;
 let nextKey = 0;
@@ -171,6 +174,32 @@ class SymbolsStore {
     } finally {
       this.saving = false;
     }
+  }
+
+  /** Edits brought back after an update that the page has not shown yet */
+  private restored = false;
+
+  /** When the page opens: reads the file. The first time after edits were brought back, only looks for changes made
+   * outside */
+  async open(): Promise<void> {
+    const keep = this.restored && this.dirty;
+    this.restored = false;
+    await (keep ? this.syncOutside() : this.load());
+  }
+
+  unsaved(): SymbolsEdits | null {
+    return this.dirty ? { lines: plain(this.lines), stamp: this.stamp } : null;
+  }
+
+  /** After an update: reads the file as it is now and puts the kept edits back, still unsaved. A file that has changed
+   * since the edits were made is asked about before saving */
+  async restoreEdits(edits: SymbolsEdits): Promise<void> {
+    await this.load();
+    this.lines = edits.lines.map(wrap);
+    this.external = edits.stamp !== this.stamp;
+    this.stamp = edits.stamp;
+    this.restored = true;
+    await this.check();
   }
 
   async load(): Promise<void> {

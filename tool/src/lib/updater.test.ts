@@ -3,8 +3,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@tauri-apps/api/app', () => ({ getVersion: async () => '0.1.0' }));
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn() }));
+const os = vi.hoisted(() => ({ name: 'linux' }));
+vi.mock('@3pino/app-kit-web/core/platform', async (original) => ({ ...(await original<object>()), osName: () => os.name }));
+const api = vi.hoisted(() => ({ reloadIme: vi.fn(async () => 'done') }));
+vi.mock('./api', () => ({ api }));
 
-import { githubUpdateBackend, RELEASES_URL, REPO } from './updater.svelte';
+import { githubUpdateBackend, RELEASES_URL, REPO, tauriUpdateBackend } from './updater.svelte';
 
 function release(tag: string | null, status = 200) {
   vi.stubGlobal(
@@ -26,13 +30,25 @@ describe('GitHub の Releases での版の確認', () => {
     expect(prefix).toBeTruthy();
   });
 
-  it('アップデーターの確認先が、このリポジトリの latest.json で、公開鍵と権限がある', () => {
+  it('has the updater look at latest.json of this repository, with the public key and the permissions', () => {
     const conf = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8'));
     expect(conf.plugins.updater.endpoints).toEqual([`https://github.com/${REPO}/releases/latest/download/latest.json`]);
     expect(conf.plugins.updater.pubkey).toMatch(/^[A-Za-z0-9+/=]{100,}$/);
     const caps = JSON.parse(readFileSync('src-tauri/capabilities/default.json', 'utf8'));
     expect(caps.permissions).toContain('updater:default');
     expect(caps.permissions).toContain('process:allow-restart');
+    // Without it there is no error: the update installs and nothing is saved
+    expect(caps.permissions).toContain('update-restart:default');
+  });
+
+  it('restarts fcitx5 after an install on Linux, before the tool restarts (not on Windows)', async () => {
+    os.name = 'linux';
+    const linux = tauriUpdateBackend();
+    expect(linux.restartPlugin).toBeTruthy();
+    await linux.afterInstall!();
+    expect(api.reloadIme).toHaveBeenCalledTimes(1);
+    os.name = 'windows';
+    expect(tauriUpdateBackend().afterInstall).toBeUndefined();
   });
 
   it('新しい版があれば、その版を返す', async () => {
