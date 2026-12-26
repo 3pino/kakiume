@@ -18,7 +18,7 @@ Windows の設定で、日本語キーボードに Kakiume を追加・選択し
 - インストーラーで入れた版は、[Kakiume ツール](tool.md#設定ページと版)から更新するか、新しいインストーラーを実行します。削除は Windows の設定から `kakiume-tool` をアンインストールします。
 - zip で入れた版は、新しい zip をすべて展開して `register.cmd -Update`（32 ビット版も更新する場合は続けて `register.cmd -Arch x86 -Update`）を実行します。削除は `register.cmd -Unregister`（32 ビット版も登録した場合は先に `register.cmd -Arch x86 -Unregister`）。登録が途中で失敗した場合も `-Unregister` で解除できます。
 
-更新は入力先のアプリを完全に終了し、開き直すと反映されます。設定や学習履歴のある `%USERPROFILE%\.kakiume` はアンインストールしても残ります。
+更新は、入力先のアプリを完全に終了して、もう一度起動すると反映されます。設定や学習履歴のある `%USERPROFILE%\.kakiume` はアンインストールしても残ります。
 
 ## 入力モードの表示とメニュー
 
