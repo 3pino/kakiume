@@ -21,8 +21,8 @@ export type PendingCustomAdd = {
 
 /** The unsaved edits kept across an update. A new version reads what an older one saved: keep it readable */
 export type ConversionEdits = {
-  /** The edited settings; null when they are unchanged */
-  options: ConversionOptions | null;
+  /** Only the settings that were changed; null when none was */
+  options: Partial<ConversionOptions> | null;
   extraActions: Record<string, PendingExtraAction>;
   enabled: Record<string, boolean>;
   customAdds: Record<string, PendingCustomAdd>;
@@ -48,23 +48,31 @@ export const DEFAULT_CONVERSION_VALUES: Omit<
 
 const copy = (o: ConversionOptions): ConversionOptions => ({ ...o });
 
-const snapshot = (o: ConversionOptions | null): string =>
-  o
-    ? JSON.stringify({
-        backend: o.backend,
-        model: o.model.trim(),
-        modelVersion: o.modelVersion,
-        inferenceLimit: o.inferenceLimit,
-        candidates: o.candidates,
-        threads: o.threads,
-        gpuLayers: o.gpuLayers,
-        margin: Math.round(o.margin * 1000) / 1000,
-        liveWindow: o.liveWindow,
-        liveContext: o.liveContext,
-        english: o.english,
-        numbers: o.numbers,
-      })
-    : 'null';
+/** The settings as they are compared, to tell whether one was changed */
+const compared = (o: ConversionOptions) => ({
+  backend: o.backend,
+  model: o.model.trim(),
+  modelVersion: o.modelVersion,
+  inferenceLimit: o.inferenceLimit,
+  candidates: o.candidates,
+  threads: o.threads,
+  gpuLayers: o.gpuLayers,
+  margin: Math.round(o.margin * 1000) / 1000,
+  liveWindow: o.liveWindow,
+  liveContext: o.liveContext,
+  english: o.english,
+  numbers: o.numbers,
+});
+
+const snapshot = (o: ConversionOptions | null): string => JSON.stringify(o && compared(o));
+
+/** The settings of `draft` that differ from `from` */
+function changedOptions(draft: ConversionOptions, from: ConversionOptions): Partial<ConversionOptions> {
+  const before = compared(from);
+  const after = compared(draft);
+  const names = Object.keys(after) as (keyof typeof after)[];
+  return Object.fromEntries(names.filter((name) => after[name] !== before[name]).map((name) => [name, draft[name]]));
+}
 
 export function validateConversion(o: ConversionOptions | null): string | null {
   if (!o) return null;
@@ -172,7 +180,7 @@ class ConversionStore {
   unsaved(): ConversionEdits | null {
     if (!this.dirty) return null;
     return {
-      options: this.optionsDirty ? $state.snapshot(this.draft) : null,
+      options: this.optionsDirty ? changedOptions(this.draft!, this.page!.options) : null,
       extraActions: $state.snapshot(this.pendingExtraActions),
       enabled: $state.snapshot(this.pendingEnabled),
       customAdds: $state.snapshot(this.pendingCustomAdds),
@@ -181,15 +189,12 @@ class ConversionStore {
   }
 
   /** After an update: reads the state as it is now and puts the kept edits back, still unsaved. Throws when it cannot
-   * be read, which keeps the edits for a later save */
+   * be read: the edits are then not on screen, and only the next update keeps them again */
   async restoreEdits(edits: ConversionEdits): Promise<void> {
     await this.load(true);
     if (!this.page) throw new Error(this.error ?? 'conversion page not loaded');
-    if (edits.options) {
-      // Where the model is and whether it is there: as of now
-      const { modelResolved, modelExists } = this.page.options;
-      this.draft = { ...copy(this.page.options), ...edits.options, modelResolved, modelExists };
-    }
+    // Settings that were not changed stay as they are now
+    if (edits.options) this.draft = { ...copy(this.page.options), ...edits.options };
     this.pendingExtraActions = edits.extraActions;
     this.pendingEnabled = edits.enabled;
     this.pendingCustomAdds = edits.customAdds;

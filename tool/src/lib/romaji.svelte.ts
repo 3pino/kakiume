@@ -270,14 +270,17 @@ class RomajiStore {
     }
   }
 
-  /** Edits brought back after an update that the page has not shown yet */
-  private restored = false;
+  /** The next opening of the page keeps the edits: brought back after an update, or not written over a changed file */
+  private keptForOpen = false;
 
-  /** When the page opens: reads the file. The first time after edits were brought back, only looks for changes made
-   * outside */
+  keepOnOpen(): void {
+    this.keptForOpen = true;
+  }
+
+  /** When the page opens: reads the file. While the edits are kept for it, only looks for changes made outside */
   async open(): Promise<void> {
-    const keep = this.restored && this.dirty;
-    this.restored = false;
+    const keep = this.keptForOpen && this.dirty;
+    this.keptForOpen = false;
     await (keep ? this.syncOutside() : this.load());
   }
 
@@ -292,7 +295,7 @@ class RomajiStore {
     this.lines = edits.lines.map(line);
     this.external = edits.stamp !== this.stamp;
     this.stamp = edits.stamp;
-    this.restored = true;
+    this.keepOnOpen();
     await this.check();
   }
 
