@@ -55,8 +55,6 @@ struct Press {
     delivered: bool, // Host has an outstanding down (original or queued).
     passed: bool,    // This physical press was delivered originally, not replayed.
     repeat: Option<(Context, Command)>,
-    // A plain Delete that reached the application: the OS repeats of the hold reach it too.
-    repeats_to_host: bool,
     stopped: bool,
     // Already ran when pressed (`trigger = "press"`): the release does nothing, and
     // later strokes do not count it as a held key.
@@ -369,7 +367,6 @@ impl KakiumeContext {
             delivered: false,
             passed: false,
             repeat: None,
-            repeats_to_host: false,
             stopped: false,
             fired: false,
             ignored: false,
@@ -509,7 +506,6 @@ impl KakiumeContext {
                 delivered: false,
                 passed: false,
                 repeat: None,
-                repeats_to_host: false,
                 stopped: false,
                 fired: false,
                 ignored: false,
@@ -558,7 +554,6 @@ impl KakiumeContext {
                 delivered: !captured,
                 passed: !captured,
                 repeat: None,
-                repeats_to_host: false,
                 stopped: false,
                 fired: false,
                 ignored: false,
@@ -700,17 +695,6 @@ impl KakiumeContext {
     }
     fn repeat_key(&mut self, index: usize, mods: u32, commit: &mut String) {
         let p = &self.keyboard.pressed[index];
-        // Sent as a press and release each time, so no key stays down in the application.
-        // A modifier added during the hold would make it another shortcut (Shift>Delete).
-        if p.repeats_to_host {
-            if mods == 0 {
-                let event = p.event;
-                for kind in [KEY_DOWN, KEY_UP] {
-                    self.keyboard.forward.push_back(ForwardEvent { kind, ..event });
-                }
-            }
-            return;
-        }
         // A key that already ran when pressed repeats only a command it registered
         // then: after a cancel, the same hold must not start deleting.
         if p.used || p.stopped || (p.fired && p.repeat.is_none()) {
@@ -780,7 +764,6 @@ impl KakiumeContext {
                 delivered: false,
                 passed: false,
                 repeat: None,
-                repeats_to_host: false,
                 stopped: false,
                 fired: false,
                 ignored: false,
@@ -1302,16 +1285,6 @@ impl KakiumeContext {
                 continue;
             }
             self.forward_one(p, p.id == s.main().id && !s.repeat);
-        }
-        let main = s.main();
-        if main.event.codepoint == config::DELETE_KEY
-            && s.keys.len() == 1
-            && s.mask == 0
-            && !s.repeat
-        {
-            if let Some(p) = self.keyboard.press_mut(main.id) {
-                p.repeats_to_host = true;
-            }
         }
         self.keyboard.mark_claimed(s);
     }

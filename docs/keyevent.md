@@ -81,7 +81,7 @@ conversion	Shift>Right	segment_longer
 
 - 同時押しは `+` で順不同、`>` で段階順を指定する。キー数に上限はない（同じキーは重複できない）。解放時に主キーと修飾キーを正確に照合する。A↓B↓A↑B↑は単押し2回、A↓B↓B↑A↑はA修飾のB。修飾付き入力に単独バインドを無条件適用しない。記号は現在の配列に従い、キー名は [key-names.md](key-names.md) を参照。
 - `context` は `input`（入力中）、`conversion`（文節編集中）、`imeoff`（IMEオフ）。`command` は `convert`、`candidate_next`、`candidate_prev`、`segment_shorter`、`segment_longer`、`focus_prev`、`focus_next`、`delete_char`、`delete_all`、`ime_off`、`ime_on`、`katakana`、`hiragana`、`half_katakana`、`alphabet`、`half_alphabet`、`commit`、`cancel`、`forget_candidate`、`forget_last`、`register_word`。キー名は [key-names.md](key-names.md) の名前に加え、`Enter`、`Backspace`、`Escape`、`Up`、`Down`、`Left`、`Right`、`Henkan`、`Muhenkan`、`Zenhan` を指定できる。異なるキー表記が同一コンテキストの同じ組み合わせへ正規化されるとエラー。bindings はローマ字表・`keyevent()` より常に優先する。入力が空等でコマンドを適用できない場合は `default()` へ戻す。配送切り替えの `modifiers_pass` / `modifiers_hold` も利用できる。
-- 入力中の `passthrough` 指定キー（既定は矢印とBackspace）は、bindings に一致しなければフックを呼ばずアプリへそのまま渡す。長押しもできる。詳細は [keyevent.md](keyevent.md#入力中にアプリへそのまま渡すキー)。
+- 入力中の `passthrough` 指定キー（既定は矢印・Backspace・Delete・Home・End・Pageup・Pagedown）は、bindings に一致しなければフックを呼ばずアプリへそのまま渡す。長押しもできる。詳細は [keyevent.md](keyevent.md#入力中にアプリへそのまま渡すキー)。
 - 既定では入力中の Backspace (`delete_char`) は元の入力の末尾1文字を消し（OR範囲は丸ごと）、Escape (`delete_all`) は未確定文字列を破棄する。いずれも確定しない。`ime_off` は未確定入力・変換中をすべて破棄して英語モードへ切り替え、`Henkan` や `Zenhan` (`ime_on`) で再開できる（入力がない状態でも受け付ける）。変換中の `katakana` は読みを全角カタカナの候補にして選択する。Enter 等で確定するまで入力欄に確定しない。IMEオフ状態は入力コンテキストごとに保持する。
 - Space も他の保持キーと同じ。複合規則の先頭になる場合、単独コマンドは解放時まで保留され、`Space+E` 等が成立した場合は実行しない。単独バインドを使わず押したSpaceは通常の半角スペースとして扱う。Enter・Backspace の動作も `bindings` の設定のみで決まり、コアには専用の削除・確定イベントはない。
 
@@ -315,8 +315,6 @@ press("Enter") -- そのキーが押されたものとして default() と同じ
 
 短押しは解放時に1回（`trigger = "press"` のスクリプトでは、実行できるコマンドは押下時に1回）。長押しはOSの最初のリピート通知から実行する（押下時に実行したコマンドは、その後のリピートも続ける）。最初からIME入力が空で適用不可なら標準処理へ戻し、アプリ側のキー操作として配送する。初回押下直後には実行しない。修飾使用済みならリピートせず、リピートを始めたキーは後から修飾へ転用しない。リピート開始時の binding を固定し、コンテキスト等が変わって不成立になったら停止する。削除し尽くした後に、アプリ本文の削除へ切り替えて継続しない。
 
-修飾キーを付けない `Delete` がアプリへ渡るときは、押し続けるあいだ、OS のリピートのたびにアプリへ渡す（`trigger = "press"` のスクリプト）。`"release"` のスクリプトで長押しするには、`passthrough` に `Delete` を加える。
-
 IMEコマンドのリピート試行時も前後フックを呼ぶが、`keyevent()` を先行実行してコマンドを予測しない。最初にアプリへ委譲した長押しの以後の配送はLuaフックを通さない。Lua の `command("delete_char")` の場合自動リピートを開始しない。
 
 ## 実行のタイミング (trigger)
@@ -350,7 +348,7 @@ IMEコマンドのリピート試行時も前後フックを呼ぶが、`keyeven
 ## 入力中にアプリへそのまま渡すキー
 
 ```lua
-passthrough = {"Left", "Right", "Up", "Down", "Backspace"}
+passthrough = {"Left", "Right", "Up", "Down", "Backspace", "Delete", "Home", "End", "Pageup", "Pagedown"}
 ```
 
 `input` コンテキストで、IMEオフ中と同じ扱いにするキーの一覧。単一の主キー名を並べる（修飾キーと `+` `>` の組み合わせは不可）。同梱スクリプトの値は上の例。省略すると既定値、空にするなら `passthrough = {}`。
