@@ -227,6 +227,21 @@ int main() {
             CHECK(g_commits.size() == commits + 1 && g_commits.back() == typed);
             return true;
         },
+        // An application that resets the input on a forwarded Delete: the hold goes on.
+        [&] {
+            const Key del(FcitxKey_Delete, KeyStates(), 119);
+            const Key repeated(FcitxKey_Delete, KeyStates(KeyState::Repeat), 119);
+            g_forwarded.clear();
+            for (int i = 0; i < 4; ++i) {
+                KeyEvent down(ic, i ? repeated : del, false);
+                ic->keyEvent(down);
+                if (i == 0) ic->reset();
+            }
+            KeyEvent up(ic, del, true);
+            ic->keyEvent(up);
+            CHECK(g_forwarded.size() == 8);
+            return true;
+        },
         // The application resets the input while Enter is still held after committing: the next
         // repeat counts as a new press, and no further line breaks follow.
         [&] {

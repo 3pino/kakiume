@@ -190,8 +190,9 @@ pub(crate) struct Keyboard {
     pub hold_modifiers: bool,
     pub forward: VecDeque<ForwardEvent>,
     sequence: Vec<Press>,
-    // Physical keys whose press was forgotten (reset, focus loss) with no release seen
-    // since. Their next press may be a repeat of that hold, so it is not followed.
+    // Physical keys that the application was not following when their press was forgotten
+    // (reset, focus loss), with no release seen since. Their next press may be a repeat of
+    // that hold, so it does not start to follow.
     dropped: Vec<u32>,
 }
 impl Default for Keyboard {
@@ -255,10 +256,14 @@ impl Keyboard {
     pub fn cancel(&mut self, physical: u32) {
         self.forget(|p| p.event.physical != physical);
     }
-    // Forgets the presses that `keep` rejects, though their keys may still be held.
+    // Forgets the presses that `keep` rejects, though their keys may still be held. A hold the
+    // application follows may go on when it comes back (some applications reset the input on
+    // each Delete); one the IME used, as Enter to commit, must not turn into one.
     fn forget(&mut self, keep: impl Fn(&Press) -> bool) {
-        for physical in self.pressed.iter().filter(|p| !keep(p)).map(|p| p.event.physical) {
-            if physical != 0 && !self.dropped.contains(&physical) {
+        for p in self.pressed.iter().filter(|p| !keep(p)) {
+            let following = p.host_hold.is_some() && !p.stopped;
+            let physical = p.event.physical;
+            if !following && physical != 0 && !self.dropped.contains(&physical) {
                 self.dropped.push(physical);
             }
         }

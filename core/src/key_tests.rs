@@ -881,33 +881,53 @@ fn a_hold_ends_when_the_input_changes() {
     }
 }
 
-#[test]
-fn a_hold_the_core_forgot_is_not_followed() {
-    // An adapter drops the held keys when the application resets the input, so the next
-    // repeat looks like a new press: it acts once, as a press does, and no more.
-    let enter = |c: &mut KakiumeContext, kind: u32| {
-        c.handle_physical(ForwardEvent {
-            kind,
-            codepoint: config::ENTER_KEY,
-            modifiers: 0,
-            physical: 36,
-            base: 0,
-        })
-    };
-    let mut c = typed("ka", false);
-    assert_eq!(enter(&mut c, KEY_DOWN).commit, "か");
-    c.keyboard.cancel(36);
+// A key event with a physical key, as the adapters send it.
+fn physical(c: &mut KakiumeContext, kind: u32, key: u32) -> Output {
+    c.handle_physical(ForwardEvent {
+        kind,
+        codepoint: key,
+        modifiers: 0,
+        physical: key,
+        base: 0,
+    })
+}
+// What an adapter does with a held key when the application resets the input.
+fn reset_holding(c: &mut KakiumeContext, key: u32) {
+    c.keyboard.cancel(key);
     c.keyboard.suspend();
+}
+
+#[test]
+fn a_reset_never_turns_an_enter_the_ime_used_into_a_run_of_line_breaks() {
+    // The next repeat looks like a new press: it acts once, as a press does, and no more.
+    let enter = config::ENTER_KEY;
+    let mut c = typed("ka", false);
+    assert_eq!(physical(&mut c, KEY_DOWN, enter).commit, "か");
+    reset_holding(&mut c, enter);
     for _ in 0..3 {
-        enter(&mut c, KEY_DOWN);
+        physical(&mut c, KEY_DOWN, enter);
     }
-    assert_eq!(forwarded(&mut c), native_tap(config::ENTER_KEY));
+    assert_eq!(forwarded(&mut c), native_tap(enter));
     // After the release the key is followed again.
-    enter(&mut c, KEY_UP);
+    physical(&mut c, KEY_UP, enter);
     for _ in 0..3 {
-        enter(&mut c, KEY_DOWN);
+        physical(&mut c, KEY_DOWN, enter);
     }
     assert_eq!(forwarded(&mut c).len(), 6);
+}
+
+#[test]
+fn a_hold_the_application_follows_goes_on_after_it_resets_the_input() {
+    for key in [config::DELETE_KEY, config::TAB_KEY, config::ENTER_KEY] {
+        let mut c = KakiumeContext::default();
+        physical(&mut c, KEY_DOWN, key);
+        assert_eq!(forwarded(&mut c), native_tap(key));
+        reset_holding(&mut c, key);
+        for _ in 0..3 {
+            physical(&mut c, KEY_DOWN, key);
+            assert_eq!(forwarded(&mut c), native_tap(key), "{key:#x}");
+        }
+    }
 }
 
 #[test]
