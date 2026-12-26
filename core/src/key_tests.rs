@@ -913,6 +913,33 @@ fn passthrough_applies_only_to_the_input_context() {
 }
 
 #[test]
+fn the_bundled_script_passes_editing_keys_through_while_typing() {
+    for key in [
+        config::DELETE_KEY,
+        config::HOME_KEY,
+        config::END_KEY,
+        config::PAGEUP_KEY,
+        config::PAGEDOWN_KEY,
+    ] {
+        let mut c = KakiumeContext::default();
+        text(&mut c, "ka");
+        // The press and an OS repeat stay native.
+        assert!(!down(&mut c, key).consumed);
+        assert!(!down(&mut c, key).consumed);
+        assert!(!up(&mut c, key).consumed);
+        assert!(c.keyboard.forward.is_empty());
+        assert_eq!(c.preedit(), "か");
+        // A conversion is not affected: the key reaches the application once.
+        tap(&mut c, b' ' as u32);
+        assert!(down(&mut c, key).consumed);
+        assert_eq!(forwarded(&mut c), [(KEY_DOWN, key), (KEY_UP, key)]);
+        assert!(down(&mut c, key).consumed);
+        assert!(forwarded(&mut c).is_empty());
+        assert!(c.in_conversion());
+    }
+}
+
+#[test]
 fn passthrough_setting_is_a_list_of_single_non_modifier_keys() {
     for bad in [
         "passthrough={'Ctrl>Left'}",

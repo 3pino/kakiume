@@ -10,7 +10,7 @@ trigger = "press"
 -- 入力中でも、アプリへそのまま渡すキー（IMEオフ中と同じ扱い）。修飾キーの有無を問わず、
 -- 入力中の bindings.tsv に一致しない押下だけが対象で、keyevent() 等のフックは呼ばない。
 -- 押した時点でアプリへ渡るので、OSのリピートで長押しできる。
-passthrough = {"Left", "Right", "Up", "Down", "Backspace"}
+passthrough = {"Left", "Right", "Up", "Down", "Backspace", "Delete", "Home", "End", "Pageup", "Pagedown"}
 
 function keyevent()
     default()
