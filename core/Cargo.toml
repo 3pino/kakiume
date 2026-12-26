@@ -12,7 +12,7 @@ vulkan = ["zenz", "llama-cpp-2/vulkan"]
 
 [dependencies]
 # The diagnostic log (storage and redaction) shared by the 3pino Works apps; no Tauri dependency
-diag-log = { git = "https://github.com/3pino/tauri-kit", tag = "v0.14.0" }
+diag-log = { git = "https://github.com/3pino/tauri-kit", tag = "v0.15.0" }
 llama-cpp-2 = { version = "=0.1.160", default-features = false, optional = true }
 mlua = { version = "=0.12.0", features = ["lua54", "vendored"] }
 serde_json = { version = "1", features = ["preserve_order"] }
