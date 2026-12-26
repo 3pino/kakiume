@@ -1,6 +1,7 @@
 //! Makes the running input method take what the tool saved or what an update installed: Linux reads the settings and
 //! loads the addon when fcitx5 starts, so fcitx5 is restarted; Windows does both when the application that types
-//! starts, which the tool cannot do for them. Also tells whether fcitx5 still runs from before an update.
+//! starts, which the tool cannot do for them. Also tells whether fcitx5 still runs from before an update or a change
+//! of settings.jsonc.
 
 /// What a reload did.
 #[derive(serde::Serialize, PartialEq, Eq, Debug)]
@@ -72,17 +73,18 @@ pub async fn reload_ime() -> Result<Reloaded, String> {
     .map_err(|error| error.to_string())?
 }
 
-/// Whether fcitx5 still runs Kakiume as it was before an update replaced its files.
+/// Whether fcitx5 still runs Kakiume as it was before an update replaced its files or before settings.jsonc changed:
+/// a name of that change, `None` when it is up to date.
 #[tauri::command]
-pub async fn ime_stale() -> bool {
-    tauri::async_runtime::spawn_blocking(|| {
+pub async fn ime_stale() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(|| -> Option<String> {
         #[cfg(target_os = "linux")]
         return linux::stale();
         #[cfg(not(target_os = "linux"))]
-        false
+        None
     })
     .await
-    .unwrap_or(false)
+    .unwrap_or_default()
 }
 
 /// At the tool's start: a reload that was cut off may have left KWin's virtual keyboard off.
@@ -112,7 +114,7 @@ mod linux {
     use std::os::unix::process::CommandExt;
     use std::path::{Path, PathBuf};
     use std::process::Command;
-    use std::time::Duration;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     const KWIN: [&str; 3] = ["org.kde.KWin", "/VirtualKeyboard", "org.kde.kwin.VirtualKeyboard"];
     const FCITX: [&str; 3] = ["org.fcitx.Fcitx5", "/controller", "org.fcitx.Fcitx.Controller1"];
@@ -523,19 +525,69 @@ mod linux {
         outcome(status.code())
     }
 
-    /// A line of `/proc/<pid>/maps` whose file, `kakiume.so` or `libkakiume_core.so`, was deleted or replaced.
-    fn old_libraries(maps: &str) -> bool {
-        maps.lines().any(|line| {
-            line.strip_suffix(" (deleted)")
-                .and_then(|path| path.rsplit('/').next())
-                .is_some_and(|name| name.contains("kakiume") && name.contains(".so"))
+    /// The lines of `/proc/<pid>/maps` of Kakiume's libraries (`kakiume.so`, `libkakiume_core.so`): for each, whether
+    /// its file was deleted or replaced.
+    fn kakiume_libraries(maps: &str) -> impl Iterator<Item = bool> + '_ {
+        maps.lines().filter_map(|line| {
+            let (path, deleted) = match line.strip_suffix(" (deleted)") {
+                Some(path) => (path, true),
+                None => (line, false),
+            };
+            let name = path.rsplit('/').next()?;
+            (name.contains("kakiume") && name.contains(".so")).then_some(deleted)
         })
     }
 
-    /// Whether a running fcitx5 still uses Kakiume's libraries from before their files were replaced: what is left when
-    /// fcitx5 was not restarted after an update (`dpkg -i` from a terminal, or a restart that failed).
-    pub fn stale() -> bool {
-        running().iter().any(|fcitx| old_libraries(&read(format!("/proc/{}/maps", fcitx.pid))))
+    fn old_libraries(maps: &str) -> bool {
+        kakiume_libraries(maps).any(|deleted| deleted)
+    }
+
+    /// When a process started: `starttime` in its `/proc/<pid>/stat` counts from the boot, as `/proc/uptime` does.
+    fn started_at(stat: &str, uptime: &str, now: SystemTime) -> Option<SystemTime> {
+        // The unit of the times in /proc (USER_HZ)
+        const TICKS: f64 = 100.0;
+        // The 22nd field; the name before it, in parentheses, may hold spaces
+        let ticks: f64 = stat.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()?;
+        let uptime: f64 = uptime.split_whitespace().next()?.parse().ok()?;
+        now.checked_sub(Duration::try_from_secs_f64(uptime - ticks / TICKS).ok()?)
+    }
+
+    /// When a file was last written or put in place (a file renamed over it keeps its own older modification time).
+    fn changed_at(path: &Path) -> Option<SystemTime> {
+        let file = std::fs::metadata(path).ok()?;
+        let since = Duration::new(file.ctime().try_into().ok()?, file.ctime_nsec().try_into().ok()?);
+        UNIX_EPOCH.checked_add(since)
+    }
+
+    /// What a running fcitx5 has not taken yet, from each one's maps and start: the libraries an update replaced, or
+    /// settings.jsonc, which Kakiume reads once in each fcitx5.
+    fn outdated(fcitx5: &[(String, Option<SystemTime>)], settings: Option<SystemTime>) -> Option<String> {
+        if fcitx5.iter().any(|(maps, _)| old_libraries(maps)) {
+            return Some("libraries".into());
+        }
+        let changed = settings?;
+        // One that has not loaded Kakiume yet reads the file when it does
+        fcitx5
+            .iter()
+            .any(|(maps, started)| kakiume_libraries(maps).next().is_some() && started.is_some_and(|started| changed > started))
+            .then(|| format!("settings {:?}", changed.duration_since(UNIX_EPOCH).unwrap_or_default()))
+    }
+
+    /// [`outdated`] of the running fcitx5: what is left when it was not restarted after an update (`dpkg -i` from a
+    /// terminal, or a restart that failed), or after settings.jsonc was edited.
+    pub fn stale() -> Option<String> {
+        // Not while a reload runs, when the old fcitx5 is still there
+        let _lock = lock();
+        let fcitx5: Vec<_> = running()
+            .iter()
+            .map(|fcitx| {
+                let process = format!("/proc/{}", fcitx.pid);
+                let started = started_at(&read(format!("{process}/stat")), &read("/proc/uptime"), SystemTime::now());
+                (read(format!("{process}/maps")), started)
+            })
+            .collect();
+        // The file fcitx5 reads, whatever `--settings` this tool got
+        outdated(&fcitx5, kakiume_core::default_path().ok().and_then(|path| changed_at(&path)))
     }
 
     #[cfg(test)]
@@ -866,6 +918,41 @@ mod linux {
             assert!(!old_libraries(&current));
             assert!(!old_libraries(&line("/home/u/.kakiume/models/zenz-v3.2-small-Q5_K_M.gguf (deleted)")));
             assert!(!old_libraries(""));
+        }
+
+        #[test]
+        fn a_fcitx5_that_read_settings_before_they_changed_is_outdated() {
+            let at = |seconds| UNIX_EPOCH + Duration::from_secs(seconds);
+            let line = |path: &str| format!("73aa75b64000-73aa75b6c000 r-xp 00007000 103:02 36831249    {path}\n");
+            let loaded = line("/usr/lib/x86_64-linux-gnu/fcitx5/libkakiume_core.so");
+            let replaced = line("/usr/lib/x86_64-linux-gnu/fcitx5/libkakiume_core.so (deleted)");
+            let without = line("/home/u/.kakiume/models/zenz.gguf");
+            let one = |maps: &str, started| [(maps.to_owned(), Some(at(started)))];
+            let settings = outdated(&one(&loaded, 100), Some(at(200))).expect("changed after the start");
+            // Another change is another name, so that the tool restarts fcitx5 for it too
+            assert_ne!(outdated(&one(&loaded, 100), Some(at(300))), Some(settings));
+            // Restarted since, or Kakiume not loaded yet, or no settings.jsonc
+            assert_eq!(outdated(&one(&loaded, 201), Some(at(200))), None);
+            assert_eq!(outdated(&one(&without, 100), Some(at(200))), None);
+            assert_eq!(outdated(&one(&loaded, 100), None), None);
+            assert_eq!(outdated(&[], Some(at(200))), None);
+            assert_eq!(outdated(&one(&replaced, 300), Some(at(200))).as_deref(), Some("libraries"));
+        }
+
+        #[test]
+        fn the_start_of_a_process_is_read_from_proc() {
+            // starttime 12 s after the boot, 100 s ago
+            let stat = "4321 (fcitx5 (x) ) S 1 4321 4321 0 -1 4194304 1 0 0 0 1 1 0 0 20 0 9 0 1200 0 0";
+            let now = UNIX_EPOCH + Duration::from_secs(1000);
+            assert_eq!(started_at(stat, "112.00 400.00\n", now), Some(now - Duration::from_secs(100)));
+            assert_eq!(started_at("", "112.00", now), None);
+            // A file written now changed after a process that started before
+            let file = std::env::temp_dir().join(format!("kakiume-changed-{}", std::process::id()));
+            let before = SystemTime::now() - Duration::from_secs(60);
+            std::fs::write(&file, "{}").unwrap();
+            assert!(changed_at(&file).is_some_and(|changed| changed > before));
+            std::fs::remove_file(&file).unwrap();
+            assert_eq!(changed_at(&file), None);
         }
 
         #[test]

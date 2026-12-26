@@ -131,12 +131,15 @@
     }
   });
 
-  // Says when fcitx5 still runs the version before an update: at the start and when the window gets the focus again
-  // (not in the word registration window)
+  // Restarts an fcitx5 that runs from before an update or a change of settings.jsonc: at the start and when the window
+  // gets the focus again (not in the word registration window)
   $effect(() => {
     if (!start || start.register) return;
-    const check = () => void checkImeStale();
-    check();
+    // Not while the conversion page writes settings.jsonc, which can take minutes: it restarts fcitx5 when done
+    const check = () => {
+      if (!conversion.saving && !conversion.installing) void checkImeStale();
+    };
+    untrack(check);
     window.addEventListener('focus', check);
     return () => window.removeEventListener('focus', check);
   });
