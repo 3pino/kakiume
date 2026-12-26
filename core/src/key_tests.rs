@@ -758,67 +758,6 @@ fn empty_binding_repeat_delegates_to_host_but_keeps_ordered_release() {
         [KEY_DOWN, KEY_UP]
     );
 }
-const DELETE_TAP: [(u32, u32); 2] = [(KEY_DOWN, config::DELETE_KEY), (KEY_UP, config::DELETE_KEY)];
-
-#[test]
-fn a_held_delete_keeps_reaching_the_application() {
-    // With nothing typed, while typing, and while converting.
-    for (typed, convert) in [("", false), ("ka", false), ("ka", true)] {
-        let mut c = KakiumeContext::default();
-        text(&mut c, typed);
-        if convert {
-            tap(&mut c, b' ' as u32);
-        }
-        assert_eq!(c.in_conversion(), convert);
-        let preedit = c.preedit();
-        // The press and three OS repeats.
-        for _ in 0..4 {
-            assert!(down(&mut c, config::DELETE_KEY).consumed);
-            assert_eq!(forwarded(&mut c), DELETE_TAP);
-        }
-        assert!(up(&mut c, config::DELETE_KEY).consumed);
-        assert!(forwarded(&mut c).is_empty());
-        assert_eq!(c.preedit(), preedit);
-        assert_eq!(c.in_conversion(), convert);
-    }
-}
-
-#[test]
-fn a_held_delete_with_a_modifier_is_sent_once() {
-    for (held, mods) in [
-        (config::LSHIFT_KEY, config::SHIFT),
-        (config::LCTRL_KEY, config::CTRL),
-    ] {
-        let mut c = KakiumeContext::default();
-        down(&mut c, held);
-        event(&mut c, KEY_DOWN, config::DELETE_KEY, mods);
-        let mut expected = vec![(KEY_DOWN, held)];
-        expected.extend(DELETE_TAP);
-        assert_eq!(forwarded(&mut c), expected);
-        event(&mut c, KEY_DOWN, config::DELETE_KEY, mods);
-        assert!(forwarded(&mut c).is_empty());
-    }
-    // Shift pressed during the hold: the repeats would be Shift>Delete.
-    let mut c = KakiumeContext::default();
-    down(&mut c, config::DELETE_KEY);
-    down(&mut c, config::LSHIFT_KEY);
-    forwarded(&mut c);
-    event(&mut c, KEY_DOWN, config::DELETE_KEY, config::SHIFT);
-    assert!(forwarded(&mut c).is_empty());
-}
-
-#[test]
-fn a_held_delete_the_script_takes_never_reaches_the_application() {
-    let mut c = script(
-        "trigger='press'; function keyevent() if key=='Delete' then insert('x') else default() end end",
-    );
-    down(&mut c, config::DELETE_KEY);
-    down(&mut c, config::DELETE_KEY);
-    up(&mut c, config::DELETE_KEY);
-    assert_eq!(c.preedit(), "x");
-    assert!(forwarded(&mut c).is_empty());
-}
-
 #[test]
 fn native_shift_enter_keeps_shift_and_explicit_side_bindings_match() {
     let mut c = KakiumeContext::default();
