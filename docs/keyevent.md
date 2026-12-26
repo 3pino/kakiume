@@ -319,7 +319,7 @@ press("Enter") -- そのキーが押されたものとして default() と同じ
 
 | キー | 長押しで渡し続けるとき |
 |---|---|
-| `Delete`・`Home`・`End` | いつでも |
+| `Delete`・`Home`・`End` | どの状態でも |
 | `Tab`・`Pageup`・`Pagedown` | 変換中以外 |
 | `Enter`・`Space` | 未入力のとき |
 
