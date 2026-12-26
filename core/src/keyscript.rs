@@ -4,6 +4,7 @@ use crate::config::{self, Command, KeyOutput, KeyScript, RomajiRule};
 use mlua::chunk::ChunkMode;
 use mlua::{Lua, MultiValue, Value};
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 /// How `default {script = ...}` writes the text of the current key.
@@ -81,6 +82,103 @@ pub(crate) struct Runtime {
     trigger_on_press: Option<bool>,
     name: String,
 }
+/// The keys a script may see as held: the names it reads from `modifiers`, `modifierslr` and
+/// `pressed`. `None` when the source does not tell: one of those tables is used as a whole or
+/// indexed by a variable, or a global can be reached under another name (`_G`, `_ENV`,
+/// `load`; the sandbox has no other way).
+pub(crate) fn held_names(source: &[u8]) -> Option<HashSet<&str>> {
+    let tokens = lex(std::str::from_utf8(source).ok()?);
+    let mut names = HashSet::new();
+    for (i, token) in tokens.iter().enumerate() {
+        let Token::Name(name) = token else { continue };
+        // `t.pressed` is a field of the script's own table, not the global.
+        if i > 0 && matches!(tokens[i - 1], Token::Symbol("." | ":")) {
+            continue;
+        }
+        match *name {
+            "_G" | "_ENV" | "load" => return None,
+            "modifiers" | "modifierslr" | "pressed" => match tokens.get(i + 1..) {
+                Some([Token::Symbol("."), Token::Name(key), ..])
+                | Some([Token::Symbol("["), Token::Text(key), Token::Symbol("]"), ..]) => {
+                    names.insert(*key);
+                }
+                _ => return None,
+            },
+            _ => {}
+        }
+    }
+    Some(names)
+}
+
+enum Token<'a> {
+    Name(&'a str),
+    Text(&'a str), // A string literal with no escapes.
+    Symbol(&'a str),
+}
+
+// Just enough of Lua's lexing to find the names: comments and strings hide theirs.
+fn lex(source: &str) -> Vec<Token<'_>> {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut tokens = Vec::new();
+    let mut rest = source;
+    while let Some(first) = rest.chars().next() {
+        let run = |part: &dyn Fn(char) -> bool| rest.find(|c| !part(c)).unwrap_or(rest.len());
+        let len = if let Some(comment) = rest.strip_prefix("--") {
+            let line = || comment.find('\n').unwrap_or(comment.len());
+            2 + long_bracket(comment).map_or_else(line, |(_, len)| len)
+        } else if let Some((text, len)) = long_bracket(rest) {
+            tokens.push(Token::Text(text));
+            len
+        } else if first == '"' || first == '\'' {
+            let (mut skip, mut has_escape, mut end) = (false, false, rest.len());
+            for (i, c) in rest.char_indices().skip(1) {
+                if skip {
+                    skip = false;
+                } else if c == '\\' {
+                    (skip, has_escape) = (true, true);
+                } else if c == first {
+                    end = i + 1;
+                    break;
+                }
+            }
+            tokens.push(match rest.get(1..end - 1) {
+                Some(text) if !has_escape => Token::Text(text),
+                _ => Token::Symbol("\""),
+            });
+            end
+        } else if first.is_ascii_digit() {
+            let len = run(&|c| word(c) || c == '.');
+            tokens.push(Token::Symbol(&rest[..len]));
+            len
+        } else if word(first) {
+            let len = run(&word);
+            tokens.push(Token::Name(&rest[..len]));
+            len
+        } else {
+            // `..` and `::` are not the `.` and `:` of a field.
+            let len = match first {
+                '.' | ':' => run(&|c| c == first),
+                _ => first.len_utf8(),
+            };
+            if !first.is_whitespace() {
+                tokens.push(Token::Symbol(&rest[..len]));
+            }
+            len
+        };
+        rest = &rest[len..];
+    }
+    tokens
+}
+
+// A `[[...]]` or `[=[...]=]` at the start of `text`: its content and its whole length.
+fn long_bracket(text: &str) -> Option<(&str, usize)> {
+    let inner = text.strip_prefix('[')?;
+    let level = inner.len() - inner.trim_start_matches('=').len();
+    let body = inner[level..].strip_prefix('[')?;
+    let end = body.find(&format!("]{}]", "=".repeat(level)))?;
+    Some((&body[..end], end + 2 * level + 4))
+}
+
 fn argument(mut args: MultiValue) -> mlua::Result<Value> {
     if args.len() != 1 {
         return Err(mlua::Error::runtime("expected exactly one argument"));

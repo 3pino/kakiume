@@ -965,6 +965,115 @@ fn a_held_key_with_a_modifier_is_sent_once() {
     assert_eq!(event(&mut c, KEY_DOWN, b' ' as u32, config::SHIFT).commit, "");
 }
 
+// Used the way a script types hiragana under Space and katakana under Escape.
+const SPACE_AS_MODIFIER: &str = r#"trigger = "press"
+passthrough = {"Left", "Right", "Up", "Down", "Backspace"}
+function keyevent()
+    if key == "Q" and modifiers.Shift then
+        insert {text = "っ"}
+    elseif modifiers.Space then
+        default {script = "hiragana"}
+    elseif modifiers.Escape then
+        default {script = "katakana"}
+    else
+        default()
+    end
+end"#;
+
+#[test]
+fn a_held_key_the_script_reads_as_a_modifier_is_not_repeated() {
+    let space = b' ' as u32;
+    let mut c = script(SPACE_AS_MODIFIER);
+    assert_eq!(down(&mut c, space).commit, " ");
+    // Space stays down while the next key is chosen.
+    for _ in 0..5 {
+        assert_eq!(down(&mut c, space).commit, "");
+    }
+    assert!(forwarded(&mut c).is_empty());
+    assert_eq!(tap(&mut c, b'A' as u32).preedit, "あ");
+    up(&mut c, space);
+    tap(&mut c, config::ESCAPE_KEY);
+    // The keys it does not read still repeat.
+    for key in [
+        config::DELETE_KEY,
+        config::HOME_KEY,
+        config::TAB_KEY,
+        config::ENTER_KEY,
+    ] {
+        for _ in 0..3 {
+            down(&mut c, key);
+            assert_eq!(forwarded(&mut c), native_tap(key), "{key:#x}");
+        }
+        up(&mut c, key);
+    }
+
+    // Enter read as a modifier: it is the one sent once, and Space repeats.
+    let mut c = script(
+        "trigger='press'; function keyevent() if modifiers.Enter then insert('x') else default() end end",
+    );
+    down(&mut c, config::ENTER_KEY);
+    assert_eq!(forwarded(&mut c), native_tap(config::ENTER_KEY));
+    down(&mut c, config::ENTER_KEY);
+    assert!(forwarded(&mut c).is_empty());
+    up(&mut c, config::ENTER_KEY);
+    assert_eq!(down(&mut c, space).commit, " ");
+    assert_eq!(down(&mut c, space).commit, " ");
+}
+
+#[test]
+fn nothing_repeats_when_the_script_does_not_tell_which_keys_it_reads() {
+    let mut c = script(
+        "trigger='press'; function keyevent() for name in pairs(modifiers) do end; default() end",
+    );
+    assert_eq!(down(&mut c, b' ' as u32).commit, " ");
+    assert_eq!(down(&mut c, b' ' as u32).commit, "");
+    up(&mut c, b' ' as u32);
+    for key in [config::DELETE_KEY, config::HOME_KEY, config::ENTER_KEY] {
+        down(&mut c, key);
+        assert_eq!(forwarded(&mut c), native_tap(key));
+        down(&mut c, key);
+        assert!(forwarded(&mut c).is_empty(), "{key:#x}");
+        up(&mut c, key);
+    }
+}
+
+#[test]
+fn the_keys_a_script_reads_as_held_are_told_only_from_constant_names() {
+    let read = |source: &str| {
+        keyscript::held_names(source.as_bytes()).map(|names| {
+            let mut names: Vec<_> = names.into_iter().map(str::to_owned).collect();
+            names.sort();
+            names
+        })
+    };
+    let names = |list: &[&str]| Some(list.iter().map(|n| n.to_string()).collect::<Vec<_>>());
+    // The bundled script reads none. Comments, strings and fields of other tables do not count.
+    assert_eq!(read(include_str!("../../examples/keyevent.lua")), names(&[]));
+    assert_eq!(
+        read("-- modifiers\n--[[ pressed\n_G ]] x = 'modifiers' .. [==[ load ]==] .. \"\\\" pressed\""),
+        names(&[])
+    );
+    assert_eq!(read("state.pressed = 1; obj:load()"), names(&[]));
+    assert_eq!(
+        read("if modifiers.Space or modifierslr['LShift'] or pressed . Enter then end"),
+        names(&["Enter", "LShift", "Space"])
+    );
+    for source in [
+        "for name in pairs(modifiers) do end",
+        "local m = pressed",
+        "local x = modifiers[key]",
+        "local x = modifiers['Sp\\x61ce']",
+        "local x = modifiers and modifiers.Space",
+        "_G['modi' .. 'fiers'].Space = true",
+        "local e = _ENV",
+        "load('return modifiers')()",
+        "::top:: pressed = nil",
+        "x = a..pressed",
+    ] {
+        assert_eq!(read(source), None, "{source}");
+    }
+}
+
 #[test]
 fn a_held_character_is_typed_once() {
     let mut c = KakiumeContext::default();

@@ -89,6 +89,8 @@ pub struct KakiumeContext {
     settings: Arc<Settings>,
     keyboard: keyboard::Keyboard,
     key_runtime: Option<keyscript::Runtime>,
+    /// The keys the script may see as held (`keyscript::held_names`); `None` when unknown.
+    script_holds: Option<Vec<String>>,
     // Password or private field: commit without recording history.
     sensitive: bool,
     /// A question the adapters show (`kakiume_notice`); it owns the next key.
@@ -108,6 +110,8 @@ impl KakiumeContext {
             .as_ref()
             .ok_or("missing keyevent script")?;
         let runtime = keyscript::Runtime::load(script)?;
+        let script_holds = keyscript::held_names(&script.source)
+            .map(|names| names.into_iter().map(str::to_owned).collect());
         if runtime
             .passthrough()
             .is_some_and(|p| p != &settings.passthrough)
@@ -154,6 +158,7 @@ impl KakiumeContext {
             settings,
             keyboard,
             key_runtime: Some(runtime),
+            script_holds,
             sensitive: false,
             confirm: None,
             recent_commit: None,

@@ -741,6 +741,13 @@ impl KakiumeContext {
     fn input_state(&self) -> (Context, bool) {
         (self.context(), self.composing())
     }
+    // Whether the script may use this key as a modifier: it reads it as held, or its source
+    // does not tell what it reads. Such a key may be held only to choose the next one.
+    fn script_may_hold(&self, key: u32) -> bool {
+        self.script_holds
+            .as_ref()
+            .is_none_or(|names| names.contains(&config::key_name(key)))
+    }
     // The press of this stroke reached the application: decide whether its hold does, too.
     fn follow_hold(&mut self, s: &Stroke) {
         let main = s.main();
@@ -749,6 +756,7 @@ impl KakiumeContext {
             && s.mask == 0
             && !s.repeat
             && holds_into_host(main.event.codepoint, state)
+            && !self.script_may_hold(main.event.codepoint)
             && !self.keyboard.dropped.contains(&main.event.physical)
         {
             if let Some(p) = self.keyboard.press_mut(main.id) {

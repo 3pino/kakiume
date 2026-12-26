@@ -323,6 +323,8 @@ press("Enter") -- そのキーが押されたものとして default() と同じ
 | `Tab`・`Pageup`・`Pagedown` | 変換中以外 |
 | `Enter`・`Space` | 未入力のとき |
 
+スクリプトが `modifiers`・`modifierslr`・`pressed` で読むキーは、修飾キーとして扱い、渡し続けない。たとえば `modifiers.Space` を読むスクリプトでは、`Space` を長押ししても 1 回だけ。`pairs(modifiers)`・`modifiers[name]`・`_G`・`_ENV`・`load` を使うスクリプトは、読むキーが分からないため、どのキーも渡し続けない。
+
 `"release"` のスクリプトでは、bindings に無いキーを `passthrough` に加えると長押しできる。
 
 IMEコマンドのリピート試行時も前後フックを呼ぶが、`keyevent()` を先行実行してコマンドを予測しない。最初にアプリへ委譲した長押しの以後の配送はLuaフックを通さない。Lua の `command("delete_char")` の場合自動リピートを開始しない。
