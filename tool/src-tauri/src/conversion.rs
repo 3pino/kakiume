@@ -6,11 +6,15 @@ use kakiume_core::{
     Dictionary,
 };
 use serde::{Deserialize, Serialize};
+use std::future::Future;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::{LazyLock, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
+use tauri_plugin_update_restart::{UpdateRestartExt, WorkGuard, WorkKind};
+use tokio::sync::watch;
 
 const PROGRESS_EVENT: &str = "kakiume://conversion-progress";
 
@@ -68,30 +72,85 @@ impl Drop for InstallGuard {
     }
 }
 
+/// Tells the installation that is running that an update is about to quit the tool
+static INTERRUPT: LazyLock<watch::Sender<()>> = LazyLock::new(|| watch::channel(()).0);
+
+/// One installation with downloads: the only one at a time, and work that an update asks about before it quits
+struct Installation {
+    interrupted: watch::Receiver<()>,
+    _work: WorkGuard,
+    _guard: InstallGuard,
+}
+
+impl Installation {
+    fn start(app: &AppHandle) -> Result<Self, String> {
+        let guard = InstallGuard::acquire()?;
+        Ok(Self {
+            interrupted: INTERRUPT.subscribe(),
+            _work: app.update_restart().begin(WorkKind::Download),
+            _guard: guard,
+        })
+    }
+
+    /// What `request` gives, unless an update quits the tool first: the caller then returns, which removes its
+    /// temporary files
+    async fn unless_interrupted<T>(&mut self, request: impl Future<Output = T>) -> Result<T, String> {
+        tokio::select! {
+            biased;
+            _ = self.interrupted.changed() => Err("中断しました".into()),
+            done = request => Ok(done),
+        }
+    }
+}
+
+/// Before an update quits the tool: stops the download. A dictionary that is being compiled is waited for, within the
+/// 10 seconds the plugin lets an interruption take; what is left of it then is removed
+pub fn interrupt_installation() {
+    let _ = INTERRUPT.send(());
+    let until = Instant::now() + Duration::from_secs(8);
+    while INSTALLING.load(Ordering::SeqCst) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    for path in temps().drain(..) {
+        remove_temp(&path);
+    }
+}
+
+/// The temporary files and folders in use
+static TEMPS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+fn temps() -> MutexGuard<'static, Vec<PathBuf>> {
+    TEMPS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn remove_temp(path: &Path) {
+    if path.is_dir() {
+        let _ = std::fs::remove_dir_all(path);
+    } else {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// A temporary file or folder, removed when dropped unless it was made permanent
 struct TempPath {
     path: PathBuf,
-    dir: bool,
     active: bool,
 }
 impl TempPath {
-    fn file(path: PathBuf) -> Self {
-        Self { path, dir: false, active: true }
-    }
-    fn dir(path: PathBuf) -> Self {
-        Self { path, dir: true, active: true }
+    fn new(path: PathBuf) -> Self {
+        temps().push(path.clone());
+        Self { path, active: true }
     }
     fn persist(&mut self) {
         self.active = false;
+        temps().retain(|p| *p != self.path);
     }
 }
 impl Drop for TempPath {
     fn drop(&mut self) {
         if self.active {
-            if self.dir {
-                let _ = std::fs::remove_dir_all(&self.path);
-            } else {
-                let _ = std::fs::remove_file(&self.path);
-            }
+            remove_temp(&self.path);
+            self.persist();
         }
     }
 }
@@ -821,7 +880,7 @@ pub async fn conversion_install_mozc(
     app: AppHandle,
     files: State<'_, Files>,
 ) -> Result<ConversionPageState, String> {
-    let _guard = InstallGuard::acquire()?;
+    let mut installation = Installation::start(&app)?;
     let settings_path = files
         .settings_path
         .as_deref()
@@ -847,11 +906,11 @@ pub async fn conversion_install_mozc(
         },
     );
 
-    let git_ref = resolve_mozc_ref(&client).await;
+    let git_ref = installation.unless_interrupted(resolve_mozc_ref(&client)).await?;
     let tmp_dir_path = folder.join(format!(".mozc-oss-tmp-{}", std::process::id()));
     std::fs::create_dir_all(&tmp_dir_path)
         .map_err(|e| format!("{}: {e}", tmp_dir_path.display()))?;
-    let _tmp_dir_guard = TempPath::dir(tmp_dir_path.clone());
+    let _tmp_dir_guard = TempPath::new(tmp_dir_path.clone());
 
     for (idx, (subdir, name)) in MOZC_FILES.iter().enumerate() {
         emit_progress(
@@ -867,18 +926,16 @@ pub async fn conversion_install_mozc(
         let url = format!(
             "https://raw.githubusercontent.com/google/mozc/{git_ref}/src/data/{subdir}/{name}"
         );
-        let resp = client
-            .get(&url)
-            .timeout(Duration::from_secs(60))
-            .send()
-            .await
+        let resp = installation
+            .unless_interrupted(client.get(&url).timeout(Duration::from_secs(60)).send())
+            .await?
             .map_err(|e| format!("{name} の取得に失敗しました: {e}"))?;
         if !resp.status().is_success() {
             return Err(format!("{name} の取得に失敗しました (HTTP {})", resp.status()));
         }
-        let bytes = resp
-            .bytes()
-            .await
+        let bytes = installation
+            .unless_interrupted(resp.bytes())
+            .await?
             .map_err(|e| format!("{name} の読み込みに失敗しました: {e}"))?;
         let dest = tmp_dir_path.join(name);
         std::fs::write(&dest, &bytes).map_err(|e| format!("{}: {e}", dest.display()))?;
@@ -899,7 +956,7 @@ pub async fn conversion_install_mozc(
     std::fs::create_dir_all(&dict_dir).map_err(|e| format!("{}: {e}", dict_dir.display()))?;
     let target = dict_dir.join("mozc.kdict");
     let tmp_kdict_path = dict_dir.join(format!(".mozc.kdict.tmp.{}", std::process::id()));
-    let mut tmp_kdict_guard = TempPath::file(tmp_kdict_path.clone());
+    let mut tmp_kdict_guard = TempPath::new(tmp_kdict_path.clone());
     let src_dir = tmp_dir_path.clone();
     let out_file = tmp_kdict_path.clone();
     tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
@@ -937,7 +994,7 @@ pub async fn conversion_install_extra_dictionary(
     files: State<'_, Files>,
     id: String,
 ) -> Result<ConversionPageState, String> {
-    let _guard = InstallGuard::acquire()?;
+    let mut installation = Installation::start(&app)?;
     let preset = extra_dictionary(&id)?;
     let settings_path = files
         .settings_path
@@ -960,7 +1017,7 @@ pub async fn conversion_install_extra_dictionary(
     let tmp_dir_path = folder.join(format!(".extra-dict-tmp-{}-{}", preset.id, std::process::id()));
     std::fs::create_dir_all(&tmp_dir_path)
         .map_err(|e| format!("{}: {e}", tmp_dir_path.display()))?;
-    let _tmp_dir_guard = TempPath::dir(tmp_dir_path.clone());
+    let _tmp_dir_guard = TempPath::new(tmp_dir_path.clone());
 
     let mut source_files: Vec<(PathBuf, SourceFormat, PathBuf)> = Vec::with_capacity(preset.sources.len());
     let mut mozc_ref: Option<String> = None;
@@ -981,12 +1038,12 @@ pub async fn conversion_install_extra_dictionary(
                 total: Some(total_sources),
             },
         );
-        let url = resolve_source_url(&client, &mut mozc_ref, source.url).await;
-        let mut resp = client
-            .get(&url)
-            .timeout(Duration::from_secs(300))
-            .send()
-            .await
+        let url = installation
+            .unless_interrupted(resolve_source_url(&client, &mut mozc_ref, source.url))
+            .await?;
+        let mut resp = installation
+            .unless_interrupted(client.get(&url).timeout(Duration::from_secs(300)).send())
+            .await?
             .map_err(|e| format!("{} の取得に失敗しました: {e}", source.filename))?;
         if !resp.status().is_success() {
             return Err(format!(
@@ -1007,9 +1064,9 @@ pub async fn conversion_install_extra_dictionary(
             .map_err(|e| format!("{}: {e}", download_path.display()))?;
         let mut downloaded = 0u64;
         let mut last_emitted = 0u64;
-        while let Some(chunk) = resp
-            .chunk()
-            .await
+        while let Some(chunk) = installation
+            .unless_interrupted(resp.chunk())
+            .await?
             .map_err(|e| format!("{} のダウンロード中に通信が途切れました: {e}", source.filename))?
         {
             out.write_all(&chunk)
@@ -1072,7 +1129,7 @@ pub async fn conversion_install_extra_dictionary(
         .ok_or("辞書フォルダの場所がわかりません")?;
     std::fs::create_dir_all(dict_dir).map_err(|e| format!("{}: {e}", dict_dir.display()))?;
     let tmp_kdict_path = dict_dir.join(format!(".{}.kdict.tmp.{}", preset.id, std::process::id()));
-    let mut tmp_kdict_guard = TempPath::file(tmp_kdict_path.clone());
+    let mut tmp_kdict_guard = TempPath::new(tmp_kdict_path.clone());
     let out_file = tmp_kdict_path.clone();
     let builder = preset.builder;
     tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
@@ -1226,7 +1283,7 @@ pub fn conversion_save_custom_dictionaries(
     for (name, text) in validated_adds {
         let target = custom_dir.join(&name);
         let tmp = custom_dir.join(format!(".{name}.tmp.{}", std::process::id()));
-        let mut tmp_guard = TempPath::file(tmp.clone());
+        let mut tmp_guard = TempPath::new(tmp.clone());
         std::fs::write(&tmp, text.as_bytes()).map_err(|e| format!("{}: {e}", tmp.display()))?;
         std::fs::rename(&tmp, &target).map_err(|e| format!("{}: {e}", target.display()))?;
         tmp_guard.persist();
@@ -1259,7 +1316,7 @@ pub async fn conversion_install_zenz(
     files: State<'_, Files>,
     variant: String,
 ) -> Result<ConversionPageState, String> {
-    let _guard = InstallGuard::acquire()?;
+    let mut installation = Installation::start(&app)?;
     let spec = zenz_variant(&variant)?;
     let settings_path = files
         .settings_path
@@ -1288,10 +1345,9 @@ pub async fn conversion_install_zenz(
         },
     );
 
-    let mut resp = client
-        .get(spec.url)
-        .send()
-        .await
+    let mut resp = installation
+        .unless_interrupted(client.get(spec.url).send())
+        .await?
         .map_err(|e| format!("zenz モデルのダウンロード開始に失敗しました: {e}"))?;
     if !resp.status().is_success() {
         return Err(format!(
@@ -1302,7 +1358,7 @@ pub async fn conversion_install_zenz(
 
     let total = resp.content_length();
     let tmp_path = models_dir.join(format!(".{}.tmp.{}", spec.filename, std::process::id()));
-    let mut tmp_guard = TempPath::file(tmp_path.clone());
+    let mut tmp_guard = TempPath::new(tmp_path.clone());
     let mut file =
         std::fs::File::create(&tmp_path).map_err(|e| format!("{}: {e}", tmp_path.display()))?;
 
@@ -1311,9 +1367,9 @@ pub async fn conversion_install_zenz(
     let mut header = [0u8; 4];
     let mut header_len = 0usize;
 
-    while let Some(chunk) = resp
-        .chunk()
-        .await
+    while let Some(chunk) = installation
+        .unless_interrupted(resp.chunk())
+        .await?
         .map_err(|e| format!("ダウンロード中に通信が途切れました: {e}"))?
     {
         if header_len < 4 {
