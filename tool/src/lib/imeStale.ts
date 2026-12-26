@@ -1,11 +1,13 @@
-// An fcitx5 that still runs Kakiume as it was before an update (a .deb installed from a terminal, a restart that failed)
-// is restarted by the tool itself, once per launch; only when that does not do it is there a notice with a button. The
-// tool's window has the focus by then, so no other application has text being typed that a restart would drop.
+// An fcitx5 that still runs Kakiume as it was before a change (a .deb installed from a terminal, a restart that failed,
+// settings.jsonc edited) is restarted by the tool itself, once for each change; only when that does not do it is there a
+// notice with a button. By itself it does so only while the tool's window has the focus, so that no other application
+// has text being typed that the restart would drop.
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { api, errorText } from './api';
 import { ui } from './ui.svelte';
 
-/** Whether the tool restarted fcitx5 by itself in this launch. */
-let restarted = false;
+/** The change the tool last restarted fcitx5 for by itself */
+let restartedFor: string | null = null;
 /** A check runs: one at a time, so that a second one does not show the notice while the restart runs. */
 let checking = false;
 /** The notice of the current state (kept after the user closed it). */
@@ -15,14 +17,16 @@ export async function checkImeStale(): Promise<void> {
   if (checking) return;
   checking = true;
   try {
-    const stale = await api.imeStale().catch(() => null);
-    if (stale === null) return;
-    if (!stale) {
+    const stale = await api.imeStale().catch(() => undefined);
+    if (stale === undefined) return;
+    if (stale === null) {
       dismissImeStale();
       return;
     }
-    if (!restarted) {
-      restarted = true;
+    if (stale !== restartedFor) {
+      // Without the focus: left for the next time the window gets it
+      if (!(await getCurrentWindow().isFocused().catch(() => false))) return;
+      restartedFor = stale;
       if ((await restartIme()) === 'done') return;
     }
     // Once while it lasts: a notice the user closed does not come back each time the window gets the focus

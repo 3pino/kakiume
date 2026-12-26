@@ -16,6 +16,7 @@ mod symbols;
 use commands::Files;
 use tauri::{image::Image, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_kit::BuilderExt;
+use tauri_plugin_update_restart::UpdateRestartExt;
 
 #[cfg(target_os = "windows")]
 fn focus_main_window(window: &tauri::WebviewWindow) {
@@ -93,6 +94,9 @@ fn main() {
     // one to the front, on the requested page. The word registration window is not part of this,
     // so it neither waits for nor blocks the tool. Registered before the other plugins, so a second
     // launch does not start them up.
+    // Nor is that window part of what an update saves, quits and brings back: with the plugin, it would
+    // take what the tool saved and answer Pinohub in the tool's place. Open during an update, it is left
+    // to itself (on Linux it goes on running; the Windows installer closes it).
     let builder = tauri::Builder::default();
     let builder = if register {
         builder
@@ -115,6 +119,9 @@ fn main() {
                 });
             });
         })
+        // Saves before an update quits the tool, and puts the window back afterwards (the pages' part:
+        // src/lib/updateRestore.ts)
+        .plugin(tauri_plugin_update_restart::init("kakiume"))
     };
     // The updater installs the signed Windows installer or Linux .deb (see src/lib/updater.svelte.ts).
     builder
@@ -184,6 +191,12 @@ fn main() {
             commands::quit,
         ])
         .setup(move |app| {
+            if !register {
+                app.update_restart().on_interrupt(|_app| {
+                    conversion::interrupt_installation();
+                    Ok(())
+                });
+            }
             // The IME's Ctrl+F7 opens a small window on top; the tool itself a normal one.
             // The icon is set on the window itself (taskbar and title bar on X11 and Windows);
             // Wayland looks it up through kakiume-tool.desktop instead (adapters/fcitx5).

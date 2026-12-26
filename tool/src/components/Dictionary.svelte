@@ -54,7 +54,7 @@
   }
 
   onMount(() => {
-    void dictionary.load();
+    void dictionary.open();
     void dictionary.loadPos();
   });
 </script>

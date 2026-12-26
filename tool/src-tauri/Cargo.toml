@@ -21,19 +21,23 @@ kakiume_core = { path = "../../core", default-features = false }
 tauri = { version = "2", features = ["image-png"] }
 # The boilerplate shared by the 3pino Works apps (single instance, updater, the inspector on Ctrl+Shift+I
 # in release builds too through its default devtools feature). https://github.com/3pino/tauri-kit
-tauri-kit = { git = "https://github.com/3pino/tauri-kit", tag = "v0.13.0" }
+tauri-kit = { git = "https://github.com/3pino/tauri-kit", tag = "v0.14.0" }
+# An update saves the tool, quits it and brings it back as it was (the button on the settings page, or Pinohub)
+tauri-plugin-update-restart = { git = "https://github.com/3pino/tauri-kit", tag = "v0.14.0" }
 # Developer CLI (`3pino-works dev kakiume`): screenshot, dom and eval for programs of the same user
-tauri-plugin-dev = { git = "https://github.com/3pino/tauri-kit", tag = "v0.13.0" }
+tauri-plugin-dev = { git = "https://github.com/3pino/tauri-kit", tag = "v0.14.0" }
 tauri-plugin-opener = "2"
 # The diagnostic log page shared by the 3pino Works apps: preview, save, copy, delete, send to the server
-tauri-plugin-diag = { git = "https://github.com/3pino/tauri-kit", tag = "v0.13.0" }
+tauri-plugin-diag = { git = "https://github.com/3pino/tauri-kit", tag = "v0.14.0" }
 # Only its reader of pinohub's config file (the server's address); the plugin itself is not registered
-tauri-plugin-pinohub = { git = "https://github.com/3pino/tauri-kit", tag = "v0.13.0" }
+tauri-plugin-pinohub = { git = "https://github.com/3pino/tauri-kit", tag = "v0.14.0" }
 # Registered by tauri-kit's with_updater; kept as direct dependencies so tauri-build finds their permissions
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Already under tauri: only to stop a download when an update quits the tool
+tokio = { version = "1", features = ["macros", "sync"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 bzip2-rs = "0.1"

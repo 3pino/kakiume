@@ -447,7 +447,7 @@
   let capture = $state<{ line: Line; index: number; fresh: 'line' | 'item' | null; groupKey?: number } | null>(null);
 
   onMount(() => {
-    void romaji.load();
+    void romaji.open();
     window.addEventListener('keydown', onKey);
     window.addEventListener('keydown', onIdleKey);
     window.addEventListener('focus', onFocus);

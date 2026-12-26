@@ -62,7 +62,7 @@
   });
 
   onMount(() => {
-    void bindings.load();
+    void bindings.open();
     const onFocus = () => void bindings.syncOutside();
     const onKeyDown = (e: KeyboardEvent) => {
       if (capture) return;

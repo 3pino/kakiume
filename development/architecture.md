@@ -78,6 +78,8 @@ zenz とは「学習が下書きを作り、zenz が検証する」分担にす�
 
 ユーザー辞書の語は辞書語と同じラティスの弧として入る（`search::Lexicon.user`）。品詞は辞書の品詞表（`.kdict` v4。Mozc は `id.def`、IPADIC は CSV の品詞列から作る）で接続IDへ解決し、コストは同じ読みの辞書語の最小コストより少し低くする。語を前半と後半に分けられる場合（`|` の指定、なければ辞書の語による自動分割）は、後半を「前半が直前の文節であるときだけ」入る弧として持ち（`userdict::Words::following`）、`Lexicon.before` と一致する先頭の文節で、同じ表記の辞書語には加点、なければ低コストの弧を足す。ファイルは編集ツールが一時ファイル経由で置き換え、各プロセスは新しいセッションの開始時にサイズと更新時刻が変わっていれば読み直す。
 
+ツールの更新では、`tauri-plugin-update-restart` が保存して終了し、新しい版で戻す。残すのは、開いているページと、表・変換の未保存の編集（[`tool/src/lib/updateRestore.ts`](../tool/src/lib/updateRestore.ts)）。未保存の状態を足すときは、ここに登録する。保存した内容は新しい版が読むので、形は古い内容を読める変更のみにする。ダウンロードは中止して一時ファイルを削除する（[`tool/src-tauri/src/conversion.rs`](../tool/src-tauri/src/conversion.rs)）。単語登録のウィンドウは別のプロセスで、このプラグインを登録しない（保存した内容を受け取らず、Pinohub への応答もしない）。Linux は、fcitx5 を再起動してからツールを再起動する（[`tool/src/lib/updater.svelte.ts`](../tool/src/lib/updater.svelte.ts) の `afterInstall`）。
+
 `tool/` の編集ツールはコアを Rust ライブラリとして使う独立した実行ファイル（Tauri。画面は Svelte と 3pino の ui-kit-web・design-system）で、IMEとは通信しない。`config::personal_files` で settings.jsonc からファイルの場所だけを読む（辞書・モデルは読み込まない）。Windows は TSF の入力モード言語バー項目（`adapters/windows/language_bar.h`）、fcitx5 は状態表示エリアの項目から起動し、どちらも `kakiume_ime_enabled` / `kakiume_set_ime_enabled` で あ/A の表示と切り替えを行う。
 
 ## コアとアダプタの境界

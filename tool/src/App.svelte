@@ -14,6 +14,7 @@
   import NavBar, { type NavBarItem } from '@3pino/ui-kit-web/NavBar.svelte';
   import { watchTabSlide } from '@3pino/ui-kit-web/slide.svelte';
   import { isTauri } from '@3pino/app-kit-web/core/platform';
+  import { updateRestart } from '@3pino/app-kit-web/core/updateRestart';
   import { startAppShell } from '@3pino/app-kit-web/shell';
   import { showUpdateBadge, UPDATE_BADGE_LABEL } from '@3pino/app-kit-web/updater';
   import ConfirmDialog from '@3pino/app-kit-web/shell/ConfirmDialog.svelte';
@@ -25,8 +26,10 @@
   import { checkImeStale } from './lib/imeStale';
   import { loadStart } from './lib/start.svelte';
   import { romaji } from './lib/romaji.svelte';
+  import { saveForClose } from './lib/saveForClose';
   import { symbols } from './lib/symbols.svelte';
   import { ui } from './lib/ui.svelte';
+  import { hasUnsavedEdits, keepEdits } from './lib/updateRestore';
   import { updater } from './lib/updater.svelte';
   import BindingsPage from './components/Bindings.svelte';
   import ConversionPage from './components/Conversion.svelte';
@@ -98,12 +101,28 @@
         : null,
   });
 
+  // After an update started the tool again, brings back the page and the unsaved edits, before anything is shown.
+  // The page wins over the one on the command line
+  async function bringBack(): Promise<void> {
+    updateRestart.screen('page', () => page, (value) => (page = value));
+    updateRestart.screen('conversionSub', () => conversionSub, (value) => (conversionSub = value));
+    updateRestart.screen('settingsSub', () => settingsSub, (value) => (settingsSub = value));
+    await keepEdits(updateRestart);
+  }
+
+  // While there are unsaved edits, an update asks before it quits the tool
+  $effect(() => {
+    if (start && !start.register) updateRestart.work('unsaved', hasUnsavedEdits());
+  });
+
   onMount(() => {
     if (isTauri()) {
       loadStart().then(
-        (s) => {
-          start = s;
+        async (s) => {
           page = s.page;
+          // The word registration window saves and restores nothing (src-tauri/src/main.rs)
+          if (!s.register) await bringBack();
+          start = s;
         },
         (e) => (failure = errorText(e)),
       );
@@ -112,12 +131,15 @@
     }
   });
 
-  // Says when fcitx5 still runs the version before an update: at the start and when the window gets the focus again
-  // (not in the word registration window)
+  // Restarts an fcitx5 that runs from before an update or a change of settings.jsonc: at the start and when the window
+  // gets the focus again (not in the word registration window)
   $effect(() => {
     if (!start || start.register) return;
-    const check = () => void checkImeStale();
-    check();
+    // Not while the conversion page writes settings.jsonc, which can take minutes: it restarts fcitx5 when done
+    const check = () => {
+      if (!conversion.saving && !conversion.installing) void checkImeStale();
+    };
+    untrack(check);
     window.addEventListener('focus', check);
     return () => window.removeEventListener('focus', check);
   });
@@ -176,14 +198,13 @@
   });
 
   async function saveAndClose() {
-    const saved =
-      (!dictionary.dirty || (await dictionary.save())) &&
-      (!romaji.dirty || (await romaji.save())) &&
-      (!symbols.dirty || (await symbols.save())) &&
-      (!bindings.dirty || (await bindings.save())) &&
-      (!conversion.dirty || (await conversion.save()));
-    if (saved) await api.quit();
-    else dictionary.askBeforeClose = false;
+    const result = await saveForClose(page);
+    if (result === 'saved') {
+      await api.quit();
+      return;
+    }
+    dictionary.askBeforeClose = false;
+    if (result !== 'failed') page = result;
   }
 </script>
 
