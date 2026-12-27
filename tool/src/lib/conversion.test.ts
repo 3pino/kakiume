@@ -2,20 +2,20 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConversionPageState } from './api';
 
 const sampleState = (overrides: Partial<ConversionPageState> = {}): ConversionPageState => ({
-  settingsPath: '/home/u/.kakiume/settings.jsonc',
+  settingsPath: '/home/u/.3pino-works/kakiume/settings.jsonc',
   settingsExists: true,
   editable: true,
   dictionaryPath: null,
   dictionaryExists: false,
   dictionaryHasPos: null,
-  customDictionariesDir: '/home/u/.kakiume/custom-dictionaries',
+  customDictionariesDir: '/home/u/.3pino-works/kakiume/custom-dictionaries',
   extraDictionaries: [
     {
       id: 'ut-basic',
       name: 'UT 辞書（基本: Wikipedia・人名・地名）',
       description: 'mozcdic-ut の Wikipedia・人名・地名・郵便番号データを追加します（utuhiro78）。',
       relativePath: 'dictionaries/ut-basic.kdict',
-      resolvedPath: '/home/u/.kakiume/dictionaries/ut-basic.kdict',
+      resolvedPath: '/home/u/.3pino-works/kakiume/dictionaries/ut-basic.kdict',
       installed: false,
       enabled: false,
     },
@@ -24,7 +24,7 @@ const sampleState = (overrides: Partial<ConversionPageState> = {}): ConversionPa
   options: {
     backend: 'zenz',
     model: '',
-    modelResolved: '/home/u/.kakiume/models/zenz-v3.2-small-Q5_K_M.gguf',
+    modelResolved: '/home/u/.3pino-works/kakiume/models/zenz-v3.2-small-Q5_K_M.gguf',
     modelExists: false,
     modelVersion: 'v3.2',
     inferenceLimit: 2,
@@ -66,14 +66,14 @@ describe('変換ページの状態管理', () => {
     );
     api.conversionInstallMozc.mockResolvedValue(
       sampleState({
-        dictionaryPath: '/home/u/.kakiume/dictionaries/mozc.kdict',
+        dictionaryPath: '/home/u/.3pino-works/kakiume/dictionaries/mozc.kdict',
         dictionaryExists: true,
         dictionaryHasPos: true,
       }),
     );
     api.conversionInstallExtraDictionary.mockResolvedValue(
       sampleState({
-        dictionaryPath: '/home/u/.kakiume/dictionaries/mozc.kdict',
+        dictionaryPath: '/home/u/.3pino-works/kakiume/dictionaries/mozc.kdict',
         dictionaryExists: true,
         dictionaryHasPos: true,
         extraDictionaries: [
@@ -92,14 +92,14 @@ describe('変換ページの状態管理', () => {
             {
               name: target.split('/').pop() ?? target,
               relativePath: target,
-              resolvedPath: `/home/u/.kakiume/${target}`,
+              resolvedPath: `/home/u/.3pino-works/kakiume/${target}`,
               enabled,
             },
           ],
         });
       }
       return sampleState({
-        dictionaryPath: '/home/u/.kakiume/dictionaries/mozc.kdict',
+        dictionaryPath: '/home/u/.3pino-works/kakiume/dictionaries/mozc.kdict',
         dictionaryExists: true,
         dictionaryHasPos: true,
         extraDictionaries: [
@@ -113,7 +113,7 @@ describe('変換ページの状態管理', () => {
     });
     api.conversionRemoveExtraDictionary.mockResolvedValue(
       sampleState({
-        dictionaryPath: '/home/u/.kakiume/dictionaries/mozc.kdict',
+        dictionaryPath: '/home/u/.3pino-works/kakiume/dictionaries/mozc.kdict',
         dictionaryExists: true,
         dictionaryHasPos: true,
       }),
@@ -129,7 +129,7 @@ describe('変換ページの状態管理', () => {
         .map((a: { name?: string }) => ({
           name: a.name!,
           relativePath: `custom-dictionaries/${a.name!}`,
-          resolvedPath: `/home/u/.kakiume/custom-dictionaries/${a.name!}`,
+          resolvedPath: `/home/u/.3pino-works/kakiume/custom-dictionaries/${a.name!}`,
           enabled: true,
         }));
       return sampleState({ customDictionaries });
@@ -139,7 +139,7 @@ describe('変換ページの状態管理', () => {
         options: {
           ...sampleState().options,
           model: 'models/zenz-v3.2-small-Q5_K_M.gguf',
-          modelResolved: '/home/u/.kakiume/models/zenz-v3.2-small-Q5_K_M.gguf',
+          modelResolved: '/home/u/.3pino-works/kakiume/models/zenz-v3.2-small-Q5_K_M.gguf',
           modelExists: true,
           modelVersion: 'v3.2',
         },
