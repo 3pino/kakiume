@@ -1,5 +1,5 @@
--- メジロ式（同時押し入力）のキー制御スクリプト。~/.kakiume/mejiro.lua にコピーし、
--- mejiro-bindings.tsv を ~/.kakiume/ にコピーして、settings.jsonc に "keyevent": "mejiro.lua" と
+-- メジロ式（同時押し入力）のキー制御スクリプト。~/.3pino-works/kakiume/mejiro.lua にコピーし、
+-- mejiro-bindings.tsv を ~/.3pino-works/kakiume/ にコピーして、settings.jsonc に "keyevent": "mejiro.lua" と
 -- "bindings": "mejiro-bindings.tsv" を指定する。docs/mejiro.md 参照。
 --
 -- どれかのキーを離した時点で、押されているキー全部（key + pressed）を1つの和音として読む。

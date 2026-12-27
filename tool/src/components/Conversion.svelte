@@ -175,9 +175,11 @@
 
     <SettingRow
       name="zenz v3.2 モデル（GGUF）"
-      description={conversion.page?.options.modelExists
-        ? `現在: ${conversion.page.options.modelResolved}`
-        : `未配置: ${conversion.page?.options.modelResolved ?? '~/.kakiume/models/'}`}
+      description={!conversion.page
+        ? undefined
+        : conversion.page.options.modelExists
+          ? `現在: ${conversion.page.options.modelResolved}`
+          : `未配置: ${conversion.page.options.modelResolved}`}
     >
       {#snippet control()}
         <Button
@@ -261,7 +263,7 @@
           <div class="conv-wide-input">
             <TextInput
               bind:value={d.model}
-              placeholder="省略時: ~/.kakiume/models/zenz-v3.2-small-Q5_K_M.gguf"
+              placeholder="省略時: models/zenz-v3.2-small-Q5_K_M.gguf"
               aria-label="モデルパス"
             />
           </div>

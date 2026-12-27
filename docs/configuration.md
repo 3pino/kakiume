@@ -1,8 +1,10 @@
 # 設定ファイル
 
-最終更新: v0.11.14-beta.2
+最終更新: v0.11.15
 
-Windows・Linux ともに、起動時にユーザーのホームディレクトリにある `~/.kakiume/settings.jsonc` を読み込む。Windows の `~` は `%USERPROFILE%`、Linux では `$HOME`。同じ設定ファイル一式を両環境へコピーして利用できる。変更の反映方法は OS で異なる（下記「Windows と Linux の違い」）。
+Windows・Linux ともに、起動時にユーザーのホームディレクトリにある `~/.3pino-works/kakiume/settings.jsonc` を読み込む。Windows の `~` は `%USERPROFILE%`、Linux では `$HOME`。同じ設定ファイル一式を両環境へコピーして利用できる。変更の反映方法は OS で異なる（下記「Windows と Linux の違い」）。
+
+`~/.kakiume` に設定がある場合は、インストール時か [Kakiume ツール](tool.md) の起動時に `~/.3pino-works/kakiume` へ移し、`~/.kakiume` はそこを指すリンクになる。移せない間は `~/.kakiume` をそのまま使う。移す前の設定と学習履歴のコピーは `~/.3pino-works/kakiume/local/` に残る。設定を他のデバイスと同期している場合は、同期するフォルダを `~/.3pino-works/kakiume` に変える。
 
 `settings.jsonc` は JSON にコメント（`//` と `/* */`）と、最後の項目の後ろのカンマを許した形式（JSONC）。キー制御スクリプト（[keyevent.md](keyevent.md)）だけが Lua で、`settings.jsonc` の `keyevent` で指定する。[Kakiume ツール](tool.md#ローマ字表)が書き換える（ローマ字表の選択）ときは、その項目の値だけを変え、コメントも他の項目もそのまま残る。
 
@@ -24,7 +26,7 @@ Linux で fcitx5 を再起動する方法は環境による。
 - **KDE Plasma (Wayland)**: fcitx5 は KWin が起動して入力メソッドとして接続する（`kwinrc` の `[Wayland] InputMethod=fcitx5-wayland-launcher`）。`fcitx5 -r` や手動起動した fcitx5 は KWin と接続されず、**どのアプリでも日本語が入力できなくなる**。再起動は「システム設定 → キーボード → 仮想キーボード」で一度「なし」にして適用し、もう一度 Fcitx 5 を選んで適用する。または再ログインする。
 - **それ以外（X11・GNOME など）**: fcitx5 を再起動する（`fcitx5 -rd`）。`fcitx5-remote -r` は fcitx5 自体の設定を読み直すのみで、Kakiume の設定は反映されない。
 - どちらも、`kakiume-tool --reload-ime`（[tool.md](tool.md)）でも再起動できる。
-- [Kakiume ツール](tool.md#設定ページと版)は、`~/.kakiume/settings.jsonc` が変わった後にフォーカスを戻すと、fcitx5 を自動で再起動する（読み込めない内容の間は再起動しない）。
+- [Kakiume ツール](tool.md#設定ページと版)は、`~/.3pino-works/kakiume/settings.jsonc` が変わった後にフォーカスを戻すと、fcitx5 を自動で再起動する（読み込めない内容の間は再起動しない）。
 
 どちらの OS でも、構文エラー・ファイルの不在は起動時に通知する。
 
@@ -38,7 +40,7 @@ Linux で fcitx5 を再起動する方法は環境による。
 }
 ```
 
-`romaji` は文字変換表のファイル（`romaji.tsv` など）のパスを指定する。表全体を置き換え、書いた規則だけを使う。`~/.kakiume` に何枚か置いて、[Kakiume ツール](tool.md#ローマ字表)で使う表を選べる（選ぶと `romaji` が書き換わる）。`final` は入力の末尾だけで使う規則（`final.tsv`）、`symbols` は記号・括弧の変換候補（`symbols.tsv`、省略すると候補は出ない）。文字変換表の書き方（連続入力・組み合わせ、固定表記、OR入力、Shift の扱い）は **[romaji.md](romaji.md)**、記号入力（変換候補・自動カーソル移動・ペア制約）は **[symbols.md](symbols.md)** を参照。`bindings` はキーの割り当て（`bindings.tsv`、省略すると標準の割り当て。書き方は [keyevent.md](keyevent.md#bindings-の書き方)）。キー制御は任意の `keyevent` スクリプトへ定義する（省略時は同梱版）。
+`romaji` は文字変換表のファイル（`romaji.tsv` など）のパスを指定する。表全体を置き換え、書いた規則だけを使う。`~/.3pino-works/kakiume` に何枚か置いて、[Kakiume ツール](tool.md#ローマ字表)で使う表を選べる（選ぶと `romaji` が書き換わる）。`final` は入力の末尾だけで使う規則（`final.tsv`）、`symbols` は記号・括弧の変換候補（`symbols.tsv`、省略すると候補は出ない）。文字変換表の書き方（連続入力・組み合わせ、固定表記、OR入力、Shift の扱い）は **[romaji.md](romaji.md)**、記号入力（変換候補・自動カーソル移動・ペア制約）は **[symbols.md](symbols.md)** を参照。`bindings` はキーの割り当て（`bindings.tsv`、省略すると標準の割り当て。書き方は [keyevent.md](keyevent.md#bindings-の書き方)）。キー制御は任意の `keyevent` スクリプトへ定義する（省略時は同梱版）。
 
 パスは絶対パス、`~/...`、または `settings.jsonc` のあるフォルダからの相対パスを指定できる。`romaji.tsv`・`symbols.tsv`・`bindings.tsv` は Lua を使わない表。キー制御スクリプトだけが Lua で、グローバル関数を定義し、入力コンテキストごとのVMを保持する。ファイル操作・モジュール読み込み機能を公開せず、命令数・メモリ・ファイルサイズを制限する。
 
@@ -161,20 +163,20 @@ WindowsはTSFの `lsStyle`（実線・点線・波線）と `fBoldLine`（太さ
 
 ### 辞書の事前コンパイル
 
-Mozc OSSの `src/data/dictionary_oss/`（`dictionary00.txt`～`dictionary09.txt`、`id.def`、`connection_single_column.txt`）を入手した場合は、**同じ版のファイルを揃えて**コンパイルできる。Mozc OSSはGoogle日本語入力の非公開辞書とは異なり、語彙の多くはIPADIC由来。UT辞書・医歯薬・各種IMEテキスト辞書など Mozc 互換の TSV（5列の `読み\t左ID\t右ID\tコスト\t表記`、または 3〜4列の `読み\t表記\t品詞[\tコメント]`）は、`dictionaries/mozc.kdict` または Mozc OSS ディレクトリを基準にして `compile-tsv` で `.kdict` へ変換し、`~/.kakiume/dictionaries/` へ置くと自動で併用できる（SudachiDict 形式や n-gram には対応していない）。
+Mozc OSSの `src/data/dictionary_oss/`（`dictionary00.txt`～`dictionary09.txt`、`id.def`、`connection_single_column.txt`）を入手した場合は、**同じ版のファイルを揃えて**コンパイルできる。Mozc OSSはGoogle日本語入力の非公開辞書とは異なり、語彙の多くはIPADIC由来。UT辞書・医歯薬・各種IMEテキスト辞書など Mozc 互換の TSV（5列の `読み\t左ID\t右ID\tコスト\t表記`、または 3〜4列の `読み\t表記\t品詞[\tコメント]`）は、`dictionaries/mozc.kdict` または Mozc OSS ディレクトリを基準にして `compile-tsv` で `.kdict` へ変換し、`~/.3pino-works/kakiume/dictionaries/` へ置くと自動で併用できる（SudachiDict 形式や n-gram には対応していない）。
 
 `kakiume-dict` は配布物に含まれる。`.deb` では `/usr/bin`、`tar.gz` では `~/.local/bin`、Windows ではインストール先や zip 内の `x64\kakiume-dict.exe`。
 
 ```sh
-mkdir -p ~/.kakiume/dictionaries
-kakiume-dict compile-mozc /path/to/mozc/src/data/dictionary_oss ~/.kakiume/dictionaries/mozc.kdict
+mkdir -p ~/.3pino-works/kakiume/dictionaries
+kakiume-dict compile-mozc /path/to/mozc/src/data/dictionary_oss ~/.3pino-works/kakiume/dictionaries/mozc.kdict
 # 追加の Mozc 互換 TSV（UT辞書や IME ユーザー辞書 TSV）を .kdict へ変換:
-kakiume-dict compile-tsv ~/.kakiume/dictionaries/mozc.kdict ~/.kakiume/dictionaries/ut.kdict /path/to/mozcdic-ut.txt
+kakiume-dict compile-tsv ~/.3pino-works/kakiume/dictionaries/mozc.kdict ~/.3pino-works/kakiume/dictionaries/ut.kdict /path/to/mozcdic-ut.txt
 # 境界モデルがある場合は辞書と同じ id.def 由来の segmenter.dat を間に指定する:
-kakiume-dict compile-mozc /path/to/mozc/src/data/dictionary_oss /path/to/segmenter.dat ~/.kakiume/dictionaries/mozc.kdict
-kakiume-dict query ~/.kakiume/dictionaries/mozc.kdict きょうはいいてんきですね
+kakiume-dict compile-mozc /path/to/mozc/src/data/dictionary_oss /path/to/segmenter.dat ~/.3pino-works/kakiume/dictionaries/mozc.kdict
+kakiume-dict query ~/.3pino-works/kakiume/dictionaries/mozc.kdict きょうはいいてんきですね
 # 読みの3文字目の後に境界を固定して検索:
-kakiume-dict query-boundary ~/.kakiume/dictionaries/mozc.kdict きょうはいいてんきですね 3
+kakiume-dict query-boundary ~/.3pino-works/kakiume/dictionaries/mozc.kdict きょうはいいてんきですね 3
 ```
 
 `segmenter.dat` は [JapaneseKeyboard](https://github.com/KazumaProject/JapaneseKeyboard) がMozcの `boundary.def` / `segmenter.def` と `id.def` から生成している MSGM v1形式。**辞書の `id.def` と生成元の `id.def` が一致することを確認する**（サイズだけでは判別できない）。同梱すると境界フラグに応じて単語の接頭・接尾ペナルティを加える。全文変換の候補列挙は前向きDP＋後ろ向きA*で行い、かな候補を最後に残す。Spaceで最新のライブ結果の区切りを引き継ぎ、未到着なら結果を待って文節編集へ入る。`Shift>Left` でフォーカス中の文節を1文字縮めて右側を別文節に分割し、`Shift>Right` で右隣の文節から1文字取り込む（1文字文節を取り込むと結合）。読みと固定表記の対応が不明な内部では分割せず、対応の取れるまとまりを移動する。`Left` / `Right` は文節間のフォーカス移動。Space / ↑ / ↓ は**フォーカス中の文節の候補だけ**を選ぶ。`Henkan` は同文節をカタカナ候補に切り替え、Enterで全文を確定する。候補窓はフォーカス中の文節の候補だけを表示する。未確定文字列では対象文節に `appearance.converting`、それ以外の文節に `appearance.preedit` の色を使う（入力先アプリがTSFの表示属性に対応する場合）。変更していない文節の選択は維持し、拡縮した文節は再検索する。Escapeで全文を変換前に戻す。境界をまたぐ辞書語は使わない。辞書に一致する固定語を含む範囲では通常文節間も接続コストとMozc境界ペナルティを含めて評価する。それ以外は各文節の独立検索で、文節間の連接コストは共有しない。文節境界は Mozc の許可フラグで厳密には制限しない。ライブ結果の辞書経路から自動分割する。既存の辞書（v1〜v3）も読み込める。現在の形式（v4）はユーザー辞書用の品詞表を含む。古い辞書には `kakiume-dict add-pos` で追加できる（[tool.md](tool.md#辞書の品詞表)）。`settings.jsonc` の `dictionaries` を `[{"format": "kakiume-binary", "path": "mozc.kdict"}]` に変更してアプリを再起動する。Windowsでも `kakiume-dict.exe compile-mozc <Mozc辞書フォルダ> [segmenter.dat] <出力.kdict>` が使える。元データと参照実装のライセンス表記を確認し、生成ファイルと共に管理すること。
@@ -183,11 +185,11 @@ IPADICを使う場合、元データがEUC-JPなら**各CSVのみ** UTF-8へ変�
 
 ```sh
 src=/path/to/ipadic
-mkdir -p ~/.kakiume/ipadic-utf8
-cp "$src/matrix.def" ~/.kakiume/ipadic-utf8/
-for f in "$src"/*.csv; do iconv -f EUC-JP -t UTF-8 "$f" > ~/.kakiume/ipadic-utf8/"$(basename "$f")"; done
-kakiume-dict compile ~/.kakiume/ipadic-utf8 ~/.kakiume/ipadic.kdict
-kakiume-dict query ~/.kakiume/ipadic.kdict わたしはがくせいです
+mkdir -p ~/.3pino-works/kakiume/ipadic-utf8
+cp "$src/matrix.def" ~/.3pino-works/kakiume/ipadic-utf8/
+for f in "$src"/*.csv; do iconv -f EUC-JP -t UTF-8 "$f" > ~/.3pino-works/kakiume/ipadic-utf8/"$(basename "$f")"; done
+kakiume-dict compile ~/.3pino-works/kakiume/ipadic-utf8 ~/.3pino-works/kakiume/ipadic.kdict
+kakiume-dict query ~/.3pino-works/kakiume/ipadic.kdict わたしはがくせいです
 ```
 
 Windowsでは `kakiume-dict.exe compile <UTF-8 CSVフォルダ> <出力.kdict>` を使用できる。生成した `.kdict` は同じ形式でWindows/Ubuntuの双方から読み込める。`settings.jsonc` の `dictionaries` を上記の `kakiume-binary` 指定に変更してアプリを再起動する。辞書ファイルと元辞書のライセンス表記は自身で管理すること（辞書はリポジトリに同梱しない）。破損・未対応バージョンのバイナリはエラーとして拒否する。

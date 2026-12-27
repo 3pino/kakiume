@@ -40,6 +40,17 @@ jobs:
           workspaces: core
       - run: cargo test --manifest-path core/Cargo.toml --no-default-features --locked
 
+  # データフォルダの移行（core/src/data_dir.rs）は、Windows ではジャンクションと使用中のファイルの扱いが違う
+  data-folder-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - run: cargo test --manifest-path core/Cargo.toml --no-default-features --locked data_dir -- --nocapture
+
   # 編集ツール（Tauri + Svelte）
   tool:
     runs-on: ubuntu-26.04

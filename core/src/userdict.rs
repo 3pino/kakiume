@@ -1,5 +1,5 @@
 //! User dictionary: words the user registers (with the kakiume tool), kept in a
-//! TSV file next to settings.lua. Every process re-reads the file when a new
+//! TSV file next to settings.jsonc. Every process re-reads the file when a new
 //! input session starts and it has changed. The words join the dictionary
 //! lattice with the context IDs of their part of speech.
 use crate::dictionary::{Dictionary, Word};

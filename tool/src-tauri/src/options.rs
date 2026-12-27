@@ -1,6 +1,6 @@
 //! The command line: `kakiume-tool [--page history|dictionary|romaji|symbols|bindings|conversion|settings] [--settings <settings.jsonc>]`,
-//! `kakiume-tool --register [--reading <hiragana>] [--surface <text>] [--settings <settings.jsonc>]`
-//! and `kakiume-tool --reload-ime`.
+//! `kakiume-tool --register [--reading <hiragana>] [--surface <text>] [--settings <settings.jsonc>]`,
+//! `kakiume-tool --reload-ime` and `kakiume-tool --migrate`.
 use std::path::PathBuf;
 
 /// `kakiume-tool --reload-ime`, on its own: no window, only the restart of the input method
@@ -9,6 +9,14 @@ pub const RELOAD_IME: &str = "--reload-ime";
 
 pub fn is_reload_ime(args: &[String]) -> bool {
     args == [RELOAD_IME]
+}
+
+/// `kakiume-tool --migrate`, on its own: no window, only the move of the data folder (`data_folder`). The installers
+/// run it.
+pub const MIGRATE: &str = "--migrate";
+
+pub fn is_migrate(args: &[String]) -> bool {
+    args == [MIGRATE]
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,7 +63,7 @@ pub struct Options {
     pub register: Option<(String, String)>,
 }
 
-const USAGE: &str = "usage: kakiume-tool [--page history|dictionary|romaji|symbols|bindings|conversion|settings] [--settings settings.jsonc]\n       kakiume-tool --register [--reading <hiragana>] [--surface <text>] [--settings settings.jsonc]\n       kakiume-tool --reload-ime";
+const USAGE: &str = "usage: kakiume-tool [--page history|dictionary|romaji|symbols|bindings|conversion|settings] [--settings settings.jsonc]\n       kakiume-tool --register [--reading <hiragana>] [--surface <text>] [--settings settings.jsonc]\n       kakiume-tool --reload-ime\n       kakiume-tool --migrate";
 
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
     let mut options = Options {
@@ -125,6 +133,9 @@ mod tests {
         // With other options it is an unknown one (the usage error)
         assert!(!is_reload_ime(&args(&["--reload-ime", "--page", "settings"])));
         assert!(parse_all(&["--reload-ime", "--page", "settings"]).is_err());
+        assert!(is_migrate(&args(&["--migrate"])));
+        assert!(!is_migrate(&args(&["--reload-ime"])));
+        assert!(parse_all(&["--migrate", "--page", "settings"]).is_err());
     }
 
     #[test]

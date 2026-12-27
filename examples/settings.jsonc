@@ -1,9 +1,9 @@
-// kakiume の設定。~/.kakiume/settings.jsonc にコピーして使う。
+// kakiume の設定。~/.3pino-works/kakiume/settings.jsonc にコピーして使う。
 // コメント（// と /* */）と、最後の項目の後ろのカンマが使える（JSONC）。
 // パスは、このファイルのあるフォルダからの相対パス・絶対パス・~/... で書く。
 // 書き方は docs/configuration.md を参照。
 {
-  // 文字変換表（必須）。~/.kakiume に置いておけば、kakiume ツールから選択することも可能。
+  // 文字変換表（必須）。~/.3pino-works/kakiume に置いておけば、kakiume ツールから選択することも可能。
   "romaji": "romaji.tsv",
   // 入力の末尾だけで使う規則
   "final": "final.tsv",

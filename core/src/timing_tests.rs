@@ -1,11 +1,10 @@
-//! Latency measurements with the real dictionary and model under ~/.kakiume.
+//! Latency measurements with the real dictionary and model in the data folder.
 //! Run explicitly: cargo test --release timing -- --ignored --nocapture
 use super::*;
 use std::time::{Duration, Instant};
 
 fn settings(backend: &str) -> Arc<Settings> {
-    let home = std::env::var("HOME").unwrap();
-    let dir = std::path::PathBuf::from(&home).join(".kakiume");
+    let dir = data_dir::data_dir().unwrap();
     let path = std::env::temp_dir().join(format!("kakiume-timing-{backend}.jsonc"));
     std::fs::write(
         &path,
@@ -38,7 +37,7 @@ fn ms(d: Duration) -> f64 {
 }
 
 #[test]
-#[ignore = "needs ~/.kakiume dictionary and model"]
+#[ignore = "needs a dictionary and model in the data folder"]
 fn timing() {
     for backend in ["dictionary", "zenz"] {
         let settings = settings(backend);

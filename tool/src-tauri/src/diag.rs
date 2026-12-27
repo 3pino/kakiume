@@ -23,8 +23,8 @@ pub fn config() -> DiagConfig {
             if let Some(dir) = ctx.logs_dir {
                 let _ = diag_log::clear_crash_log(dir);
             }
-            if let Some(home) = home_dir() {
-                remove_old_logs(&Path::new(&home).join(".kakiume").join("diag"));
+            if let Ok(dir) = kakiume_core::data_dir::data_dir() {
+                remove_old_logs(&dir.join("diag"));
             }
         });
     // The same folder as the IME, `KAKIUME_DIAG_DIR` included.
@@ -38,7 +38,7 @@ fn home_dir() -> Option<String> {
     diag_log::current_home_dir()
 }
 
-/// Deletes the logs of earlier versions (`~/.kakiume/diag/p-*.log`), which can hold error
+/// Deletes the logs of earlier versions (`diag/p-*.log` in the data folder), which can hold error
 /// messages and keys. An application not restarted since the update may still write there.
 fn remove_old_logs(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -391,7 +391,10 @@ mod tests {
     #[test]
     fn labels_paths_without_the_user_name() {
         let home = Some("/home/alice");
-        assert_eq!(label_text("/home/alice/.kakiume/a", home), "~/.kakiume/a");
+        assert_eq!(
+            label_text("/home/alice/.3pino-works/kakiume/a", home),
+            "~/.3pino-works/kakiume/a"
+        );
         assert_eq!(label_text("/home/alice2/x.tsv", home), "x.tsv");
         assert_eq!(label_text("/mnt/alice/dict/x.kdict", home), "x.kdict");
         assert_eq!(label_text(r"D:\Users\alice\keys.lua", home), "keys.lua");

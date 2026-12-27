@@ -1,6 +1,6 @@
 # Windows で使う
 
-最終更新: v0.11.12
+最終更新: v0.11.15
 
 Windows 10/11 x64 と、日本語言語パック・日本語キーボードが必要です。
 
@@ -11,14 +11,14 @@ Windows 10/11 x64 と、日本語言語パック・日本語キーボードが�
 - **`kakiume_<版>_x64-setup.exe`**: 実行し、管理者権限の確認を承認します。ツール・64 ビット版・32 ビットアプリ用の DLL が入り、両方の DLL が登録されます。
 - **`kakiume_<版>_windows.zip`**: すべて展開してから `register.cmd` をダブルクリックし、管理者権限の確認を承認します。32 ビットのアプリでも使う場合は、続けて展開先で `.\register.cmd -Arch x86` を実行します。32 ビット版はモデルによる推論に対応していません。
 
-Windows の設定で、日本語キーボードに Kakiume を追加・選択します。`%USERPROFILE%\.kakiume` に [設定ファイルと文字変換表](configuration.md) を用意し、必要に応じて [辞書とモデル](zenz.md) を導入します。メモ帳で `Henkan` などを押してオンにし、標準のローマ字表で `konnnichiha` → Enter と入力すると「こんにちは」が確定します。
+Windows の設定で、日本語キーボードに Kakiume を追加・選択します。`%USERPROFILE%\.3pino-works\kakiume` に [設定ファイルと文字変換表](configuration.md) を用意し、必要に応じて [辞書とモデル](zenz.md) を導入します。メモ帳で `Henkan` などを押してオンにし、標準のローマ字表で `konnnichiha` → Enter と入力すると「こんにちは」が確定します。
 
 ## 更新とアンインストール
 
 - インストーラーで入れた版は、[Kakiume ツール](tool.md#設定ページと版)から更新するか、新しいインストーラーを実行します。削除は Windows の設定から `kakiume-tool` をアンインストールします。
 - zip で入れた版は、新しい zip をすべて展開して `register.cmd -Update`（32 ビット版も更新する場合は続けて `register.cmd -Arch x86 -Update`）を実行します。削除は `register.cmd -Unregister`（32 ビット版も登録した場合は先に `register.cmd -Arch x86 -Unregister`）。登録が途中で失敗した場合も `-Unregister` で解除できます。
 
-更新は、入力先のアプリを完全に終了して、もう一度起動すると反映されます。設定や学習履歴のある `%USERPROFILE%\.kakiume` はアンインストールしても残ります。
+更新は、入力先のアプリを完全に終了して、もう一度起動すると反映されます。設定や学習履歴のある `%USERPROFILE%\.3pino-works\kakiume` はアンインストールしても残ります。
 
 ## 入力モードの表示とメニュー
 

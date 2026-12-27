@@ -161,8 +161,8 @@ static std::wstring wide(const char* utf8) {
 
 static void report_config_error() {
     // The reason can quote the user's files: it is shown on screen, not written to the debug output.
-    std::wstring message = L"Failed to load ~/.kakiume/settings.jsonc:\n" + wide(kakiume_last_error());
-    OutputDebugStringW(L"kakiume: failed to load ~/.kakiume/settings.jsonc\n");
+    std::wstring message = L"Failed to load settings.jsonc:\n" + wide(kakiume_last_error());
+    OutputDebugStringW(L"kakiume: failed to load settings.jsonc\n");
     if (InterlockedCompareExchange(&g_config_error_reported, 1, 0) == 0)
         MessageBoxW(nullptr, message.c_str(), L"Kakiume configuration error", MB_OK | MB_ICONERROR);
 }

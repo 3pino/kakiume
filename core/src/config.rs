@@ -1303,7 +1303,17 @@ fn is_japanese_exempt_symbol(sym: &str) -> bool {
     matches!(sym, "ー" | "-" | "～")
 }
 
+// Tests of the data folder give the home folder of their own thread.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_HOME: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
 pub(crate) fn home() -> Result<PathBuf, String> {
+    #[cfg(test)]
+    if let Some(home) = TEST_HOME.with_borrow(Clone::clone) {
+        return Ok(home);
+    }
     let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     env::var_os(key)
         .map(PathBuf::from)
@@ -1311,9 +1321,9 @@ pub(crate) fn home() -> Result<PathBuf, String> {
         .ok_or_else(|| format!("{key} is not set"))
 }
 
-/// The settings file: `~/.kakiume/settings.jsonc`.
+/// The settings file: `settings.jsonc` in the data folder (`~/.3pino-works/kakiume`; see [`crate::data_dir`]).
 pub fn default_path() -> Result<PathBuf, String> {
-    Ok(home()?.join(".kakiume").join("settings.jsonc"))
+    Ok(crate::data_dir::data_dir()?.join("settings.jsonc"))
 }
 
 fn is_jsonc(path: &Path) -> bool {
@@ -1383,7 +1393,7 @@ fn blank_jsonc(text: &str) -> String {
 }
 
 /// The settings file's text as JSON (see `blank_jsonc`).
-fn parse_jsonc(source: &[u8], name: &str) -> Result<serde_json::Value, String> {
+pub(crate) fn parse_jsonc(source: &[u8], name: &str) -> Result<serde_json::Value, String> {
     let text = std::str::from_utf8(source).map_err(|_| format!("{name}: not UTF-8"))?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     serde_json::from_str(&blank_jsonc(text)).map_err(|e| format!("{name}: {e}"))
@@ -1587,7 +1597,7 @@ fn json_to_lua(lua: &Lua, value: &serde_json::Value, name: &str) -> Result<Value
     })
 }
 
-fn resolve(path: &str, base: &Path) -> Result<PathBuf, String> {
+pub(crate) fn resolve(path: &str, base: &Path) -> Result<PathBuf, String> {
     if path.is_empty() {
         return Err("empty path".into());
     }
@@ -2694,6 +2704,9 @@ fn entry_matches_disabled(candidate: &Path, base: &Path, item: &str) -> bool {
     rel.as_deref() == Some(want.as_str())
         || file_name == Some(want.as_str())
         || full.as_deref() == Some(want.as_str())
+        // A path in full can reach the same file another way (~/.kakiume is a link to the data folder).
+        || (Path::new(&want).is_absolute()
+            && fs::canonicalize(&want).is_ok_and(|want| fs::canonicalize(candidate).is_ok_and(|real| real == want)))
 }
 
 /// Returns whether a dictionary `candidate` path is listed in `disabled_dictionaries`.
@@ -2911,7 +2924,7 @@ pub fn defaults() -> Result<Settings, String> {
     let mut result = Settings::default();
     result.preedit_style.underline = Underline::Solid;
     result.converting_style.underline = Underline::Bold;
-    result.conversion.model = home()?.join(".kakiume/models/zenz-v3.2-small-Q5_K_M.gguf");
+    result.conversion.model = crate::data_dir::data_dir()?.join("models/zenz-v3.2-small-Q5_K_M.gguf");
     let script = KeyScript {
         source: Arc::from(include_bytes!("../../examples/keyevent.lua").as_slice()),
         source_name: "examples/keyevent.lua".into(),

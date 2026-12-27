@@ -2,7 +2,7 @@
 # リリースの tar.gz を展開したフォルダから、kakiume を導入する（root 不要）。
 #   ./install.sh                  … ~/.local へ導入
 #   ./install.sh --prefix /usr    … 別の場所へ（/usr などは sudo で実行する）
-#   ./install.sh --uninstall      … 導入したファイルを消す（~/.kakiume の設定・学習履歴は消さない）
+#   ./install.sh --uninstall      … 導入したファイルを消す（設定・学習履歴は消さない）
 # addon の設定とメニューの .desktop は、導入先の絶対パスを書く必要があるので、ここで作る。
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -42,8 +42,10 @@ Configurable=False
 CONF
 sed "s#@TOOL@#$prefix/bin/kakiume-tool#" "$here/kakiume-tool.desktop.in" > "$prefix/share/applications/kakiume-tool.desktop"
 command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -f -t "$prefix/share/icons/hicolor" >/dev/null 2>&1 || true
+# ~/.kakiume を ~/.3pino-works/kakiume へ移す（できないときは元の場所のまま使う）。root では、その人のフォルダを触らない
+[[ $EUID -eq 0 ]] || "$prefix/bin/kakiume-tool" --migrate || true
 
 echo "導入しました（$prefix）。"
 echo "  1. fcitx5 を再起動する（KDE Plasma の Wayland では、仮想キーボードの設定から。docs/configuration.md）"
 echo "  2. fcitx5-configtool で「Kakiume」を入力メソッドに追加する"
-echo "  3. ~/.kakiume/ に設定・辞書・モデルを置く（docs/zenz.md・docs/configuration.md）"
+echo "  3. ~/.3pino-works/kakiume/ に設定・辞書・モデルを置く（docs/zenz.md・docs/configuration.md）"
