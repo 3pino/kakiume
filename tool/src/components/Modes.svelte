@@ -117,10 +117,23 @@
     naming = { kind, name: '' };
   }
 
+  // 辞書を指定しないモードと、.kdict を指定しないモードは、表のモードになれる（自動の確定と大文字の設定が効く）
+  const hasOptions = (mode: EditMode) => !mode.files?.some((file) => file.path.toLowerCase().endsWith('.kdict'));
+  const fileCount = (mode: EditMode) =>
+    mode.files ? `辞書 ${mode.files.length} 件` : `${mode.lines.filter((l) => l.kind === 'row').length} 件`;
+
   async function remove(mode: EditMode) {
+    // 表のファイルはモードそのもの。他のモードが使っている間は消せない
+    const table = `special-characters/${mode.name}.tsv`;
+    const user = modes.data.modes.find((m) => m !== mode && m.files?.some((file) => file.path === table));
+    if (user) {
+      ui.toast(`「${user.name}」がこの表を使っています`, 'error');
+      return;
+    }
+    const own = !mode.files || mode.files.some((file) => file.path === table);
     const ok = await ui.confirm({
       title: 'モードを削除します',
-      body: mode.files ? `「${mode.name}」を削除します。` : `「${mode.name}」と、その表を削除します。`,
+      body: own ? `「${mode.name}」と、その表を削除します。` : `「${mode.name}」を削除します。`,
       okLabel: '削除',
       danger: true,
     });
@@ -180,6 +193,7 @@
   <div class="page-head">
     {#if modes.loaded}
       <div class="page-tools mode-defaults">
+        <span class="mode-defaults-label">既定</span>
         <span class="mode-option">
           <Toggle
             label="候補が 1 つになったら確定"
@@ -253,17 +267,15 @@
                   {#if open}<ChevronDown size={15} />{:else}<ChevronRight size={15} />{/if}
                   <span class="mode-name">{mode.name}</span>
                 </button>
-                <span class="mode-count">
-                  {mode.files ? `辞書 ${mode.files.length} 件` : `${mode.lines.filter((l) => l.kind === 'row').length} 件`}
-                </span>
+                <span class="mode-count">{fileCount(mode)}</span>
                 <IconButton label={`「${mode.name}」を削除`} icon={Trash2} iconSize={15} onclick={() => remove(mode)} />
               </div>
               {#if open}
                 <div class="mode-body" transition:visibleSlide={{ enabled: canSlide() }}>
                   <div class="mode-options">
-                    {#if !mode.files}
+                    {#if hasOptions(mode)}
                       <label class="mode-option">
-                        自動の確定
+                        候補が 1 つになったら確定
                         <select
                           class="select"
                           value={toOption(mode.autoCommit)}
@@ -288,6 +300,8 @@
                           {/each}
                         </select>
                       </label>
+                    {/if}
+                    {#if !mode.files}
                       <div class="tools-spacer"></div>
                       <Button icon={FilePen} onclick={() => openExternal(mode)}>tsv を開く</Button>
                     {/if}
@@ -390,7 +404,13 @@
 <style>
   .mode-defaults {
     flex-wrap: wrap;
+    column-gap: var(--space-7);
     padding-bottom: 0;
+  }
+  .mode-defaults-label {
+    color: var(--text-muted);
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-bold);
   }
   .mode-option {
     display: inline-flex;

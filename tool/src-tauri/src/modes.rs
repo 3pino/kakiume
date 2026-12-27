@@ -271,13 +271,17 @@ fn save(settings: &Path, data: &Modes) -> Result<(), String> {
     for mode in data.modes.iter().filter(|mode| mode.files.is_none()) {
         let path = table_path(folder, &mode.name);
         let text = text_of(mode)?;
+        // A new mode gets its file even without rows: the file is what keeps the mode.
+        let known = before.modes.iter().any(|old| old.name == mode.name);
         match std::fs::read_to_string(&path) {
             Ok(current) if current == text => (),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound && text.is_empty() => (),
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound && known && text.is_empty() => {}
             _ => write(&path, &text)?,
         }
     }
-    // The table of a removed mode goes with it, unless another mode uses the file.
+    // The table of a removed mode goes with it: its own, or the one of its name among
+    // its files. A table another mode uses stays.
     let used: Vec<PathBuf> = data
         .modes
         .iter()
@@ -290,7 +294,11 @@ fn save(settings: &Path, data: &Modes) -> Result<(), String> {
         .filter(|old| !data.modes.iter().any(|mode| mode.name == old.name))
     {
         let path = table_path(folder, &removed.name);
-        if path.is_file() && !used.contains(&path) {
+        let own = removed
+            .files
+            .as_ref()
+            .is_none_or(|files| files.iter().any(|file| folder.join(file) == path));
+        if own && path.is_file() && !used.contains(&path) {
             std::fs::remove_file(&path)
                 .map_err(|error| format!("{}: {error}", path.display()))?;
         }
@@ -488,6 +496,12 @@ mod tests {
         save(&settings, &data).unwrap();
         assert!(!table_path(&dir, "greek").exists());
         assert_eq!(load(&settings).unwrap().data.modes.len(), 1);
+        // A new table without rows is still a mode.
+        let mut data = load(&settings).unwrap().data;
+        data.modes.push(mode("empty"));
+        save(&settings, &data).unwrap();
+        assert!(table_path(&dir, "empty").is_file());
+        assert_eq!(load(&settings).unwrap().data.modes.len(), 2);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -503,6 +517,11 @@ mod tests {
         save(&settings, &data).unwrap();
         assert!(table_path(&dir, "a").exists());
         assert_eq!(dictionaries_in(&dir), ["special-characters/a.tsv"]);
+        // Without that other mode, the table goes with its own.
+        let mut data = load(&settings).unwrap().data;
+        data.modes.clear();
+        save(&settings, &data).unwrap();
+        assert!(!table_path(&dir, "a").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
