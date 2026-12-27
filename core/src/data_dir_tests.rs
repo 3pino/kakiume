@@ -183,6 +183,31 @@ fn replace(path: &Path, content: &[u8]) {
     fs::rename(&temporary, path).unwrap();
 }
 
+/// Moves a copy of a real data folder, and loads its settings with the dictionaries before and after.
+/// `KAKIUME_MOVE_HOME` names a folder that holds the copy as `.kakiume`.
+#[test]
+#[ignore = "needs a copy of a data folder"]
+fn moves_a_copy() {
+    let home = PathBuf::from(std::env::var_os("KAKIUME_MOVE_HOME").expect("KAKIUME_MOVE_HOME"));
+    let own = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    assert!(own.is_some_and(|own| !same(&home, Path::new(&own))), "only a copy, never the home folder");
+    TEST_HOME.set(Some(home.clone()));
+    let places = Places::from_env().unwrap();
+    let load = || crate::config::load(&places.folder().join(SETTINGS), false).map(|_| ());
+    assert_eq!(places.folder(), home.join(LEGACY));
+    load().unwrap();
+    let before = contents(&places.folder());
+    let started = std::time::Instant::now();
+    assert_eq!(places.migrate(), Outcome::Moved);
+    println!("moved in {:?}", started.elapsed());
+    assert!(links_to(&home.join(LEGACY), &places.folder()));
+    load().unwrap();
+    for (relative, content) in &before {
+        assert!(fs::read(places.folder().join(relative)).unwrap() == *content, "{relative:?}");
+    }
+    println!("{} files read the same", before.len());
+}
+
 #[test]
 fn a_new_install_uses_the_new_folder() {
     let home = Home::new("fresh");
