@@ -1,6 +1,6 @@
 # 診断と計測
 
-最終更新: v0.11.12
+最終更新: v0.11.15
 
 ログを取得する手順は [診断ログと入力トレース](../docs/debugging.md)。
 
@@ -36,7 +36,7 @@ KAKIUME_PROBE_SETTINGS=settings.jsonc KAKIUME_PROBE_CASES=cases.tsv \
 
 ## 変換遅延と固定表記
 
-実辞書・実モデル（`~/.kakiume` 配下）で、打鍵の処理・ライブ変換・Space 後の候補表示の時間を分けて測る。固定表記のテストは指定した実辞書で候補順位と表記の保持を検証する。いずれも通常は実行しないテスト。
+実辞書・実モデル（`~/.3pino-works/kakiume` 配下）で、打鍵の処理・ライブ変換・Space 後の候補表示の時間を分けて測る。固定表記のテストは指定した実辞書で候補順位と表記の保持を検証する。いずれも通常は実行しないテスト。
 
 ```sh
 cargo test --manifest-path core/Cargo.toml --release timing -- --ignored --nocapture

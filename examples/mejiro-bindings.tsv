@@ -1,4 +1,4 @@
-# メジロ式（examples/mejiro.lua）用のキーの割り当て。~/.kakiume/ にコピーし、
+# メジロ式（examples/mejiro.lua）用のキーの割り当て。~/.3pino-works/kakiume/ にコピーし、
 # settings.jsonc に "bindings": "mejiro-bindings.tsv" と書く（docs/mejiro.md）。
 # Space・Enter・Escape・Backspace は和音のキーなので割り当てない。
 # 変換・確定・IME オフは、メジロ式の和音から mejiro.lua が呼ぶ。

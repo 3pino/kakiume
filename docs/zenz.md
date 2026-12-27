@@ -1,6 +1,6 @@
 # zenz とライブ変換
 
-最終更新: v0.11.12
+最終更新: v0.11.15
 
 標準バックエンドは `zenz`、ライブ変換は有効。**辞書とモデルは別途用意する**。IME がモデルを自動でダウンロードすることや、入力をネットワークへ送ることはない。
 
@@ -10,7 +10,7 @@
 
 1. [設定ファイル](configuration.md)に従って Mozc OSS または IPADIC の辞書を設定する。モデルだけでは変換しない。
 2. [Miwa-Keita/zenz-v3.2-small-gguf](https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf) の `ggml-model-Q5_K_M.gguf` を入手する。
-3. `~/.kakiume/models/zenz-v3.2-small-Q5_K_M.gguf` に配置する。Windows は `%USERPROFILE%\.kakiume\models\`。
+3. `~/.3pino-works/kakiume/models/zenz-v3.2-small-Q5_K_M.gguf` に配置する。Windows は `%USERPROFILE%\.3pino-works\kakiume\models\`。
 4. 入力先アプリを完全に再起動する。
 
 `settings.jsonc` の例:
@@ -36,7 +36,7 @@
 }
 ```
 
-`conversion` を省略しても zenz／ライブ変換が既定。ただし省略時のモデル探索先は常にホーム内の `.kakiume/models/zenz-v3.2-small-Q5_K_M.gguf`。明示した `model` の相対パスは `settings.jsonc` 基準で、`~/` も使える。
+`conversion` を省略しても zenz／ライブ変換が既定。ただし省略時のモデル探索先は常にホーム内の `.3pino-works/kakiume/models/zenz-v3.2-small-Q5_K_M.gguf`。明示した `model` の相対パスは `settings.jsonc` 基準で、`~/` も使える。
 
 | 設定 | 既定値 | 意味 |
 |---|---|---|

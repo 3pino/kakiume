@@ -1,6 +1,6 @@
 # ビルドと検証
 
-最終更新: v0.11.13
+最終更新: v0.11.15
 
 開発の要点は [CONTRIBUTING](../CONTRIBUTING.md)、利用者向けの導入は [README](../README.md#インストール)。配布物の作成とアダプタの検証は [Release ワークフロー](../.github/workflows/release.yml)、コア（推論なし）とツールの検証は [CI ワークフロー](../.github/workflows/ci.yml) を参照する。
 
@@ -38,7 +38,7 @@ cmake --install build/fcitx5 --prefix ~/.local
 
 `--prefix ~/.local` はユーザーごとの導入。アドオン設定の `Library=` には絶対パスが入り、`FCITX_ADDON_DIRS` は不要。全体へ入れる場合は `sudo cmake --install build/fcitx5 --prefix /usr`。導入後の再起動と有効化は [fcitx5 の利用手順](../docs/fcitx5.md#インストール)。
 
-`ctest` は常駐中の fcitx5 に触れず、キーマッピングと `testfrontend` を使ったキー配送・プリエディット・候補・確定・再送・フォーカス喪失を検証する。`KAKIUME_TEST_REAL=1 ctest --test-dir build/fcitx5 --output-on-failure` で `~/.kakiume` の辞書とモデルを使える。これは実アプリでの GUI 検証とは別。
+`ctest` は常駐中の fcitx5 に触れず、キーマッピングと `testfrontend` を使ったキー配送・プリエディット・候補・確定・再送・フォーカス喪失を検証する。`KAKIUME_TEST_REAL=1 ctest --test-dir build/fcitx5 --output-on-failure` で `~/.3pino-works/kakiume` の辞書とモデルを使える。これは実アプリでの GUI 検証とは別。
 
 ## Windows
 

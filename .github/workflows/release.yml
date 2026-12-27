@@ -46,6 +46,8 @@ jobs:
             - Windows: `kakiume_*_x64-setup.exe`（署名していないので、SmartScreen の警告が出ます）。手で入れるなら `kakiume_*_windows.zip`
             - Ubuntu 26.04 以降（fcitx5）: `kakiume_*_amd64.deb`。手で入れるなら `kakiume_*_linux-x64.tar.gz`
 
+            設定・辞書・学習の場所は `~/.3pino-works/kakiume`（Windows は `%USERPROFILE%\.3pino-works\kakiume`）です。以前の `~/.kakiume` は、そこを指すリンクになります。設定を配置・同期している場合は、対象を新しい場所に変えてください。
+
             ${{ contains(github.ref_name, '-beta.') && 'ベータ版は、ツールの「アップデートを確認」には出ません。Pinohub の「ベータ版」をオンにして入れるか、上の配布物を使います。' || 'インストーラー・.deb で入れたものは、ツールが新しい版を見つけて入れ替えます。' }}
 
   # Ubuntu 26.04 の fcitx5。ビルドした環境の fcitx5・glibc より古い環境では動かない（fcitx5 の API が違う）
@@ -331,7 +333,7 @@ jobs:
              管理者権限を求められるので「はい」を選ぶ。「Windows によって PC が保護されました」が出たら、「詳細情報」→「実行」。
              32 ビットのアプリ（32 ビット版 Office など）でも使うときは、続けて PowerShell で .\register.cmd -Arch x86 を実行する（先に x64 を登録しておく）。
           2. 更新は register.cmd -Update（x86 は -Arch x86 -Update）、解除は -Unregister。設定で日本語キーボードに kakiume を追加する。
-          3. ~/.kakiume（%USERPROFILE%\.kakiume）に設定・辞書・モデルを置く。
+          3. ~/.3pino-works/kakiume（%USERPROFILE%\.3pino-works\kakiume）に設定・辞書・モデルを置く。
           詳しくは https://github.com/3pino/kakiume/blob/master/docs/windows.md
           TEXT
           find "$name" -type f | sort

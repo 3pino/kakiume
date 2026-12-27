@@ -112,8 +112,8 @@ typedef struct KakiumeStyle {
 
 KakiumeStyle kakiume_get_style(const KakiumeContext *context, uint8_t converting);
 
-/* Loads ~/.kakiume/settings.jsonc once per process (a settings.lua of an earlier version is turned into it).
- *  A romaji table/path is required.
+/* Loads settings.jsonc of the data folder (~/.3pino-works/kakiume, or ~/.kakiume until the tool has moved it)
+ * once per process. A romaji table/path is required.
  * Returns NULL if configuration/files are missing or invalid, or on internal error.
  */
 KakiumeContext *kakiume_context_create(void);

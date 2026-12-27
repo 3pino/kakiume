@@ -1,6 +1,7 @@
 mod bindings_tsv;
 mod composition;
 mod config;
+pub mod data_dir;
 pub mod diag;
 mod dictionary;
 mod input;

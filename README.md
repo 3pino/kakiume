@@ -10,7 +10,7 @@
 
 - **拡張できる**: 文字変換表（[romaji.tsv](docs/romaji.md)）・記号（[symbols.tsv](docs/symbols.md)）・キー操作（[Lua のキー制御](docs/keyevent.md)）を、自分で書けます。[メジロ式](docs/mejiro.md)のような同時押しの入力も、Lua の設定で使えます
 - **辞書のモード**: [ギリシャ文字や記号の表、専門用語の辞書](docs/modes.md)のみで変換する状態に、決めたキーで切り替えられます
-- **両方の OS で同じ設定**: `~/.kakiume/settings.jsonc`（[設定ファイル](docs/configuration.md)）を、そのままコピーして使えます
+- **両方の OS で同じ設定**: `~/.3pino-works/kakiume/settings.jsonc`（[設定ファイル](docs/configuration.md)）を、そのままコピーして使えます
 - **ライブ変換**: 打ちながら変換し、文脈から候補を選びます（[zenz とライブ変換](docs/zenz.md)）
 
 ## インストール
@@ -23,9 +23,9 @@
 | Ubuntu 26.04 以降（fcitx5） | `kakiume_*_amd64.deb` | `sudo apt install ./kakiume_*_amd64.deb`。[fcitx5 を再起動](docs/configuration.md#windows-と-linux-の違い)し、fcitx5-configtool で「Kakiume」を追加する |
 
 - 手で入れる版（`kakiume_*_windows.zip`・`kakiume_*_linux-x64.tar.gz`）もあります。入れ方は [Windows](docs/windows.md)・[fcitx5](docs/fcitx5.md)
-- 初めて使う場合は [`settings.jsonc`](examples/settings.jsonc) と、そこから参照する設定例を `~/.kakiume` に配置します。最小構成は [設定ファイル](docs/configuration.md) を参照してください。
+- 初めて使う場合は [`settings.jsonc`](examples/settings.jsonc) と、そこから参照する設定例を `~/.3pino-works/kakiume` に配置します。最小構成は [設定ファイル](docs/configuration.md) を参照してください。
 - 辞書とモデルは配布物に入っていません。ツールの「変換」ページから、Mozc の辞書と zenz のモデルを入れられます（手で置くときは [設定ファイル](docs/configuration.md)・[zenz とライブ変換](docs/zenz.md)）
-- アンインストール: Windows は「設定」→「アプリ」から kakiume-tool を。Ubuntu は `sudo apt remove kakiume-tool`。どちらも `~/.kakiume`（設定・辞書・学習）は残ります
+- アンインストール: Windows は「設定」→「アプリ」から kakiume-tool を。Ubuntu は `sudo apt remove kakiume-tool`。どちらも `~/.3pino-works/kakiume`（設定・辞書・学習）は残ります
 
 ## 更新
 

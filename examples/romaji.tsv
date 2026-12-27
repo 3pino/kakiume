@@ -1,5 +1,5 @@
 # 文字変換表（ローマ字）の全規則例。必要な表全体をこの形式で定義する。
-# ~/.kakiume/romaji.tsv にコピーして編集できる（settings.jsonc に "romaji": "romaji.tsv" と書く）。
+# ~/.3pino-works/kakiume/romaji.tsv にコピーして編集できる（settings.jsonc に "romaji": "romaji.tsv" と書く）。
 # 1行が1規則: 「キー列」「出力」「残す入力（省略可）」を TAB（または空白）で区切る（詳しくは docs/romaji.md）。
 #   [romaji] より後の `#` 行はコメント兼グループ名（次の規則のまとまりの見出し）になる
 #   SA,SI,SU,SE,SO  さ,し,す,せ,そ   … カンマで区切った n 番目どうしが対応して、5つの規則になる

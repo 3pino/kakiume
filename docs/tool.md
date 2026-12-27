@@ -10,7 +10,7 @@ Kakiume ツールは学習履歴・ユーザー辞書・文字変換表・記号
 - fcitx5: アプリランチャー・メニューの「Kakiume ツール」（右クリックで「学習履歴...」「ユーザー辞書...」「ローマ字表...」「記号入力...」「キー割り当て...」「モード...」「設定...」）から開く（[fcitx5.md](fcitx5.md#入力モードの表示とメニュー)）。
 - ツールは 1 つしか開かない。起動済みのときにもう一度起動すると（メニュー・コマンドライン）、新しいウィンドウは作らず、開いているウィンドウを前に出して、求めたページ（`--page`）に切り替える。`--settings` は最初の起動のものを使う。単語登録のウィンドウはこれとは別で、ツールとは独立して開く。
 - キー: 入力中・文節編集中・確定の直後に `Ctrl>F7`（`register_word`）で、語を登録する小さなウィンドウが開く（下記「ユーザー辞書」）。
-- コマンドライン: `kakiume-tool [--page history|dictionary|romaji|symbols|bindings|modes|conversion|settings] [--settings <settings.jsonc>]`。設定ファイルの既定は `~/.kakiume/settings.jsonc`（[configuration.md](configuration.md)）。ツールは設定からファイルの場所だけを読み、辞書やモデルは読み込まない。単語登録のウィンドウは `kakiume-tool --register [--reading <ひらがな>] [--surface <表記>] [--settings <settings.jsonc>]`。
+- コマンドライン: `kakiume-tool [--page history|dictionary|romaji|symbols|bindings|modes|conversion|settings] [--settings <settings.jsonc>]`。設定ファイルの既定は `~/.3pino-works/kakiume/settings.jsonc`（[configuration.md](configuration.md)）。ツールは設定からファイルの場所だけを読み、辞書やモデルは読み込まない。単語登録のウィンドウは `kakiume-tool --register [--reading <ひらがな>] [--surface <表記>] [--settings <settings.jsonc>]`。
 - `kakiume-tool --reload-ime`: ウィンドウを出さずに fcitx5 を再起動する。Pinohub が Kakiume を入れたあとに実行する。終了コードは、再起動した（または fcitx5 が動いていない）が 0、手での再起動が必要が 3、失敗が 1・4（仮想キーボードがオンに戻らない）・5（fcitx5 が起動しない）。Windows は常に 3（入力先のアプリの再起動）。このオプションが無い版は、使い方を出して 2 で終わる。
 
 日本語の表示にはOSのフォントを使う（Windows: Yu Gothic UI／Meiryo、Linux: Noto Sans JP など）。
@@ -30,7 +30,7 @@ Pinohub の `3pino-works dev kakiume` で、起動中のツールの画面の撮
 
 設定ページには、テーマ、ファイルの場所（設定ファイル・学習履歴・ユーザー辞書・辞書）、設定フォルダと settings.jsonc を開くボタン、「アプリについて」のバージョンの行と「診断ログ」の行（[debugging.md](debugging.md)）。
 
-Linux は、`~/.kakiume/settings.jsonc` が変わった後にツールのウィンドウへフォーカスを戻すと、fcitx5 を自動で再起動する。設定ファイルと、そこで指定したファイルを読み込めない間は再起動しない。Windows は、入力中のアプリを再起動すると反映される。
+Linux は、`~/.3pino-works/kakiume/settings.jsonc` が変わった後にツールのウィンドウへフォーカスを戻すと、fcitx5 を自動で再起動する。設定ファイルと、そこで指定したファイルを読み込めない間は再起動しない。Windows は、入力中のアプリを再起動すると反映される。
 
 Kakiume は IME 本体（コア・アドオン）とツールで 1 つの版で、配布元は GitHub の [Releases](https://github.com/3pino/kakiume/releases)。
 
@@ -87,9 +87,9 @@ Kakiume は IME 本体（コア・アドオン）とツールで 1 つの版で�
 
 ```sh
 # Mozc: 辞書を作ったときと同じ版の id.def を指定する
-kakiume-dict add-pos ~/.kakiume/mozc.kdict /path/to/mozc/src/data/dictionary_oss/id.def ~/.kakiume/mozc.kdict
+kakiume-dict add-pos ~/.3pino-works/kakiume/mozc.kdict /path/to/mozc/src/data/dictionary_oss/id.def ~/.3pino-works/kakiume/mozc.kdict
 # IPADIC: UTF-8 CSV のフォルダを指定する
-kakiume-dict add-pos ~/.kakiume/ipadic.kdict /path/to/ipadic-utf8 ~/.kakiume/ipadic.kdict
+kakiume-dict add-pos ~/.3pino-works/kakiume/ipadic.kdict /path/to/ipadic-utf8 ~/.3pino-works/kakiume/ipadic.kdict
 ```
 
 `add-pos` は id.def の行数（または IPADIC の接続行列の大きさ）が辞書と一致しない場合は失敗する。変換結果は変わらない（品詞表を足すだけ）。IPADIC の CSV を直接読む `mecab-ipadic` 形式では、読み込み時に品詞表を作る。

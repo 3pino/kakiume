@@ -167,13 +167,13 @@ fn fixed_context_with_real_dictionary() {
 #[test]
 #[ignore]
 fn temporary_probe_kyuukaku() {
-    let src = std::path::Path::new("/mnt/c/Users/san3p/.kakiume");
+    let src = std::path::Path::new("/mnt/c/Users/san3p/.3pino-works/kakiume");
     let dir = std::env::temp_dir().join(format!("kk-probe-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     for f in ["romaji.tsv", "keyevent.lua", "user_dictionary.tsv"] {
         std::fs::copy(src.join(f), dir.join(f)).unwrap();
     }
-    std::fs::write(dir.join("settings.jsonc"), "{\"romaji\":\"romaji.tsv\",\"keyevent\":\"keyevent.lua\",\"conversion\":{\"backend\":\"zenz\",\"model\":\"/mnt/c/Users/san3p/.kakiume/models/zenz-v3.2-small-Q5_K_M.gguf\",\"threads\":2,\"inference_limit\":2},\"dictionaries\":[{\"format\":\"kakiume-binary\",\"path\":\"/mnt/c/Users/san3p/.kakiume/mozc.kdict\"}],\"user_dictionary\":{\"enabled\":true}}").unwrap();
+    std::fs::write(dir.join("settings.jsonc"), "{\"romaji\":\"romaji.tsv\",\"keyevent\":\"keyevent.lua\",\"conversion\":{\"backend\":\"zenz\",\"model\":\"/mnt/c/Users/san3p/.3pino-works/kakiume/models/zenz-v3.2-small-Q5_K_M.gguf\",\"threads\":2,\"inference_limit\":2},\"dictionaries\":[{\"format\":\"kakiume-binary\",\"path\":\"/mnt/c/Users/san3p/.3pino-works/kakiume/mozc.kdict\"}],\"user_dictionary\":{\"enabled\":true}}").unwrap();
     let settings = Arc::new(config::load(&dir.join("settings.jsonc"), true).unwrap());
     let probe = KakiumeContext::with_settings(settings.clone());
     let w = settings.user_dictionary.as_ref().unwrap().words();
@@ -292,10 +292,10 @@ fn resegment_candidates_with_real_dictionary() {
 fn temporary_has_pos() {
     println!(
         "HASPOS {:?}",
-        Dictionary::compiled_has_pos(Path::new("/mnt/c/Users/san3p/.kakiume/mozc.kdict"))
+        Dictionary::compiled_has_pos(Path::new("/mnt/c/Users/san3p/.3pino-works/kakiume/mozc.kdict"))
     );
     println!(
         "HASPOS ipadic {:?}",
-        Dictionary::compiled_has_pos(Path::new("/mnt/c/Users/san3p/.kakiume/ipadic.kdict"))
+        Dictionary::compiled_has_pos(Path::new("/mnt/c/Users/san3p/.3pino-works/kakiume/ipadic.kdict"))
     );
 }

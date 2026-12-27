@@ -48,19 +48,19 @@ int main() {
     stdfs::path tmp = stdfs::temp_directory_path() / ("kakiume-fcitx5-" + std::to_string(getpid()));
     stdfs::create_directories(tmp);
     // Isolated user environment: dictionary-only conversion so results are deterministic.
-    write(tmp / "home/.kakiume/settings.jsonc",
+    write(tmp / "home/.3pino-works/kakiume/settings.jsonc",
           "{\"romaji\": \"romaji.tsv\", \"final\": \"final.tsv\", \"bindings\": \"bindings.tsv\", "
           "\"dictionaries\": [{\"format\": \"mecab-ipadic\", \"path\": \"" + (root / "examples/ipadic-mini").string() +
           "\"}], \"conversion\": {\"backend\": \"dictionary\"}}");
-    stdfs::copy_file(root / "examples/romaji.tsv", tmp / "home/.kakiume/romaji.tsv");
-    stdfs::copy_file(root / "examples/final.tsv", tmp / "home/.kakiume/final.tsv");
+    stdfs::copy_file(root / "examples/romaji.tsv", tmp / "home/.3pino-works/kakiume/romaji.tsv");
+    stdfs::copy_file(root / "examples/final.tsv", tmp / "home/.3pino-works/kakiume/final.tsv");
     // The standard assignments plus two dictionary modes with the bundled tables.
-    stdfs::copy_file(root / "examples/bindings.tsv", tmp / "home/.kakiume/bindings.tsv");
-    std::ofstream(tmp / "home/.kakiume/bindings.tsv", std::ios::app)
+    stdfs::copy_file(root / "examples/bindings.tsv", tmp / "home/.3pino-works/kakiume/bindings.tsv");
+    std::ofstream(tmp / "home/.3pino-works/kakiume/bindings.tsv", std::ios::app)
         << "input\tCtrl>Quote\tmode:math\nimeoff\tCtrl>Semicolon\tmode_once:greek_math\n";
-    stdfs::create_directories(tmp / "home/.kakiume/special-characters");
+    stdfs::create_directories(tmp / "home/.3pino-works/kakiume/special-characters");
     for (const char* name : {"math.tsv", "greek_math.tsv"})
-        stdfs::copy_file(root / "examples/special-characters" / name, tmp / "home/.kakiume/special-characters" / name);
+        stdfs::copy_file(root / "examples/special-characters" / name, tmp / "home/.3pino-works/kakiume/special-characters" / name);
     for (const char* name : {"testfrontend"})
         write(tmp / "data/addon" / (std::string(name) + ".conf"),
               "[Addon]\nName=" + std::string(name) + "\nType=SharedLibrary\nLibrary=lib" + name + "\nCategory=Frontend\n");
@@ -69,7 +69,7 @@ int main() {
     write(tmp / "data/inputmethod/kakiume.conf", "[InputMethod]\nName=Kakiume\nLabel=K\nLangCode=ja\nAddon=kakiume\n");
     write(tmp / "config/profile",
           "[Groups/0]\nName=Default\nDefault Layout=us\nDefaultIM=kakiume\n\n[Groups/0/Items/0]\nName=kakiume\nLayout=\n\n[GroupOrder]\n0=Default\n");
-    // KAKIUME_TEST_REAL=1 uses the real ~/.kakiume (zenz model + Mozc dictionary) instead.
+    // KAKIUME_TEST_REAL=1 uses the real data folder (zenz model + Mozc dictionary) instead.
     const bool real = std::getenv("KAKIUME_TEST_REAL") != nullptr;
     if (!real) setenv("HOME", (tmp / "home").c_str(), 1);
     setenv("FCITX_DATA_DIRS", (tmp / "data").c_str(), 1);

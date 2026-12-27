@@ -1,6 +1,6 @@
 # 記号入力（symbols.tsv）
 
-最終更新: v0.11.12
+最終更新: v0.11.15
 
 記号や括弧の変換候補（`[[candidates]]`）、確定後の自動カーソル移動（`[[autocursor]]`）、複数記号の組み合わせ制約（`[[pairs]]`）を書く設定ファイル。`settings.jsonc` の `symbols` で指定する（省略すると記号候補・自動カーソル移動は使われない）。
 
@@ -10,7 +10,7 @@
 }
 ```
 
-（`~/.kakiume/settings.jsonc`。パスはこのファイルからの相対パス・絶対パス・`~/...` が使える。標準の表は [`examples/symbols.tsv`](../examples/symbols.tsv)。[Kakiume ツール](tool.md#記号入力)の「記号入力」ページから有効化や編集ができる。）
+（`~/.3pino-works/kakiume/settings.jsonc`。パスはこのファイルからの相対パス・絶対パス・`~/...` が使える。標準の表は [`examples/symbols.tsv`](../examples/symbols.tsv)。[Kakiume ツール](tool.md#記号入力)の「記号入力」ページから有効化や編集ができる。）
 
 記号をキー入力で直接出す割り当て（`Exclam ！`、`Lbracket 「` など）は、[`romaji.tsv`](romaji.md) に書く。
 

@@ -24,6 +24,9 @@
   ; 先に x64、続けて 32 ビットのアプリ用の x86（x86 は x64 のツールを使う）
   !insertmacro KAKIUME_REGISTER_RUN x64 ""
   !insertmacro KAKIUME_REGISTER_RUN x86 ""
+  ; %USERPROFILE%\.kakiume を .3pino-works\kakiume へ移す（画面なし。できないときは元の場所のまま使い、ツールの起動で再び試す）。
+  ; インストーラーは管理者で動くので、ファイルの持ち主がずれないよう、サインインしているユーザーの権限で実行する。
+  nsis_tauri_utils::RunAsUser "$INSTDIR\kakiume-tool.exe" "--migrate"
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL

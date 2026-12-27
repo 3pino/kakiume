@@ -553,10 +553,9 @@ mod linux {
     }
 
     /// When a file was last written or put in place (a file renamed over it keeps its own older modification time).
+    /// The move of the data folder is not counted.
     fn changed_at(path: &Path) -> Option<SystemTime> {
-        let file = std::fs::metadata(path).ok()?;
-        let since = Duration::new(file.ctime().try_into().ok()?, file.ctime_nsec().try_into().ok()?);
-        UNIX_EPOCH.checked_add(since)
+        kakiume_core::data_dir::change_time(path)
     }
 
     /// What a running fcitx5 has not taken yet, from each one's maps and start: the libraries an update replaced, or
@@ -920,7 +919,7 @@ mod linux {
             // Up to date, or another file was replaced (the model, another addon)
             let current = line(&format!("{dir}/kakiume.so")) + &line(&format!("{dir}/libmozc.so (deleted)"));
             assert!(!old_libraries(&current));
-            assert!(!old_libraries(&line("/home/u/.kakiume/models/zenz-v3.2-small-Q5_K_M.gguf (deleted)")));
+            assert!(!old_libraries(&line("/home/u/.3pino-works/kakiume/models/zenz-v3.2-small-Q5_K_M.gguf (deleted)")));
             assert!(!old_libraries(""));
         }
 
@@ -938,7 +937,7 @@ mod linux {
             let line = |path: &str| format!("73aa75b64000-73aa75b6c000 r-xp 00007000 103:02 36831249    {path}\n");
             let loaded = line("/usr/lib/x86_64-linux-gnu/fcitx5/libkakiume_core.so");
             let replaced = line("/usr/lib/x86_64-linux-gnu/fcitx5/libkakiume_core.so (deleted)");
-            let without = line("/home/u/.kakiume/models/zenz.gguf");
+            let without = line("/home/u/.3pino-works/kakiume/models/zenz.gguf");
             let started_long_ago = |maps: &str| [(maps.to_owned(), Some(UNIX_EPOCH))];
             let started_since = [(loaded.clone(), Some(SystemTime::now() + Duration::from_secs(3600)))];
             let asked = || outdated(&started_long_ago(&loaded), Some(&settings));

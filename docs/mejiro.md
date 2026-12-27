@@ -1,6 +1,6 @@
 # メジロ式（同時押し入力）
 
-最終更新: v0.11.12
+最終更新: v0.11.15
 
 ローマ字入力の代わりに、同時押しの和音でかなを入力する。専用の機能はコアにはなく、Lua のキー制御スクリプト [`examples/mejiro.lua`](../examples/mejiro.lua) だけで動く。Windows・Linux で同じファイルを使う。
 
@@ -12,7 +12,7 @@
 }
 ```
 
-（`~/.kakiume/settings.jsonc`。`mejiro.lua` と `mejiro-bindings.tsv` は `examples/` のものをコピーしたもの。）
+（`~/.3pino-works/kakiume/settings.jsonc`。`mejiro.lua` と `mejiro-bindings.tsv` は `examples/` のものをコピーしたもの。）
 
 `mejiro-bindings.tsv` はキーの割り当て（[keyevent.md](keyevent.md#bindings-の書き方)）。IME オン中の Space・Enter・Escape・Backspace は和音のキーなので、標準の割り当て（変換・確定など）は使わない。IME オフ中は通常のキーで、Henkan で IME オンに戻る。矢印はアプリへ渡る。
 

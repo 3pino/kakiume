@@ -7,6 +7,7 @@
 mod bindings;
 mod commands;
 mod conversion;
+mod data_folder;
 mod diag;
 mod ime;
 mod modes;
@@ -79,7 +80,11 @@ fn focus_main_window(window: &tauri::WebviewWindow) {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // Before anything else: no window, and no single instance (a running tool is not asked)
+    if options::is_migrate(&args) {
+        std::process::exit(data_folder::from_command_line());
+    }
     if options::is_reload_ime(&args) {
+        data_folder::migrate();
         std::process::exit(ime::reload_from_command_line());
     }
     let options = match options::parse(args) {
@@ -90,6 +95,10 @@ fn main() {
         }
     };
     let register = options.register.is_some();
+    // Before the settings are looked for. Not from the window the IME opens while the user types.
+    if !register {
+        data_folder::migrate();
+    }
     ime::restore_at_start();
     // The tool is one window: starting it again (from the menu, or the desktop file) brings the running
     // one to the front, on the requested page. The word registration window is not part of this,
