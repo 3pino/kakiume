@@ -8,6 +8,7 @@ mod input;
 mod keyboard;
 mod keyscript;
 pub mod learning;
+mod modes;
 mod neural;
 pub mod romaji_tsv;
 mod restructure;
@@ -25,6 +26,10 @@ pub use config::{
 };
 pub use dictionary::Dictionary;
 pub use keyboard::ForwardEvent;
+pub use modes::{
+    default_mode_tables, mode_name_problem, modes_config, parse_mode_table, CaseRule, ModeEntry,
+    ModeOptions, ModesConfig, MODE_TABLE_DIR,
+};
 
 use composition::{ConversionSegment, LivePreview};
 #[cfg(test)]
@@ -101,6 +106,14 @@ pub struct KakiumeContext {
     /// `kakiume_take_registration`.
     registration: Option<(String, String)>,
     registration_text: Option<(CString, CString)>,
+    /// The settings as loaded; `settings` differs while a conversion mode is on.
+    base_settings: Arc<Settings>,
+    /// The dictionary mode that is on (modes.rs).
+    mode: Option<modes::Active>,
+    /// The rest of a reading that was committed automatically.
+    swallow: Option<modes::Swallow>,
+    /// Why the last mode could not be entered, shown until the next key.
+    mode_error: Option<CString>,
 }
 impl KakiumeContext {
     fn try_with_settings(settings: Arc<Settings>) -> Result<Self, String> {
@@ -152,7 +165,11 @@ impl KakiumeContext {
             pending_conversion: None,
             pending_script: None,
             ime_enabled: true,
+            base_settings: settings.clone(),
             settings,
+            mode: None,
+            swallow: None,
+            mode_error: None,
             keyboard,
             key_runtime: Some(runtime),
             sensitive: false,
@@ -169,7 +186,7 @@ impl KakiumeContext {
     fn context(&self) -> Context {
         if !self.ime_enabled {
             Context::ImeOff
-        } else if self.in_conversion() {
+        } else if self.in_conversion() || self.table_converting() {
             Context::Conversion
         } else {
             Context::Input
@@ -177,12 +194,18 @@ impl KakiumeContext {
     }
     // Text emission is shared by the default handler and the explicit TEXT API;
     // it never re-enters bindings or the Lua entry point.
-    fn emit_key(&mut self, key: u32, _mods: u32, commit: &mut String) -> bool {
+    fn emit_key(&mut self, key: u32, mods: u32, commit: &mut String) -> bool {
         let Some(ch) = char::from_u32(key).filter(|c| !c.is_control()) else {
             return false;
         };
         if self.in_conversion() {
             commit.push_str(&self.finish());
+            // A one-commit mode entered with Japanese input off ended with that: the key
+            // is direct input.
+            if !self.ime_enabled {
+                commit.push(modes::key_char(key, mods).unwrap_or(ch));
+                return true;
+            }
         }
         let tok = config::Chord::single(config::Chord::norm_key(key));
         if ch.is_ascii_alphabetic()
@@ -199,9 +222,22 @@ impl KakiumeContext {
     }
     fn set_ime_enabled(&mut self, enabled: bool) -> Output {
         let mut commit = String::new();
+        self.swallow = None;
+        // Turning Japanese input off ends a mode, as does turning it on from a mode that
+        // was entered while it was off.
+        if self
+            .mode
+            .as_ref()
+            .is_some_and(|mode| !enabled || mode.restore_off)
+        {
+            if self.composing() {
+                commit = self.finish();
+            }
+            self.leave_mode();
+        }
         if enabled != self.ime_enabled {
             if !enabled {
-                commit = self.finish();
+                commit.push_str(&self.finish());
             }
             self.ime_enabled = enabled;
             self.confirm = None;
@@ -213,14 +249,21 @@ impl KakiumeContext {
         self.output(true, commit)
     }
     fn output(&self, consumed: bool, commit: String) -> Output {
-        let (focus_start, focus_len) = self.focused_span();
+        let (mut focus_start, mut focus_len) = self.focused_span();
+        let preedit = self.preedit();
+        let (candidates, selected) = self
+            .table_view()
+            .unwrap_or_else(|| (self.candidates().to_vec(), self.selected()));
+        if self.table_converting() {
+            (focus_start, focus_len) = (0, preedit.len());
+        }
         Output {
             status: 0,
             consumed,
-            preedit: self.preedit(),
+            preedit,
             commit,
-            candidates: self.candidates().to_vec(),
-            selected: self.selected(),
+            candidates,
+            selected,
             segment: self.segment_label(),
             focus_start,
             focus_len,
@@ -539,6 +582,7 @@ pub unsafe extern "C" fn kakiume_suspend(context: *mut KakiumeContext) {
             (*context).recent_commit = None;
             (*context).pending_conversion = None;
             (*context).neural.submit(&(*context).settings, None);
+            (*context).leave_field();
         }));
     }
 }
@@ -565,6 +609,78 @@ pub unsafe extern "C" fn kakiume_learn_external_commit(context: *mut KakiumeCont
             (*context).finish();
         }));
     }
+}
+/// What to show beside the caret about dictionary modes: the name of the mode that
+/// is on, or why one could not be entered (until the next key); empty otherwise.
+/// Valid until the next call on this context.
+/// # Safety
+/// Context is null or a live context, without concurrent mutation.
+#[no_mangle]
+pub unsafe extern "C" fn kakiume_mode_label(context: *const KakiumeContext) -> *const c_char {
+    if context.is_null() {
+        return c"".as_ptr();
+    }
+    let context = &*context;
+    if let Some(error) = &context.mode_error {
+        return error.as_ptr();
+    }
+    context
+        .mode
+        .as_ref()
+        // A mode typed with a held key shows only while something is being typed.
+        .filter(|mode| !mode.held || context.composing())
+        .map_or(c"".as_ptr(), |mode| mode.label.as_ptr())
+}
+/// The mode that stays on until it is left (not a one-commit or held-key mode), for
+/// the adapters to give to a context that replaces this one; empty when there is none.
+/// Valid until the next call on this context.
+/// # Safety
+/// Context is null or a live context, without concurrent mutation.
+#[no_mangle]
+pub unsafe extern "C" fn kakiume_current_mode(context: *const KakiumeContext) -> *const c_char {
+    if context.is_null() {
+        return c"".as_ptr();
+    }
+    (*context)
+        .mode
+        .as_ref()
+        .filter(|mode| !mode.once && !mode.held)
+        .map_or(c"".as_ptr(), |mode| mode.label.as_ptr())
+}
+/// Puts an idle context in the mode `name` (from `kakiume_current_mode` of another
+/// context), or out of any mode when `name` is empty. Returns 1 on success.
+/// # Safety
+/// Context is null or an exclusively accessed live context; `name` is null or a
+/// NUL-terminated UTF-8 string.
+#[no_mangle]
+pub unsafe extern "C" fn kakiume_set_mode(
+    context: *mut KakiumeContext,
+    name: *const c_char,
+) -> u8 {
+    if context.is_null() || name.is_null() {
+        return 0;
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let context = &mut *context;
+        let Ok(name) = CStr::from_ptr(name).to_str() else {
+            return 0;
+        };
+        if context.composing() {
+            return 0;
+        }
+        if name.is_empty() {
+            context.leave_mode();
+            return 1;
+        }
+        let off = !context.ime_enabled;
+        let entered = context.enter_mode(name, false, &mut String::new());
+        // The indicator of a new context says whether the mode was entered while off.
+        if !entered && off {
+            context.ime_enabled = false;
+        }
+        u8::from(entered)
+    }))
+    .unwrap_or(0)
 }
 /// The question waiting for an answer, for the adapters to show next to the
 /// caret; empty when there is none. The next key answers it: Enter or Y accept,
@@ -616,7 +732,9 @@ pub unsafe extern "C" fn kakiume_ime_enabled(context: *const KakiumeContext) -> 
     if context.is_null() {
         return 0;
     }
-    u8::from((*context).ime_enabled)
+    let context = &*context;
+    // A mode entered while Japanese input was off leaves the indicator as it was.
+    u8::from(context.ime_enabled && !context.mode.as_ref().is_some_and(|mode| mode.restore_off))
 }
 /// Whether learning is paused: 1 paused, 0 learning, 2 learning disabled or
 /// context null.
@@ -628,7 +746,7 @@ pub unsafe extern "C" fn kakiume_learning_paused(context: *const KakiumeContext)
         return 2;
     }
     let context = &*context;
-    match &context.settings.learning {
+    match &context.base_settings.learning {
         Some(store) => u8::from(store.paused()),
         None => 2,
     }
@@ -647,7 +765,7 @@ pub unsafe extern "C" fn kakiume_set_learning_paused(
         return 0;
     }
     let context = &*context;
-    let Some(store) = &context.settings.learning else {
+    let Some(store) = &context.base_settings.learning else {
         return 0;
     };
     match store.set_paused(paused != 0) {
@@ -727,6 +845,8 @@ mod live_tests;
 mod live_window_tests;
 #[cfg(test)]
 mod mejiro_tests;
+#[cfg(test)]
+mod mode_tests;
 #[cfg(test)]
 mod or_input_tests;
 #[cfg(test)]

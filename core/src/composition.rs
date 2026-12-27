@@ -539,6 +539,9 @@ impl KakiumeContext {
     }
 
     pub(super) fn preedit(&self) -> String {
+        if let Some(text) = self.table_preedit() {
+            return text;
+        }
         if self.in_conversion() {
             return self.conversion_text();
         }
@@ -730,10 +733,35 @@ impl KakiumeContext {
         (reading, surface)
     }
 
+    // What a conversion mode learns: the reading and surface of each converted clause.
+    fn mode_words(&self) -> Vec<(String, String)> {
+        if !self.in_conversion_mode() {
+            return Vec::new();
+        }
+        let segments = if self.in_conversion() {
+            &self.segments
+        } else {
+            match &self.live_preview {
+                Some(preview) if preview.input == self.full_input() => &preview.segments,
+                _ => return Vec::new(),
+            }
+        };
+        segments
+            .iter()
+            .filter(|segment| !segment.fixed)
+            .filter_map(clause_key)
+            .collect()
+    }
+
     pub(super) fn finish(&mut self) -> String {
+        if self.table_composing() {
+            return self.table_commit();
+        }
         if self.in_conversion() {
             self.apply_resegment(self.focused_segment);
         }
+        let composing = self.composing();
+        let words = self.mode_words();
         let clauses = self.committed_clauses();
         if self.ime_enabled
             && (self.in_conversion() || !self.raw.is_empty() || !self.kana.is_empty())
@@ -754,6 +782,10 @@ impl KakiumeContext {
             if let Err(error) = store.learn(self.settings.dictionary(), &clauses) {
                 last_error(&error);
             }
+        }
+        self.record_mode_words(&words);
+        if composing && self.mode.as_ref().is_some_and(|mode| mode.once) {
+            self.leave_mode();
         }
         text
     }
@@ -832,6 +864,7 @@ impl KakiumeContext {
         self.conversion_layout = None;
         self.pending_conversion = None;
         self.pending_script = None;
+        self.discard_table_input();
         self.keyboard.discard_sequence();
         self.neural.submit(&self.settings, None);
     }
@@ -867,7 +900,7 @@ impl KakiumeContext {
 
     pub(super) fn sync_neural(&mut self) {
         // A new input ends the "just committed" word.
-        if self.in_conversion() || !self.raw.is_empty() || !self.kana.is_empty() {
+        if self.composing() {
             self.recent_commit = None;
         }
         if self
@@ -979,6 +1012,11 @@ impl KakiumeContext {
                         let mut segment = source_segment(source, dict);
                         segment.candidates = vec![text];
                         segments.push(segment);
+                    }
+                }
+                for segment in segments.iter_mut().filter(|segment| !segment.fixed) {
+                    if let Some(surface) = self.mode_preferred(&segment.reading) {
+                        segment.candidates = vec![surface];
                     }
                 }
                 let converting = self.pending_conversion.as_ref() == Some(&input);
@@ -1172,6 +1210,8 @@ impl KakiumeContext {
                     },
                 )
             };
+            let mut candidates = candidates;
+            self.rank_by_mode(&self.segments[index].reading, &mut candidates);
             self.segments[index].candidates = candidates;
             self.segments[index].tail_plans.clear();
             self.segments[index].resegmented = false;
@@ -1210,8 +1250,9 @@ impl KakiumeContext {
             choices
         };
         if candidates.is_empty() {
-            candidates.push(reading);
+            candidates.push(reading.clone());
         }
+        self.rank_by_mode(&reading, &mut candidates);
         self.segments[index].tail_plans.clear();
         self.segments[index].resegmented = false;
         self.segments[index].candidates_ready = ready;
@@ -1503,6 +1544,9 @@ impl KakiumeContext {
     }
 
     pub(super) fn execute_command(&mut self, command: Command, commit: &mut String) -> bool {
+        if let Some(applied) = self.mode_command(command, commit) {
+            return applied;
+        }
         match command {
             Command::Convert if self.ime_enabled && !self.in_conversion() => {
                 let mut input = self.kana.clone();

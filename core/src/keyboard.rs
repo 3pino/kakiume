@@ -259,6 +259,9 @@ impl Keyboard {
 
 // Only editor data is rolled back. Lua locals deliberately persist, as with Lua exceptions.
 struct EditorBackup {
+    mode: Option<crate::modes::Active>,
+    swallow: Option<crate::modes::Swallow>,
+    settings: std::sync::Arc<crate::config::Settings>,
     raw: Vec<config::Chord>,
     kana: crate::input::InputText,
     segments: Vec<crate::composition::ConversionSegment>,
@@ -272,6 +275,9 @@ struct EditorBackup {
 impl EditorBackup {
     fn take(c: &KakiumeContext) -> Self {
         Self {
+            mode: c.mode.clone(),
+            swallow: c.swallow.clone(),
+            settings: c.settings.clone(),
             raw: c.raw.clone(),
             kana: c.kana.clone(),
             segments: c.segments.clone(),
@@ -284,6 +290,9 @@ impl EditorBackup {
         }
     }
     fn restore(self, c: &mut KakiumeContext) {
+        c.mode = self.mode;
+        c.swallow = self.swallow;
+        c.settings = self.settings;
         c.raw = self.raw;
         c.kana = self.kana;
         c.segments = self.segments;
@@ -345,7 +354,8 @@ impl KakiumeContext {
             return false;
         }
         if event.kind == TEXT {
-            return self.ime_enabled && event.modifiers == 0;
+            return event.modifiers == 0
+                && (self.ime_enabled || self.swallows(char::from_u32(event.codepoint)));
         }
         self.capture(ForwardEvent {
             kind: event.kind,
@@ -403,6 +413,10 @@ impl KakiumeContext {
         }
         if event.kind == KEY_UP {
             return false;
+        }
+        // The rest of an auto-committed reading is taken even with Japanese input off.
+        if self.swallows(crate::modes::key_char(event.codepoint, event.modifiers)) {
+            return true;
         }
         if self.ime_enabled && self.settings.ignore.contains(&event.codepoint) {
             return true;
@@ -489,6 +503,12 @@ impl KakiumeContext {
             return out;
         }
         if event.kind == TEXT {
+            self.mode_error = None;
+            if event.modifiers == 0
+                && char::from_u32(event.codepoint).is_some_and(|ch| self.swallow_char(ch))
+            {
+                return self.output(true, commit);
+            }
             if event.modifiers != 0 || !self.ime_enabled {
                 return self.output(false, commit);
             }
@@ -527,9 +547,7 @@ impl KakiumeContext {
                 if captured && p.delivered {
                     let mut e = p.event;
                     e.kind = KEY_DOWN;
-                    if p.repeat.is_some()
-                        && (!self.raw.is_empty() || !self.kana.is_empty() || self.in_conversion())
-                    {
+                    if p.repeat.is_some() && self.composing() {
                         e.kind = KEY_UP;
                         self.keyboard.pressed[index].delivered = false;
                     }
@@ -539,6 +557,30 @@ impl KakiumeContext {
                 }
                 self.sync_neural();
                 return self.finish_output(captured, commit);
+            }
+            if modifier(event.codepoint) == 0 {
+                self.mode_error = None;
+                if self.swallow.is_some() {
+                    let ch = crate::modes::key_char(event.codepoint, event.modifiers);
+                    if ch.is_some_and(|ch| self.swallow_char(ch)) {
+                        // Taken: neither this press nor its release does anything.
+                        self.keyboard.next_id += 1;
+                        self.keyboard.pressed.push(Press {
+                            id: self.keyboard.next_id,
+                            event,
+                            used: true,
+                            claimed: true,
+                            delivered: false,
+                            passed: false,
+                            repeat: None,
+                            stopped: true,
+                            fired: false,
+                            ignored: false,
+                        });
+                        return self.finish_output(true, commit);
+                    }
+                    self.swallow = None;
+                }
             }
             let captured = self.capture(event);
             let ignore = self.ime_enabled && self.settings.ignore.contains(&event.codepoint);
@@ -808,7 +850,11 @@ impl KakiumeContext {
             executed,
             repeat: s.repeat,
             preedit: self.preedit(),
-            raw: config::Chord::tokens_to_string(&self.raw),
+            mode: self.mode.as_ref().map(|mode| mode.name.clone()),
+            raw: self.table_input().map_or_else(
+                || config::Chord::tokens_to_string(&self.raw),
+                |table| table.typed.clone(),
+            ),
             pending: config::Chord::tokens_to_string(
                 &crate::input::render_with_pending(&self.raw, false, &self.settings).1,
             ),
@@ -827,9 +873,30 @@ impl KakiumeContext {
     ) -> Result<(), String> {
         let operations = runtime.call(name, self.snapshot(s, binding, executed))?;
         for op in operations {
+            // A mode typed with a held key ends at the first thing typed without it.
+            if matches!(
+                op,
+                Operation::Default(_)
+                    | Operation::Romaji(_)
+                    | Operation::Insert(_)
+                    | Operation::Press(_)
+            ) && modifier(s.main().event.codepoint) == 0
+            {
+                self.end_held_mode(commit);
+            }
             match op {
                 Operation::Default(None) => self.default_stroke(s, commit),
                 Operation::Default(Some(script)) => self.scripted_stroke(s, script, commit),
+                Operation::DefaultInMode(name) => self.mode_stroke(&name, s, commit),
+                Operation::Romaji(text) if self.table_active() => {
+                    for ch in text.chars() {
+                        if self.table_active() {
+                            self.table_type(ch, commit);
+                        } else if !self.swallow_char(ch) {
+                            commit.push(ch);
+                        }
+                    }
+                }
                 Operation::Romaji(text) => {
                     if self.in_conversion() {
                         commit.push_str(&self.finish());
@@ -887,6 +954,9 @@ impl KakiumeContext {
             if !executed {
                 if binding.is_some() {
                     if !s.repeat || !s.main().claimed {
+                        if modifier(key) == 0 {
+                            self.end_held_mode(commit);
+                        }
                         self.default_stroke(s, commit);
                     }
                 } else {
@@ -912,6 +982,15 @@ impl KakiumeContext {
         success
     }
     pub(super) fn append_output(&mut self, output: &KeyOutput, commit: &mut String) {
+        // Inserted text is not a reading: a table mode writes it as it is.
+        if self.table_active() {
+            if self.table_composing() {
+                commit.push_str(&self.finish());
+            }
+            let KeyOutput::Text(text) = output;
+            commit.push_str(&text.text);
+            return;
+        }
         if self.in_conversion() {
             commit.push_str(&self.finish());
         }
@@ -957,6 +1036,10 @@ impl KakiumeContext {
     // never converted to kanji); the alphabet scripts
     // write the letter itself (upper case with Shift unless `capital` says).
     fn scripted_stroke(&mut self, s: &Stroke, script: Script, commit: &mut String) {
+        if self.table_active() {
+            self.default_stroke(s, commit);
+            return;
+        }
         // Text typed before this key keeps its own script.
         self.flush_typed(None);
         // Other held keys of the stroke (the script's own modifier) write nothing.
@@ -1092,8 +1175,98 @@ impl KakiumeContext {
             self.keyboard.sequence.clear();
         }
     }
+    // `default {mode = "名前"}`: this key is typed in the mode.
+    fn mode_stroke(&mut self, name: &str, s: &Stroke, commit: &mut String) {
+        if !self.mode.as_ref().is_some_and(|mode| mode.name == name) {
+            self.end_held_mode(commit);
+            if self.enter_mode(name, false, commit) {
+                if let Some(mode) = &mut self.mode {
+                    mode.held = true;
+                }
+            }
+        }
+        // As with `default {script = ...}`: the keys held for it write nothing.
+        for p in &s.keys[..s.keys.len() - 1] {
+            if let Some(p) = self.keyboard.press_mut(p.id) {
+                p.claimed = true;
+            }
+        }
+        self.default_stroke(s, commit);
+    }
+    // A key in a table mode: the character it types joins the reading, without the
+    // romaji table, its shiftMode or symbols.tsv.
+    fn table_stroke(&mut self, s: &Stroke, commit: &mut String) {
+        let main = s.main().event;
+        self.flush_sequence();
+        let shortcut = s.mask & (config::CTRL | config::ALT | config::WIN) != 0
+            && !crate::typing_symbol(main.codepoint, s.mask);
+        if shortcut || char::from_u32(main.codepoint).is_none() || modifier(main.codepoint) != 0 {
+            self.forward_stroke(s);
+            return;
+        }
+        for p in &s.keys {
+            if modifier(p.event.codepoint) != 0
+                || self
+                    .keyboard
+                    .press(p.id)
+                    .is_some_and(|p| p.claimed || p.delivered)
+            {
+                continue;
+            }
+            if let Some(press) = self.keyboard.press_mut(p.id) {
+                press.claimed = true;
+            }
+            let ch = s.text.or_else(|| {
+                crate::modes::key_char(p.event.codepoint, p.event.modifiers | s.mask)
+            });
+            match ch {
+                Some(ch) if self.table_active() => {
+                    self.table_type(ch, commit);
+                }
+                // A one-commit mode ended with an earlier key of this stroke.
+                Some(_) if self.ime_enabled => {
+                    self.emit_key(p.event.codepoint, p.event.modifiers, commit);
+                }
+                _ => self.forward_one(p, p.id == s.main().id && !s.repeat),
+            }
+        }
+        self.keyboard.mark_claimed(s);
+    }
+    // Keys already pressed when a reading was committed automatically, and not yet
+    // acted on, can be the start of its rest.
+    pub(crate) fn swallow_held(&mut self) {
+        let held: Vec<(u64, u32, u32)> = self
+            .keyboard
+            .pressed
+            .iter()
+            .filter(|p| {
+                !p.used
+                    && !p.claimed
+                    && !p.passed
+                    && !p.stopped
+                    && !p.fired
+                    && p.repeat.is_none()
+                    && modifier(p.event.codepoint) == 0
+            })
+            .map(|p| (p.id, p.event.codepoint, p.event.modifiers))
+            .collect();
+        for (id, key, mods) in held {
+            if !crate::modes::key_char(key, mods).is_some_and(|ch| self.swallow_char(ch)) {
+                break;
+            }
+            if let Some(p) = self.keyboard.press_mut(id) {
+                p.used = true;
+                p.claimed = true;
+                p.stopped = true;
+            }
+        }
+    }
     fn default_stroke(&mut self, s: &Stroke, commit: &mut String) {
         if self.keyboard.press(s.main().id).is_some_and(|p| p.claimed) {
+            return;
+        }
+        if self.ime_enabled && self.table_active() {
+            self.table_stroke(s, commit);
             return;
         }
         let adjusted;
@@ -1117,6 +1290,10 @@ impl KakiumeContext {
                 if !self.extends_raw(&chord) {
                     if self.in_conversion() {
                         commit.push_str(&self.finish());
+                        if !self.ime_enabled {
+                            self.forward_stroke(s);
+                            return;
+                        }
                     }
                     self.kana
                         .extend(crate::input::render_input(&self.raw, true, &self.settings));

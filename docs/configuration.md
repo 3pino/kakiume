@@ -1,6 +1,6 @@
 # 設定ファイル
 
-最終更新: v0.11.15
+最終更新: v0.11.16
 
 Windows・Linux ともに、起動時にユーザーのホームディレクトリにある `~/.3pino-works/kakiume/settings.jsonc` を読み込む。Windows の `~` は `%USERPROFILE%`、Linux では `$HOME`。同じ設定ファイル一式を両環境へコピーして利用できる。変更の反映方法は OS で異なる（下記「Windows と Linux の違い」）。
 
@@ -51,6 +51,10 @@ Linux で fcitx5 を再起動する方法は環境による。
 `modifiers_policy` は、Ctrl・Alt・Win・Shift の扱い（`"hold"` が既定、`"pass"`）。`"pass"` は、押した時点で修飾キーをアプリへ渡し、bindings に無い Ctrl・Alt・Win 付きのキー（Ctrl+W など）をそのままアプリへ渡す。詳しくは [keyevent.md](keyevent.md)。
 
 仕様・操作関数・配送・リピート・制限は **[keyevent.md](keyevent.md)** を参照。標準は [`examples/keyevent.lua`](../examples/keyevent.lua)、モードの例は [`examples/macros2.lua`](../examples/macros2.lua)。
+
+## 辞書のモード
+
+`special-characters/` の表や、`modes` に指定した辞書のみで変換するモードです。書き方は **[modes.md](modes.md)** を参照してください。
 
 ## 同時押しレイアウト（メジロ式）
 

@@ -1,0 +1,559 @@
+//! Dictionary modes through the public key handling, with real settings files.
+use super::*;
+use std::ffi::{CStr, CString};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+const BINDINGS: &str = "input\tCtrl>Semicolon\tmode_once:greek_math
+imeoff\tCtrl>Semicolon\tmode_once:greek_math
+input\tCtrl>Quote\tmode:math
+imeoff\tCtrl>Quote\tmode:math
+conversion\tCtrl>Quote\tmode:math
+input\tCtrl>Comma\tmode:medical
+conversion\tCtrl>Comma\tmode:medical
+input\tCtrl>Period\tmode_off
+input\tCtrl>Slash\tmode:greek_math
+";
+const SEMICOLON: u32 = b';' as u32;
+const QUOTE: u32 = b'\'' as u32;
+const COMMA: u32 = b',' as u32;
+const PERIOD: u32 = b'.' as u32;
+const SLASH: u32 = b'/' as u32;
+
+struct Folder(PathBuf);
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+impl Folder {
+    /// A settings folder with the bundled tables and the standard assignments plus `BINDINGS`.
+    /// `extra` is more members of settings.jsonc.
+    fn new(extra: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "kakiume-modes-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(dir.join(MODE_TABLE_DIR)).unwrap();
+        let folder = Self(dir);
+        for (name, text) in default_mode_tables() {
+            folder.write(&format!("{MODE_TABLE_DIR}/{name}.tsv"), text);
+        }
+        folder.write("romaji.tsv", include_str!("../../examples/romaji.tsv"));
+        folder.write(
+            "bindings.tsv",
+            &format!("{}{BINDINGS}", include_str!("../../examples/bindings.tsv")),
+        );
+        folder.write("keyevent.lua", "function keyevent() default() end");
+        folder.settings(extra);
+        folder
+    }
+    fn write(&self, name: &str, text: &str) {
+        fs::write(self.0.join(name), text).unwrap();
+    }
+    fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.0.join(name)).unwrap_or_default()
+    }
+    fn settings(&self, extra: &str) {
+        self.write(
+            "settings.jsonc",
+            &format!(
+                "{{\"romaji\": \"romaji.tsv\", \"bindings\": \"bindings.tsv\", \"keyevent\": \"keyevent.lua\", \
+                 \"learning\": {{}}{extra}}}"
+            ),
+        );
+    }
+    fn open(&self) -> KakiumeContext {
+        let settings = config::load(&self.0.join("settings.jsonc"), true).unwrap();
+        KakiumeContext::with_settings(Arc::new(settings))
+    }
+    /// The same, with Japanese input off.
+    fn open_off(&self) -> KakiumeContext {
+        let mut context = self.open();
+        context.set_ime_enabled(false);
+        context
+    }
+}
+
+#[derive(Default)]
+struct Typed {
+    consumed: bool,
+    commit: String,
+    preedit: String,
+    candidates: Vec<String>,
+    selected: usize,
+}
+impl Typed {
+    fn add(&mut self, out: Output) {
+        self.consumed |= out.consumed;
+        self.commit.push_str(&out.commit);
+        self.preedit = out.preedit;
+        self.candidates = out.candidates;
+        self.selected = out.selected;
+    }
+}
+
+fn event(c: &mut KakiumeContext, kind: u32, key: u32, modifiers: u32) -> Output {
+    c.handle(&KakiumeKeyEvent {
+        kind,
+        codepoint: key,
+        modifiers,
+    })
+}
+fn tap(c: &mut KakiumeContext, key: u32, modifiers: u32) -> Typed {
+    let mut typed = Typed::default();
+    typed.add(event(c, KEY_DOWN, key, modifiers));
+    typed.add(event(c, KEY_UP, key, modifiers));
+    typed
+}
+fn key_of(ch: char) -> (u32, u32) {
+    if ch.is_ascii_alphabetic() {
+        let shift = if ch.is_ascii_uppercase() {
+            config::SHIFT
+        } else {
+            0
+        };
+        (u32::from(ch.to_ascii_uppercase()), shift)
+    } else {
+        let shift = if "<>!?=".contains(ch) {
+            config::SHIFT
+        } else {
+            0
+        };
+        (u32::from(ch), shift)
+    }
+}
+fn type_keys(c: &mut KakiumeContext, text: &str) -> Typed {
+    let mut typed = Typed::default();
+    for ch in text.chars() {
+        let (key, modifiers) = key_of(ch);
+        let next = tap(c, key, modifiers);
+        typed.consumed |= next.consumed;
+        typed.commit.push_str(&next.commit);
+        typed.preedit = next.preedit;
+        typed.candidates = next.candidates;
+        typed.selected = next.selected;
+    }
+    typed
+}
+fn enter(c: &mut KakiumeContext) -> Typed {
+    tap(c, config::ENTER_KEY, 0)
+}
+fn space(c: &mut KakiumeContext) -> Typed {
+    tap(c, u32::from(b' '), 0)
+}
+fn chord(c: &mut KakiumeContext, key: u32) -> Typed {
+    tap(c, key, config::CTRL)
+}
+fn label(c: &KakiumeContext) -> String {
+    unsafe { CStr::from_ptr(kakiume_mode_label(c)) }
+        .to_str()
+        .unwrap()
+        .to_owned()
+}
+fn current(c: &KakiumeContext) -> String {
+    unsafe { CStr::from_ptr(kakiume_current_mode(c)) }
+        .to_str()
+        .unwrap()
+        .to_owned()
+}
+fn indicator(c: &KakiumeContext) -> bool {
+    unsafe { kakiume_ime_enabled(c) != 0 }
+}
+
+#[test]
+fn modes_without_an_assignment_change_nothing() {
+    let folder = Folder::new("");
+    folder.write("bindings.tsv", include_str!("../../examples/bindings.tsv"));
+    let mut with_modes = folder.open();
+    fs::remove_dir_all(folder.0.join(MODE_TABLE_DIR)).unwrap();
+    let mut without = folder.open();
+    let typed = type_keys(&mut with_modes, "alpha");
+    assert_eq!(typed.preedit, type_keys(&mut without, "alpha").preedit);
+    assert!(!typed.preedit.is_empty());
+    for c in [&with_modes, &without] {
+        assert_eq!((label(c).as_str(), current(c).as_str()), ("", ""));
+    }
+    let first = enter(&mut with_modes);
+    let second = enter(&mut without);
+    assert_eq!(first.commit, second.commit);
+    assert!(!first.commit.is_empty());
+    for c in [&mut with_modes, &mut without] {
+        let typed = chord(c, SEMICOLON);
+        assert_eq!((typed.commit.as_str(), label(c).as_str()), ("", ""));
+    }
+}
+
+// Example 1: from direct input, one α.
+#[test]
+fn a_one_commit_mode_from_direct_input() {
+    let folder = Folder::new("");
+    let mut c = folder.open_off();
+    let typed = chord(&mut c, SEMICOLON);
+    assert!(typed.consumed);
+    assert_eq!(label(&c), "greek_math");
+    assert!(!indicator(&c));
+    let typed = type_keys(&mut c, "al");
+    assert!(typed.consumed);
+    assert_eq!(typed.preedit, "al");
+    assert_eq!(typed.candidates, ["α  alpha"]);
+    assert_eq!(typed.selected, 1, "nothing is chosen yet");
+    let typed = type_keys(&mut c, "pha");
+    assert_eq!(typed.preedit, "α");
+    assert!(typed.candidates.is_empty());
+    let typed = enter(&mut c);
+    assert_eq!(typed.commit, "α");
+    assert_eq!(typed.preedit, "");
+    assert_eq!(label(&c), "");
+    assert!(!indicator(&c));
+    assert!(!type_keys(&mut c, "a").consumed, "direct input again");
+}
+
+#[test]
+fn auto_commit_takes_the_rest_of_the_reading() {
+    let folder = Folder::new(", \"mode_options\": {\"auto_commit\": true}");
+    // From direct input: the mode ends at once, and the rest must not reach the application.
+    let mut c = folder.open_off();
+    chord(&mut c, SEMICOLON);
+    let typed = type_keys(&mut c, "al");
+    assert_eq!((typed.commit.as_str(), typed.preedit.as_str()), ("α", ""));
+    assert_eq!(label(&c), "");
+    for ch in "pha".chars() {
+        let (key, modifiers) = key_of(ch);
+        assert_ne!(
+            unsafe {
+                kakiume_would_consume(
+                    &c,
+                    &KakiumeKeyEvent {
+                        kind: KEY_DOWN,
+                        codepoint: key,
+                        modifiers,
+                    },
+                )
+            },
+            0
+        );
+        let typed = tap(&mut c, key, modifiers);
+        assert!(typed.consumed, "{ch}");
+        assert_eq!((typed.commit.as_str(), typed.preedit.as_str()), ("", ""));
+    }
+    assert!(!type_keys(&mut c, "a").consumed, "nothing left to take");
+
+    // With Japanese input on: a different key ends the rest and is typed normally.
+    let mut c = folder.open();
+    chord(&mut c, SLASH);
+    assert_eq!(type_keys(&mut c, "al").commit, "α");
+    assert_eq!(type_keys(&mut c, "ph").preedit, "");
+    let typed = type_keys(&mut c, "be");
+    assert_eq!(typed.commit, "β", "`b` is not the rest: a new reading starts");
+    chord(&mut c, SLASH);
+    assert_eq!(label(&c), "");
+    // Enter is not part of a reading, so it ends the rest.
+    chord(&mut c, SLASH);
+    assert_eq!(type_keys(&mut c, "al").commit, "α");
+    enter(&mut c);
+    assert_eq!(type_keys(&mut c, "p").preedit, "p");
+}
+
+#[test]
+fn keys_already_held_at_the_auto_commit_belong_to_the_rest() {
+    let folder = Folder::new(", \"mode_options\": {\"auto_commit\": true}");
+    let mut c = folder.open_off();
+    chord(&mut c, SEMICOLON);
+    let mut typed = tap(&mut c, b'A' as u32, 0);
+    // Rolled over: `p` goes down before `l` comes up.
+    typed.add(event(&mut c, KEY_DOWN, b'L' as u32, 0));
+    typed.add(event(&mut c, KEY_DOWN, b'P' as u32, 0));
+    typed.add(event(&mut c, KEY_UP, b'L' as u32, 0));
+    assert_eq!(typed.commit, "α");
+    let after = event(&mut c, KEY_UP, b'P' as u32, 0);
+    assert_eq!((after.commit.as_str(), after.preedit.as_str()), ("", ""));
+    assert!(c.keyboard.forward.is_empty(), "nothing is replayed");
+    assert!(type_keys(&mut c, "ha").commit.is_empty());
+}
+
+#[test]
+fn the_case_setting_narrows_the_candidates() {
+    for (case, lower, upper) in [
+        ("ignore", vec!["α", "Α"], vec!["α", "Α"]),
+        ("upper", vec!["α", "Α"], vec!["Α"]),
+        ("exact", vec!["α"], vec!["Α"]),
+    ] {
+        let folder = Folder::new(&format!(", \"mode_options\": {{\"case\": \"{case}\"}}"));
+        for (reading, expected) in [("alpha", lower), ("Alpha", upper)] {
+            let mut c = folder.open();
+            chord(&mut c, SLASH);
+            type_keys(&mut c, reading);
+            space(&mut c);
+            let listed: Vec<String> = c
+                .table_view()
+                .unwrap()
+                .0
+                .iter()
+                .map(|entry| entry.split("  ").next().unwrap().to_owned())
+                .collect();
+            let mut expected: Vec<String> = expected.iter().map(|s| s.to_string()).collect();
+            expected.push(reading.into());
+            assert_eq!(listed, expected, "{case} {reading}");
+        }
+    }
+}
+
+#[test]
+fn a_mode_can_have_its_own_options() {
+    let folder = Folder::new(
+        ", \"mode_options\": {\"auto_commit\": true, \"case\": \"ignore\"}, \
+         \"modes\": {\"greek_math\": {\"auto_commit\": false, \"case\": \"exact\"}}",
+    );
+    let mut c = folder.open();
+    chord(&mut c, SLASH);
+    let typed = type_keys(&mut c, "al");
+    assert_eq!((typed.commit.as_str(), typed.preedit.as_str()), ("", "al"));
+    assert_eq!(typed.candidates, ["α  alpha"]);
+    // Entering another mode commits what is shown.
+    assert_eq!(chord(&mut c, QUOTE).commit, "al");
+    let typed = type_keys(&mut c, "SU");
+    assert_eq!((typed.commit.as_str(), typed.preedit.as_str()), ("", "SU"));
+    assert_eq!(type_keys(&mut c, "M").commit, "∑");
+}
+
+// Example 2: a mode that stays on.
+#[test]
+fn a_mode_stays_until_it_is_left() {
+    let folder = Folder::new("");
+    let mut c = folder.open();
+    chord(&mut c, QUOTE);
+    assert_eq!((label(&c).as_str(), current(&c).as_str()), ("math", "math"));
+    assert_eq!(type_keys(&mut c, "sum").preedit, "∑");
+    assert_eq!(enter(&mut c).commit, "∑");
+    assert_eq!(type_keys(&mut c, "->").preedit, "→");
+    assert_eq!(enter(&mut c).commit, "→");
+    assert_eq!(type_keys(&mut c, "int").preedit, "∫");
+    let typed = space(&mut c);
+    assert_eq!((typed.preedit.as_str(), typed.selected), ("∫", 0));
+    assert_eq!(typed.candidates, ["∫  int", "int"]);
+    assert_eq!(enter(&mut c).commit, "∫");
+    assert_eq!(label(&c), "math");
+    chord(&mut c, QUOTE);
+    assert_eq!(label(&c), "");
+    assert_eq!(type_keys(&mut c, "a").preedit, "あ");
+}
+
+#[test]
+fn choosing_from_the_list() {
+    let folder = Folder::new("");
+    let mut c = folder.open();
+    chord(&mut c, QUOTE);
+    let typed = type_keys(&mut c, "su");
+    assert_eq!(typed.preedit, "su");
+    assert_eq!(typed.candidates[..3], ["∑  sum", "⊂  subset", "⊆  subseteq"]);
+    let typed = space(&mut c);
+    assert_eq!((typed.preedit.as_str(), typed.selected), ("∑", 0));
+    let typed = space(&mut c);
+    assert_eq!((typed.preedit.as_str(), typed.selected), ("⊂", 1));
+    let typed = tap(&mut c, config::UP_KEY, 0);
+    assert_eq!(typed.preedit, "∑");
+    // The last entry is the reading as typed.
+    let typed = tap(&mut c, config::UP_KEY, 0);
+    assert_eq!(typed.preedit, "su");
+    let typed = tap(&mut c, config::ESCAPE_KEY, 0);
+    assert_eq!(typed.preedit, "su");
+    assert_eq!(typed.selected, typed.candidates.len());
+    space(&mut c);
+    space(&mut c);
+    // The next character commits the choice.
+    let typed = type_keys(&mut c, "i");
+    assert_eq!((typed.commit.as_str(), typed.preedit.as_str()), ("⊂", "i"));
+    let typed = tap(&mut c, config::BACKSPACE_KEY, 0);
+    assert_eq!(typed.preedit, "");
+    assert!(typed.consumed);
+    // A character no reading starts with goes in as it is.
+    let typed = type_keys(&mut c, "7");
+    assert_eq!((typed.commit.as_str(), typed.preedit.as_str()), ("7", ""));
+    assert_eq!(space(&mut c).commit, " ");
+    // Escape clears the reading.
+    type_keys(&mut c, "su");
+    let typed = tap(&mut c, config::ESCAPE_KEY, 0);
+    assert_eq!((typed.preedit.as_str(), typed.commit.as_str()), ("", ""));
+}
+
+#[test]
+fn leaving_a_mode() {
+    let folder = Folder::new("");
+    let mut c = folder.open();
+    // Not in a mode: mode_off does nothing.
+    let typed = chord(&mut c, PERIOD);
+    assert_eq!((typed.commit.as_str(), label(&c).as_str()), ("", ""));
+    // Entering commits what was typed.
+    type_keys(&mut c, "a");
+    assert_eq!(chord(&mut c, QUOTE).commit, "あ");
+    type_keys(&mut c, "sum");
+    let typed = chord(&mut c, PERIOD);
+    assert_eq!((typed.commit.as_str(), label(&c).as_str()), ("∑", ""));
+    // Another mode replaces this one, committing.
+    chord(&mut c, QUOTE);
+    type_keys(&mut c, "sum");
+    assert_eq!(chord(&mut c, SLASH).commit, "∑");
+    assert_eq!(label(&c), "greek_math");
+    // ime_off discards and ends the mode.
+    type_keys(&mut c, "alpha");
+    let typed = tap(&mut c, config::MUHENKAN_KEY, 0);
+    assert_eq!((typed.commit.as_str(), typed.preedit.as_str()), ("", ""));
+    assert_eq!(label(&c), "");
+    assert!(!indicator(&c));
+    // A one-commit mode with nothing typed ends with delete_all.
+    let mut c = folder.open();
+    chord(&mut c, SEMICOLON);
+    let typed = tap(&mut c, config::ESCAPE_KEY, 0);
+    assert!(typed.consumed);
+    assert_eq!(label(&c), "");
+    // Pressing the same key again leaves.
+    chord(&mut c, SEMICOLON);
+    chord(&mut c, SEMICOLON);
+    assert_eq!(label(&c), "");
+}
+
+#[test]
+fn a_missing_table_leaves_input_as_it_was() {
+    let folder = Folder::new("");
+    fs::remove_file(folder.0.join(MODE_TABLE_DIR).join("math.tsv")).unwrap();
+    let mut c = folder.open();
+    type_keys(&mut c, "a");
+    let typed = chord(&mut c, QUOTE);
+    assert_eq!((typed.commit.as_str(), typed.preedit.as_str()), ("", "あ"));
+    assert_eq!(label(&c), "モード「math」の辞書がありません");
+    assert_eq!(current(&c), "");
+    assert_eq!(type_keys(&mut c, "i").preedit, "あい");
+    assert_eq!(label(&c), "");
+}
+
+#[test]
+fn edits_apply_when_the_mode_is_entered_again() {
+    let folder = Folder::new("");
+    let mut c = folder.open();
+    chord(&mut c, QUOTE);
+    assert_eq!(type_keys(&mut c, "sx").preedit, "sx");
+    chord(&mut c, QUOTE);
+    folder.write("special-characters/math.tsv", "zz\tℤ\n");
+    folder.settings(", \"mode_options\": {\"auto_commit\": true}");
+    chord(&mut c, QUOTE);
+    assert_eq!(type_keys(&mut c, "z").commit, "ℤ");
+}
+
+#[test]
+fn the_most_used_candidate_comes_first() {
+    let folder = Folder::new("");
+    let mut c = folder.open();
+    chord(&mut c, QUOTE);
+    let mut other = folder.open();
+    type_keys(&mut c, "su");
+    space(&mut c);
+    space(&mut c);
+    assert_eq!(enter(&mut c).commit, "⊂");
+    assert_eq!(type_keys(&mut c, "su").candidates[0], "⊂  subset");
+    tap(&mut c, config::ESCAPE_KEY, 0);
+    // Another process (here another context) sees it when it enters the mode.
+    chord(&mut other, QUOTE);
+    assert_eq!(type_keys(&mut other, "su").candidates[0], "⊂  subset");
+    // An exact match still comes before a longer, more used reading.
+    let log = folder.read("mode_learning.tsv");
+    assert_eq!(log.lines().count(), 2, "{log}");
+    assert!(log.lines().nth(1).unwrap().contains("\tmath\tsubset\t⊂"), "{log}");
+    assert!(!folder.read("learning.tsv").contains('⊂'));
+    // Nothing is recorded from a password field.
+    c.sensitive = true;
+    type_keys(&mut c, "sum");
+    enter(&mut c);
+    assert_eq!(folder.read("mode_learning.tsv").lines().count(), 2);
+}
+
+#[test]
+fn keyevent_lua_sees_and_enters_modes() {
+    let folder = Folder::new("");
+    folder.write(
+        "keyevent.lua",
+        "function keyevent()
+           if key == 'Q' then insert {text = tostring(mode_name)}
+           elseif key == 'Z' then command('mode:math')
+           elseif modifiers.Space then default {mode = 'greek_math'}
+           else default() end
+         end",
+    );
+    let mut c = folder.open();
+    assert_eq!(type_keys(&mut c, "q").preedit, "nil");
+    assert_eq!(type_keys(&mut c, "z").commit, "nil");
+    assert_eq!(label(&c), "math");
+    assert_eq!(type_keys(&mut c, "q").commit, "math");
+    type_keys(&mut c, "z");
+    assert_eq!(label(&c), "");
+    // Held Space: the keys are typed in greek_math until a key without it.
+    event(&mut c, KEY_DOWN, u32::from(b' '), 0);
+    let typed = type_keys(&mut c, "alpha");
+    assert_eq!(typed.preedit, "α");
+    assert_eq!(label(&c), "greek_math");
+    assert_eq!(current(&c), "");
+    let released = event(&mut c, KEY_UP, u32::from(b' '), 0);
+    assert_eq!(released.commit, "");
+    let typed = type_keys(&mut c, "a");
+    assert_eq!((typed.commit.as_str(), typed.preedit.as_str()), ("α", "あ"));
+    assert_eq!(label(&c), "");
+}
+
+#[test]
+fn a_context_hands_its_mode_to_another() {
+    let folder = Folder::new("");
+    let mut c = folder.open();
+    chord(&mut c, QUOTE);
+    let name = CString::new(current(&c)).unwrap();
+    let mut next = folder.open_off();
+    assert_eq!(unsafe { kakiume_set_mode(&mut next, name.as_ptr()) }, 1);
+    assert_eq!(label(&next), "math");
+    assert!(!indicator(&next), "off stays off");
+    assert_eq!(type_keys(&mut next, "sum").preedit, "∑");
+    enter(&mut next);
+    assert_eq!(unsafe { kakiume_set_mode(&mut next, c"".as_ptr()) }, 1);
+    assert_eq!(label(&next), "");
+    // A one-commit mode is not handed over and ends when the field is left.
+    let mut c = folder.open();
+    chord(&mut c, SEMICOLON);
+    assert_eq!(current(&c), "");
+    unsafe { kakiume_suspend(&mut c) };
+    assert_eq!(label(&c), "");
+}
+
+#[test]
+fn a_dictionary_of_kana_readings_converts_with_that_dictionary_alone() {
+    let folder = Folder::new(", \"modes\": {\"medical\": {\"files\": [\"medical.tsv\"]}}");
+    folder.write(
+        "medical.tsv",
+        "しんきんこうそく\t心筋梗塞\nしんきんこうそく\t心筋硬塞\n",
+    );
+    let mut c = folder.open();
+    chord(&mut c, COMMA);
+    assert_eq!(label(&c), "medical");
+    let typed = type_keys(&mut c, "sinkinkousoku");
+    assert_eq!(typed.preedit.chars().count(), 8, "kana until converted: {}", typed.preedit);
+    settle_conversion(&mut c);
+    assert_eq!(c.preedit(), "心筋梗塞");
+    space(&mut c);
+    settle_conversion(&mut c);
+    assert_eq!(c.preedit(), "心筋梗塞");
+    let typed = space(&mut c);
+    assert_eq!(typed.preedit, "心筋硬塞");
+    assert_eq!(enter(&mut c).commit, "心筋硬塞");
+    assert_eq!(label(&c), "medical");
+    // The choice comes first from now on, and normal learning is untouched.
+    type_keys(&mut c, "sinkinkousoku");
+    settle_conversion(&mut c);
+    assert_eq!(c.preedit(), "心筋硬塞");
+    assert_eq!(enter(&mut c).commit, "心筋硬塞");
+    assert!(!folder.read("learning.tsv").contains("心筋"));
+    assert!(folder
+        .read("mode_learning.tsv")
+        .contains("\tmedical\tしんきんこうそく\t心筋硬塞"));
+    chord(&mut c, COMMA);
+    assert_eq!(label(&c), "");
+}

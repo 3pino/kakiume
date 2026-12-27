@@ -1,6 +1,6 @@
 # Kakiume（書埋）
 
-最終更新: v0.11.15
+最終更新: v0.11.16
 
 日本語の入力メソッド（IME）。Windows（TSF）と Linux（fcitx5）で、同じ設定ファイル・同じ変換で動きます。
 変換は、辞書と、ローカルで動く言語モデル（[zenz](docs/zenz.md)）。入力をネットワークへ送ることはありません。
@@ -9,6 +9,7 @@
 ## Features
 
 - **拡張できる**: 文字変換表（[romaji.tsv](docs/romaji.md)）・記号（[symbols.tsv](docs/symbols.md)）・キー操作（[Lua のキー制御](docs/keyevent.md)）を、自分で書けます。[メジロ式](docs/mejiro.md)のような同時押しの入力も、Lua の設定で使えます
+- **辞書のモード**: [ギリシャ文字や記号の表、専門用語の辞書](docs/modes.md)のみで変換する状態に、決めたキーで切り替えられます
 - **両方の OS で同じ設定**: `~/.3pino-works/kakiume/settings.jsonc`（[設定ファイル](docs/configuration.md)）を、そのままコピーして使えます
 - **ライブ変換**: 打ちながら変換し、文脈から候補を選びます（[zenz とライブ変換](docs/zenz.md)）
 
@@ -32,7 +33,7 @@
 
 ## 文書
 
-- 設定: [設定ファイル](docs/configuration.md)・[キー名](docs/key-names.md)・[文字変換表](docs/romaji.md)・[記号入力](docs/symbols.md)・[Lua のキー制御](docs/keyevent.md)・[メジロ式](docs/mejiro.md)・[zenz とライブ変換](docs/zenz.md)
+- 設定: [設定ファイル](docs/configuration.md)・[キー名](docs/key-names.md)・[文字変換表](docs/romaji.md)・[記号入力](docs/symbols.md)・[辞書のモード](docs/modes.md)・[Lua のキー制御](docs/keyevent.md)・[メジロ式](docs/mejiro.md)・[zenz とライブ変換](docs/zenz.md)
 - OS ごと: [Windows（TSF）](docs/windows.md)・[fcitx5](docs/fcitx5.md)・[入力のトレース](docs/debugging.md)
 - [Kakiume ツール](docs/tool.md)
 - 開発・リリース: [CONTRIBUTING.md](CONTRIBUTING.md)

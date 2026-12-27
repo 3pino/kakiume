@@ -49,10 +49,18 @@ int main() {
     stdfs::create_directories(tmp);
     // Isolated user environment: dictionary-only conversion so results are deterministic.
     write(tmp / "home/.3pino-works/kakiume/settings.jsonc",
-          "{\"romaji\": \"romaji.tsv\", \"final\": \"final.tsv\", \"dictionaries\": [{\"format\": \"mecab-ipadic\", \"path\": \"" + (root / "examples/ipadic-mini").string() +
+          "{\"romaji\": \"romaji.tsv\", \"final\": \"final.tsv\", \"bindings\": \"bindings.tsv\", "
+          "\"dictionaries\": [{\"format\": \"mecab-ipadic\", \"path\": \"" + (root / "examples/ipadic-mini").string() +
           "\"}], \"conversion\": {\"backend\": \"dictionary\"}}");
     stdfs::copy_file(root / "examples/romaji.tsv", tmp / "home/.3pino-works/kakiume/romaji.tsv");
     stdfs::copy_file(root / "examples/final.tsv", tmp / "home/.3pino-works/kakiume/final.tsv");
+    // The standard assignments plus two dictionary modes with the bundled tables.
+    stdfs::copy_file(root / "examples/bindings.tsv", tmp / "home/.3pino-works/kakiume/bindings.tsv");
+    std::ofstream(tmp / "home/.3pino-works/kakiume/bindings.tsv", std::ios::app)
+        << "input\tCtrl>Quote\tmode:math\nimeoff\tCtrl>Semicolon\tmode_once:greek_math\n";
+    stdfs::create_directories(tmp / "home/.3pino-works/kakiume/special-characters");
+    for (const char* name : {"math.tsv", "greek_math.tsv"})
+        stdfs::copy_file(root / "examples/special-characters" / name, tmp / "home/.3pino-works/kakiume/special-characters" / name);
     for (const char* name : {"testfrontend"})
         write(tmp / "data/addon" / (std::string(name) + ".conf"),
               "[Addon]\nName=" + std::string(name) + "\nType=SharedLibrary\nLibrary=lib" + name + "\nCategory=Frontend\n");
@@ -117,6 +125,16 @@ int main() {
         return out;
     };
     auto contains = [](const std::vector<std::string>& v, const std::string& s) { for (auto& x : v) if (x == s) return true; return false; };
+    // Ctrl and a key, with the Ctrl key's own press and release.
+    auto ctrl_tap = [&](KeySym sym, int code) {
+        KeyEvent e1(ic, Key(FcitxKey_Control_L, KeyStates(), 37), false); ic->keyEvent(e1);
+        KeyEvent e2(ic, Key(sym, KeyStates(KeyState::Ctrl), code), false); ic->keyEvent(e2);
+        const bool consumed = e2.filtered();
+        KeyEvent e3(ic, Key(sym, KeyStates(KeyState::Ctrl), code), true); ic->keyEvent(e3);
+        KeyEvent e4(ic, Key(FcitxKey_Control_L, KeyStates(KeyState::Ctrl), 37), true); ic->keyEvent(e4);
+        return consumed;
+    };
+    auto aux = [&] { return ic->inputPanel().auxUp().toString(); };
 
     // Steps run one per timer tick so the instance can deliver events (and our poll timer) in between.
     int step = 0, waited = 0;
@@ -200,6 +218,47 @@ int main() {
             return true;
         },
         [&] { ic->focusOut(); CHECK(preedit().empty()); return true; },
+        // A dictionary mode: its name stays beside the caret and survives a fresh core.
+        [&] {
+            ic->focusIn();
+            tap("Henkan_Mode");
+            CHECK(ctrl_tap(FcitxKey_apostrophe, 48));
+            CHECK(aux() == "math");
+            type("su");
+            CHECK(preedit() == "su");
+            CHECK(contains(candidates(), "∑  sum"));
+            type("m");
+            CHECK(preedit() == "∑");
+            const auto commits = g_commits.size();
+            CHECK(tap("Return"));
+            CHECK(g_commits.size() == commits + 1 && g_commits.back() == "∑");
+            CHECK(aux() == "math");
+            // A reset while composing discards the core; the mode comes with the new one.
+            type("su");
+            ic->reset();
+            CHECK(preedit().empty());
+            CHECK(aux() == "math");
+            type("sum");
+            CHECK(preedit() == "∑");
+            CHECK(tap("Return"));
+            CHECK(ctrl_tap(FcitxKey_apostrophe, 48));
+            CHECK(aux().empty());
+            return true;
+        },
+        // From direct input, a one-commit mode takes one character and leaves the indicator alone.
+        [&] {
+            tap("Muhenkan");
+            CHECK(ctrl_tap(FcitxKey_semicolon, 47));
+            CHECK(aux() == "greek_math");
+            CHECK(instance.inputMethodIcon(ic) == "fcitx_kakiume_direct");
+            type("alpha");
+            CHECK(preedit() == "α");
+            CHECK(tap("Return"));
+            CHECK(g_commits.back() == "α");
+            CHECK(aux().empty());
+            CHECK(reaches_host("a"));
+            return true;
+        },
     };
     if (real) {
         // Live conversion arrives asynchronously via kakiume_poll; the preedit must turn into kanji

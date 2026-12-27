@@ -12,6 +12,7 @@ const DOCS: &[(&str, &str)] = &[
         include_str!("../../docs/configuration.md"),
     ),
     ("keyevent.md", include_str!("../../docs/keyevent.md")),
+    ("modes.md", include_str!("../../docs/modes.md")),
     ("romaji.md", include_str!("../../docs/romaji.md")),
     ("symbols.md", include_str!("../../docs/symbols.md")),
     ("key-names.md", include_str!("../../docs/key-names.md")),
@@ -217,6 +218,21 @@ fn final_fences_in_docs_load_as_end_of_input_tables() {
             let settings = config::load(&fixture.0.join("settings.jsonc"), false)
                 .unwrap_or_else(|error| panic!("{name}: {error}\n{source}"));
             assert!(settings.romaji_rule("n").is_some());
+            count += 1;
+        }
+    }
+    assert!(count >= 1);
+}
+
+// The ```mode fences are mode tables: every line is a row or a comment.
+#[test]
+fn mode_fences_in_docs_are_mode_tables() {
+    let mut count = 0;
+    for (name, document) in DOCS {
+        for rest in document.split("```mode\n").skip(1) {
+            let source = rest.split("```").next().unwrap();
+            let (rows, bad) = parse_mode_table(source);
+            assert!(!rows.is_empty() && bad.is_empty(), "{name}: {source}");
             count += 1;
         }
     }

@@ -5,6 +5,9 @@ describe('bindings', () => {
   it('names the commands in Japanese and keeps unknown ones as they are', () => {
     expect(commandLabel('convert')).toBe('変換を開始 (convert)');
     expect(commandLabel('something_new')).toBe('something_new');
+    expect(commandLabel('mode:math')).toBe('モード「math」 (mode:math)');
+    expect(commandLabel('mode_once:greek_math')).toBe('1 回のモード「greek_math」 (mode_once:greek_math)');
+    expect(commandLabel('mode_off')).toBe('モードの終了 (mode_off)');
   });
 
   it('lists the three contexts the core knows', () => {

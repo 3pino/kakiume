@@ -10,6 +10,7 @@ mod conversion;
 mod data_folder;
 mod diag;
 mod ime;
+mod modes;
 mod options;
 mod romaji;
 mod symbols;
@@ -182,6 +183,13 @@ fn main() {
             bindings::bindings_tables,
             bindings::bindings_select,
             bindings::bindings_enable,
+            modes::modes_load,
+            modes::modes_stamp,
+            modes::modes_check,
+            modes::modes_save,
+            modes::modes_bundled,
+            modes::modes_files,
+            modes::modes_open,
             conversion::conversion_load,
             conversion::conversion_save,
             conversion::conversion_install_mozc,

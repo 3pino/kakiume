@@ -1,6 +1,6 @@
 # Lua によるキー制御
 
-最終更新: v0.11.15
+最終更新: v0.11.16
 
 通常の文字変換表は `romaji.tsv`、キーの割り当て（bindings）は `bindings.tsv`、キー制御は `keyevent` スクリプトに分離する。
 
@@ -80,7 +80,7 @@ conversion	Shift>Right	segment_longer
 - Lua のスクリプトには `bindings = {...}` を書けない。グローバルの `bindings` があるスクリプトは、「`bindings.tsv` へ移してほしい」というエラーになる。`bindings.tsv` の例: [mejiro-bindings.tsv](../examples/mejiro-bindings.tsv)。
 
 - 同時押しは `+` で順不同、`>` で段階順を指定する。キー数に上限はない（同じキーは重複できない）。解放時に主キーと修飾キーを正確に照合する。A↓B↓A↑B↑は単押し2回、A↓B↓B↑A↑はA修飾のB。修飾付き入力に単独バインドを無条件適用しない。記号は現在の配列に従い、キー名は [key-names.md](key-names.md) を参照。
-- `context` は `input`（入力中）、`conversion`（文節編集中）、`imeoff`（IMEオフ）。`command` は `convert`、`candidate_next`、`candidate_prev`、`segment_shorter`、`segment_longer`、`focus_prev`、`focus_next`、`delete_char`、`delete_all`、`ime_off`、`ime_on`、`katakana`、`hiragana`、`half_katakana`、`alphabet`、`half_alphabet`、`commit`、`cancel`、`forget_candidate`、`forget_last`、`register_word`。キー名は [key-names.md](key-names.md) の名前に加え、`Enter`、`Backspace`、`Escape`、`Up`、`Down`、`Left`、`Right`、`Henkan`、`Muhenkan`、`Zenhan` を指定できる。異なるキー表記が同一コンテキストの同じ組み合わせへ正規化されるとエラー。bindings はローマ字表・`keyevent()` より常に優先する。入力が空等でコマンドを適用できない場合は `default()` へ戻す。配送切り替えの `modifiers_pass` / `modifiers_hold` も利用できる。
+- `context` は `input`（入力中）、`conversion`（文節編集中）、`imeoff`（IMEオフ）。`command` は `convert`、`candidate_next`、`candidate_prev`、`segment_shorter`、`segment_longer`、`focus_prev`、`focus_next`、`delete_char`、`delete_all`、`ime_off`、`ime_on`、`katakana`、`hiragana`、`half_katakana`、`alphabet`、`half_alphabet`、`commit`、`cancel`、`forget_candidate`、`forget_last`、`register_word`、`mode_off`、`mode:名前`、`mode_once:名前`（[modes.md](modes.md)）。キー名は [key-names.md](key-names.md) の名前に加え、`Enter`、`Backspace`、`Escape`、`Up`、`Down`、`Left`、`Right`、`Henkan`、`Muhenkan`、`Zenhan` を指定できる。異なるキー表記が同一コンテキストの同じ組み合わせへ正規化されるとエラー。bindings はローマ字表・`keyevent()` より常に優先する。入力が空等でコマンドを適用できない場合は `default()` へ戻す。配送切り替えの `modifiers_pass` / `modifiers_hold` も利用できる。
 - 入力中の `passthrough` 指定キー（既定は矢印・Backspace・Delete・Home・End・Pageup・Pagedown）は、bindings に一致しなければフックを呼ばずアプリへそのまま渡す。長押しもできる。詳細は [keyevent.md](keyevent.md#入力中にアプリへそのまま渡すキー)。
 - 既定では入力中の Backspace (`delete_char`) は元の入力の末尾1文字を消し（OR範囲は丸ごと）、Escape (`delete_all`) は未確定文字列を破棄する。いずれも確定しない。`ime_off` は未確定入力・変換中をすべて破棄して英語モードへ切り替え、`Henkan` や `Zenhan` (`ime_on`) で再開できる（入力がない状態でも受け付ける）。変換中の `katakana` は読みを全角カタカナの候補にして選択する。Enter 等で確定するまで入力欄に確定しない。IMEオフ状態は入力コンテキストごとに保持する。
 - Space も他の保持キーと同じ。複合規則の先頭になる場合、単独コマンドは解放時まで保留され、`Space+E` 等が成立した場合は実行しない。単独バインドを使わず押したSpaceは通常の半角スペースとして扱う。Enter・Backspace の動作も `bindings` の設定のみで決まり、コアには専用の削除・確定イベントはない。
@@ -145,6 +145,7 @@ bindings は設定の読み込み時に確定し、実行中の書き換えは�
 | `is_repeat` | OSリピートによる binding 処理か。適用不可の試行も含む |
 | `context` | `"input"`（入力中・ライブプレビュー）、`"conversion"`（文節編集中）、`"imeoff"`（IMEオフ） |
 | `ime_enabled` | コアのIMEオン状態 |
+| `mode_name` | [辞書のモード](modes.md)の名前。モードでないときは `nil` |
 | `preedit_text` | 表示中の未確定文字列。変換中は選択表記 |
 | `raw_text` | 現在保持しているローマ字バッファ |
 | `pending_text` | 未完・未認識のローマ字末尾 |
@@ -158,6 +159,7 @@ bindings は設定の読み込み時に確定し、実行中の書き換えは�
 ```lua
 default() -- 今回の論理入力を標準処理に渡す。
 default {script = "katakana"} -- 標準処理の結果をカタカナで入力する（下記）
+default {mode = "greek_math"} -- このキーを辞書のモードで打つ（modes.md）
 romaji("ka") -- ローマ字表に渡す文字列を追加
 -- preedit の文字列を追加
 insert("ない")

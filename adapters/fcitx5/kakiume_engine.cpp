@@ -108,12 +108,15 @@ public:
         core = nullptr;
         has_preedit = false;
         has_notice = false;
+        has_label = false;
         captured.clear();
     }
     KakiumeContext* core = nullptr;
     bool has_preedit = false;
     bool has_notice = false;
+    bool has_label = false; // The name of a dictionary mode (or why it could not be entered) is shown.
     bool enabled = false; // Japanese input starts off; survives a fresh core after reset.
+    std::string mode;     // The dictionary mode that stays on; survives a fresh core after reset.
     // Physical token -> key as pressed, to rebuild keys the core asks to forward.
     std::unordered_map<uint32_t, fcitx::Key> captured;
 };
@@ -154,6 +157,7 @@ public:
         auto* ic = event.inputContext();
         ic->statusArea().addAction(fcitx::StatusGroup::InputMethod, &mode_action_);
         update_mode(ic, ic->propertyFor(&factory_));
+        restore_label(ic, ic->propertyFor(&factory_));
         diag_log(KAKIUME_LOG_INFO, "activate enabled=%d", ic->propertyFor(&factory_)->enabled ? 1 : 0);
     }
 
@@ -215,16 +219,20 @@ public:
         auto* ic = event.inputContext();
         auto* state = ic->propertyFor(&factory_);
         if (!state->core) return;
+        // The mode name stays beside the caret, except when another input method takes over.
+        const bool switching = event.type() == fcitx::EventType::InputContextSwitchInputMethod;
         if (state->has_preedit) {
             state->reset_core();
             clear_panel(ic);
+            if (!switching) restore_label(ic, state);
         } else {
             for (auto& entry : state->captured) kakiume_cancel_physical_key(state->core, entry.first);
             state->captured.clear();
             kakiume_suspend(state->core);
-            if (state->has_notice) {
+            if (state->has_notice || state->has_label) {
                 state->has_notice = false;
                 ic->inputPanel().reset();
+                state->has_label = !switching && set_label(ic, state);
                 ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
             }
         }
@@ -239,10 +247,31 @@ private:
             KAKIUME_DEBUG() << "cannot create context: " << kakiume_last_error();
             diag_log(KAKIUME_LOG_ERROR, "cannot create context");
         }
-        else if (!state->enabled) {
-            ResultPtr off(kakiume_set_ime_enabled(state->core, 0)); // Nothing to commit yet.
+        else {
+            if (!state->enabled) {
+                ResultPtr off(kakiume_set_ime_enabled(state->core, 0)); // Nothing to commit yet.
+            }
+            if (!state->mode.empty() && !kakiume_set_mode(state->core, state->mode.c_str()))
+                state->mode.clear();
         }
         return state->core != nullptr;
+    }
+
+    // Puts the name of the dictionary mode above the candidates; false when there is none.
+    static bool set_label(fcitx::InputContext* ic, KakiumeState* state) {
+        const char* label = state->core ? kakiume_mode_label(state->core) : nullptr;
+        if (!label || !*label) return false;
+        ic->inputPanel().setAuxUp(fcitx::Text(label));
+        return true;
+    }
+
+    // Shows the mode name of an input context that is not composing (focus gained again).
+    void restore_label(fcitx::InputContext* ic, KakiumeState* state) {
+        if (state->has_preedit || state->has_notice) return;
+        if (!state->core && (state->mode.empty() || !ensure_core(state))) return;
+        if (!set_label(ic, state)) return;
+        state->has_label = true;
+        ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
     }
 
     static std::string mode_icon(bool enabled) {
@@ -272,7 +301,10 @@ private:
         // candidates; the core takes the next key as the answer.
         const char* notice = state->core ? kakiume_notice(state->core) : nullptr;
         const bool noticing = notice && *notice;
+        const bool was_labelled = state->has_label;
+        state->has_label = !noticing && set_label(ic, state);
         if (noticing) panel.setAuxUp(fcitx::Text(notice));
+        if (state->core) state->mode = kakiume_current_mode(state->core);
         // register_word (Ctrl>F7): the tool's small window, with the word filled in.
         if (const char* reading = nullptr, *surface = nullptr;
             state->core && kakiume_take_registration(state->core, &reading, &surface))
@@ -307,7 +339,7 @@ private:
         // Leave the client's text input alone when there was and is no composition;
         // empty preedit updates on idle keys can make Wayland/IM clients reset.
         if (was_composing || composing) ic->updatePreedit();
-        if (was_composing || composing || was_noticing || noticing)
+        if (was_composing || composing || was_noticing || noticing || was_labelled || state->has_label)
             ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
     }
 

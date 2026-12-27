@@ -8,6 +8,7 @@
   import Keyboard from '@lucide/svelte/icons/keyboard';
   import Languages from '@lucide/svelte/icons/languages';
   import Settings from '@lucide/svelte/icons/settings';
+  import Sigma from '@lucide/svelte/icons/sigma';
   import Sparkles from '@lucide/svelte/icons/sparkles';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Modal from '@3pino/ui-kit-web/Modal.svelte';
@@ -25,6 +26,7 @@
   import { dictionary } from './lib/dictionary.svelte';
   import { checkImeStale } from './lib/imeStale';
   import { loadStart } from './lib/start.svelte';
+  import { modes } from './lib/modes.svelte';
   import { romaji } from './lib/romaji.svelte';
   import { saveForClose } from './lib/saveForClose';
   import { symbols } from './lib/symbols.svelte';
@@ -35,6 +37,7 @@
   import ConversionPage from './components/Conversion.svelte';
   import Dictionary from './components/Dictionary.svelte';
   import HistoryPage from './components/History.svelte';
+  import ModesPage from './components/Modes.svelte';
   import Register from './components/Register.svelte';
   import RomajiPage from './components/Romaji.svelte';
   import SettingsPage from './components/Settings.svelte';
@@ -52,6 +55,7 @@
     { id: 'romaji', label: 'ローマ字表', icon: Languages },
     { id: 'symbols', label: '記号入力', icon: Braces },
     { id: 'bindings', label: 'キー割り当て', icon: Keyboard },
+    { id: 'modes', label: 'モード', icon: Sigma },
     { id: 'conversion', label: '変換', icon: Sparkles },
     { id: 'settings', label: '設定', icon: Settings, alert: showUpdateBadge(updater.state) ? UPDATE_BADGE_LABEL : null },
   ]);
@@ -150,7 +154,7 @@
     let off: (() => void) | undefined;
     void getCurrentWindow()
       .onCloseRequested((event) => {
-        if (!dictionary.dirty && !romaji.dirty && !symbols.dirty && !bindings.dirty && !conversion.dirty) return;
+        if (!dictionary.dirty && !romaji.dirty && !symbols.dirty && !bindings.dirty && !modes.dirty && !conversion.dirty) return;
         event.preventDefault();
         page = dictionary.dirty
           ? 'dictionary'
@@ -160,7 +164,9 @@
               ? 'symbols'
               : bindings.dirty
                 ? 'bindings'
-                : 'conversion';
+                : modes.dirty
+                  ? 'modes'
+                  : 'conversion';
         dictionary.askBeforeClose = true;
       })
       .then((unlisten) => (off = unlisten));
@@ -225,6 +231,8 @@
         <SymbolsPage />
       {:else if page === 'bindings'}
         <BindingsPage />
+      {:else if page === 'modes'}
+        <ModesPage />
       {:else if page === 'conversion'}
         <ConversionPage bind:subpage={conversionSub} />
       {:else}
@@ -253,6 +261,7 @@
         romaji.dirty ? 'ローマ字表' : '',
         symbols.dirty ? '記号入力' : '',
         bindings.dirty ? 'キー割り当て' : '',
+        modes.dirty ? 'モード' : '',
         conversion.dirty ? '変換' : '',
       ].filter(Boolean).join('・')}の変更が保存されていません。
     </p>

@@ -1,4 +1,4 @@
-//! The command line: `kakiume-tool [--page history|dictionary|romaji|symbols|bindings|conversion|settings] [--settings <settings.jsonc>]`,
+//! The command line: `kakiume-tool [--page history|dictionary|romaji|symbols|bindings|modes|conversion|settings] [--settings <settings.jsonc>]`,
 //! `kakiume-tool --register [--reading <hiragana>] [--surface <text>] [--settings <settings.jsonc>]`,
 //! `kakiume-tool --reload-ime` and `kakiume-tool --migrate`.
 use std::path::PathBuf;
@@ -26,6 +26,7 @@ pub enum Page {
     Romaji,
     Symbols,
     Bindings,
+    Modes,
     Conversion,
     Settings,
 }
@@ -37,6 +38,7 @@ impl Page {
             "romaji" => Some(Self::Romaji),
             "symbols" => Some(Self::Symbols),
             "bindings" => Some(Self::Bindings),
+            "modes" => Some(Self::Modes),
             "conversion" => Some(Self::Conversion),
             "settings" => Some(Self::Settings),
             _ => None,
@@ -49,6 +51,7 @@ impl Page {
             Self::Romaji => "romaji",
             Self::Symbols => "symbols",
             Self::Bindings => "bindings",
+            Self::Modes => "modes",
             Self::Conversion => "conversion",
             Self::Settings => "settings",
         }
@@ -63,7 +66,7 @@ pub struct Options {
     pub register: Option<(String, String)>,
 }
 
-const USAGE: &str = "usage: kakiume-tool [--page history|dictionary|romaji|symbols|bindings|conversion|settings] [--settings settings.jsonc]\n       kakiume-tool --register [--reading <hiragana>] [--surface <text>] [--settings settings.jsonc]\n       kakiume-tool --reload-ime\n       kakiume-tool --migrate";
+const USAGE: &str = "usage: kakiume-tool [--page history|dictionary|romaji|symbols|bindings|modes|conversion|settings] [--settings settings.jsonc]\n       kakiume-tool --register [--reading <hiragana>] [--surface <text>] [--settings settings.jsonc]\n       kakiume-tool --reload-ime\n       kakiume-tool --migrate";
 
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
     let mut options = Options {
@@ -79,7 +82,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> 
             "--page" => {
                 let name = args.next().ok_or("--page needs a name")?;
                 options.page = Page::parse(&name)
-                    .ok_or("--page must be history, dictionary, romaji, symbols, bindings, conversion or settings")?;
+                    .ok_or("--page must be history, dictionary, romaji, symbols, bindings, modes, conversion or settings")?;
             }
             "--settings" => {
                 options.settings = Some(args.next().ok_or("--settings needs a path")?.into())
