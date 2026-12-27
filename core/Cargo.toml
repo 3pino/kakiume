@@ -12,7 +12,7 @@ vulkan = ["zenz", "llama-cpp-2/vulkan"]
 
 [dependencies]
 # The data folder layout shared by the 3pino Works apps; no Tauri dependency
-app-paths = { git = "https://github.com/3pino/tauri-kit", tag = "v0.16.0" }
+app-paths = { git = "https://github.com/3pino/tauri-kit", tag = "v0.17.0" }
 # The diagnostic log (storage and redaction) shared by the 3pino Works apps; no Tauri dependency
 diag-log = { git = "https://github.com/3pino/tauri-kit", tag = "v0.17.0" }
 llama-cpp-2 = { version = "=0.1.160", default-features = false, optional = true }
