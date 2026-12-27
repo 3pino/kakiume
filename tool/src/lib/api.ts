@@ -1,7 +1,7 @@
 // Rust 側（src-tauri/src/commands.rs）の呼び出し。ファイルを読み書きするのは Rust だけ。
 import { invoke } from '@tauri-apps/api/core';
 
-export type Page = 'history' | 'dictionary' | 'romaji' | 'symbols' | 'bindings' | 'conversion' | 'settings';
+export type Page = 'history' | 'dictionary' | 'romaji' | 'symbols' | 'bindings' | 'modes' | 'conversion' | 'settings';
 
 export type Paths = {
   settings: string | null;
@@ -79,6 +79,22 @@ export type BindingLineText = {
 };
 export type BindingTable = { name: string; current: boolean };
 export type BindingsFile = { path: string; stamp: string; lines: BindingLineText[] };
+
+export type CaseRule = 'exact' | 'upper' | 'ignore';
+/** モードの表（special-characters/<名前>.tsv）の 1 行。`row` が読みと文字の組。`edited` の行は、この項目から書き直す */
+export type ModeLine = { kind: 'row' | 'other'; text: string; reading: string; surface: string; edited: boolean };
+/** `autoCommit`・`case` の null は既定値、`files` の null はモード自身の表（`lines`） */
+export type ModeItem = {
+  name: string;
+  autoCommit: boolean | null;
+  case: CaseRule | null;
+  files: string[] | null;
+  lines: ModeLine[];
+};
+export type ModesData = { autoCommit: boolean; case: CaseRule; modes: ModeItem[] };
+/** `stamp`: 外で変わったかを見分ける印 */
+export type ModesPage = { data: ModesData; stamp: string };
+export type BundledTable = { name: string; lines: ModeLine[] };
 
 export type ConversionBackend = 'zenz' | 'dictionary';
 export type ConversionModelVersion = 'v3.2';
@@ -200,6 +216,16 @@ export const api = {
   bindingsSelect: (name: string) => invoke<void>('bindings_select', { name }),
   /** 標準の割り当てから bindings.tsv を作って（なければ）、settings.jsonc の bindings に書く */
   bindingsEnable: () => invoke<void>('bindings_enable'),
+  modesLoad: () => invoke<ModesPage>('modes_load'),
+  modesStamp: () => invoke<string | null>('modes_stamp'),
+  /** 保存できない理由（できるなら null） */
+  modesCheck: (data: ModesData) => invoke<string | null>('modes_check', { data }),
+  modesSave: (data: ModesData) => invoke<void>('modes_save', { data }),
+  /** 付属の表 */
+  modesBundled: () => invoke<BundledTable[]>('modes_bundled'),
+  /** 設定フォルダの、モードに指定できる辞書と表 */
+  modesFiles: () => invoke<string[]>('modes_files'),
+  modesOpen: (name: string) => invoke<void>('modes_open', { name }),
   conversionLoad: () => invoke<ConversionPageState>('conversion_load'),
   conversionSave: (options: ConversionOptions) => invoke<ConversionPageState>('conversion_save', { options }),
   conversionInstallMozc: () => invoke<ConversionPageState>('conversion_install_mozc'),

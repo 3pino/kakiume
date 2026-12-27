@@ -165,13 +165,25 @@ void kakiume_learn_external_commit(KakiumeContext *context);
  * accept, anything else declines) and does not return it to the host. The pointer
  * is valid until the next call on this context; do not free it. */
 const char *kakiume_notice(const KakiumeContext *context);
+/* What to show beside the caret about dictionary modes (UTF-8): the name of the
+ * mode that is on, or why one could not be entered (until the next key); "" when
+ * there is nothing to show. Adapters show it after every result, above the
+ * candidates; a kakiume_notice question takes its place. The pointer is valid
+ * until the next call on this context; do not free it. */
+const char *kakiume_mode_label(const KakiumeContext *context);
+/* The mode that stays on until it is left ("" for none, a one-commit mode or a
+ * held-key mode), and giving it to a context that replaces this one.
+ * kakiume_set_mode takes an idle context; "" leaves the mode. 1 on success. */
+const char *kakiume_current_mode(const KakiumeContext *context);
+uint8_t kakiume_set_mode(KakiumeContext *context, const char *name);
 /* A word the user asked to register (the register_word command, Ctrl>F7). Returns
  * 1 once per request and sets *reading and *surface (UTF-8, either may be ""); 0
  * when there is none. The strings are valid until the next call on this context;
  * do not free them. Adapters then run `kakiume-tool --register --reading ...
  * --surface ...`. */
 uint8_t kakiume_take_registration(KakiumeContext *context, const char **reading, const char **surface);
-/* Japanese input on (1) or off (0): the adapters' あ/A indicator. */
+/* Japanese input on (1) or off (0): the adapters' あ/A indicator. A mode entered
+ * while it was off keeps it off. */
 uint8_t kakiume_ime_enabled(const KakiumeContext *context);
 /* Switch from outside the key bindings (tray indicator). Turning input off
  * commits the composition. Apply the result like a key result; NULL on error. */
