@@ -1,6 +1,6 @@
 # アーキテクチャ
 
-最終更新: v0.11.14-beta.1
+最終更新: v0.11.16
 
 ## 目的
 
@@ -41,6 +41,7 @@ fcitx5 adapter (C++)        ┘
 | `core/src/keyscript.rs` | コンテキスト専用Lua VM、前後フック・keyevent、操作列の検証 |
 | `core/src/input.rs` | 属性付き入力、ローマ字レンダリング、未完のローマ字の保持 |
 | `core/src/composition.rs` | プレビュー、文節編集・選択・境界操作、共通の確定処理 |
+| `core/src/modes.rs` | 辞書のモードの出入り、表のモードの読み・候補・選択、モード内の学習 |
 | `core/src/neural.rs` / `neural/native.rs` | 非同期要求の管理、zenz による辞書下書きの検証・接頭辞修正（候補の並べ替えはしない）。学習済み範囲の修正は確信度の差で採否を決める |
 | `core/src/learning.rs` | 変換履歴の記録・追記ジャーナル・プロセス間共有、辞書探索へのコスト補正、zenzの修正を抑える保護範囲 |
 | `core/src/userdict.rs` | ユーザー辞書ファイルの読み書き、品詞から接続IDへの解決、セッション開始時の再読込 |
@@ -116,6 +117,8 @@ void kakiume_result_destroy(KakiumeResult *);
 `Settings` はキー制御スクリプトのソースと名前だけを共有し、Lua VMは入力コンテキストごとに保持する。`romaji.tsv` は文字表（テキスト。`core/src/romaji_tsv.rs` が Lua の表と同じ内容に変換して、同じローダー・検査で読む）、`bindings.tsv` はキーの割り当て（`core/src/bindings_tsv.rs`、`context<TAB>キー<TAB>コマンド`）、`keyevent` は関数・フック・独自状態の定義に分離する。仕様は [keyevent.md](../docs/keyevent.md)。
 
 物理キーは押下順と配送所有権を保持し、解放時に主キーと修飾キーを確定する。bindings を先に照合し、before → 適用 → after → 必要なら default / keyevent の順に操作する。Lua関数は操作列を生成し、一つの論理入力全体でエラーがあれば編集・確定・再送を破棄する。Lua変数と先に透過したOSイベントは巻き戻さない。リピートはコマンド固有で、bindings 経由だけに許可する。
+
+[辞書のモード](../docs/modes.md)の表のモードは、一覧で候補を選んでいる間は `conversion`、打っている間は `input` のコンテキストになる。打っている間に候補を表示していると、`input` に割り当てが無く文字にならないキーは、`conversion` の `candidate_next`・`candidate_prev` を bindings の照合結果にする。`passthrough` の判定、押下時の処理、長押しは同じ照合結果を使う。一覧に入ったキーの長押しは、`conversion` のリピートとして続ける。
 
 C ABIは物理トークン付き入力と再送イベント取得APIを公開する。Windows はUIスレッドだけの `WH_GETMESSAGE` で、実際に取り出したキーメッセージ（`PM_REMOVE`）の押下・解放をその場で処理する。Windowsはハードウェアメッセージの受理時にキューの付加情報を設定し、その後 `WH_GETMESSAGE` を呼ぶ。このため `GetMessageExtraInfo()` はこのメッセージ自身の値で、自分の再送タグを持つものはコアへ戻さずホストへ通す。他アプリの合成入力や同じキーの実入力は通常どおり処理する。グローバルフックは使わない。TSFのキーコールバックと `PM_NOREMOVE` は透過する。編集成功後・編集ロックの外で再送する。キー解放を欠落しても、復旧で論理入力を捏造しない。これらのGUI配送はビルド・単体検証と分けて実アプリで確認する。
 

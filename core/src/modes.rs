@@ -730,6 +730,11 @@ impl KakiumeContext {
         Some((list, selected))
     }
 
+    /// Whether candidates are listed for the reading being typed, with the list not open yet.
+    pub(crate) fn table_listing(&self) -> bool {
+        !self.table_converting() && self.table_view().is_some_and(|(list, _)| !list.is_empty())
+    }
+
     fn may_learn(&self) -> bool {
         !self.sensitive
             && self
@@ -864,18 +869,28 @@ impl KakiumeContext {
 
     // What a command does to the reading typed in a table mode; `None`: as without one.
     fn table_command(&mut self, command: Command, commit: &mut String) -> Option<bool> {
-        let count = self.table_choices().len();
         match command {
             Command::Convert | Command::CandidateNext | Command::CandidatePrev => {
                 // The list is the candidates and then the reading as typed.
+                let choices = self.table_choices();
+                let count = choices.len();
+                let exact = choices.first().is_some_and(|choice| choice.exact);
                 let table = self.table_input_mut()?;
                 let len = count + 1;
                 if count > 0 {
-                    table.selected = Some(match (table.selected, command) {
-                        (None, Command::CandidatePrev) => count - 1,
-                        (None, _) => 0,
-                        (Some(at), Command::CandidatePrev) => (at + len - 1) % len,
-                        (Some(at), _) => (at + 1) % len,
+                    table.selected = Some(match table.selected {
+                        // `convert` opens the list at its top.
+                        None if command == Command::Convert => 0,
+                        selected => {
+                            // While typing, the place in the list is what is shown: the exact
+                            // match, or else the reading itself (the last entry).
+                            let at = selected.unwrap_or(if exact { 0 } else { count });
+                            if command == Command::CandidatePrev {
+                                (at + len - 1) % len
+                            } else {
+                                (at + 1) % len
+                            }
+                        }
                     });
                 }
             }

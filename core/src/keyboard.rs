@@ -306,13 +306,40 @@ impl EditorBackup {
 }
 
 impl KakiumeContext {
-    fn binding(&self, s: &Stroke) -> Option<Command> {
+    fn binding_in(&self, s: &Stroke, context: Context) -> Option<Command> {
         self.settings
             .bindings
             .iter()
-            .filter(|((chord, ctx), _)| *ctx == self.context() && s.matches(chord))
+            .filter(|((chord, ctx), _)| *ctx == context && s.matches(chord))
             .max_by_key(|((chord, _), _)| (chord.groups.len(), chord.groups.clone()))
             .map(|(_, c)| *c)
+    }
+    fn binding(&self, s: &Stroke) -> Option<Command> {
+        self.binding_in(s, self.context())
+            .or_else(|| self.listed_binding(s))
+    }
+    // While a dictionary mode lists candidates for what is being typed, a key that types no
+    // character and has no `input` binding moves through them as it does in the list
+    // (`conversion`), ahead of `passthrough`.
+    fn listed_binding(&self, s: &Stroke) -> Option<Command> {
+        if self.context() != Context::Input
+            || !self.table_composing()
+            || crate::modes::key_char(s.main().event.codepoint, s.mask).is_some()
+        {
+            return None;
+        }
+        self.binding_in(s, Context::Conversion)
+            .filter(|c| matches!(c, Command::CandidateNext | Command::CandidatePrev))
+            .filter(|_| self.table_listing())
+    }
+    // The context a key held since `pressed` repeats in: moving through the candidates of a
+    // typed reading opens their list, and the same hold goes on through it.
+    fn repeat_context(&self, pressed: Context) -> Context {
+        if pressed == Context::Input && self.table_converting() {
+            Context::Conversion
+        } else {
+            pressed
+        }
     }
     fn binding_uses_prefix(&self, key: u32) -> bool {
         let generic = base(key);
@@ -705,6 +732,7 @@ impl KakiumeContext {
         }
         let context = self.context();
         self.dispatch(&s, binding, commit);
+        let context = self.repeat_context(context);
         if let Some(p) = self.keyboard.press_mut(s.main().id) {
             p.fired = true;
             p.repeat = repeating.map(|command| (context, command));
@@ -766,6 +794,10 @@ impl KakiumeContext {
         if !self.dispatch(&s, Some(binding), commit) {
             self.keyboard.pressed[index].stopped = true;
         }
+        let repeat = self.keyboard.pressed[index]
+            .repeat
+            .map(|(context, command)| (self.repeat_context(context), command));
+        self.keyboard.pressed[index].repeat = repeat;
     }
     // Captured, non-modifier keys still held other than `except`, including keys
     // pressed after it.
@@ -890,9 +922,10 @@ impl KakiumeContext {
                 Operation::DefaultInMode(name) => self.mode_stroke(&name, s, commit),
                 Operation::Romaji(text) if self.table_active() => {
                     for ch in text.chars() {
-                        if self.table_active() {
-                            self.table_type(ch, commit);
-                        } else if !self.swallow_char(ch) {
+                        if self.table_active() && self.table_type(ch, commit) {
+                            continue;
+                        }
+                        if !self.swallow_char(ch) {
                             commit.push(ch);
                         }
                     }
@@ -1221,7 +1254,15 @@ impl KakiumeContext {
             });
             match ch {
                 Some(ch) if self.table_active() => {
-                    self.table_type(ch, commit);
+                    if !self.table_type(ch, commit) {
+                        // Taking the choice in the list ended a one-commit mode: the key is
+                        // then typed as without a mode (direct input if it was off before).
+                        if self.ime_enabled {
+                            self.emit_key(p.event.codepoint, p.event.modifiers, commit);
+                        } else {
+                            commit.push(ch);
+                        }
+                    }
                 }
                 // A one-commit mode ended with an earlier key of this stroke.
                 Some(_) if self.ime_enabled => {
