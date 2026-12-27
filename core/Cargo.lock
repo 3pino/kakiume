@@ -14,7 +14,7 @@ dependencies = [
 [[package]]
 name = "app-paths"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.16.0#5d28ddb6cad3244a18c1555a75e33ba1f0348467"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.17.0#c46fc69932b911b6d8085d3a5c33688f6116d42a"
 dependencies = [
  "serde",
  "serde_json",
@@ -113,7 +113,7 @@ dependencies = [
 [[package]]
 name = "diag-log"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.16.0#5d28ddb6cad3244a18c1555a75e33ba1f0348467"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.17.0#c46fc69932b911b6d8085d3a5c33688f6116d42a"
 dependencies = [
  "app-paths",
  "libc",
@@ -259,7 +259,7 @@ dependencies = [
 
 [[package]]
 name = "kakiume_core"
-version = "0.11.15"
+version = "0.11.16-beta.1"
 dependencies = [
  "app-paths",
  "diag-log",
