@@ -357,6 +357,7 @@ passthrough = {"Left", "Right", "Up", "Down", "Backspace", "Delete", "Home", "En
 
 - 修飾キーの有無を問わない。`Left` は `Ctrl>Left` や `Shift>Left` にも効き、`Backspace` は `Ctrl>Backspace` にも効く。
 - `input` の bindings に一致する押下は bindings が優先する。標準では `Backspace` は `delete_char` なので単押しは削除、`Ctrl>Backspace` は `bindings` にないのでアプリへ渡る。
+- [辞書のモード](modes.md#表のモードの入力)で候補が出ている間は、`conversion` の `candidate_next`・`candidate_prev` のキーは候補を移動する。
 - 押した時点でアプリへ渡り、`before_bindings()` / `after_bindings()` / `keyevent()` は呼ばない。解放を待たないので、OSのリピートで長押しできる。
 - 修飾キーを押したまま主キーを押した場合、保留していた修飾キーを先に再送し、続けて主キー・OSリピート・解放を順に再送する。`modifiers_pass` で修飾キーを先に渡していれば、主キーは再送せずそのまま渡る。
 - アプリ側の編集はコアの入力文字列に反映しない。

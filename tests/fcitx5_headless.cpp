@@ -135,6 +135,8 @@ int main() {
         return consumed;
     };
     auto aux = [&] { return ic->inputPanel().auxUp().toString(); };
+    // The highlighted candidate on the shown page: -1 none, -2 no list.
+    auto cursor = [&] { auto list = ic->inputPanel().candidateList(); return list ? list->cursorIndex() : -2; };
 
     // Steps run one per timer tick so the instance can deliver events (and our poll timer) in between.
     int step = 0, waited = 0;
@@ -227,12 +229,23 @@ int main() {
             type("su");
             CHECK(preedit() == "su");
             CHECK(contains(candidates(), "∑  sum"));
+            // The arrows choose among the listed candidates, and the list highlights the choice.
+            CHECK(cursor() == -1);
+            CHECK(tap("Down"));
+            CHECK(preedit() == "∑" && cursor() == 0);
+            CHECK(tap("Down"));
+            CHECK(preedit() == "⊂" && cursor() == 1);
+            CHECK(tap("Up"));
+            CHECK(preedit() == "∑" && cursor() == 0);
+            CHECK(tap("Escape"));
+            CHECK(preedit() == "su" && cursor() == -1);
             type("m");
             CHECK(preedit() == "∑");
             const auto commits = g_commits.size();
             CHECK(tap("Return"));
             CHECK(g_commits.size() == commits + 1 && g_commits.back() == "∑");
             CHECK(aux() == "math");
+            CHECK(reaches_host("Down") && reaches_host("Up")); // Nothing typed.
             // A reset while composing discards the core; the mode comes with the new one.
             type("su");
             ic->reset();
@@ -251,8 +264,10 @@ int main() {
             CHECK(ctrl_tap(FcitxKey_semicolon, 47));
             CHECK(aux() == "greek_math");
             CHECK(instance.inputMethodIcon(ic) == "fcitx_kakiume_direct");
-            type("alpha");
-            CHECK(preedit() == "α");
+            type("al");
+            CHECK(preedit() == "al" && cursor() == -1);
+            CHECK(tap("Down"));
+            CHECK(preedit() == "α" && cursor() == 0);
             CHECK(tap("Return"));
             CHECK(g_commits.back() == "α");
             CHECK(aux().empty());

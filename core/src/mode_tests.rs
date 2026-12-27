@@ -423,6 +423,196 @@ fn choosing_from_the_list() {
     assert_eq!((typed.preedit.as_str(), typed.commit.as_str()), ("", ""));
 }
 
+// The shape of a real configuration: keys handled when pressed, the arrows passed to the
+// application, and a script with its own branches for held keys.
+const PRESS_SCRIPT: &str = r#"trigger = "press"
+passthrough = {"Left", "Right", "Up", "Down", "Backspace", "Delete"}
+function keyevent()
+    if key == "Q" and modifiers.Shift then
+        insert {text = "っ"}
+    elseif modifiers.Space then
+        default {script = "hiragana"}
+    elseif modifiers.Escape then
+        default {script = "katakana"}
+    else
+        default()
+    end
+end"#;
+
+// The arrows are the application's, held keys included.
+fn arrows_reach_the_application(c: &mut KakiumeContext) {
+    for key in [config::UP_KEY, config::DOWN_KEY] {
+        for kind in [KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_UP] {
+            assert!(!event(c, kind, key, 0).consumed, "{key:x} {kind}");
+        }
+    }
+    assert!(c.keyboard.forward.is_empty(), "nothing is replayed");
+}
+
+fn arrow(c: &mut KakiumeContext, key: u32) -> (String, usize) {
+    let typed = tap(c, key, 0);
+    assert!(typed.consumed);
+    (typed.preedit, typed.selected)
+}
+
+fn at(preedit: &str, selected: usize) -> (String, usize) {
+    (preedit.to_owned(), selected)
+}
+
+#[test]
+fn the_arrows_choose_among_the_candidates_listed_while_typing() {
+    let folder = Folder::new(", \"mode_options\": {\"auto_commit\": true, \"case\": \"upper\"}");
+    folder.write("keyevent.lua", PRESS_SCRIPT);
+    // From direct input, a one-commit mode.
+    let mut c = folder.open_off();
+    c.sensitive = true; // Nothing learned: the order stays the table's.
+    arrows_reach_the_application(&mut c);
+    chord(&mut c, SEMICOLON);
+    arrows_reach_the_application(&mut c);
+    let typed = type_keys(&mut c, "al");
+    assert_eq!(typed.preedit, "al");
+    assert_eq!(typed.candidates, ["α  alpha", "Α  Alpha"]);
+    assert_eq!(typed.selected, 2, "nothing is chosen yet");
+    let typed = tap(&mut c, config::DOWN_KEY, 0);
+    assert!(typed.consumed);
+    assert_eq!((typed.preedit.as_str(), typed.selected), ("α", 0));
+    assert_eq!(typed.candidates, ["α  alpha", "Α  Alpha", "al"]);
+    assert!(c.keyboard.forward.is_empty(), "the key stays with the IME");
+    // The ends wrap around as in the list.
+    assert_eq!(arrow(&mut c, config::DOWN_KEY), at("Α", 1));
+    assert_eq!(arrow(&mut c, config::DOWN_KEY), at("al", 2));
+    assert_eq!(arrow(&mut c, config::DOWN_KEY), at("α", 0));
+    assert_eq!(arrow(&mut c, config::UP_KEY), at("al", 2));
+    assert_eq!(arrow(&mut c, config::UP_KEY), at("Α", 1));
+    // Cancel goes back to typing, and Up from there takes the last candidate.
+    assert_eq!(arrow(&mut c, config::ESCAPE_KEY), at("al", 2));
+    assert_eq!(arrow(&mut c, config::UP_KEY), at("Α", 1));
+    assert_eq!(enter(&mut c).commit, "Α");
+    assert_eq!(label(&c), "");
+    assert!(!indicator(&c));
+    arrows_reach_the_application(&mut c);
+
+    // An exact match is shown already: the arrows move on from it.
+    chord(&mut c, SEMICOLON);
+    let typed = type_keys(&mut c, "alpha");
+    assert_eq!((typed.preedit.as_str(), typed.selected), ("α", 0));
+    assert_eq!(typed.candidates, ["α  alpha", "Α  Alpha"]);
+    assert_eq!(arrow(&mut c, config::DOWN_KEY), at("Α", 1));
+    assert_eq!(arrow(&mut c, config::ESCAPE_KEY), at("α", 0));
+    assert_eq!(arrow(&mut c, config::UP_KEY), at("alpha", 2));
+    assert_eq!(enter(&mut c).commit, "alpha");
+
+    // The next character takes the choice and ends a one-commit mode; it is not lost.
+    chord(&mut c, SEMICOLON);
+    type_keys(&mut c, "al");
+    tap(&mut c, config::DOWN_KEY, 0);
+    let typed = type_keys(&mut c, "x");
+    assert!(typed.consumed);
+    assert_eq!((typed.commit.as_str(), typed.preedit.as_str()), ("αx", ""));
+    assert_eq!(label(&c), "");
+    assert!(!indicator(&c));
+    assert!(!type_keys(&mut c, "a").consumed, "direct input again");
+
+    // The same with Japanese input on: the character is typed as without a mode.
+    let mut c = folder.open();
+    c.sensitive = true;
+    for open in [config::DOWN_KEY, u32::from(b' ')] {
+        chord(&mut c, SEMICOLON);
+        type_keys(&mut c, "al");
+        tap(&mut c, open, 0);
+        let typed = type_keys(&mut c, "i");
+        assert_eq!((typed.commit.as_str(), typed.preedit.as_str()), ("α", "い"));
+        assert_eq!(label(&c), "");
+        enter(&mut c);
+    }
+}
+
+#[test]
+fn holding_an_arrow_keeps_moving_through_the_candidates() {
+    let folder = Folder::new("");
+    for (script, press) in [(PRESS_SCRIPT, true), ("function keyevent() default() end", false)] {
+        folder.write("keyevent.lua", script);
+        let mut c = folder.open();
+        chord(&mut c, QUOTE);
+        type_keys(&mut c, "su");
+        let held: Vec<String> = (0..4)
+            .map(|_| {
+                let out = event(&mut c, KEY_DOWN, config::DOWN_KEY, 0);
+                assert!(out.consumed);
+                out.preedit
+            })
+            .collect();
+        // By release, the first move comes with the first repeat of the OS.
+        let expected = if press {
+            ["∑", "⊂", "⊆", "⊃"]
+        } else {
+            ["su", "∑", "⊂", "⊆"]
+        };
+        assert_eq!(held, expected, "press: {press}");
+        let released = event(&mut c, KEY_UP, config::DOWN_KEY, 0);
+        assert_eq!(released.preedit, expected[3], "press: {press}");
+        assert!(c.keyboard.forward.is_empty());
+        arrow(&mut c, config::UP_KEY);
+        assert_eq!(c.preedit(), expected[2], "press: {press}");
+        // Nothing typed: the held key belongs to the application again.
+        tap(&mut c, config::ESCAPE_KEY, 0);
+        tap(&mut c, config::ESCAPE_KEY, 0);
+        assert_eq!(c.preedit(), "");
+        arrows_reach_the_application(&mut c);
+    }
+}
+
+#[test]
+fn arrows_change_nothing_without_a_list() {
+    let folder = Folder::new("");
+    folder.write("keyevent.lua", PRESS_SCRIPT);
+    let mut c = folder.open();
+    // Normal conversion lists nothing while typing.
+    assert_eq!(type_keys(&mut c, "a").preedit, "あ");
+    arrows_reach_the_application(&mut c);
+    assert_eq!(c.preedit(), "あ");
+    enter(&mut c);
+    // The only candidate is what is shown: there is no list.
+    chord(&mut c, QUOTE);
+    let typed = type_keys(&mut c, "sum");
+    assert_eq!(typed.preedit, "∑");
+    assert!(typed.candidates.is_empty());
+    arrows_reach_the_application(&mut c);
+    assert_eq!(c.preedit(), "∑");
+}
+
+#[test]
+fn the_keys_of_the_list_choose_while_typing() {
+    let folder = Folder::new("");
+    let standard: String = include_str!("../../examples/bindings.tsv")
+        .lines()
+        .filter(|line| !line.starts_with("conversion\tUp\t") && !line.starts_with("conversion\tDown\t"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    folder.write(
+        "bindings.tsv",
+        &format!(
+            "{standard}{BINDINGS}conversion\tTab\tcandidate_next\n\
+             conversion\tShift>Tab\tcandidate_prev\nconversion\tJ\tcandidate_next\n"
+        ),
+    );
+    let mut c = folder.open();
+    chord(&mut c, QUOTE);
+    type_keys(&mut c, "su");
+    // Up and Down have no assignment here.
+    arrows_reach_the_application(&mut c);
+    assert_eq!(arrow(&mut c, config::TAB_KEY), at("∑", 0));
+    assert_eq!(arrow(&mut c, config::TAB_KEY), at("⊂", 1));
+    let typed = tap(&mut c, config::TAB_KEY, config::SHIFT);
+    assert_eq!((typed.preedit.as_str(), typed.selected), ("∑", 0));
+    tap(&mut c, config::ESCAPE_KEY, 0);
+    let typed = tap(&mut c, config::TAB_KEY, config::SHIFT);
+    assert_eq!(typed.preedit, "⊇", "the last candidate");
+    tap(&mut c, config::ESCAPE_KEY, 0);
+    // A key that types a character still types it.
+    assert_eq!(type_keys(&mut c, "j").preedit, "suj");
+}
+
 #[test]
 fn leaving_a_mode() {
     let folder = Folder::new("");
@@ -581,6 +771,8 @@ fn a_dictionary_of_kana_readings_converts_with_that_dictionary_alone() {
     assert_eq!(typed.preedit.chars().count(), 8, "kana until converted: {}", typed.preedit);
     settle_conversion(&mut c);
     assert_eq!(c.preedit(), "心筋梗塞");
+    // No list is shown while typing, so the arrows are the application's.
+    arrows_reach_the_application(&mut c);
     space(&mut c);
     settle_conversion(&mut c);
     assert_eq!(c.preedit(), "心筋梗塞");
