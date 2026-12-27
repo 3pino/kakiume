@@ -1,6 +1,6 @@
 # Kakiume ツール（学習履歴・ユーザー辞書・ローマ字表・記号入力・キー割り当ての編集）
 
-最終更新: v0.11.14-beta.2
+最終更新: v0.11.16
 
 Kakiume ツールは学習履歴・ユーザー辞書・文字変換表・記号・キー割り当て・変換設定を編集する GUI。WindowsとLinuxで使える。IMEとは直接通信せず、IMEと同じファイル（`learning.tsv`・`user_dictionary.tsv`・`romaji.tsv` など）を読み書きする。変更は、各アプリで新しく入力を始めたとき（新しい入力セッションの開始時）に反映される。
 
@@ -10,7 +10,7 @@ Kakiume ツールは学習履歴・ユーザー辞書・文字変換表・記号
 - fcitx5: アプリランチャー・メニューの「Kakiume ツール」（右クリックで「学習履歴...」「ユーザー辞書...」「ローマ字表...」「記号入力...」「キー割り当て...」「設定...」）から開く（[fcitx5.md](fcitx5.md#入力モードの表示とメニュー)）。
 - ツールは 1 つしか開かない。起動済みのときにもう一度起動すると（メニュー・コマンドライン）、新しいウィンドウは作らず、開いているウィンドウを前に出して、求めたページ（`--page`）に切り替える。`--settings` は最初の起動のものを使う。単語登録のウィンドウはこれとは別で、ツールとは独立して開く。
 - キー: 入力中・文節編集中・確定の直後に `Ctrl>F7`（`register_word`）で、語を登録する小さなウィンドウが開く（下記「ユーザー辞書」）。
-- コマンドライン: `kakiume-tool [--page history|dictionary|romaji|symbols|bindings|conversion|settings] [--settings <settings.jsonc>]`。設定ファイルの既定は `~/.kakiume/settings.jsonc`（[configuration.md](configuration.md)）。ツールは設定からファイルの場所だけを読み、辞書やモデルは読み込まない。単語登録のウィンドウは `kakiume-tool --register [--reading <ひらがな>] [--surface <表記>] [--settings <settings.jsonc>]`。
+- コマンドライン: `kakiume-tool [--page history|dictionary|romaji|symbols|bindings|modes|conversion|settings] [--settings <settings.jsonc>]`。設定ファイルの既定は `~/.kakiume/settings.jsonc`（[configuration.md](configuration.md)）。ツールは設定からファイルの場所だけを読み、辞書やモデルは読み込まない。単語登録のウィンドウは `kakiume-tool --register [--reading <ひらがな>] [--surface <表記>] [--settings <settings.jsonc>]`。
 - `kakiume-tool --reload-ime`: ウィンドウを出さずに fcitx5 を再起動する。Pinohub が Kakiume を入れたあとに実行する。終了コードは、再起動した（または fcitx5 が動いていない）が 0、手での再起動が必要が 3、失敗が 1・4（仮想キーボードがオンに戻らない）・5（fcitx5 が起動しない）。Windows は常に 3（入力先のアプリの再起動）。このオプションが無い版は、使い方を出して 2 で終わる。
 
 日本語の表示にはOSのフォントを使う（Windows: Yu Gothic UI／Meiryo、Linux: Noto Sans JP など）。
@@ -123,6 +123,10 @@ kakiume-dict add-pos ~/.kakiume/ipadic.kdict /path/to/ipadic-utf8 ~/.kakiume/ipa
 - `input`（入力中）・`conversion`（文節編集中）・`imeoff`（IMEオフ）の 3 つのまとまりごとに、開閉しながら、割り当て（キーとコマンド）の追加・削除・編集ができる。キーはクリック（または Enter）で、ローマ字表と同じ「キーを入力」ダイアログが開き、キーを押して入力する（Ctrl や Shift を押したまま押すと `Ctrl>Delete` のようになる）。コマンドは一覧から選ぶ。
 - 編集していない行（コメント・空行を含む）は、書かれていたとおりに残り、編集した行だけを `context<TAB>キー<TAB>コマンド` として書き直す（行末のコメントは消える）。コメントの行はツールでは編集しない。
 - 編集のたびに、IME が読むときと同じ検査（キー名・コマンド名の誤り、同じ context でのキーの重複）を行い、通らない間は保存できない。元に戻す・やり直す（Ctrl+Z / Ctrl+Y）・絞り込み・標準に戻すに対応し、保存（Ctrl+S）は一時ファイル経由で書き込み、保存したあとの反映はローマ字表と同じ。
+
+## モード
+
+[辞書のモード](modes.md)を設定する画面。全モードの既定値、モードごとの設定、表の編集、付属の表と辞書を指定したモードの追加・削除ができる。保存した内容は、次にモードに入るときから使う。
 
 ## 変換
 

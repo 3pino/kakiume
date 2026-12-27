@@ -419,6 +419,26 @@ pub enum Command {
     ForgetCandidate,
     ForgetLast,
     RegisterWord,
+    /// `mode:名前`, holding the whole command name (see `mode`).
+    Mode(&'static str),
+    /// `mode_once:名前`.
+    ModeOnce(&'static str),
+    ModeOff,
+}
+
+// Command names that carry a mode's name; kept for the whole process (there are few).
+fn intern(text: &str) -> &'static str {
+    static NAMES: OnceLock<std::sync::Mutex<HashSet<&'static str>>> = OnceLock::new();
+    let mut names = NAMES
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some(&name) = names.get(text) {
+        return name;
+    }
+    let name: &'static str = Box::leak(text.into());
+    names.insert(name);
+    name
 }
 
 impl Command {
@@ -446,8 +466,20 @@ impl Command {
         (Self::ForgetCandidate, "forget_candidate"),
         (Self::ForgetLast, "forget_last"),
         (Self::RegisterWord, "register_word"),
+        (Self::ModeOff, "mode_off"),
     ];
     pub(crate) fn parse(name: &str) -> Result<Self, String> {
+        if let Some((kind @ ("mode" | "mode_once"), mode)) = name.split_once(':') {
+            if name.len() > 256 || crate::modes::mode_name_problem(mode).is_some() {
+                return Err(format!("invalid mode name: {name:?}"));
+            }
+            let name = intern(name);
+            return Ok(if kind == "mode" {
+                Self::Mode(name)
+            } else {
+                Self::ModeOnce(name)
+            });
+        }
         Self::ALL
             .iter()
             .find(|(_, n)| *n == name)
@@ -455,7 +487,18 @@ impl Command {
             .ok_or_else(|| format!("unknown command: {name:?}"))
     }
     pub(crate) fn name(self) -> &'static str {
-        Self::ALL.iter().find(|(c, _)| *c == self).unwrap().1
+        match self {
+            Self::Mode(name) | Self::ModeOnce(name) => name,
+            _ => Self::ALL.iter().find(|(c, _)| *c == self).unwrap().1,
+        }
+    }
+    /// The mode to enter, and whether it ends with one commit.
+    pub(crate) fn mode(self) -> Option<(&'static str, bool)> {
+        match self {
+            Self::Mode(name) => Some((name.split_once(':')?.1, false)),
+            Self::ModeOnce(name) => Some((name.split_once(':')?.1, true)),
+            _ => None,
+        }
     }
     pub(crate) fn repeatable(self) -> bool {
         matches!(
@@ -571,8 +614,63 @@ pub struct Settings {
     pub learning: Option<Arc<crate::learning::Store>>,
     /// Registered words, re-read by every new session when the file changed.
     pub user_dictionary: Option<Arc<crate::userdict::Store>>,
+    /// The dictionary modes; `None` without a settings file.
+    pub(crate) modes: Option<Arc<crate::modes::Modes>>,
     pub preedit_style: Style,
     pub converting_style: Style,
+}
+
+/// The settings a conversion mode runs with: the mode's dictionaries only, without AI,
+/// the normal learning, the user dictionary or `symbols.tsv`.
+pub(crate) fn mode_settings(base: &Settings, files: &[PathBuf]) -> Settings {
+    let mut sources: Vec<(DictFormat, PathBuf)> = files
+        .iter()
+        .map(|file| {
+            let compiled = file
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("kdict"));
+            let format = if compiled {
+                DictFormat::Binary
+            } else {
+                DictFormat::CustomTsv
+            };
+            (format, file.clone())
+        })
+        .collect();
+    // A compiled dictionary must come first: the TSV words take their costs from it.
+    sources.sort_by_key(|(format, _)| *format == DictFormat::CustomTsv);
+    let mut conversion = base.conversion.clone();
+    conversion.backend = crate::neural::Backend::Dictionary;
+    conversion.english = true;
+    conversion.numbers = true;
+    let plan = DictPlan {
+        sources,
+        english: true,
+        numbers: true,
+    };
+    Settings {
+        romaji: base.romaji.clone(),
+        shift_mode: base.shift_mode,
+        autocursor: base.autocursor.clone(),
+        key_script: base.key_script.clone(),
+        max_key_len: base.max_key_len,
+        bindings: base.bindings.clone(),
+        passthrough: base.passthrough.clone(),
+        ignore: base.ignore.clone(),
+        trigger_on_press: base.trigger_on_press,
+        modifiers_pass: base.modifiers_pass,
+        dictionary_loader: Some(Arc::new(LazyDictionary {
+            plan,
+            learning: None,
+            user_dictionary: None,
+            loaded: OnceLock::new(),
+            started: AtomicBool::new(false),
+        })),
+        conversion,
+        preedit_style: base.preedit_style,
+        converting_style: base.converting_style,
+        ..Settings::default()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1587,7 +1685,7 @@ fn json_to_lua(lua: &Lua, value: &serde_json::Value, name: &str) -> Result<Value
     })
 }
 
-fn resolve(path: &str, base: &Path) -> Result<PathBuf, String> {
+pub(crate) fn resolve(path: &str, base: &Path) -> Result<PathBuf, String> {
     if path.is_empty() {
         return Err("empty path".into());
     }
@@ -3165,6 +3263,15 @@ fn load_with_options(
         // Problems are reported when a session refreshes it; input still works.
         Arc::new(crate::userdict::Store::new(path, margin))
     });
+    let modes = settings_value(path)
+        .and_then(|value| crate::modes::modes_config(&value))
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    result.modes = Some(Arc::new(crate::modes::Modes::new(
+        path,
+        base,
+        modes,
+        result.learning.is_some(),
+    )));
     if lazy {
         result.dictionary_loader = Some(Arc::new(LazyDictionary {
             plan,

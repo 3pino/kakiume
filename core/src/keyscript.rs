@@ -26,6 +26,8 @@ pub(crate) struct Script {
 pub(crate) enum Operation {
     /// `default()`; with a script, the key's romaji output is written in that script.
     Default(Option<Script>),
+    /// `default {mode = ...}`: this key is typed in a dictionary mode.
+    DefaultInMode(String),
     Romaji(String),
     Insert(KeyOutput),
     Command(Command),
@@ -71,6 +73,7 @@ pub(crate) struct Snapshot {
     pub pending: String,
     pub context: &'static str,
     pub ime_enabled: bool,
+    pub mode: Option<String>,
 }
 
 pub(crate) struct Runtime {
@@ -113,6 +116,19 @@ impl Runtime {
             globals.set(
                 "default",
                 lua.create_function(move |_, mut args: MultiValue| {
+                    if let (1, Some(Value::Table(table))) = (args.len(), args.front()) {
+                        if let Value::String(mode) = table.raw_get::<Value>("mode")? {
+                            let mode = mode.to_str()?.to_string();
+                            if table.clone().pairs::<Value, Value>().count() != 1
+                                || crate::modes::mode_name_problem(&mode).is_some()
+                            {
+                                return Err(mlua::Error::runtime(
+                                    "default accepts {mode = \"name\"} alone",
+                                ));
+                            }
+                            return q.borrow_mut().push(Operation::DefaultInMode(mode));
+                        }
+                    }
                     let script = match args.pop_front() {
                         None => None,
                         Some(Value::Table(table)) if args.is_empty() => {
@@ -121,7 +137,7 @@ impl Runtime {
                                 if !matches!(field, Value::String(ref s) if s.to_str().is_ok_and(|s| matches!(s.as_ref(), "script" | "capital")))
                                 {
                                     return Err(mlua::Error::runtime(
-                                        "default accepts {script = ..., capital = ...}",
+                                        "default accepts {script = ..., capital = ...} or {mode = ...}",
                                     ));
                                 }
                             }
@@ -372,6 +388,7 @@ impl Runtime {
             g.set("is_repeat", s.repeat)?;
             g.set("context", s.context)?;
             g.set("ime_enabled", s.ime_enabled)?;
+            g.set("mode_name", s.mode)?;
             g.set("preedit_text", s.preedit)?;
             g.set("raw_text", s.raw)?;
             g.set("pending_text", s.pending)?;
