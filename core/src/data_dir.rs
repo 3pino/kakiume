@@ -8,6 +8,7 @@
 //! safely, it leaves as it is, and the next start tries again.
 
 use crate::config::{check_settings, home, parse_jsonc, resolve};
+use crate::userdict;
 use app_paths::{AppPaths, WorksHome};
 use std::collections::HashSet;
 use std::ffi::OsString;
@@ -22,13 +23,16 @@ const LEGACY: &str = ".kakiume";
 const STAGED: &str = ".kakiume.link";
 /// ... and the old folder after it has, until everything in it is in the new one.
 const ASIDE: &str = ".kakiume.moving";
+/// A folder that was found where the link belongs, while the link takes its place again.
+const RELINK: &str = ".kakiume.relink";
 const SETTINGS: &str = "settings.jsonc";
 /// In `local/migration-state.json` once `~/.kakiume` has moved.
 const ID: &str = "data";
 /// Files that only grow: two of them are merged line by line.
 const LEARNING: &str = "learning.tsv";
 const JOURNALS: [&str; 2] = [LEARNING, "mode_learning.tsv"];
-/// The files (not the folders) a move has put into the new folder, while it runs.
+const WORDS: &str = "user_dictionary.tsv";
+/// What a move notes while it runs: the files (not the folders) it has put into the new folder, and whose files win.
 const LIST: &str = "migration-mirror.json";
 /// What the hard links did to the change time of `settings.jsonc` (see [`change_time`]).
 #[cfg(unix)]
@@ -164,7 +168,9 @@ impl Places {
         let legacy = self.legacy();
         let staged = self.home.join(STAGED);
         let aside = self.home.join(ASIDE);
-        if !present(&legacy) && !present(&staged) && !present(&aside) {
+        let relink = self.home.join(RELINK);
+        if [&legacy, &staged, &aside, &relink].into_iter().all(|path| !present(path)) {
+            self.start_new();
             return Ok(Outcome::Nothing);
         }
         if self.overridden {
@@ -201,6 +207,12 @@ impl Places {
         if is_folder(&aside) && (app.local_dir().join(LIST).exists() || links_to(&legacy, app.root())) {
             return self.resume(app, run);
         }
+        if is_link(&relink) {
+            remove_link(&relink).map_err(failed("cannot remove the unused link"))?;
+        } else if is_folder(&relink) {
+            // Stopped while the link was taking the place of a folder
+            self.put_away(app, run)?;
+        }
 
         if !present(&legacy) {
             return Ok(Outcome::Nothing);
@@ -224,12 +236,80 @@ impl Places {
             return Err(kept("~/.kakiume is not a folder"));
         }
         if moved {
-            // Something (dotfiles, say) has put a folder where the link was. The new folder stays in use; what was
-            // learned in this one joins it.
+            return self.replaced(app, run);
+        }
+        self.move_folder(app, run)
+    }
+
+    /// With nothing to move, the new folder is the one in use from now on: settings put into `~/.kakiume` later do
+    /// not take its place.
+    fn start_new(&self) {
+        let Some(app) = self.app.as_ref().filter(|_| !self.overridden) else {
+            return;
+        };
+        if matches!(recorded(app), Ok(false)) && app_paths::fs::ensure_dir(&app.local_dir()).is_ok() {
+            // If it cannot be written, the next start tries again.
+            let _ = write_record(app);
+        }
+    }
+
+    /// Something (dotfiles, say) has put a folder where the link was. The new folder stays in use, and what was
+    /// learned in this one joins it. A folder without settings has nothing an earlier version could start from: it
+    /// goes into `local/` and the link comes back.
+    fn replaced(&self, app: &AppPaths, run: &mut Run<'_>) -> Result<Outcome, Stop> {
+        let legacy = self.legacy();
+        if legacy.join(SETTINGS).try_exists().unwrap_or(true) {
             merge_journals(&legacy, app.root()).map_err(failed("cannot merge the history"))?;
             return Ok(Outcome::Nothing);
         }
-        self.move_folder(app, run)
+        let relink = self.home.join(RELINK);
+        let mut swapped = false;
+        #[cfg(target_os = "linux")]
+        if run.swap {
+            link_folder(app.root(), &relink).map_err(failed("cannot make the link"))?;
+            match exchange(&relink, &legacy) {
+                Ok(()) => swapped = true,
+                Err(error) => {
+                    let _ = remove_link(&relink);
+                    if !cannot_exchange(&error) {
+                        return Err(failed("cannot replace ~/.kakiume")(error));
+                    }
+                }
+            }
+        }
+        if !swapped {
+            // Windows: it fails while a program has a file of the folder open.
+            fs::rename(&legacy, &relink).map_err(failed("~/.kakiume is in use"))?;
+            run.at("replaced folder moved")?;
+            if let Err(error) = link_folder(app.root(), &legacy) {
+                let _ = fs::rename(&relink, &legacy);
+                return Err(failed("cannot make the link")(error));
+            }
+        }
+        run.at("relinked")?;
+        self.put_away(app, run)?;
+        Ok(Outcome::Moved)
+    }
+
+    /// Merges the folder that was in the way of the link into the new one, and keeps it in `local/`.
+    fn put_away(&self, app: &AppPaths, run: &mut Run<'_>) -> Result<(), Stop> {
+        let legacy = self.legacy();
+        let relink = self.home.join(RELINK);
+        if !present(&legacy) {
+            // Stopped between the rename and the link
+            link_folder(app.root(), &legacy).map_err(failed("cannot make the link"))?;
+        }
+        merge_journals(&relink, app.root()).map_err(failed("cannot merge the history"))?;
+        merge_words(&relink, app.root()).map_err(|_| kept("cannot merge the words"))?;
+        run.at("replaced folder merged")?;
+        let mut kept_at = app.local_dir().join(format!("replaced-{}", seconds()));
+        if present(&kept_at) {
+            kept_at = aside_name(&kept_at);
+        }
+        // On another file system it stays beside the link.
+        fs::rename(&relink, &kept_at)
+            .or_else(|_| fs::rename(&relink, aside_name(&legacy)))
+            .map_err(failed("cannot set the folder aside"))
     }
 
     /// Finishes a move that stopped after the old folder was set aside.
@@ -241,7 +321,9 @@ impl Places {
         }
         write_record(app).map_err(failed("cannot record the move"))?;
         let aside = self.home.join(ASIDE);
-        finish(app, &aside, new_wins(&aside, app.root()), run)?;
+        // As the run that switched decided: the old folder may have lost its settings to the new one since.
+        let wins = read_list(app).map_or_else(|| new_wins(&aside, app.root()), |note| note.new_wins);
+        finish(app, &aside, wins, run)?;
         if is_folder(&legacy) {
             merge_journals(&legacy, app.root()).map_err(failed("cannot merge the history"))?;
         }
@@ -263,7 +345,7 @@ impl Places {
 
         let tree = scan(&legacy).map_err(failed("cannot read the old folder"))?;
         tidy_leftovers(app, &tree);
-        write_list(app, &tree).map_err(failed("cannot write the list of files"))?;
+        write_list(app, &tree, new_wins).map_err(failed("cannot write the list of files"))?;
         run.at("listed")?;
 
         let mut made = Made::default();
@@ -326,7 +408,7 @@ impl Places {
                         return Ok(());
                     }
                     // Not every file system can; rename twice instead.
-                    Err(error) if matches!(error.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)) => {}
+                    Err(error) if cannot_exchange(&error) => {}
                     Err(error) => {
                         let _ = remove_link(&staged);
                         return Err(failed("cannot replace ~/.kakiume")(error));
@@ -489,26 +571,38 @@ fn list_name(relative: &Path) -> String {
     relative.to_string_lossy().replace('\\', "/")
 }
 
-fn write_list(app: &AppPaths, tree: &[(PathBuf, Kind)]) -> io::Result<()> {
-    let list: Vec<String> = tree
+struct Note {
+    new_wins: bool,
+    files: Vec<String>,
+}
+
+fn write_list(app: &AppPaths, tree: &[(PathBuf, Kind)], new_wins: bool) -> io::Result<()> {
+    let files: Vec<String> = tree
         .iter()
         .filter(|entry| entry.1 != Kind::Folder)
         .map(|entry| list_name(&entry.0))
         .collect();
-    app_paths::fs::atomic_write(&app.local_dir().join(LIST), serde_json::json!(list).to_string().as_bytes())
+    let note = serde_json::json!({ "newWins": new_wins, "files": files });
+    app_paths::fs::atomic_write(&app.local_dir().join(LIST), note.to_string().as_bytes())
+}
+
+fn read_list(app: &AppPaths) -> Option<Note> {
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(app.local_dir().join(LIST)).ok()?).ok()?;
+    let files = json["files"].as_array()?;
+    Some(Note {
+        new_wins: json["newWins"].as_bool()?,
+        files: files.iter().filter_map(|name| name.as_str().map(str::to_owned)).collect(),
+    })
 }
 
 /// A run that stopped before it replaced `~/.kakiume` may have left files in the new folder that have since been
 /// deleted or renamed in the old one. They are set aside, or they would come back.
 fn tidy_leftovers(app: &AppPaths, tree: &[(PathBuf, Kind)]) {
-    let Some(list) = fs::read(app.local_dir().join(LIST))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Vec<String>>(&bytes).ok())
-    else {
+    let Some(note) = read_list(app) else {
         return;
     };
     let now: HashSet<String> = tree.iter().map(|entry| list_name(&entry.0)).collect();
-    for name in list.iter().filter(|name| !now.contains(*name)) {
+    for name in note.files.iter().filter(|name| !now.contains(*name)) {
         let path = app.root().join(name);
         if is_link(&path) {
             let _ = remove_link(&path);
@@ -638,6 +732,28 @@ fn merge_journals(from: &Path, into: &Path) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Adds to the user dictionary of `into` the words that only the one of `from` has.
+fn merge_words(from: &Path, into: &Path) -> Result<(), String> {
+    let (from, into) = (from.join(WORDS), into.join(WORDS));
+    if !from.is_file() || same(&from, &into) {
+        return Ok(());
+    }
+    let (mut words, damaged) = userdict::read(&into)?;
+    // Writing the list again would drop the lines it cannot read.
+    if damaged > 0 {
+        return Ok(());
+    }
+    let known: HashSet<(String, String)> =
+        words.iter().map(|word| (word.reading.clone(), word.surface.clone())).collect();
+    let count = words.len();
+    let (theirs, _) = userdict::read(&from)?;
+    words.extend(theirs.into_iter().filter(|word| !known.contains(&(word.reading.clone(), word.surface.clone()))));
+    if words.len() == count {
+        return Ok(());
+    }
+    userdict::write(&into, &words)
 }
 
 /// What a run has added to the new folder, so that it can take it back.
@@ -824,6 +940,12 @@ fn link_folder(folder: &Path, link: &Path) -> io::Result<()> {
         // It makes the folder first.
         let _ = fs::remove_dir(link);
     })
+}
+
+/// Not every file system can swap two names.
+#[cfg(target_os = "linux")]
+fn cannot_exchange(error: &io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP))
 }
 
 /// Swaps two names in one step, so that `~/.kakiume` is never missing.

@@ -73,7 +73,7 @@ impl Home {
     /// `~/.kakiume` is a link to the new folder, and nothing of the move is left beside it.
     fn assert_moved(&self) {
         assert!(links_to(&self.old(), &self.new_folder()), "not a link to the new folder");
-        for name in [STAGED, ASIDE] {
+        for name in [STAGED, ASIDE, RELINK] {
             assert!(!present(&self.root.join(name)), "{name} is left");
         }
         let app = self.places().app.unwrap();
@@ -213,8 +213,18 @@ fn a_new_install_uses_the_new_folder() {
     let home = Home::new("fresh");
     assert_eq!(home.places().folder(), home.new_folder());
     assert_eq!(crate::default_path().unwrap(), home.new_folder().join(SETTINGS));
+    let mut elsewhere = home.places();
+    elsewhere.overridden = true;
+    assert_eq!(elsewhere.migrate(), Outcome::Nothing);
+    assert!(!present(&home.new_folder()));
     assert_eq!(home.places().migrate(), Outcome::Nothing);
-    assert!(!present(&home.new_folder()) && !present(&home.old()));
+    assert!(!present(&home.old()));
+    assert!(recorded(&home.places().app.unwrap()).unwrap(), "the new folder is not recorded as in use");
+    // Settings put into ~/.kakiume later do not take its place.
+    home.install();
+    assert_eq!(home.places().folder(), home.new_folder());
+    assert_eq!(home.places().migrate(), Outcome::Nothing);
+    assert!(is_folder(&home.old()));
 }
 
 #[test]
@@ -508,9 +518,10 @@ fn a_folder_made_again_gives_its_history_to_the_new_one() {
     home.install();
     assert_eq!(home.places().migrate(), Outcome::Moved);
     let new = home.new_folder();
-    // Dotfiles put a folder where the link was; an old process writes there.
+    // A folder with settings of its own is where the link was; an old process writes there.
     remove_link(&home.old()).unwrap();
     fs::create_dir(home.old()).unwrap();
+    home.settings("");
     fs::write(home.old().join("romaji.tsv"), "from dotfiles").unwrap();
     learn(&home.old(), "作り直し");
     Store::open(home.old().join(LEARNING), 0.0).unwrap().clear().unwrap();
@@ -528,6 +539,87 @@ fn a_folder_made_again_gives_its_history_to_the_new_one() {
     let size = fs::metadata(new.join(LEARNING)).unwrap().len();
     home.places().migrate();
     assert_eq!(fs::metadata(new.join(LEARNING)).unwrap().len(), size);
+}
+
+/// What dotfiles from before the move leave after it: a folder without settings where the link was. An old
+/// process has written there.
+fn replace_the_link(home: &Home) {
+    remove_link(&home.old()).unwrap();
+    fs::create_dir(home.old()).unwrap();
+    fs::write(home.old().join("romaji.tsv"), "from dotfiles").unwrap();
+    words(&home.old(), "配布の語");
+    learn(&home.old(), "作り直し");
+}
+
+fn assert_relinked(home: &Home) {
+    home.assert_moved();
+    let new = home.new_folder();
+    // What a version before the move reads is whole again.
+    check_settings(&home.old().join(SETTINGS)).unwrap();
+    assert_eq!(fs::read_to_string(new.join("romaji.tsv")).unwrap(), include_str!("../../examples/romaji.tsv"));
+    assert_eq!(learned(&new), BTreeSet::from(["はじめ".into(), "作り直し".into()]));
+    assert_eq!(word(&new), "とうろく配布の語");
+    let kept: Vec<PathBuf> = fs::read_dir(home.places().app.unwrap().local_dir())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.file_name().unwrap().to_string_lossy().starts_with("replaced-"))
+        .collect();
+    let [kept] = kept.try_into().unwrap();
+    assert_eq!(fs::read_to_string(kept.join("romaji.tsv")).unwrap(), "from dotfiles");
+}
+
+#[test]
+fn a_folder_without_settings_makes_way_for_the_link() {
+    for swap in [true, false] {
+        let home = Home::new("relink");
+        home.install();
+        assert_eq!(home.places().migrate(), Outcome::Moved);
+        replace_the_link(&home);
+        assert_eq!(home.places().folder(), home.new_folder());
+        assert_eq!(home.run(swap, &mut |_| false), Outcome::Moved);
+        assert_relinked(&home);
+        assert_eq!(home.places().migrate(), Outcome::Nothing);
+    }
+}
+
+#[test]
+fn a_stopped_relink_is_finished_by_the_next_run() {
+    for swap in [true, false] {
+        for at in ["replaced folder moved", "relinked", "replaced folder merged"] {
+            // One swap of the names has nothing in between.
+            if at == "replaced folder moved" && swap && cfg!(target_os = "linux") {
+                continue;
+            }
+            let home = Home::new("relink-stop");
+            home.install();
+            assert_eq!(home.places().migrate(), Outcome::Moved);
+            replace_the_link(&home);
+            assert_eq!(home.run(swap, &mut |step| step == at), Outcome::Kept("interrupted".into()), "{at}");
+            assert_eq!(home.places().folder(), home.new_folder());
+            check_settings(&home.new_folder().join(SETTINGS)).unwrap();
+            home.places().migrate();
+            assert_relinked(&home);
+        }
+    }
+}
+
+#[test]
+fn a_resumed_move_decides_as_the_first_run_did() {
+    let home = Home::new("resume");
+    home.install();
+    let old = home.old();
+    let stopped = home.run(true, &mut |step| {
+        if step == "backed up" {
+            replace(&old.join("user_dictionary.tsv"), "# kakiume-user-dictionary 1\nよみ\t差し替え\t名詞\t\n".as_bytes());
+        }
+        step == "recorded"
+    });
+    assert_eq!(stopped, Outcome::Kept("interrupted".into()));
+    // A run that stops while it takes in the old folder may have taken in the settings already.
+    fs::remove_file(home.root.join(ASIDE).join(SETTINGS)).unwrap();
+    assert_eq!(home.places().migrate(), Outcome::Moved);
+    home.assert_moved();
+    assert_eq!(word(&home.new_folder()), "差し替え");
 }
 
 #[test]
