@@ -717,6 +717,9 @@ fn mirror(
     // After the files, so that a link into the folder finds its file.
     for relative in of_kind(tree, Kind::Link) {
         let (old, to) = (legacy.join(relative), new.join(relative));
+        if new_wins && present(&to) {
+            continue;
+        }
         if copy_link(&old, &to, legacy, new).map_err(failed("cannot make a link of the folder again"))? {
             made.links.push(to);
         }
@@ -730,18 +733,12 @@ fn second_name(old: &Path, to: &Path, journal: bool, new_wins: bool) -> io::Resu
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
         Ok(meta) => {
-            if meta.is_file() && same(old, to) {
+            // The new folder is the one in use: its files stay, and the old ones join them once the folder has moved
+            // ([`finish`]).
+            if new_wins || (meta.is_file() && same(old, to)) {
                 return Ok(false);
             }
-            let journal = journal && meta.is_file();
-            if new_wins {
-                if journal {
-                    merge_journal(to, old)?;
-                }
-                keep_copy(old, to)?;
-                return Ok(false);
-            }
-            if journal {
+            if journal && meta.is_file() {
                 merge_journal(old, to)?;
             }
             if meta.is_file() && same_content(old, to) {
