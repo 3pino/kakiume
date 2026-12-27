@@ -258,6 +258,49 @@ fn auto_commit_takes_the_rest_of_the_reading() {
     assert_eq!(type_keys(&mut c, "p").preedit, "p");
 }
 
+// Keys handled when pressed, keys passed to the application, and a script with its own
+// branches for held keys.
+#[test]
+fn modes_work_with_the_press_trigger_and_a_script() {
+    let folder = Folder::new(", \"mode_options\": {\"auto_commit\": true}");
+    folder.write(
+        "keyevent.lua",
+        r#"trigger = "press"
+passthrough = {"Left", "Right", "Up", "Down", "Backspace", "Delete"}
+function keyevent()
+    if key == "Q" and modifiers.Shift and not mode_name then
+        insert {text = "っ"}
+    elseif modifiers.Space then
+        default {script = "hiragana"}
+    elseif modifiers.Escape then
+        default {script = "katakana"}
+    else
+        default()
+    end
+end"#,
+    );
+    let mut c = folder.open_off();
+    chord(&mut c, SEMICOLON);
+    assert_eq!(label(&c), "greek_math");
+    let typed = type_keys(&mut c, "Al");
+    assert_eq!(typed.commit, "Α");
+    assert_eq!(type_keys(&mut c, "pha").commit, "");
+    assert!(!type_keys(&mut c, "a").consumed);
+
+    let mut c = folder.open();
+    chord(&mut c, QUOTE);
+    assert_eq!(current(&c), "math");
+    // Backspace is in `passthrough`, and its binding still comes first.
+    assert_eq!(type_keys(&mut c, "su").preedit, "su");
+    assert_eq!(tap(&mut c, config::BACKSPACE_KEY, 0).preedit, "s");
+    tap(&mut c, config::BACKSPACE_KEY, 0);
+    assert_eq!(type_keys(&mut c, "mathbbQ").commit, "ℚ");
+    chord(&mut c, QUOTE);
+    assert_eq!(current(&c), "");
+    let (key, modifiers) = key_of('Q');
+    assert_eq!(tap(&mut c, key, modifiers).preedit, "っ");
+}
+
 #[test]
 fn keys_already_held_at_the_auto_commit_belong_to_the_rest() {
     let folder = Folder::new(", \"mode_options\": {\"auto_commit\": true}");
