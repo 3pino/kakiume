@@ -7,7 +7,7 @@ Kakiume ツールは学習履歴・ユーザー辞書・文字変換表・記号
 ## 起動
 
 - Windows: タスクバーの入力インジケーター（あ/A）を右クリックし、「学習履歴...」「ユーザー辞書...」「設定...」を選ぶ（[windows.md](windows.md#入力モードの表示とメニュー)）。
-- fcitx5: アプリランチャー・メニューの「Kakiume ツール」（右クリックで「学習履歴...」「ユーザー辞書...」「ローマ字表...」「記号入力...」「キー割り当て...」「設定...」）から開く（[fcitx5.md](fcitx5.md#入力モードの表示とメニュー)）。
+- fcitx5: アプリランチャー・メニューの「Kakiume ツール」（右クリックで「学習履歴...」「ユーザー辞書...」「ローマ字表...」「記号入力...」「キー割り当て...」「モード...」「設定...」）から開く（[fcitx5.md](fcitx5.md#入力モードの表示とメニュー)）。
 - ツールは 1 つしか開かない。起動済みのときにもう一度起動すると（メニュー・コマンドライン）、新しいウィンドウは作らず、開いているウィンドウを前に出して、求めたページ（`--page`）に切り替える。`--settings` は最初の起動のものを使う。単語登録のウィンドウはこれとは別で、ツールとは独立して開く。
 - キー: 入力中・文節編集中・確定の直後に `Ctrl>F7`（`register_word`）で、語を登録する小さなウィンドウが開く（下記「ユーザー辞書」）。
 - コマンドライン: `kakiume-tool [--page history|dictionary|romaji|symbols|bindings|modes|conversion|settings] [--settings <settings.jsonc>]`。設定ファイルの既定は `~/.kakiume/settings.jsonc`（[configuration.md](configuration.md)）。ツールは設定からファイルの場所だけを読み、辞書やモデルは読み込まない。単語登録のウィンドウは `kakiume-tool --register [--reading <ひらがな>] [--surface <表記>] [--settings <settings.jsonc>]`。

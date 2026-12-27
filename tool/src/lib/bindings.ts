@@ -31,15 +31,25 @@ const LABELS: Record<string, string> = {
   forget_candidate: '候補の学習を削除',
   forget_last: '直前の学習を削除',
   register_word: '単語登録',
+  mode_off: 'モードの終了',
 };
+
+// `mode:名前`・`mode_once:名前`
+function modeLabel(name: string): string | undefined {
+  const found = /^(mode|mode_once):(.+)$/.exec(name);
+  if (!found) return undefined;
+  return found[1] === 'mode' ? `モード「${found[2]}」` : `1 回のモード「${found[2]}」`;
+}
+
+const japanese = (name: string): string | undefined => LABELS[name] ?? modeLabel(name);
 
 /** コマンドの、画面に出す名前（`変換を開始 (convert)`）。知らないコマンドは名前のまま */
 export function commandLabel(name: string): string {
-  const label = LABELS[name];
+  const label = japanese(name);
   return label ? `${label} (${name})` : name;
 }
 
 /** 絞り込みに使う文字列（キー・コマンドの名前と日本語の名前） */
 export function bindingTexts(keys: string, command: string): string[] {
-  return [keys, command, LABELS[command] ?? ''];
+  return [keys, command, japanese(command) ?? ''];
 }

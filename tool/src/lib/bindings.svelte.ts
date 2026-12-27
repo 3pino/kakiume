@@ -148,7 +148,8 @@ class BindingsStore {
 
   async load(): Promise<void> {
     try {
-      if (this.commands.length === 0) this.commands = (await api.bindingsCommands()).map((c) => c.name);
+      // Modes are added on their own page, so the commands are read each time
+      this.commands = (await api.bindingsCommands()).map((c) => c.name);
       if (this.names.length === 0) this.names = await api.romajiKeyNames();
       this.tables = await api.bindingsTables();
       const file = await api.bindingsLoad();

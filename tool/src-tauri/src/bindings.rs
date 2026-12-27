@@ -31,7 +31,7 @@ pub struct BindingsFile {
 
 #[derive(Serialize)]
 pub struct CommandName {
-    name: &'static str,
+    name: String,
 }
 
 fn lines_of(source: &str) -> Vec<BindingLineText> {
@@ -109,10 +109,19 @@ fn read(path: &Path) -> Result<String, String> {
     Ok(text)
 }
 
-/// The command names, in the order of the documentation.
+/// The command names, in the order of the documentation, then the commands of each mode.
 #[tauri::command]
-pub fn bindings_commands() -> Vec<CommandName> {
-    kakiume_core::command_names().into_iter().map(|name| CommandName { name }).collect()
+pub fn bindings_commands(files: State<Files>) -> Vec<CommandName> {
+    commands(crate::modes::names(&files))
+}
+
+fn commands(modes: Vec<String>) -> Vec<CommandName> {
+    kakiume_core::command_names()
+        .into_iter()
+        .map(str::to_owned)
+        .chain(modes.into_iter().flat_map(|mode| [format!("mode:{mode}"), format!("mode_once:{mode}")]))
+        .map(|name| CommandName { name })
+        .collect()
 }
 
 /// The file the settings name, or `None` when the standard assignments are in use.
@@ -234,8 +243,10 @@ mod tests {
         assert!(bindings_check(lines.clone()).is_none());
         save(&path, &lines).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), kakiume_core::default_bindings());
-        let names: Vec<&str> = bindings_commands().iter().map(|c| c.name).collect();
-        assert!(names.contains(&"convert") && names.contains(&"register_word"));
+        let names: Vec<String> = commands(vec!["math".into()]).into_iter().map(|c| c.name).collect();
+        for name in ["convert", "register_word", "mode_off", "mode:math", "mode_once:math"] {
+            assert!(names.iter().any(|n| n == name), "{name}");
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

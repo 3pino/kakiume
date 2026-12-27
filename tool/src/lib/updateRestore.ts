@@ -4,12 +4,13 @@ import type { UpdateRestart } from '@3pino/app-kit-web/core/updateRestart';
 import { bindings } from './bindings.svelte';
 import { conversion } from './conversion.svelte';
 import { dictionary } from './dictionary.svelte';
+import { modes } from './modes.svelte';
 import { romaji } from './romaji.svelte';
 import { symbols } from './symbols.svelte';
 
 /** Whether an update has unsaved edits to ask about */
 export const hasUnsavedEdits = (): boolean =>
-  dictionary.dirty || romaji.dirty || symbols.dirty || bindings.dirty || conversion.dirty;
+  dictionary.dirty || romaji.dirty || symbols.dirty || bindings.dirty || modes.dirty || conversion.dirty;
 
 /**
  * Takes in what is being typed in a cell that is read when it loses the focus (the romaji table's output and next
@@ -34,6 +35,7 @@ export async function keepEdits(registry: UpdateRestart): Promise<void> {
   keep('romaji', () => (commitTyping(), romaji.unsaved()), (kept) => romaji.restoreEdits(kept));
   keep('symbols', () => symbols.unsaved(), (kept) => symbols.restoreEdits(kept));
   keep('bindings', () => bindings.unsaved(), (kept) => bindings.restoreEdits(kept));
+  keep('modes', () => modes.unsaved(), (kept) => modes.restoreEdits(kept));
   keep('conversion', () => conversion.unsaved(), (kept) => conversion.restoreEdits(kept));
   // The restores are called before start() resolves (microtasks run in order)
   await registry.start();

@@ -3,6 +3,7 @@ import type { Page } from './api';
 import { bindings } from './bindings.svelte';
 import { conversion } from './conversion.svelte';
 import { dictionary } from './dictionary.svelte';
+import { modes } from './modes.svelte';
 import { romaji } from './romaji.svelte';
 import { symbols } from './symbols.svelte';
 
@@ -12,7 +13,7 @@ import { symbols } from './symbols.svelte';
  */
 export async function saveForClose(shown: Page): Promise<'saved' | 'failed' | Page> {
   const changed: Page[] = [];
-  for (const [page, table] of [['romaji', romaji], ['symbols', symbols], ['bindings', bindings]] as const) {
+  for (const [page, table] of [['romaji', romaji], ['symbols', symbols], ['bindings', bindings], ['modes', modes]] as const) {
     if (!table.dirty || !(await table.changedOutside())) continue;
     changed.push(page);
     table.external = true;
@@ -25,6 +26,7 @@ export async function saveForClose(shown: Page): Promise<'saved' | 'failed' | Pa
     (await save(romaji, 'romaji')) &&
     (await save(symbols, 'symbols')) &&
     (await save(bindings, 'bindings')) &&
+    (await save(modes, 'modes')) &&
     (await save(conversion));
   if (!saved) return 'failed';
   return changed[0] ?? 'saved';
