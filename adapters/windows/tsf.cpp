@@ -264,6 +264,7 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
     // must not silently switch Japanese input back on. A thread starts with it off;
     // the user turns it on (Henkan, the indicator).
     bool ime_on_ = false;
+    std::string mode_; // The dictionary mode that stays on; also the thread's.
     struct Session {
         ComPtr<ITfContext> context;
         KakiumeContext* core;
@@ -309,13 +310,19 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
         current->shown.clear();
     }
 
-    // A fresh core starts on (the core's default); give it the thread's mode.
+    // Gives a fresh or idle core the thread's mode: Japanese input on or off, and
+    // the dictionary mode.
     void adopt_mode(KakiumeContext* core) {
-        if (!core || ime_on_) return;
-        if (KakiumeResult* result = kakiume_set_ime_enabled(core, 0)) kakiume_result_destroy(result);
+        if (!core) return;
+        if ((kakiume_ime_enabled(core) != 0) != ime_on_) {
+            if (KakiumeResult* result = kakiume_set_ime_enabled(core, ime_on_ ? 1 : 0)) kakiume_result_destroy(result);
+        }
+        if (mode_ != kakiume_current_mode(core) && !kakiume_set_mode(core, mode_.c_str())) mode_.clear();
     }
     void remember_mode(KakiumeContext* core) {
-        if (core) ime_on_ = kakiume_ime_enabled(core) != 0;
+        if (!core) return;
+        ime_on_ = kakiume_ime_enabled(core) != 0;
+        mode_ = kakiume_current_mode(core);
     }
 
     Session* session(ITfContext* context) {
@@ -471,7 +478,7 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
                     hr = current->composition->GetRange(&range);
                     // Query the previous layout before SetText invalidates it for this edit session.
                     if (SUCCEEDED(hr) && output->candidate_count)
-                        service_->show_candidates(context_.Get(), cookie, range.Get(), output);
+                        service_->show_candidates(context_.Get(), cookie, range.Get(), current->core, output);
                     if (SUCCEEDED(hr)) {
                         hr = kakiume_write_composition_text(range.Get(), cookie, preedit);
                         if (SUCCEEDED(hr)) host_changed = true;
@@ -501,7 +508,8 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
                 current->composition.Reset();
             }
             if (!unchanged && (FAILED(hr) || output->candidate_count == 0 || preedit.empty())) service_->hide_candidates();
-            if (SUCCEEDED(hr)) service_->update_notice(context_.Get(), cookie, current->core, current->composition.Get());
+            if (SUCCEEDED(hr)) service_->update_notice(context_.Get(), cookie, current->core, current->composition.Get(),
+                output->candidate_count != 0 && !preedit.empty());
             service_->open_registration(current->core);
             kakiume_result_destroy(output);
             if (FAILED(hr)) {
@@ -740,8 +748,11 @@ public:
     }
     // A question from the core (the forget_last confirmation) is shown like the
     // candidates, beside the composition or the caret, and hidden once answered.
-    void update_notice(ITfContext* context, TfEditCookie cookie, KakiumeContext* core, ITfComposition* composition) {
+    // So is the name of a dictionary mode, unless the candidate list carries it.
+    void update_notice(ITfContext* context, TfEditCookie cookie, KakiumeContext* core, ITfComposition* composition,
+                       bool listed) {
         const char* notice = kakiume_notice(core);
+        if ((!notice || !*notice) && !listed) notice = kakiume_mode_label(core);
         if (!notice || !*notice) {
             if (notice_visible_) hide_candidates();
             return;
@@ -783,8 +794,10 @@ public:
     // `range` still holds the previous text: its layout is the only one this
     // edit session can query. The text before the focused clause is the same
     // in both, so the clause starts at the same offset in the old text.
-    void show_candidates(ITfContext* context, TfEditCookie cookie, ITfRange* range, KakiumeResult* output) {
+    void show_candidates(ITfContext* context, TfEditCookie cookie, ITfRange* range, KakiumeContext* core,
+                         KakiumeResult* output) {
         if (!output->candidate_count) { hide_candidates(); return; }
+        notice_visible_ = false; // The list replaces a message shown in the same window.
         ComPtr<ITfContextView> view;
         RECT rect{}; BOOL clipped = FALSE;
         if (FAILED(context->GetActiveView(&view))) { hide_candidates(); return; }
@@ -815,6 +828,7 @@ public:
         if (total > kRows) first = std::min<uintptr_t>(output->selected / kRows * kRows, total - kRows);
         const uintptr_t last = std::min<uintptr_t>(total, first + kRows);
         std::wstring text;
+        if (const char* label = kakiume_mode_label(core); label && *label) text = wide(label) + L"\r\n";
         for (uintptr_t i = first; i < last; ++i) {
             if (i > first) text += L"\r\n";
             text += i == output->selected ? L"> " : L"  ";
@@ -944,11 +958,8 @@ public:
     STDMETHODIMP OnSetFocus(ITfDocumentMgr*, ITfDocumentMgr*) override {
         suspend_updates();
         // An idle context that was left in another mode follows the thread's mode.
-        if (Session* current = focused_session(); current && current->core && !current->composition &&
-            (kakiume_ime_enabled(current->core) != 0) != ime_on_) {
-            if (ime_on_) { if (KakiumeResult* result = kakiume_set_ime_enabled(current->core, 1)) kakiume_result_destroy(result); }
-            else adopt_mode(current->core);
-        }
+        if (Session* current = focused_session(); current && current->core && !current->composition)
+            adopt_mode(current->core);
         refresh_mode();
         return S_OK;
     }
