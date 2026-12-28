@@ -339,8 +339,6 @@ fn the_case_setting_narrows_the_candidates() {
                 .iter()
                 .map(|entry| entry.split("  ").next().unwrap().to_owned())
                 .collect();
-            let mut expected: Vec<String> = expected.iter().map(|s| s.to_string()).collect();
-            expected.push(reading.into());
             assert_eq!(listed, expected, "{case} {reading}");
         }
     }
@@ -378,7 +376,7 @@ fn a_mode_stays_until_it_is_left() {
     assert_eq!(type_keys(&mut c, "int").preedit, "∫");
     let typed = space(&mut c);
     assert_eq!((typed.preedit.as_str(), typed.selected), ("∫", 0));
-    assert_eq!(typed.candidates, ["∫  int", "int"]);
+    assert_eq!(typed.candidates, ["∫  int"]);
     assert_eq!(enter(&mut c).commit, "∫");
     assert_eq!(label(&c), "math");
     chord(&mut c, QUOTE);
@@ -400,9 +398,13 @@ fn choosing_from_the_list() {
     assert_eq!((typed.preedit.as_str(), typed.selected), ("⊂", 1));
     let typed = tap(&mut c, config::UP_KEY, 0);
     assert_eq!(typed.preedit, "∑");
-    // The last entry is the reading as typed.
+    // The list wraps around the candidates: the reading as typed is not one of them.
     let typed = tap(&mut c, config::UP_KEY, 0);
-    assert_eq!(typed.preedit, "su");
+    assert_eq!((typed.preedit.as_str(), typed.selected), ("⊇", typed.candidates.len() - 1));
+    assert!(!typed.candidates.contains(&"su".to_owned()));
+    let typed = tap(&mut c, config::DOWN_KEY, 0);
+    assert_eq!((typed.preedit.as_str(), typed.selected), ("∑", 0));
+    // Cancel goes back to typing.
     let typed = tap(&mut c, config::ESCAPE_KEY, 0);
     assert_eq!(typed.preedit, "su");
     assert_eq!(typed.selected, typed.candidates.len());
@@ -477,14 +479,13 @@ fn the_arrows_choose_among_the_candidates_listed_while_typing() {
     let typed = tap(&mut c, config::DOWN_KEY, 0);
     assert!(typed.consumed);
     assert_eq!((typed.preedit.as_str(), typed.selected), ("α", 0));
-    assert_eq!(typed.candidates, ["α  alpha", "Α  Alpha", "al"]);
+    assert_eq!(typed.candidates, ["α  alpha", "Α  Alpha"]);
     assert!(c.keyboard.forward.is_empty(), "the key stays with the IME");
     // The ends wrap around as in the list.
     assert_eq!(arrow(&mut c, config::DOWN_KEY), at("Α", 1));
-    assert_eq!(arrow(&mut c, config::DOWN_KEY), at("al", 2));
     assert_eq!(arrow(&mut c, config::DOWN_KEY), at("α", 0));
-    assert_eq!(arrow(&mut c, config::UP_KEY), at("al", 2));
     assert_eq!(arrow(&mut c, config::UP_KEY), at("Α", 1));
+    assert_eq!(arrow(&mut c, config::UP_KEY), at("α", 0));
     // Cancel goes back to typing, and Up from there takes the last candidate.
     assert_eq!(arrow(&mut c, config::ESCAPE_KEY), at("al", 2));
     assert_eq!(arrow(&mut c, config::UP_KEY), at("Α", 1));
@@ -500,8 +501,8 @@ fn the_arrows_choose_among_the_candidates_listed_while_typing() {
     assert_eq!(typed.candidates, ["α  alpha", "Α  Alpha"]);
     assert_eq!(arrow(&mut c, config::DOWN_KEY), at("Α", 1));
     assert_eq!(arrow(&mut c, config::ESCAPE_KEY), at("α", 0));
-    assert_eq!(arrow(&mut c, config::UP_KEY), at("alpha", 2));
-    assert_eq!(enter(&mut c).commit, "alpha");
+    assert_eq!(arrow(&mut c, config::UP_KEY), at("Α", 1));
+    assert_eq!(enter(&mut c).commit, "Α");
 
     // The next character takes the choice and ends a one-commit mode; it is not lost.
     chord(&mut c, SEMICOLON);
@@ -826,4 +827,98 @@ fn a_dictionary_of_kana_readings_converts_with_that_dictionary_alone() {
         .contains("\tmedical\tしんきんこうそく\t心筋硬塞"));
     chord(&mut c, COMMA);
     assert_eq!(label(&c), "");
+}
+
+#[test]
+fn a_table_mode_lists_the_reading_only_when_the_table_writes_it() {
+    let folder = Folder::new("");
+    folder.write("special-characters/math.tsv", "sin\t∿\nsin\tsin\nsum\t∑\n");
+    let mut c = folder.open();
+    chord(&mut c, QUOTE);
+    // Written in the table: a candidate like any other, and learned when chosen.
+    type_keys(&mut c, "sin");
+    assert_eq!(space(&mut c).candidates, ["∿  sin", "sin  sin"]);
+    assert_eq!(space(&mut c).preedit, "sin");
+    assert_eq!(enter(&mut c).commit, "sin");
+    assert!(folder.read("mode_learning.tsv").contains("\tmath\tsin\tsin"));
+    // No candidate: what was typed stays, and Space and the arrows change nothing.
+    type_keys(&mut c, "sx");
+    let typed = space(&mut c);
+    assert!(typed.consumed);
+    assert_eq!((typed.preedit.as_str(), typed.commit.as_str()), ("sx", ""));
+    assert!(typed.candidates.is_empty());
+    for key in [config::UP_KEY, config::DOWN_KEY] {
+        assert_eq!(tap(&mut c, key, 0).commit, "");
+        assert_eq!(c.preedit(), "sx");
+    }
+    assert_eq!(enter(&mut c).commit, "sx");
+    type_keys(&mut c, "sx");
+    assert_eq!(tap(&mut c, config::BACKSPACE_KEY, 0).preedit, "s");
+    type_keys(&mut c, "x");
+    assert_eq!(tap(&mut c, config::ESCAPE_KEY, 0).preedit, "");
+    // What was typed through is not learned: the header and the one choice.
+    assert_eq!(folder.read("mode_learning.tsv").lines().count(), 2);
+}
+
+#[test]
+fn a_dictionary_mode_lists_the_reading_only_when_its_dictionary_writes_it() {
+    let folder = Folder::new(", \"modes\": {\"medical\": {\"files\": [\"medical.tsv\"]}}");
+    folder.write(
+        "medical.tsv",
+        "しんきんこうそく\t心筋梗塞\nかんじゃ\t患者\nかんじゃ\tかんじゃ\n",
+    );
+    // Committed as typed before the word was in the dictionary.
+    folder.write(
+        "mode_learning.tsv",
+        "# kakiume-mode-learning 1\na-1\tmedical\tしんきんこうそく\tしんきんこうそく\n",
+    );
+    let mut c = folder.open();
+    chord(&mut c, COMMA);
+    type_keys(&mut c, "sinkinkousoku");
+    settle_conversion(&mut c);
+    assert_eq!(c.preedit(), "心筋梗塞");
+    space(&mut c);
+    settle_conversion(&mut c);
+    assert_eq!(c.candidates(), ["心筋梗塞"]);
+    // Asked for, the reading is still there.
+    assert_eq!(tap(&mut c, config::F1_KEY + 5, 0).preedit, "しんきんこうそく");
+    assert_eq!(enter(&mut c).commit, "しんきんこうそく");
+
+    // Written in the dictionary.
+    type_keys(&mut c, "kanja");
+    settle_conversion(&mut c);
+    space(&mut c);
+    settle_conversion(&mut c);
+    let mut listed = c.candidates().to_vec();
+    listed.sort();
+    assert_eq!(listed, ["かんじゃ", "患者"]);
+    enter(&mut c);
+
+    // Nothing in the dictionary: what was typed stays, as the only candidate.
+    type_keys(&mut c, "a");
+    settle_conversion(&mut c);
+    assert_eq!(c.preedit(), "あ");
+    space(&mut c);
+    settle_conversion(&mut c);
+    assert_eq!(c.candidates(), ["あ"]);
+    assert_eq!(space(&mut c).preedit, "あ");
+    tap(&mut c, config::ESCAPE_KEY, 0);
+    assert_eq!(c.preedit(), "あ");
+    assert_eq!(enter(&mut c).commit, "あ");
+}
+
+// Splitting the text another way must not bring a part of it back as typed.
+#[test]
+fn a_dictionary_mode_does_not_offer_a_split_that_starts_as_typed() {
+    let folder = Folder::new(", \"modes\": {\"medical\": {\"files\": [\"medical.tsv\"]}}");
+    folder.write("medical.tsv", "かな\t0\t0\t5000\t甲名\nない\t0\t0\t6000\t無い\n");
+    let mut c = folder.open();
+    chord(&mut c, COMMA);
+    type_keys(&mut c, "kanai");
+    settle_conversion(&mut c);
+    assert_eq!(c.preedit(), "甲名い");
+    space(&mut c);
+    settle_conversion(&mut c);
+    assert_eq!(c.candidates(), ["甲名"]);
+    assert_eq!(enter(&mut c).commit, "甲名い");
 }

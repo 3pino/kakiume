@@ -642,12 +642,13 @@ impl ModeStore {
             .unwrap_or(0)
     }
 
-    // The most used surface of a reading (the first in order when several are).
-    fn preferred(&self, mode: &str, reading: &str) -> Option<String> {
+    // The most used of the surfaces of a reading that are `listed` (the first in order when
+    // several are).
+    fn preferred(&self, mode: &str, reading: &str, listed: impl Fn(&str) -> bool) -> Option<String> {
         self.lock()
             .words
             .iter()
-            .filter(|((m, r, _), _)| m == mode && r == reading)
+            .filter(|((m, r, surface), _)| m == mode && r == reading && listed(surface))
             .max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0 .2.cmp(&a.0 .2)))
             .map(|((_, _, surface), _)| surface.clone())
     }
@@ -742,7 +743,7 @@ impl KakiumeContext {
             Some(selected) => choices.get(selected),
             None => choices.first().filter(|choice| choice.exact),
         };
-        // Past the last candidate is the reading as typed.
+        // Nothing chosen and no exact match: the reading as typed.
         Some(choice.map_or_else(|| table.typed.clone(), |choice| choice.surface.clone()))
     }
 
@@ -755,7 +756,6 @@ impl KakiumeContext {
             .map(|choice| format!("{}  {}", choice.surface, choice.reading))
             .collect();
         if let Some(selected) = table.selected {
-            list.push(table.typed.clone());
             return Some((list, selected));
         }
         let exact = choices.first().is_some_and(|choice| choice.exact);
@@ -909,24 +909,22 @@ impl KakiumeContext {
     fn table_command(&mut self, command: Command, commit: &mut String) -> Option<bool> {
         match command {
             Command::Convert | Command::CandidateNext | Command::CandidatePrev => {
-                // The list is the candidates and then the reading as typed.
                 let choices = self.table_choices();
                 let count = choices.len();
                 let exact = choices.first().is_some_and(|choice| choice.exact);
                 let table = self.table_input_mut()?;
-                let len = count + 1;
                 if count > 0 {
                     table.selected = Some(match table.selected {
                         // `convert` opens the list at its top.
                         None if command == Command::Convert => 0,
                         selected => {
                             // While typing, the place in the list is what is shown: the exact
-                            // match, or else the reading itself (the last entry).
-                            let at = selected.unwrap_or(if exact { 0 } else { count });
+                            // match, or else the reading, which is not in the list.
+                            let at = selected.or(exact.then_some(0));
                             if command == Command::CandidatePrev {
-                                (at + len - 1) % len
+                                at.map_or(count - 1, |at| (at + count - 1) % count)
                             } else {
-                                (at + 1) % len
+                                at.map_or(0, |at| (at + 1) % count)
                             }
                         }
                     });
@@ -1138,7 +1136,23 @@ impl KakiumeContext {
 
     pub(crate) fn mode_preferred(&self, reading: &str) -> Option<String> {
         let mode = self.mode.as_ref().filter(|mode| mode.table.is_none())?;
-        self.mode_store()?.preferred(&mode.name, reading)
+        self.mode_store()?.preferred(&mode.name, reading, |surface| {
+            !self.mode_omits(reading, reading, surface)
+        })
+    }
+
+    /// Whether a conversion mode leaves `surface` out of the candidates of a clause: it is the
+    /// text as `typed`, and the mode's dictionaries do not write it for `reading`. A clause with
+    /// nothing else still lists it.
+    pub(crate) fn mode_omits(&self, reading: &str, typed: &str, surface: &str) -> bool {
+        surface == typed
+            && self.in_conversion_mode()
+            && !self.settings.dictionary().is_some_and(|dictionary| {
+                dictionary
+                    .get_words(reading)
+                    .iter()
+                    .any(|word| word.surface == surface)
+            })
     }
 
     pub(crate) fn in_conversion_mode(&self) -> bool {
