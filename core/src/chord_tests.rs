@@ -12,7 +12,8 @@ fn keyed(keys: &str, source: &str) -> KakiumeContext {
 fn build(keys: Option<&str>, source: &str) -> KakiumeContext {
     let mut s = config::test_settings().unwrap();
     if let Some(keys) = keys {
-        s.bindings = crate::bindings_tsv::parse(keys, "test bindings").unwrap();
+        (s.bindings, s.binding_sequences) =
+            crate::bindings_tsv::parse(keys, "test bindings").unwrap();
     }
     let def = KeyScript {
         source: Arc::from(source.as_bytes()),

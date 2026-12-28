@@ -1,16 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   appendKeys,
-  dropLast,
+  formatKeys,
   includesShift,
   KeyRecorder,
-  mixesSeparators,
   normalizeKey,
   parseKeys,
   serializeKeys,
+  shadowedBy,
   toggleSep,
   showToken,
   tokenOf,
+  unwritableKey,
   type KeyName,
 } from './keys';
 
@@ -37,6 +38,8 @@ describe('キー列の書き方', () => {
       ['l>d', 'L>D'],
       ['Shift>Left', 'Shift>Left'],
       ['a+b', 'A+B'],
+      ['Ctrl>KCtrl>S', 'Ctrl>KCtrl>S'],
+      ['Space>fs', 'Space>FS'],
     ]) {
       expect(normalizeKey(text), text).toBe(expected);
     }
@@ -50,8 +53,24 @@ describe('キー列の書き方', () => {
     expect(parseKeys('Shift>Left')).toEqual({ tokens: ['Shift', 'Left'], seps: ['>'] });
     expect(parseKeys('a+b>c')).toEqual({ tokens: ['A', 'B', 'C'], seps: ['+', '>'] });
     expect(parseKeys('')).toEqual({ tokens: [], seps: [] });
-    expect(parseKeys('ka+b')).toBeNull(); // 連続と組み合わせは混ぜられない
     expect(parseKeys('k a')).toBeNull();
+    expect(parseKeys('G>>G')).toBeNull();
+    expect(parseKeys('GG>')).toBeNull();
+  });
+
+  it('`>` と `+` は、並べて書くより先につながる', () => {
+    expect(parseKeys('Ctrl>KCtrl>S')).toEqual({ tokens: ['Ctrl', 'K', 'Ctrl', 'S'], seps: ['>', '', '>'] });
+    expect(parseKeys('Space>FS')).toEqual({ tokens: ['Space', 'F', 'S'], seps: ['>', ''] });
+    expect(parseKeys('ka+b')).toEqual({ tokens: ['K', 'A', 'B'], seps: ['', '+'] });
+  });
+
+  it('左右の付いた修飾キーは、それだけのときと `>`・`+` の隣のみ 1 つの名前（core と同じ）', () => {
+    expect(parseKeys('LShift')).toEqual({ tokens: ['LShift'], seps: [] });
+    expect(parseKeys('LShift>A')).toEqual({ tokens: ['LShift', 'A'], seps: ['>'] });
+    expect(parseKeys('LShiftA')).toEqual({ tokens: ['L', 'Shift', 'A'], seps: ['', ''] });
+    expect(unwritableKey({ tokens: ['LShift', 'A'], seps: [''] })).toBe('LShift');
+    expect(unwritableKey({ tokens: ['LShift', 'A'], seps: ['>'] })).toBeNull();
+    expect(unwritableKey({ tokens: ['LShift'], seps: [] })).toBeNull();
   });
 
   it('書き戻しは、読み直すと同じキー列になる（英字と数字は短く書く）', () => {
@@ -68,9 +87,13 @@ describe('キー列の書き方', () => {
     expect(serializeKeys(parseKeys('ExclamN1')!)).toBe('ExclamN1');
   });
 
-  it('連続と、同時・順番は混ぜられない', () => {
-    expect(mixesSeparators({ tokens: ['A', 'B', 'C'], seps: ['', '+'] })).toBe(true);
-    expect(mixesSeparators({ tokens: ['A', 'B', 'C'], seps: ['+', '>'] })).toBe(false);
+  it('並びの先頭と同じ割り当てがあると、動かない', () => {
+    expect(shadowedBy(['G', 'GG'], 'GG')).toBe('G');
+    expect(shadowedBy(['G', 'GG'], 'G')).toBeNull();
+    expect(shadowedBy(['H', 'GH'], 'GH')).toBeNull();
+    expect(shadowedBy(['Ctrl>K'], 'Ctrl>KCtrl>S')).toBe('Ctrl>K');
+    expect(shadowedBy(['A+B'], 'B+AC')).toBe('A+B');
+    expect(shadowedBy(['GG'], 'GGS')).toBe('GG');
   });
 });
 
@@ -82,6 +105,11 @@ describe('画面に出す形', () => {
     expect(showToken('Up', names)).toBe('↑');
     expect(showToken('K', names)).toBe('K');
     expect(showToken('Space', names)).toBe('Space');
+  });
+
+  it('打つ順の区切りは `→` で出す', () => {
+    expect(formatKeys('GG', names)).toBe('G → G');
+    expect(formatKeys('Ctrl>KCtrl>S', names)).toBe('Ctrl>K → Ctrl>S');
   });
 });
 
@@ -122,7 +150,6 @@ describe('押したキー', () => {
     expect(serializeKeys(keys)).toBe('KA');
     keys = appendKeys(keys, ['Shift', 'Left']);
     expect(keys.seps).toEqual(['', '', '>']);
-    expect(dropLast(keys).tokens).toEqual(['K', 'A', 'Shift']);
   });
 });
 

@@ -810,8 +810,10 @@
     {#if text === ''}
       <span class="cell-hint">キー…</span>
     {:else if keys}
+      {@const mixed = keys.seps.some((s) => s !== '')}
       {#each keys.tokens as token, i}
-        {#if i > 0 && keys.seps[i - 1] !== ''}<span class="key-sep">{keys.seps[i - 1]}</span>{/if}
+        {#if i > 0 && keys.seps[i - 1] !== ''}<span class="key-sep">{keys.seps[i - 1]}</span>
+        {:else if i > 0 && mixed}<span class="key-next">→</span>{/if}
         <kbd class="kbd key-chip">{showToken(token, romaji.names)}</kbd>
       {/each}
     {:else}
@@ -1350,6 +1352,9 @@
   }
   .key-chip {
     padding: 0 var(--space-3);
+  }
+  .key-next {
+    color: var(--text-muted);
   }
   .key-sep {
     color: var(--accent);

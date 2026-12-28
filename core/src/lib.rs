@@ -243,6 +243,7 @@ impl KakiumeContext {
             }
             self.ime_enabled = enabled;
             self.confirm = None;
+            self.keyboard.discard_sequence();
         }
         if enabled {
             self.settings.preload_async();
@@ -859,6 +860,8 @@ mod restruct_tests;
 mod revision_tests;
 #[cfg(test)]
 mod script_check_tests;
+#[cfg(test)]
+mod sequence_tests;
 #[cfg(test)]
 mod style_tests;
 #[cfg(test)]

@@ -25,7 +25,8 @@ fn build(
     let mut s = config::test_settings().unwrap();
     s.modifiers_pass = modifiers_pass;
     if let Some(keys) = keys {
-        s.bindings = crate::bindings_tsv::parse(keys, "test bindings").unwrap();
+        (s.bindings, s.binding_sequences) =
+            crate::bindings_tsv::parse(keys, "test bindings").unwrap();
     }
     s.dictionary = dictionary;
     s.conversion.backend = crate::neural::Backend::Dictionary;

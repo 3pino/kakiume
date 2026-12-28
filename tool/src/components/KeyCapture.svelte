@@ -1,26 +1,23 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import Button from '@3pino/ui-kit-web/Button.svelte';
-  import Modal from '@3pino/ui-kit-web/Modal.svelte';
+  import KeyRecordDialog from '@3pino/app-kit-web/settings/KeyRecordDialog.svelte';
   import {
     appendKeys,
-    dropLast,
     KeyRecorder,
-    mixesSeparators,
     modifierOf,
     selectableNames,
     SEP_LABEL,
     serializeKeys,
     showToken,
     toggleSep,
+    unwritableKey,
     tokenOf,
     type KeyName,
     type Keys,
   } from '../lib/keys';
 
   // キー列を、キーを押して入力するダイアログ。開いたときは空欄で、押したキーが順に並ぶ（文字は押した文字で決まる: Shift+2 で `@` なら `At`）。
-  // 「続けて押す」（`·`）と「この順に押す」（`>`）は押し方で決まる。`>` は押すと `+`（同時に押す・順不同）に切り替わる。
-  // キーはすべて入力になるので、決定とキャンセルはボタンで行う。
+  // 「続けて押す」（`→`）と「この順に押す」（`>`）は押し方で決まる。`>` は押すと `+`（同時に押す・順不同）に切り替わる。
+  // 外枠（塗りつぶし・キャンセル・記録終了）は共通の部品で、ここは並びの作り方と見せ方のみを持つ。
   let {
     names,
     onsave,
@@ -30,48 +27,29 @@
   let keys = $state<Keys>({ tokens: [], seps: [] });
   const recorder = new KeyRecorder();
 
-  function confirm() {
-    if (!empty && !mixed) onsave(serializeKeys(keys));
-  }
-
-  const mixed = $derived(mixesSeparators(keys));
-  const empty = $derived(keys.tokens.length === 0);
+  const unwritable = $derived(unwritableKey(keys));
 
   function add(group: string[]) {
     keys = appendKeys(keys, group);
   }
 
+  function clear() {
+    keys = { tokens: [], seps: [] };
+    recorder.reset();
+  }
+
   /** 押したときと離したときで同じになる、物理キーの印 */
   const physical = (e: KeyboardEvent) => (e.code && e.code !== 'Unidentified' ? e.code : e.key);
 
-  function onKeyDown(e: KeyboardEvent) {
-    // 押したキーは、他の操作（ダイアログを閉じる・フォーカスの移動）に渡さない
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.isComposing || e.keyCode === 229 || e.repeat) return;
+  function press(e: KeyboardEvent) {
     const token = modifierOf(e) ?? tokenOf(e, names);
     if (token) recorder.press(physical(e), token, names);
   }
 
-  function onKeyUp(e: KeyboardEvent) {
-    e.preventDefault();
-    e.stopPropagation();
+  function release(e: KeyboardEvent) {
     const group = recorder.release(physical(e), names);
     if (group) add(group);
   }
-
-  const reset = () => recorder.reset();
-
-  onMount(() => {
-    window.addEventListener('keydown', onKeyDown, true);
-    window.addEventListener('keyup', onKeyUp, true);
-    window.addEventListener('blur', reset);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown, true);
-      window.removeEventListener('keyup', onKeyUp, true);
-      window.removeEventListener('blur', reset);
-    };
-  });
 
   function toggle(at: number) {
     keys.seps[at] = toggleSep(keys.seps[at]);
@@ -84,69 +62,50 @@
   }
 </script>
 
-<Modal title="キーを入力" onclose={oncancel} width={480}>
-  <div class="capture-keys" role="status" aria-live="polite">
-    {#each keys.tokens as token, i}
-      {#if i > 0}
-        {@const sep = keys.seps[i - 1]}
-        {#if sep === ''}
-          <span class="capture-sep-plain" title={SEP_LABEL[sep]}>·</span>
-        {:else}
-          <button
-            type="button"
-            class="capture-sep"
-            title={SEP_LABEL[sep]}
-            aria-label={`${keys.tokens[i - 1]}と${token}: ${SEP_LABEL[sep]}`}
-            onclick={() => toggle(i - 1)}>{sep}</button
-          >
-        {/if}
+<KeyRecordDialog
+  title="キーを記録"
+  empty={keys.tokens.length === 0}
+  blocked={unwritable !== null}
+  onkeydown={press}
+  onkeyup={release}
+  onblur={() => recorder.reset()}
+  onfinish={() => onsave(serializeKeys(keys))}
+  {oncancel}
+  onreset={clear}
+>
+  {#each keys.tokens as token, i}
+    {#if i > 0}
+      {@const sep = keys.seps[i - 1]}
+      {#if sep === ''}
+        <span class="capture-sep-plain" title={SEP_LABEL[sep]}>→</span>
+      {:else}
+        <button
+          type="button"
+          class="capture-sep"
+          title={SEP_LABEL[sep]}
+          aria-label={`${keys.tokens[i - 1]}と${token}: ${SEP_LABEL[sep]}`}
+          onclick={() => toggle(i - 1)}>{sep}</button
+        >
       {/if}
-      <kbd class="kbd capture-key" title={token}>{showToken(token, names)}</kbd>
-    {:else}
-      <span class="capture-none">キーを押してください…</span>
-    {/each}
-  </div>
-  {#if mixed}
-    <p class="capture-error">「続けて押す」と「この順に押す」は、混ぜられません。</p>
-  {/if}
-  <div class="capture-extra">
-    <select class="select" onchange={addPicked} aria-label="押せないキーを足す">
+    {/if}
+    <kbd class="kbd" title={token}>{showToken(token, names)}</kbd>
+  {/each}
+  {#snippet extra()}
+    {#if unwritable !== null}
+      <p class="capture-error">{unwritable} は、続けて押す並びに入れられません。</p>
+    {/if}
+    <select class="select capture-pick" onchange={addPicked} aria-label="押せないキーを足す">
       <option value="" selected>押せないキーを足す…</option>
       {#each selectableNames(names) as name}<option value={name}>{showToken(name, names)}（{name}）</option>{/each}
     </select>
-    <Button disabled={empty} onclick={() => (keys = dropLast(keys))}>1つ戻す</Button>
-    <Button disabled={empty} onclick={() => (keys = { tokens: [], seps: [] })}>クリア</Button>
-  </div>
-  <div class="modal-actions">
-    <Button onclick={oncancel}>キャンセル</Button>
-    <Button variant="primary" disabled={empty || mixed} onclick={confirm}>決定</Button>
-  </div>
-</Modal>
+  {/snippet}
+</KeyRecordDialog>
 
 <style>
   .capture-error {
-    margin: 0 0 var(--space-4);
+    margin: var(--space-3) 0 0;
     color: var(--danger, #e5484d);
     font-size: var(--fs-sm);
-  }
-  .capture-keys {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-    min-height: 56px;
-    padding: var(--space-4);
-    margin-bottom: var(--space-4);
-    border: 1px dashed var(--border);
-    border-radius: var(--radius);
-    background: var(--surface-2);
-  }
-  .capture-key {
-    font-size: var(--fs-base);
-    padding: var(--space-2) var(--space-4);
-  }
-  .capture-none {
-    color: var(--text-muted);
   }
   /* 押して切り替えられる印（`>`・`+`）は枠のあるボタン、続けて押す印はただの文字 */
   .capture-sep {
@@ -166,15 +125,8 @@
   .capture-sep-plain {
     color: var(--text-muted);
   }
-  .capture-extra {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-3);
-    align-items: center;
-    margin-bottom: var(--space-5);
-  }
-  .capture-extra > .select {
-    flex: 1;
-    min-width: 0;
+  .capture-pick {
+    width: 100%;
+    margin-top: var(--space-3);
   }
 </style>

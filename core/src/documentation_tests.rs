@@ -61,7 +61,8 @@ fn script(source: &str) -> KakiumeContext {
 fn keyed(keys: Option<&str>, source: &str) -> KakiumeContext {
     let mut settings = config::test_settings().unwrap();
     if let Some(keys) = keys {
-        settings.bindings = bindings_tsv::parse(keys, "documentation example").unwrap();
+        (settings.bindings, settings.binding_sequences) =
+            bindings_tsv::parse(keys, "documentation example").unwrap();
     }
     let script = KeyScript {
         source: Arc::from(source.as_bytes()),
