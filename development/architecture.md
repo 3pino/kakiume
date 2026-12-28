@@ -47,6 +47,7 @@ fcitx5 adapter (C++)        ┘
 | `core/src/userdict.rs` | ユーザー辞書ファイルの読み書き、品詞から接続IDへの解決、セッション開始時の再読込 |
 | `core/src/search.rs` | 読み対応を持つ共通の辞書ラティス探索（辞書語・ユーザー辞書の語・学習を同じラティスで扱う） |
 | `core/src/restructure.rs` | 再構成可能な入力のグループ化、読みと固定表記の対応・探索制約 |
+| `core/src/kanji.rs` | 読みなしで入れた漢字の読み（漢字 1 字＋かなの語から表を作り、その漢字を残す語を辞書から引く） |
 | `core/src/dictionary.rs` | 辞書データ、取り込み、`.kdict` の読み書き |
 
 Windowsの候補表示は `adapters/windows/candidate_window.h` で完成画像を作り、`UpdateLayeredWindow` で一括反映する。再表示時に古い候補や消去途中の背景を公開しない。`composition_text.h` は比較用のホスト読み取りを行わず、コアの未確定文字列を直接書き戻す。

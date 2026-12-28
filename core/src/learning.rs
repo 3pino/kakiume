@@ -9,6 +9,7 @@
 //! inside one search it is a lattice node spanning both clauses, and at the
 //! start of a search it applies when the caller knows the previous clause.
 use crate::dictionary::Dictionary;
+use crate::kanji;
 use crate::neural::Guard;
 use crate::search::{self, Piece};
 use std::collections::{HashMap, HashSet};
@@ -501,8 +502,11 @@ fn entries(dict: Option<&Dictionary>, clauses: &[Clause], min_length: usize) -> 
             })
             .collect();
         if let Some(words) = words.filter(|words| words.len() > 1) {
+            // In a clause with kanji typed without a reading, only the words with
+            // the kanji are learned: the kana words were picked next to it.
+            let kanji = kanji::has_kanji(&clause.reading);
             for (reading, surface) in words {
-                if reading.chars().count() >= min_length {
+                if reading.chars().count() >= min_length && (!kanji || kanji::has_kanji(reading)) {
                     add(false, None, reading, surface);
                 }
             }
@@ -1270,12 +1274,12 @@ impl Store {
 /// learned clause or word, with the margin zenz needs to replace each.
 pub(crate) fn guards(
     index: Option<&Index>,
-    user: Option<&crate::userdict::Words>,
+    user: Option<(&crate::userdict::Words, &Dictionary)>,
     reading: &str,
     pieces: &[Piece],
 ) -> Vec<Guard> {
     let index = index.filter(|index| !index.is_empty());
-    let user = user.filter(|user| !user.is_empty());
+    let user = user.filter(|(user, _)| !user.is_empty());
     if index.is_none() && user.is_none() {
         return Vec::new();
     }
@@ -1311,8 +1315,12 @@ pub(crate) fn guards(
                 .map(|pair| pair.margin);
             // A word the user registered is meant: zenz must be quite sure.
             let registered = user
-                .filter(|user| user.get(reading).iter().any(|word| word.surface == surface))
-                .map(|user| user.guard_margin);
+                .filter(|(user, dict)| {
+                    user.lookup(dict, reading)
+                        .iter()
+                        .any(|word| word.surface == surface)
+                })
+                .map(|(user, _)| user.guard_margin);
             for margin in [learned, pair, registered].into_iter().flatten() {
                 guards.push(Guard {
                     bytes: offsets[first]..offsets[last + 1],

@@ -2,7 +2,7 @@
 use crate::{
     config::Command,
     input::{render, render_input, render_with_pending, InputRun, InputText},
-    last_error, learning, neural, restructure, search, KakiumeContext, Output,
+    kanji, last_error, learning, neural, restructure, search, KakiumeContext, Output,
 };
 use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
@@ -58,13 +58,70 @@ pub(super) struct Confirm {
 }
 
 fn learnable(segment: &ConversionSegment) -> bool {
+    let plain = |run: &InputRun| !run.fixed && run.split && run.merge && run.alternatives.is_empty();
     !segment.fixed
-        && segment.source.is_none()
-        && segment.alternatives.is_empty()
         && segment
+            .source
+            .as_ref()
+            .is_none_or(|source| source.0.iter().all(|run| plain(run) || kanji_only(run)))
+        && segment.alternatives.is_empty()
+}
+
+fn has_kana(reading: &str) -> bool {
+    reading.chars().any(is_kana)
+}
+
+fn is_kana(ch: char) -> bool {
+    ('ぁ'..='ゖ').contains(&ch) || ('ァ'..='ヺ').contains(&ch)
+}
+
+// Kanji typed without a reading count as typed kana do: they are learned as
+// they were typed (速こうで), and the reading found for them is not.
+fn kanji_only(run: &InputRun) -> bool {
+    run.alternatives.is_empty()
+        && run
             .reading
-            .chars()
-            .any(|ch| ('ぁ'..='ゖ').contains(&ch) || ('ァ'..='ヺ').contains(&ch))
+            .as_ref()
+            .is_none_or(|reading| *reading == run.text)
+        && run.text.chars().all(kanji::is_kanji)
+}
+
+// Whether a segment may be part of one learned clause with its neighbour.
+fn may_join(segment: &ConversionSegment) -> bool {
+    // Without a source, fixed text was inserted to stand alone.
+    !segment.source.as_ref().map_or(segment.fixed, |source| {
+        source.0.iter().any(|run| !run.merge)
+    })
+}
+
+// A clause ending in kanji typed without a reading has nothing after it that
+// tells where its word ends: 速 and こうです are one word, and こうです learned
+// alone would change what typing こうです gives. Such clauses are learned as one.
+fn join_after_kanji(clauses: &mut Vec<learning::Clause>, mut joinable: Vec<bool>) {
+    let mut at = 0;
+    while at + 1 < clauses.len() {
+        let next = at + 1;
+        if clauses[next].joined
+            && joinable[at]
+            && joinable[next]
+            && clauses[at].reading.chars().last().is_some_and(kanji::is_kanji)
+            && clauses[next]
+                .reading
+                .chars()
+                .next()
+                .is_some_and(|ch| kanji::is_kanji(ch) || is_kana(ch))
+        {
+            let after = clauses.remove(next);
+            joinable.remove(next);
+            let clause = &mut clauses[at];
+            clause.reading.push_str(&after.reading);
+            clause.surface.push_str(&after.surface);
+            clause.manual |= after.manual;
+            clause.learn = has_kana(&clause.reading);
+        } else {
+            at += 1;
+        }
+    }
 }
 
 // How many segments from `index` on are katakana typed as such (a kana script
@@ -104,7 +161,17 @@ fn typed(segments: &[ConversionSegment], index: usize, input: &InputText) -> boo
     for run in &input.0 {
         let len = run.text.chars().count();
         if at < end && start < at + len && run.romaji.is_none() {
-            return false;
+            let mut inserted = run
+                .text
+                .chars()
+                .skip(start.saturating_sub(at))
+                .take(end.min(at + len) - start.max(at));
+            if run.reading.as_ref().is_some_and(|reading| *reading != run.text)
+                || !run.alternatives.is_empty()
+                || !inserted.all(kanji::is_kanji)
+            {
+                return false;
+            }
         }
         at += len;
     }
@@ -637,6 +704,7 @@ impl KakiumeContext {
         }
         let clauses = |segments: &[ConversionSegment], input: &InputText, live: bool| {
             let mut result = Vec::new();
+            let mut joinable = Vec::new(); // Per clause of `result`.
             let mut previous = false; // The segment before was pushed.
             let mut index = 0;
             while index < segments.len() {
@@ -659,6 +727,7 @@ impl KakiumeContext {
                             joined: previous,
                             learn,
                         });
+                        joinable.push(false);
                         previous = true;
                     }
                     index += words;
@@ -668,21 +737,27 @@ impl KakiumeContext {
                 index += 1;
                 let segment = &segments[at];
                 let surface = &segment.candidates[segment.selected];
-                let learn = learnable(segment)
+                let own = learnable(segment)
                     && segment.unlearned.as_ref() != Some(surface)
                     && typed(segments, at, input);
                 let Some((reading, surface)) = clause_key(segment) else {
                     previous = false;
                     continue;
                 };
+                let learn = own && has_kana(&reading);
                 result.push(learning::Clause {
                     reading,
                     surface,
-                    manual: learn && !live && segment.manual,
+                    manual: own && !live && segment.manual,
                     joined: previous,
                     learn,
                 });
+                joinable.push(own && may_join(segment));
                 previous = true;
+            }
+            join_after_kanji(&mut result, joinable);
+            for clause in &mut result {
+                clause.manual &= clause.learn;
             }
             result
         };

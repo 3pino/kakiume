@@ -4,6 +4,7 @@
 //! lattice with the context IDs of their part of speech.
 use crate::dictionary::{Dictionary, Word};
 use crate::learning::{escape, unescape};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -234,6 +235,27 @@ impl Words {
 
     pub(crate) fn get(&self, reading: &str) -> &[Word] {
         self.entries.get(reading).map_or(&[], Vec::as_slice)
+    }
+
+    /// `get`, and for kanji typed without a reading, the words registered under
+    /// a kana reading of them that keep the kanji.
+    pub(crate) fn lookup(&self, dict: &Dictionary, reading: &str) -> Cow<'_, [Word]> {
+        let typed = self.get(reading);
+        if self.entries.is_empty() || !crate::kanji::has_kanji(reading) {
+            return Cow::Borrowed(typed);
+        }
+        let mut registered: Vec<_> = self.entries.iter().collect();
+        registered.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        let mut words = typed.to_vec();
+        for (spoken, found) in registered {
+            words.extend(
+                found
+                    .iter()
+                    .filter(|word| dict.kanji_reads(reading, spoken, &word.surface))
+                    .cloned(),
+            );
+        }
+        Cow::Owned(words)
     }
 
     /// Second parts of registered words whose first part is this clause.

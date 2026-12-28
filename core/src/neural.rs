@@ -1,6 +1,6 @@
 //! Shared background inference. The queue holds at most one waiting task per
 //! context; replies are revision checked, and no worker touches a UI/core pointer.
-use crate::{config::Settings, input::InputText, learning, restructure, search};
+use crate::{config::Settings, input::InputText, kanji, learning, restructure, search};
 mod live;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -423,7 +423,7 @@ fn run_queue(
                             let mut best = prepared.paths(lexicon, 9, None).into_iter().next()?;
                             if settings.conversion.backend == Backend::Zenz
                                 && input.0.iter().any(|run| !run.fixed)
-                                && japanese(&prepared.reading)
+                                && japanese(&kanji::spoken(dict, &prepared.reading, &best.pieces))
                             {
                                 let options = &settings.conversion;
                                 let window = live::window(
@@ -453,10 +453,17 @@ fn run_queue(
                                         "",
                                     ),
                                 };
-                                match evaluate(&mut *evaluator, reading, context, "", draft) {
+                                // The model reads kana: kanji typed without a reading
+                                // are given to it as the draft reads them.
+                                let spoken = kanji::spoken(dict, reading, pieces);
+                                match evaluate(&mut *evaluator, &spoken, context, "", draft) {
                                     Ok(evaluation) => {
-                                        let guards =
-                                            learning::guards(learned, user, reading, pieces);
+                                        let guards = learning::guards(
+                                            learned,
+                                            user.map(|user| (user, dict)),
+                                            reading,
+                                            pieces,
+                                        );
                                         let constraint = match evaluation
                                             .correction(&guards, options.margin)
                                         {
@@ -511,7 +518,9 @@ fn run_queue(
                 // constrained dictionary search. The other candidates keep their
                 // dictionary order, so the cost does not grow with their number.
                 let mut result = candidates.clone();
-                if settings.conversion.backend == Backend::Zenz && japanese(&reading) {
+                if settings.conversion.backend == Backend::Zenz
+                    && (japanese(&reading) || kanji::has_kanji(&reading))
+                {
                     if let (Some(dict), Some(first)) = (dict, candidates.first()) {
                         let prepared = source
                             .as_ref()
@@ -528,8 +537,16 @@ fn run_queue(
                             if !current() {
                                 break;
                             }
+                            let spoken = if kanji::has_kanji(&reading) {
+                                search::exact_path(lexicon, &reading, &draft).map_or_else(
+                                    || std::borrow::Cow::from(reading.as_str()),
+                                    |path| kanji::spoken(dict, &reading, &path.pieces),
+                                )
+                            } else {
+                                reading.as_str().into()
+                            };
                             let evaluation =
-                                evaluate(&mut *evaluator, &reading, &left, &right, &draft);
+                                evaluate(&mut *evaluator, &spoken, &left, &right, &draft);
                             let guards =
                                 focus_guards(learned, user, dict, before, &reading, &draft);
                             match evaluation
@@ -605,12 +622,21 @@ fn focus_guards(
     draft: &str,
 ) -> Vec<Guard> {
     let mut guards = search::exact_path(dict, reading, draft)
-        .map(|path| learning::guards(learned, user, reading, &path.pieces))
+        .map(|path| {
+            learning::guards(
+                learned,
+                user.map(|user| (user, dict)),
+                reading,
+                &path.pieces,
+            )
+        })
         .unwrap_or_default();
     // The dictionary path cannot contain a registered word: guard the clause itself.
-    if let Some(user) =
-        user.filter(|user| user.get(reading).iter().any(|word| word.surface == draft))
-    {
+    if let Some(user) = user.filter(|user| {
+        user.lookup(dict, reading)
+            .iter()
+            .any(|word| word.surface == draft)
+    }) {
         guards.push(Guard {
             bytes: 0..draft.len(),
             min_margin: user.guard_margin,

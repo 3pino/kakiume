@@ -504,7 +504,8 @@ fn search_paths(
                 let key = &reading[positions[start]..positions[fixed.end]];
                 {
                     let dict_words = dict.get_words(key);
-                    let words = dict_words.iter().chain(user.get(key));
+                    let user_words = user.lookup(dict, key);
+                    let words = dict_words.iter().chain(user_words.iter());
                     for word in words.filter(|word| word.surface == fixed.surface) {
                         ending[fixed.end].push(nodes.len());
                         nodes.push(Node {
@@ -532,7 +533,8 @@ fn search_paths(
             }
             let key = &reading[positions[start]..positions[end]];
             let words = dict.get_words(key);
-            let user_words = user.get(key);
+            let user_words = user.lookup(dict, key);
+            let user_words = &*user_words;
             let history = learned.map_or(&[][..], |index| index.surfaces(key));
             let bonus = |surface: &str| {
                 let pair = following

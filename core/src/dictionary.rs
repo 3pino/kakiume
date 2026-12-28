@@ -2,12 +2,14 @@
 //! The shared reading-based search is implemented in search.rs.
 #[path = "dictionary_extras.rs"]
 mod extras;
+use crate::kanji;
 use crate::segmenter::Segmenter;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
+use std::sync::Arc;
 
 #[derive(Debug, Clone)]
 pub(super) struct Word {
@@ -110,6 +112,8 @@ pub struct Dictionary {
     pub(super) max_reading: usize,
     /// Context IDs (left, right) of each `POS_FEATURES` entry, if known.
     pub(super) pos: [Option<(usize, usize)>; POS_FEATURES.len()],
+    /// Readings of single kanji, for kanji typed without one.
+    kanji: kanji::Table,
 }
 
 // Whether `features` (comma separated) is exactly this part of speech: the
@@ -254,7 +258,52 @@ impl Dictionary {
         self.filter = ScriptFilter { english, numbers };
     }
 
+    /// The words that read `reading`. Kanji in it were typed without a reading:
+    /// words read in any of their ways, with the kanji kept, are found too.
     pub(crate) fn get_words(&self, reading: &str) -> Cow<'_, [Word]> {
+        let typed = self.typed_words(reading);
+        if !kanji::has_kanji(reading) {
+            return typed;
+        }
+        let spelled = self.kanji_words(reading);
+        if spelled.is_empty() {
+            return typed;
+        }
+        let mut words = typed.into_owned();
+        words.extend(spelled.iter().map(|spelled| spelled.word.clone()));
+        normalize_bucket(&mut words);
+        Cow::Owned(words)
+    }
+
+    /// The words found under the readings of the kanji in `text`.
+    pub(crate) fn kanji_words(&self, text: &str) -> Arc<[kanji::Spelled]> {
+        self.kanji.words(self, text)
+    }
+
+    /// Whether `surface` read as `spoken` is a word for the typed `text`.
+    pub(crate) fn kanji_reads(&self, text: &str, spoken: &str, surface: &str) -> bool {
+        self.kanji.matches(self, text, spoken, surface)
+    }
+
+    /// Calls `f` with the reading and surface of every word.
+    pub(crate) fn for_each_surface(&self, mut f: impl FnMut(&str, &str)) {
+        for (reading, words) in &self.words {
+            for word in words {
+                f(reading, &word.surface);
+            }
+        }
+        for shard in &self.shards {
+            shard.for_each_surface(&mut f);
+        }
+    }
+
+    /// Whether a word of a compiled dictionary has a reading that begins with `prefix`.
+    pub(crate) fn shard_has_prefix(&self, prefix: &str) -> bool {
+        self.shards.iter().any(|shard| shard.has_prefix(prefix))
+    }
+
+    /// The words stored under exactly this reading.
+    pub(crate) fn typed_words(&self, reading: &str) -> Cow<'_, [Word]> {
         let mem = self.words.get(reading);
         if self.shards.is_empty() {
             return Cow::Borrowed(mem.map_or(&[], Vec::as_slice));
@@ -1408,6 +1457,7 @@ impl Dictionary {
                     left_count: parsed.left_count,
                     max_reading: parsed.max_reading,
                     pos: parsed.pos,
+                    kanji: Default::default(),
                 })
             }
             ShardLoad::Fallback(source) => Self::decode_filtered(&source, english, numbers)
@@ -1507,6 +1557,7 @@ impl Dictionary {
             left_count: hdr.left_count,
             max_reading: 0,
             pos: Default::default(),
+            kanji: Default::default(),
         };
         let mut remaining = hdr.count;
         for _ in 0..hdr.groups {
@@ -1665,6 +1716,36 @@ impl CompiledShard {
                     self.filter.numbers,
                 ) {
                     f(cost);
+                }
+            }
+        }
+    }
+
+    fn has_prefix(&self, prefix: &str) -> bool {
+        let key = prefix.as_bytes();
+        let at = self
+            .groups
+            .partition_point(|&off| Self::group_reading(&self.data, off) < key);
+        self.groups
+            .get(at)
+            .is_some_and(|&off| Self::group_reading(&self.data, off).starts_with(key))
+    }
+
+    fn for_each_surface(&self, f: &mut impl FnMut(&str, &str)) {
+        for &off in &self.groups {
+            let mut r = Reader {
+                bytes: &self.data,
+                offset: off as usize,
+            };
+            let reading = r.text_str().unwrap();
+            let len = r.u32().unwrap();
+            for _ in 0..len {
+                let _left = r.u16().unwrap();
+                let _right = r.u16().unwrap();
+                let _cost = r.i32().unwrap();
+                let surface = r.text_str().unwrap();
+                if self.filter.allows(reading, surface) {
+                    f(reading, surface);
                 }
             }
         }
