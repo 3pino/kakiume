@@ -5,11 +5,10 @@
   import {
     appendKeys,
     dropLast,
-    isCharacter,
+    KeyRecorder,
     mixesSeparators,
     modifierOf,
     nextSep,
-    parseKeys,
     selectableNames,
     SEP_LABEL,
     serializeKeys,
@@ -19,62 +18,21 @@
     type Keys,
   } from '../lib/keys';
 
-  // キー列を、キーを押して入力するダイアログ。押したキーが順に並ぶ（文字は押した文字で決まる: Shift+2 で `@` なら `At`）。
+  // キー列を、キーを押して入力するダイアログ。開いたときは空欄で、押したキーが順に並ぶ（文字は押した文字で決まる: Shift+2 で `@` なら `At`）。
   // 「続けて押す」「同時に押す」「この順に押す」は、キーのあいだの印を押して切り替える。
+  // キーはすべて入力になるので、決定とキャンセルはボタンで行う。
   let {
-    value,
     names,
     onsave,
     oncancel,
-  }: { value: string; names: KeyName[]; onsave: (text: string) => void; oncancel: () => void } = $props();
+  }: { names: KeyName[]; onsave: (text: string) => void; oncancel: () => void } = $props();
 
-  // svelte-ignore state_referenced_locally
-  let keys = $state<Keys>(parseKeys(value) ?? { tokens: [], seps: [] });
-  /** いま押している修飾キー（押した順） */
-  let held: string[] = [];
-  /** 修飾キーを押しているあいだに、他のキーを押したか */
-  let used = false;
-
-  /** Enter・Esc の長押しで、決定・キャンセルするまでの時間（ms）。短く押したときは、ふつうのキーとして入力する */
-  const HOLD_MS = 600;
-  let holdTimer: ReturnType<typeof setTimeout> | undefined;
-  /** 長押しの判定中の、修飾キーなしの Enter・Esc */
-  let holding = $state<'Enter' | 'Escape' | null>(null);
-  /** 長押しで処理したあと、そのキーを離すまでは入力に入れない */
-  let heldDone = false;
-
-  /**
-   * 長押しで閉じたあと、そのキーを離すまでは、元の画面に届けない
-   * （押しっぱなしの繰り返しが、元の画面の Enter・Esc として働いてしまうのを防ぐ）
-   */
-  function swallowUntilKeyUp(key: string): void {
-    const off = (): void => {
-      window.removeEventListener('keydown', swallow, true);
-      window.removeEventListener('keyup', release, true);
-      clearTimeout(guard);
-    };
-    const swallow = (e: KeyboardEvent): void => {
-      if (e.key !== key) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-    };
-    const release = (e: KeyboardEvent): void => {
-      if (e.key !== key) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      off();
-    };
-    // 離したことを見逃しても（ウィンドウが外れたなど）、止まらないようにする
-    const guard = setTimeout(off, 10_000);
-    window.addEventListener('keydown', swallow, true);
-    window.addEventListener('keyup', release, true);
-  }
+  let keys = $state<Keys>({ tokens: [], seps: [] });
+  const recorder = new KeyRecorder();
 
   function confirm() {
     if (!empty && !mixed) onsave(serializeKeys(keys));
   }
-
-  const isPlain = (e: KeyboardEvent) => !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
 
   const mixed = $derived(mixesSeparators(keys));
   const empty = $derived(keys.tokens.length === 0);
@@ -83,70 +41,26 @@
     keys = appendKeys(keys, group);
   }
 
+  /** 押したときと離したときで同じになる、物理キーの印 */
+  const physical = (e: KeyboardEvent) => (e.code && e.code !== 'Unidentified' ? e.code : e.key);
+
   function onKeyDown(e: KeyboardEvent) {
     // 押したキーは、他の操作（ダイアログを閉じる・フォーカスの移動）に渡さない
     e.preventDefault();
     e.stopPropagation();
     if (e.isComposing || e.keyCode === 229 || e.repeat) return;
-    // Enter・Esc は、離したときにキーとして入力し、長く押せば「決定」「キャンセル」にする
-    if ((e.key === 'Enter' || e.key === 'Escape') && isPlain(e)) {
-      if (holding !== null || heldDone) return;
-      holding = e.key;
-      holdTimer = setTimeout(() => {
-        heldDone = true;
-        const was = holding;
-        holding = null;
-        if (!was) return;
-        swallowUntilKeyUp(was);
-        if (was === 'Enter') confirm();
-        else oncancel();
-      }, HOLD_MS);
-      return;
-    }
-    const modifier = modifierOf(e);
-    if (modifier) {
-      if (!held.includes(modifier)) held.push(modifier);
-      return;
-    }
-    const token = tokenOf(e, names);
-    if (!token) return;
-    used = true;
-    // 文字が出るキーでは Shift は文字に含まれている（`Shift>@` ではなく `At`）
-    const modifiers = held.filter((m) => !(m === 'Shift' && isCharacter(token, names)));
-    add([...modifiers, token]);
+    const token = modifierOf(e) ?? tokenOf(e, names);
+    if (token) recorder.press(physical(e), token, names);
   }
 
   function onKeyUp(e: KeyboardEvent) {
-    if (e.key === 'Enter' || e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      if (heldDone) {
-        heldDone = false;
-      } else if (holding === e.key) {
-        // 長押しにならなかった: ふつうのキーとして入力する
-        clearTimeout(holdTimer);
-        holding = null;
-        const token = tokenOf(e, names);
-        if (token) add([token]);
-      }
-      return;
-    }
-    const modifier = modifierOf(e);
-    if (!modifier) return;
     e.preventDefault();
     e.stopPropagation();
-    // 修飾キーだけを押して離したときは、そのキーを入力にする
-    if (held.length === 1 && held[0] === modifier && !used) add([modifier]);
-    held = held.filter((m) => m !== modifier);
-    if (held.length === 0) used = false;
+    const group = recorder.release(physical(e), names);
+    if (group) add(group);
   }
 
-  const reset = () => {
-    held = [];
-    used = false;
-    clearTimeout(holdTimer);
-    holding = null;
-  };
+  const reset = () => recorder.reset();
 
   onMount(() => {
     window.addEventListener('keydown', onKeyDown, true);
@@ -156,7 +70,6 @@
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keyup', onKeyUp, true);
       window.removeEventListener('blur', reset);
-      clearTimeout(holdTimer);
     };
   });
 
@@ -172,12 +85,6 @@
 </script>
 
 <Modal title="キーを入力" onclose={oncancel} width={480}>
-  <p class="capture-help">
-    入力したいキーを押してください。押したキーが順に並びます。Enter や Esc をキーにするときは短く押し、<b>Enter を長押しで決定、Esc を長押しでキャンセル</b>です。
-  </p>
-  {#if holding}
-    <p class="capture-note" role="status">{holding === 'Enter' ? '決定' : 'キャンセル'}します…（押し続けてください）</p>
-  {/if}
   <div class="capture-keys" role="status" aria-live="polite">
     {#each keys.tokens as token, i}
       {#if i > 0}
@@ -216,7 +123,6 @@
 </Modal>
 
 <style>
-  .capture-help,
   .capture-note {
     margin: 0 0 var(--space-4);
     color: var(--text-muted);

@@ -1106,7 +1106,7 @@
 
 {#if capture}
   {#key capture.line.key + ':' + capture.index}
-    <KeyCapture value={capture.line.keys[capture.index]} names={romaji.names} onsave={saveKey} oncancel={cancelKey} />
+    <KeyCapture names={romaji.names} onsave={saveKey} oncancel={cancelKey} />
   {/key}
 {/if}
 

@@ -158,9 +158,56 @@ export function tokenOf(e: KeyEventLike, names: readonly KeyName[]): string | nu
   return SPECIAL[e.key] ?? null;
 }
 
-/** 文字そのものが出るキー（Shift を押していても、その文字の名前だけで足りるもの） */
-export const isCharacter = (token: string, names: readonly KeyName[]): boolean =>
-  /^[A-Z]$/.test(token) || /^N\d$/.test(token) || names.some((n) => n.name === token && n.glyph !== null);
+/** 名前に Shift が含まれているキー（記号）。Shift+2 の `@` は `At`。英字と数字の名前は Shift を含まない */
+export const includesShift = (token: string, names: readonly KeyName[]): boolean =>
+  names.some((n) => n.name === token && n.glyph !== null);
+
+const isModifierName = (token: string): boolean => Object.values(MODIFIERS).includes(token);
+
+type Held = { id: string; token: string; order: number; used: boolean; modifiers: Held[] };
+
+/**
+ * キーを押した・離したから、まとめて押されたキーの並びを決める。どのキーも、押しながら使うキーになれる。
+ * IME の入力と同じに、離した順で決める（A↓B↓B↑A↑ は A>B、A↓B↓A↑B↑ は A と B の 2 回）。
+ * Shift・Ctrl・Alt・Win を押しながらのキーは、押した時点で組になる（離す順は問わない）。
+ */
+export class KeyRecorder {
+  private held: Held[] = [];
+  private count = 0;
+
+  /** `id` は物理キー（押したときと離したときで同じ）、`token` はキー名 */
+  press(id: string, token: string, names: readonly KeyName[]): void {
+    // 離したことが届かなかったキー（ウィンドウが外れたなど）は、押し直しで置き換える
+    this.held = this.held.filter((h) => h.id !== id);
+    const key: Held = { id, token, order: this.count++, used: false, modifiers: [] };
+    if (!isModifierName(token)) {
+      key.modifiers = this.held.filter((h) => isModifierName(h.token));
+      for (const modifier of key.modifiers) modifier.used = true;
+    }
+    this.held.push(key);
+  }
+
+  /** 離したキーで決まる並び（押した順。最後が主のキー）。決まらないときは null */
+  release(id: string, names: readonly KeyName[]): string[] | null {
+    const at = this.held.findIndex((h) => h.id === id);
+    if (at < 0) return null;
+    const before = this.held.slice(0, at);
+    const [key] = this.held.splice(at, 1);
+    // 他のキーを押しながら使うキーに使ったものは、単独では入れない
+    if (key.used) return null;
+    for (const h of before) h.used = true;
+    const tokens = [...new Set([...key.modifiers, ...before])]
+      .sort((a, b) => a.order - b.order)
+      .map((h) => h.token)
+      // 文字に含まれている Shift は書かない（`Shift>At` ではなく `At`）。同じ名前のキーは 1 回
+      .filter((t) => t !== key.token && !(t === 'Shift' && includesShift(key.token, names)));
+    return [...new Set(tokens), key.token];
+  }
+
+  reset(): void {
+    this.held = [];
+  }
+}
 
 /**
  * キーを足す。`group` は同時に押された並び（修飾キー + キー）で、中は `>` でつなぐ。

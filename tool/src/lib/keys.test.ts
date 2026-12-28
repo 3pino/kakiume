@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   appendKeys,
   dropLast,
-  isCharacter,
+  includesShift,
+  KeyRecorder,
   mixesSeparators,
   normalizeKey,
   parseKeys,
@@ -106,12 +107,12 @@ describe('押したキー', () => {
     expect(tokenOf(ev('Shift', 'ShiftLeft'), names)).toBeNull();
   });
 
-  it('文字が出るキーは、Shift を含んでいる', () => {
-    expect(isCharacter('A', names)).toBe(true);
-    expect(isCharacter('At', names)).toBe(true);
-    expect(isCharacter('N1', names)).toBe(true);
-    expect(isCharacter('Left', names)).toBe(false);
-    expect(isCharacter('Space', names)).toBe(false);
+  it('記号は、名前に Shift を含んでいる', () => {
+    expect(includesShift('At', names)).toBe(true);
+    expect(includesShift('A', names)).toBe(false);
+    expect(includesShift('N1', names)).toBe(false);
+    expect(includesShift('Left', names)).toBe(false);
+    expect(includesShift('Space', names)).toBe(false);
   });
 
   it('足すときは、すでにあるキーと連続でつなぎ、修飾キーとは > でつなぐ', () => {
@@ -121,5 +122,61 @@ describe('押したキー', () => {
     keys = appendKeys(keys, ['Shift', 'Left']);
     expect(keys.seps).toEqual(['', '', '>']);
     expect(dropLast(keys).tokens).toEqual(['K', 'A', 'Shift']);
+  });
+});
+
+describe('押した・離した順', () => {
+  // `A` は押す、`-A` は離す。決まった並びを `>` でつないで、順に返す
+  const record = (events: string): string[] => {
+    const recorder = new KeyRecorder();
+    const out: string[] = [];
+    for (const event of events.split(' ')) {
+      if (event.startsWith('-')) {
+        const group = recorder.release(event.slice(1), names);
+        if (group) out.push(group.join('>'));
+      } else recorder.press(event, event, names);
+    }
+    return out;
+  };
+
+  it('どのキーも、押しながら使うキーになれる', () => {
+    const keys = ['A', 'N1', 'Comma', 'Space', 'Enter', 'Escape', 'Tab', 'Left', 'F1', 'Muhenkan', 'Shift', 'Ctrl', 'Alt', 'Win'];
+    for (const held of keys) {
+      for (const key of keys) {
+        // Shift を押しながらの記号は、その記号の名前だけになる（下の試験）
+        if (held === key || (held === 'Shift' && includesShift(key, names))) continue;
+        expect(record(`${held} ${key} -${key} -${held}`), `${held}>${key}`).toEqual([`${held}>${key}`]);
+      }
+    }
+  });
+
+  it('押したまま、続けて使う', () => {
+    expect(record('A B -B C -C -A')).toEqual(['A>B', 'A>C']);
+    expect(record('A B C -C -B -A')).toEqual(['A>B>C']);
+    expect(record('Ctrl K -K S -S -Ctrl')).toEqual(['Ctrl>K', 'Ctrl>S']);
+  });
+
+  it('先に押したキーを先に離したら、2 回になる（速く打つときの重なり）', () => {
+    expect(record('A B -A -B')).toEqual(['A', 'B']);
+    expect(record('Space A -Space -A')).toEqual(['Space', 'A']);
+  });
+
+  it('Shift・Ctrl・Alt・Win を押しながらのキーは、離す順を問わない', () => {
+    expect(record('Ctrl K -Ctrl -K')).toEqual(['Ctrl>K']);
+    expect(record('Ctrl A B -Ctrl -B -A')).toEqual(['Ctrl>A>B']);
+  });
+
+  it('1 つだけ押して離したキーは、そのキー', () => {
+    for (const key of ['A', 'Enter', 'Escape', 'Shift']) expect(record(`${key} -${key}`)).toEqual([key]);
+  });
+
+  it('記号は Shift を書かず、英字は書く', () => {
+    expect(record('Shift At -At -Shift')).toEqual(['At']);
+    expect(record('Shift At -Shift -At')).toEqual(['At']);
+    expect(record('Shift A -A -Shift')).toEqual(['Shift>A']);
+  });
+
+  it('離したことが届かなかったキーは、押し直しで置き換える', () => {
+    expect(record('A A -A')).toEqual(['A']);
   });
 });
