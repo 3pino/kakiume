@@ -37,7 +37,7 @@ imeoff	Ctrl>Quote	mode:greek_math
 
 ## 表
 
-`settings.jsonc` と同じフォルダの `special-characters/名前.tsv` が、モード `名前` になります。1 行は `読み<TAB>文字` です。TAB の無い行は、最初の空白で区切ります。`#` で始まる行はコメントです。
+`settings.jsonc` と同じフォルダの `user/special-characters/名前.tsv` が、モード `名前` になります。1 行は `読み<TAB>文字` です。TAB の無い行は、最初の空白で区切ります。`#` で始まる行はコメントです。
 
 ```mode
 # 読み	文字
@@ -100,7 +100,7 @@ Alpha	Α
 
 ## 学習
 
-モードの中の確定は、`settings.jsonc` と同じフォルダの `mode_learning.tsv` に記録します。普段の変換の学習とは別です。パスワードの欄と、学習の一時停止中は記録しません。
+モードの中の確定は、`settings.jsonc` と同じフォルダの `app/mode_learning.tsv` に記録します。普段の変換の学習とは別です。パスワードの欄と、学習の一時停止中は記録しません。
 
 ## キー操作のスクリプト
 

@@ -1,6 +1,6 @@
 # アーキテクチャ
 
-最終更新: v0.11.16
+最終更新: v0.11.18
 
 ## 目的
 
@@ -84,6 +84,12 @@ zenz とは「学習が下書きを作り、zenz が検証する」分担にす�
 
 `tool/` の編集ツールはコアを Rust ライブラリとして使う独立した実行ファイル（Tauri。画面は Svelte と 3pino の ui-kit-web・design-system）で、IMEとは通信しない。`config::personal_files` で settings.jsonc からファイルの場所だけを読む（辞書・モデルは読み込まない）。Windows は TSF の入力モード言語バー項目（`adapters/windows/language_bar.h`）、fcitx5 は状態表示エリアの項目から起動し、どちらも `kakiume_ime_enabled` / `kakiume_set_ime_enabled` で あ/A の表示と切り替えを行う。
 
+### 設定フォルダの配置
+
+- 利用者のファイルは `user/`、Kakiume のファイルは `app/` に置く。`core/src/layout.rs` は、新旧両方の場所を探す。起動し続けるプロセスは、書くたびに場所を確かめる。
+- 移すのはツールだけで、IME は移さない（`core/src/layout_move.rs`）。フォルダ内の改名だけで、コピー、上書き、削除はしない。移せない物は残し、次の起動で試す。
+- 更新前の IME かツールが動いている間は移さない。Linux は削除済みのライブラリとツールを、Windows は使用中の以前の `releases/<id>` を調べる。
+
 ## コアとアダプタの境界
 
 Rust固有・C++固有の型を境界に公開せず、[`include/kakiume.h`](../include/kakiume.h) のC ABIを使用する。主要なAPIの抜粋：
@@ -157,9 +163,9 @@ C ABI に `kakiume_poll` / `kakiume_has_pending` / `kakiume_suspend` を追加�
 - KWin が接続した fcitx5 は自分で再起動できない（`CanRestart` が偽）。KWin が起動した子プロセス（環境変数 `WAYLAND_SOCKET` がある）も、Fcitx 5 Wayland Launcher が D-Bus でソケットを渡した fcitx5（親は KWin でない）も同じ。このうち KWin の仮想キーボード（`org.kde.kwin.VirtualKeyboard` の `enabled`）が入のものは、仮想キーボードを切って入れ直す。
   - 入れる前に、残った fcitx5 を `Controller1.Exit` で終わらせる（`fcitx5 -k`、切っている間に `fcitx5-remote` などで D-Bus が起動したもの）。残ると KWin の fcitx5 が起動できない。
   - 成功は、新しい fcitx5 が現れて `CanRestart` が偽（KWin に接続した）になること。Launcher はソケットを少し遅れて渡すので、期限まで待って判定する。接続していなければ、2 回まで入れ直す。
-  - KWin は入・切を `kwinrc` に保存するので、切ったあとは入ったことを確認するまで入れ直す。切る前に印（`~/.3pino-works/kakiume/local/virtual-keyboard-off`）を残し、入を確認したら消す。途中で強制終了されて印が残り、切のままなら、次の再起動かツールの起動で入れる。仮想キーボードが「なし」（`available` が偽）なら入れない。
+  - KWin は入・切を `kwinrc` に保存するので、切ったあとは入ったことを確認するまで入れ直す。切る前に印（`~/.3pino-works/kakiume/app/local/virtual-keyboard-off`）を残し、入を確認したら消す。途中で強制終了されて印が残り、切のままなら、次の再起動かツールの起動で入れる。仮想キーボードが「なし」（`available` が偽）なら入れない。
 - KWin が接続していない fcitx5（X11・GNOME・sway）は D-Bus の `Controller1.Restart`。fcitx5 が `fcitx5 -r` を起動して入れ替わる。前のプロセスが終わり新しい fcitx5 が現れることを確認する。fcitx5 が動いていなければ何もしない。
-- 再起動はロック（`local/reload.lock`）で 1 つずつ行う。ツールの画面からの再起動は、同じプログラムを `--reload-ime` で起動して行う（途中でウィンドウを閉じても止まらない）。
+- 再起動はロック（`app/local/reload.lock`）で 1 つずつ行う。ツールの画面からの再起動は、同じプログラムを `--reload-ime` で起動して行う（途中でウィンドウを閉じても止まらない）。
 - `kakiume-tool --reload-ime` の終了コード（0、3、1・4・5、オプションの無い版は 2）は Pinohub が読む（0 と 2 以外は手での再起動が必要）。変えるときは Pinohub の `apps/after_install.rs` も変える。
 - ツールは、fcitx5 の `/proc/<pid>/maps` に削除済みの `kakiume.so`・`libkakiume_core.so` があれば、更新前の版のままと判断し、自動で再起動する（起動ごとに 1 回）。
 

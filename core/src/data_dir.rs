@@ -31,8 +31,8 @@ const SETTINGS: &str = "settings.jsonc";
 const ID: &str = "data";
 /// Files that only grow: two of them are merged line by line.
 const LEARNING: &str = "learning.tsv";
-const JOURNALS: [&str; 2] = [LEARNING, "mode_learning.tsv"];
-const WORDS: &str = "user_dictionary.tsv";
+pub(crate) const JOURNALS: [&str; 2] = [LEARNING, "mode_learning.tsv"];
+pub(crate) const WORDS: &str = "user_dictionary.tsv";
 /// What a move notes while it runs: the files (not the folders) it has put into the new folder, and whose files win.
 const LIST: &str = "migration-mirror.json";
 /// What the hard links did to the change time of `settings.jsonc` (see [`change_time`]).
@@ -132,6 +132,12 @@ impl Places {
 
     fn legacy(&self) -> PathBuf {
         self.home.join(LEGACY)
+    }
+
+    /// The new folder, when it is the one in use.
+    pub(crate) fn app_folder(&self) -> Option<PathBuf> {
+        let root = self.app.as_ref()?.root();
+        (self.folder() == root).then(|| root.to_owned())
     }
 
     /// The folder in use. It is the new one once `~/.kakiume` has moved, and for a new install.
@@ -441,7 +447,7 @@ fn new_wins(old: &Path, new: &Path) -> bool {
     !old.join(SETTINGS).exists() && new.join(SETTINGS).exists()
 }
 
-fn present(path: &Path) -> bool {
+pub(crate) fn present(path: &Path) -> bool {
     !matches!(fs::symlink_metadata(path), Err(error) if error.kind() == io::ErrorKind::NotFound)
 }
 
@@ -451,12 +457,12 @@ fn is_folder(path: &Path) -> bool {
 }
 
 /// A symbolic link or, on Windows, also a junction.
-fn is_link(path: &Path) -> bool {
+pub(crate) fn is_link(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
 }
 
 /// Both paths lead to one file or folder.
-fn same(a: &Path, b: &Path) -> bool {
+pub(crate) fn same(a: &Path, b: &Path) -> bool {
     same_file::is_same_file(a, b).unwrap_or(false)
 }
 
@@ -519,7 +525,7 @@ fn local_file(app: &AppPaths, name: &str) -> PathBuf {
         .unwrap_or_else(|| local_dir(app).join(name))
 }
 
-fn recorded(app: &AppPaths) -> io::Result<bool> {
+pub(crate) fn recorded(app: &AppPaths) -> io::Result<bool> {
     let moved = |app: &AppPaths| -> io::Result<bool> {
         Ok(app_paths::migrate::active_side(app, ID)? == app_paths::migrate::ActiveSide::New)
     };
@@ -527,7 +533,7 @@ fn recorded(app: &AppPaths) -> io::Result<bool> {
     Ok(moved(app)? || AppPaths::from_root(app.root().join("app")).map_or(Ok(false), |app| moved(&app))?)
 }
 
-fn write_record(app: &AppPaths) -> io::Result<()> {
+pub(crate) fn write_record(app: &AppPaths) -> io::Result<()> {
     let path = local_file(app, "migration-state.json");
     let mut state = fs::read(&path)
         .ok()
@@ -631,7 +637,7 @@ fn tidy_leftovers(app: &AppPaths, tree: &[(PathBuf, Kind)]) {
 }
 
 /// A free name next to `path` for a file that another one replaces.
-fn aside_name(path: &Path) -> PathBuf {
+pub(crate) fn aside_name(path: &Path) -> PathBuf {
     let mut name = path.file_name().map(OsString::from).unwrap_or_default();
     name.push(format!(".before-migration-{}", seconds()));
     let mut free = path.with_file_name(&name);
@@ -661,7 +667,7 @@ fn keep_copy(file: &Path, path: &Path) -> io::Result<()> {
     fs::hard_link(file, aside_name(path))
 }
 
-fn same_content(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_content(a: &Path, b: &Path) -> bool {
     fn equal(a: &Path, b: &Path) -> io::Result<bool> {
         let (mut a, mut b) = (fs::File::open(a)?, fs::File::open(b)?);
         if a.metadata()?.len() != b.metadata()?.len() {
@@ -697,7 +703,7 @@ fn read_or_empty(path: &Path) -> io::Result<Vec<u8>> {
 /// Appends to `into` the lines of `from` that it does not have, in one write: processes that append to it at the
 /// same time are not interleaved. In `learning.tsv`, a clear or a pause of the other file is left out: it would wipe
 /// or stop what this one has.
-fn merge_journal(into: &Path, from: &Path) -> io::Result<()> {
+pub(crate) fn merge_journal(into: &Path, from: &Path) -> io::Result<()> {
     let learning = into.file_name().is_some_and(|name| name == LEARNING);
     let source = read_or_empty(from)?;
     let have = read_or_empty(into)?;
@@ -754,24 +760,29 @@ fn merge_journals(from: &Path, into: &Path) -> io::Result<()> {
 
 /// Adds to the user dictionary of `into` the words that only the one of `from` has.
 fn merge_words(from: &Path, into: &Path) -> Result<(), String> {
-    let (from, into) = (layout::user_path(from, WORDS), layout::user_path(into, WORDS));
-    if !from.is_file() || same(&from, &into) {
-        return Ok(());
+    merge_word_lists(&layout::user_path(into, WORDS), &layout::user_path(from, WORDS)).map(drop)
+}
+
+/// Adds to the word list `into` the words that only `from` has. `false`: nothing was added, as `into` cannot be
+/// written again.
+pub(crate) fn merge_word_lists(into: &Path, from: &Path) -> Result<bool, String> {
+    if !from.is_file() || same(from, into) {
+        return Ok(true);
     }
-    let (mut words, damaged) = userdict::read(&into)?;
+    let (mut words, damaged) = userdict::read(into)?;
     // Writing the list again would drop the lines it cannot read.
     if damaged > 0 {
-        return Ok(());
+        return Ok(false);
     }
     let known: HashSet<(String, String)> =
         words.iter().map(|word| (word.reading.clone(), word.surface.clone())).collect();
     let count = words.len();
-    let (theirs, _) = userdict::read(&from)?;
+    let (theirs, _) = userdict::read(from)?;
     words.extend(theirs.into_iter().filter(|word| !known.contains(&(word.reading.clone(), word.surface.clone()))));
-    if words.len() == count {
-        return Ok(());
+    if words.len() != count {
+        userdict::write(into, &words)?;
     }
-    userdict::write(&into, &words)
+    Ok(true)
 }
 
 /// What a run has added to the new folder, so that it can take it back.
@@ -1024,7 +1035,7 @@ fn verify_settings(legacy: &Path, new: &Path) -> Result<(), Stop> {
 }
 
 /// The strings of the settings that can name a file.
-fn collect_paths(key: &str, value: &serde_json::Value, legacy: &Path, paths: &mut Vec<String>) {
+pub(crate) fn collect_paths(key: &str, value: &serde_json::Value, legacy: &Path, paths: &mut Vec<String>) {
     use serde_json::Value;
     match value {
         Value::Object(fields) => {

@@ -73,6 +73,16 @@ pub async fn reload_ime() -> Result<Reloaded, String> {
     .map_err(|error| error.to_string())?
 }
 
+/// Whether a Kakiume that an update has replaced still runs: it would not find files that move now.
+pub fn old_version_running() -> bool {
+    #[cfg(target_os = "linux")]
+    return linux::old_version_running();
+    #[cfg(windows)]
+    return kakiume_core::layout_move::old_version_loaded();
+    #[cfg(not(any(target_os = "linux", windows)))]
+    false
+}
+
 /// Whether fcitx5 still runs Kakiume as it was before an update replaced its files or before settings.jsonc changed:
 /// a name of that change, `None` when it is up to date.
 #[tauri::command]
@@ -586,6 +596,25 @@ mod linux {
             .then(|| format!("settings {:?}", changed.duration_since(UNIX_EPOCH).unwrap_or_default()))
     }
 
+    /// Whether a fcitx5 has a replaced library of Kakiume, or a replaced tool still runs. What cannot be told counts
+    /// as old.
+    pub fn old_version_running() -> bool {
+        running().iter().any(|fcitx| {
+            std::fs::read_to_string(format!("/proc/{}/maps", fcitx.pid)).map_or(true, |maps| old_libraries(&maps))
+        }) || std::fs::read_dir("/proc").map_or(true, |processes| {
+            processes
+                .flatten()
+                .filter_map(|process| std::fs::read_link(process.path().join("exe")).ok())
+                .any(|program| old_tool(&program))
+        })
+    }
+
+    /// The program of a process as `/proc/<pid>/exe` names it.
+    fn old_tool(program: &Path) -> bool {
+        let name = program.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+        name.starts_with("kakiume-tool") && name.ends_with(" (deleted)")
+    }
+
     /// [`outdated`] of the running fcitx5: what is left when it was not restarted after an update (`dpkg -i` from a
     /// terminal, or a restart that failed), or after settings.jsonc was edited.
     pub fn stale() -> Option<String> {
@@ -931,6 +960,14 @@ mod linux {
             assert!(!old_libraries(&current));
             assert!(!old_libraries(&line("/home/u/.3pino-works/kakiume/models/zenz-v3.2-small-Q5_K_M.gguf (deleted)")));
             assert!(!old_libraries(""));
+        }
+
+        #[test]
+        fn a_replaced_tool_is_old() {
+            assert!(old_tool(Path::new("/usr/bin/kakiume-tool (deleted)")));
+            for current in ["/usr/bin/kakiume-tool", "/usr/bin/fcitx5 (deleted)"] {
+                assert!(!old_tool(Path::new(current)), "{current}");
+            }
         }
 
         #[test]
