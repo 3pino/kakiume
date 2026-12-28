@@ -69,8 +69,7 @@ fn fits(runs: &[&str], kanji: &[char], surface: &str) -> bool {
         return writes(surface, run);
     };
     surface.match_indices(first).any(|(at, found)| {
-        writes(&surface[..at], run)
-            && fits(&runs[1..], &kanji[1..], &surface[at + found.len()..])
+        writes(&surface[..at], run) && fits(&runs[1..], &kanji[1..], &surface[at + found.len()..])
     })
 }
 
