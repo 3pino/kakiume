@@ -9,21 +9,27 @@
 pub use diag_log::Level;
 
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const DIAG_DIR_ENV: &str = "KAKIUME_DIAG_DIR";
 const SCOPE: &str = "ime";
 
-/// `~/.3pino-works/kakiume/logs` (under `THREEPINO_WORKS_HOME` when set), or `KAKIUME_DIAG_DIR`.
+/// `~/.3pino-works/kakiume/logs` or `app/logs` (`layout`; under `THREEPINO_WORKS_HOME` when set), or
+/// `KAKIUME_DIAG_DIR`.
 pub fn default_dir() -> Result<PathBuf, String> {
     if let Some(dir) = std::env::var_os(DIAG_DIR_ENV).filter(|v| !v.is_empty()) {
         return Ok(PathBuf::from(dir));
     }
-    diag_log::desktop_logs_dir("kakiume").map_err(|e| e.to_string())
+    let logs = diag_log::desktop_logs_dir("kakiume").map_err(|e| e.to_string())?;
+    Ok(match logs.parent() {
+        Some(folder) => crate::layout::app_path(folder, "logs"),
+        None => logs,
+    })
 }
 
-static GLOBAL: OnceLock<Option<diag_log::MultiProcessLog>> = OnceLock::new();
+// The writer and its folder, which may move while the process runs.
+static GLOBAL: Mutex<Option<(PathBuf, diag_log::MultiProcessLog)>> = Mutex::new(None);
 static BACKOFF: Mutex<Backoff> = Mutex::new(Backoff {
     failures: 0,
     until: None,
@@ -59,13 +65,16 @@ impl Backoff {
 }
 
 pub fn log(level: Level, message: &str) {
-    let writer = GLOBAL.get_or_init(|| {
-        if cfg!(test) && std::env::var_os(DIAG_DIR_ENV).is_none() {
-            return None;
-        }
-        default_dir().ok().map(diag_log::MultiProcessLog::new)
-    });
-    if let (Some(writer), Ok(mut backoff)) = (writer, BACKOFF.lock()) {
+    if cfg!(test) && std::env::var_os(DIAG_DIR_ENV).is_none() {
+        return;
+    }
+    let (Ok(dir), Ok(mut writer), Ok(mut backoff)) = (default_dir(), GLOBAL.lock(), BACKOFF.lock()) else {
+        return;
+    };
+    if writer.as_ref().is_none_or(|(known, _)| *known != dir) {
+        *writer = Some((dir.clone(), diag_log::MultiProcessLog::new(dir)));
+    }
+    if let Some((_, writer)) = writer.as_ref() {
         // Logging must never disturb input.
         backoff.write(Instant::now(), || {
             writer.append(level, SCOPE, message).is_ok()

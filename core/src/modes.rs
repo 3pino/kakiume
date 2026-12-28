@@ -5,7 +5,7 @@
 use crate::bundled_tables::{math_is_greek_math, GREEK_MATH, MATH};
 use crate::config::{self, Command, Settings};
 use crate::learning::{escape, unescape};
-use crate::{last_error, neural, KakiumeContext};
+use crate::{last_error, layout, neural, KakiumeContext};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::CString;
 use std::fs::{self, OpenOptions};
@@ -395,7 +395,7 @@ impl Modes {
             settings_path: settings_path.to_owned(),
             base: base.to_owned(),
             config,
-            store: learning.then(|| Arc::new(ModeStore::new(base.join(LEARNING_FILE)))),
+            store: learning.then(|| Arc::new(ModeStore::new(base))),
             cache: Mutex::default(),
         }
     }
@@ -434,7 +434,7 @@ impl Modes {
                 .map(|file| config::resolve(file, &self.base))
                 .collect::<Result<_, _>>()
                 .map_err(|_| missing())?,
-            None => vec![self.base.join(MODE_TABLE_DIR).join(format!("{name}.tsv"))],
+            None => vec![layout::user_path(&self.base, format!("{MODE_TABLE_DIR}/{name}.tsv"))],
         };
         if files.is_empty() || files.iter().any(|file| !file.is_file()) {
             return Err(missing());
@@ -513,16 +513,21 @@ impl Counts {
 /// (several processes write it at once, and merging the lines of two files loses nothing).
 #[derive(Debug)]
 pub(crate) struct ModeStore {
-    path: PathBuf,
+    /// The settings folder: the file may move in it while this process runs.
+    folder: PathBuf,
     state: Mutex<Counts>,
 }
 
 impl ModeStore {
-    fn new(path: PathBuf) -> Self {
+    fn new(folder: &Path) -> Self {
         Self {
-            path,
+            folder: folder.to_owned(),
             state: Mutex::default(),
         }
+    }
+
+    fn path(&self) -> PathBuf {
+        layout::app_path(&self.folder, LEARNING_FILE)
     }
 
     fn lock(&self) -> MutexGuard<'_, Counts> {
@@ -532,7 +537,8 @@ impl ModeStore {
     // Reads the file again if another process changed it.
     fn refresh(&self) {
         let mut state = self.lock();
-        let Ok(metadata) = fs::metadata(&self.path) else {
+        let path = self.path();
+        let Ok(metadata) = fs::metadata(&path) else {
             let next_id = state.next_id;
             *state = Counts {
                 next_id,
@@ -544,7 +550,7 @@ impl ModeStore {
         if state.stamp == stamp {
             return;
         }
-        let Ok(data) = fs::read(&self.path) else {
+        let Ok(data) = fs::read(&path) else {
             return;
         };
         *state = Counts {
@@ -595,12 +601,13 @@ impl ModeStore {
             state.seen.insert(id);
             state.add(mode, reading, surface);
         }
-        let error = |error: std::io::Error| format!("{}: {error}", self.path.display());
+        let path = self.path();
+        let error = |error: std::io::Error| format!("{}: {error}", path.display());
         let mut options = OpenOptions::new();
         options.read(true).append(true).create(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let mut file = options.open(&self.path).map_err(error)?;
+        let mut file = options.open(&path).map_err(error)?;
         let mut data = String::new();
         if file.metadata().map_err(error)?.len() == 0 {
             data.push_str(LEARNING_HEADER);
@@ -1142,6 +1149,23 @@ impl KakiumeContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_modes_learn_follows_the_file_when_it_moves() {
+        let folder = std::env::temp_dir().join(format!("kakiume-mode-move-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        let store = ModeStore::new(&folder);
+        store.record("greek", &[("a".into(), "α".into())]).unwrap();
+        fs::create_dir_all(folder.join("app")).unwrap();
+        fs::rename(folder.join(LEARNING_FILE), folder.join("app").join(LEARNING_FILE)).unwrap();
+        store.record("greek", &[("b".into(), "β".into())]).unwrap();
+        store.refresh();
+        assert!(!folder.join(LEARNING_FILE).exists());
+        let text = fs::read_to_string(folder.join("app").join(LEARNING_FILE)).unwrap();
+        assert_eq!(text.lines().count(), 3, "{text}");
+        fs::remove_dir_all(&folder).unwrap();
+    }
 
     #[test]
     fn table_lines_are_tab_or_blank_separated() {

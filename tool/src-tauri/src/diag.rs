@@ -25,6 +25,7 @@ pub fn config() -> DiagConfig {
             }
             if let Ok(dir) = kakiume_core::data_dir::data_dir() {
                 remove_old_logs(&dir.join("diag"));
+                remove_old_logs(&dir.join("app/old/diag"));
             }
         });
     // The same folder as the IME, `KAKIUME_DIAG_DIR` included.

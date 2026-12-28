@@ -1,7 +1,7 @@
 //! Conversion settings editor and one-click installers for the Mozc OSS dictionary, additional dictionaries, and zenz GGUF model.
 use crate::commands::{open_path_in_os, Files};
 use kakiume_core::{
-    conversion_settings, dictionary_is_disabled, disabled_dictionaries, folder_custom_dictionaries,
+    conversion_settings, dictionary_is_disabled, disabled_dictionaries, folder_custom_dictionaries, layout,
     remove_binary_dictionary, save_conversion_settings, set_dictionary_enabled, ConversionSettings,
     Dictionary,
 };
@@ -605,7 +605,7 @@ fn build_state(files: &Files) -> Result<ConversionPageState, String> {
     let folder = files.folder();
     let disabled = disabled_dictionaries(settings_path).unwrap_or_default();
     let base_mozc = folder
-        .map(|dir| dir.join("dictionaries/mozc.kdict"))
+        .map(|dir| layout::app_path(dir, "dictionaries/mozc.kdict"))
         .filter(|p| p.is_file());
     let dictionary = base_mozc.or_else(|| files.dictionary());
     let dictionary_exists = dictionary.as_deref().is_some_and(Path::exists);
@@ -616,7 +616,7 @@ fn build_state(files: &Files) -> Result<ConversionPageState, String> {
     let extra_dictionaries = EXTRA_DICTIONARIES
         .iter()
         .map(|preset| {
-            let resolved = folder.map(|dir| dir.join(preset.relative_path));
+            let resolved = folder.map(|dir| layout::app_path(dir, preset.relative_path));
             let installed = resolved.as_deref().is_some_and(Path::is_file);
             let enabled = installed
                 && folder.zip(resolved.as_deref()).is_some_and(|(dir, path)| {
@@ -635,7 +635,7 @@ fn build_state(files: &Files) -> Result<ConversionPageState, String> {
             }
         })
         .collect();
-    let custom_dir = folder.map(|dir| dir.join("custom-dictionaries"));
+    let custom_dir = folder.map(|dir| layout::user_path(dir, "custom-dictionaries"));
     if let Some(dir) = custom_dir.as_deref() {
         if folder.is_some_and(Path::exists) && !dir.exists() {
             let _ = std::fs::create_dir_all(dir);
@@ -960,9 +960,12 @@ pub async fn conversion_install_mozc(
         },
     );
 
-    let dict_dir = folder.join("dictionaries");
+    let target = layout::app_path(&folder, "dictionaries/mozc.kdict");
+    let dict_dir = target
+        .parent()
+        .ok_or("辞書フォルダの場所がわかりません")?
+        .to_path_buf();
     std::fs::create_dir_all(&dict_dir).map_err(|e| format!("{}: {e}", dict_dir.display()))?;
-    let target = dict_dir.join("mozc.kdict");
     let tmp_kdict_path = dict_dir.join(format!(".mozc.kdict.tmp.{}", std::process::id()));
     let mut tmp_kdict_guard = TempPath::new(tmp_kdict_path.clone());
     let src_dir = tmp_dir_path.clone();
@@ -990,8 +993,9 @@ pub async fn conversion_install_mozc(
     );
 
     // Clean any legacy explicit entries pointing to old/duplicate mozc.kdict paths.
-    remove_binary_dictionary(&settings_path, "mozc.kdict")?;
-    remove_binary_dictionary(&settings_path, "dictionaries/mozc.kdict")?;
+    for path in ["mozc.kdict", "dictionaries/mozc.kdict", "app/dictionaries/mozc.kdict"] {
+        remove_binary_dictionary(&settings_path, path)?;
+    }
     files.remember_dictionary(target)?;
     build_state(&files)
 }
@@ -1014,10 +1018,8 @@ pub async fn conversion_install_extra_dictionary(
         .folder()
         .ok_or("設定フォルダの場所がわかりません")?
         .to_path_buf();
-    let base_path = folder
-        .join("dictionaries/mozc.kdict")
-        .is_file()
-        .then(|| folder.join("dictionaries/mozc.kdict"))
+    let base_path = Some(layout::app_path(&folder, "dictionaries/mozc.kdict"))
+        .filter(|p| p.is_file())
         .or_else(|| files.dictionary().filter(|p| p.is_file()))
         .ok_or("土台となる Mozc 辞書が見つかりません。先に「変換」ページの「Mozc 最新辞書」をインストールしてください。")?;
 
@@ -1131,7 +1133,7 @@ pub async fn conversion_install_extra_dictionary(
         },
     );
 
-    let target = folder.join(preset.relative_path);
+    let target = layout::app_path(&folder, preset.relative_path);
     let dict_dir = target
         .parent()
         .ok_or("辞書フォルダの場所がわかりません")?;
@@ -1160,6 +1162,7 @@ pub async fn conversion_install_extra_dictionary(
     let legacy_path = format!("dicts/{}.kdict", preset.id);
     remove_binary_dictionary(&settings_path, &legacy_path)?;
     remove_binary_dictionary(&settings_path, preset.relative_path)?;
+    remove_binary_dictionary(&settings_path, &format!("app/{}", preset.relative_path))?;
     set_dictionary_enabled(&settings_path, preset.relative_path, true)?;
     build_state(&files)
 }
@@ -1179,10 +1182,11 @@ pub fn conversion_remove_extra_dictionary(
     let legacy_path = format!("dicts/{}.kdict", preset.id);
     remove_binary_dictionary(settings_path, &legacy_path)?;
     remove_binary_dictionary(settings_path, preset.relative_path)?;
+    remove_binary_dictionary(settings_path, &format!("app/{}", preset.relative_path))?;
     set_dictionary_enabled(settings_path, preset.relative_path, true)?;
     if let Some(folder) = files.folder() {
-        for rel in [preset.relative_path, legacy_path.as_str()] {
-            let target = folder.join(rel);
+        let targets = [preset.relative_path, legacy_path.as_str()];
+        for target in targets.iter().flat_map(|rel| layout::places(folder, rel)) {
             if target.exists() {
                 std::fs::remove_file(&target).map_err(|e| format!("{}: {e}", target.display()))?;
             }
@@ -1207,7 +1211,7 @@ pub fn conversion_set_dictionary_enabled(
     build_state(&files)
 }
 
-fn sanitize_custom_tsv_name(raw: &str) -> Result<String, String> {
+fn sanitize_custom_name(raw: &str, extensions: &[&str]) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty()
         || trimmed.starts_with('.')
@@ -1218,11 +1222,16 @@ fn sanitize_custom_tsv_name(raw: &str) -> Result<String, String> {
     }
     if !Path::new(trimmed)
         .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("tsv"))
+        .is_some_and(|e| extensions.iter().any(|extension| e.eq_ignore_ascii_case(extension)))
     {
         return Err(format!("{trimmed}: .tsv ファイルのみ追加できます"));
     }
     Ok(trimmed.to_owned())
+}
+
+/// A file that can be added: the page takes `.tsv` only.
+fn sanitize_custom_tsv_name(raw: &str) -> Result<String, String> {
+    sanitize_custom_name(raw, &["tsv"])
 }
 
 fn read_custom_tsv_input(input: &CustomTsvInput) -> Result<(String, String, usize), String> {
@@ -1275,7 +1284,7 @@ pub fn conversion_save_custom_dictionaries(
         .ok_or("設定ファイルの場所がわかりません")?;
     ensure_settings_jsonc(settings_path)?;
     let folder = files.folder().ok_or("設定フォルダの場所がわかりません")?;
-    let custom_dir = folder.join("custom-dictionaries");
+    let custom_dir = layout::user_path(folder, "custom-dictionaries");
     std::fs::create_dir_all(&custom_dir).map_err(|e| format!("{}: {e}", custom_dir.display()))?;
 
     let mut validated_adds = Vec::with_capacity(adds.len());
@@ -1285,7 +1294,7 @@ pub fn conversion_save_custom_dictionaries(
     }
     let mut sanitized_removals = Vec::with_capacity(removals.len());
     for name in &removals {
-        sanitized_removals.push(sanitize_custom_tsv_name(name)?);
+        sanitized_removals.push(sanitize_custom_name(name, &["tsv", "kdict"])?);
     }
 
     for (name, text) in validated_adds {
@@ -1301,9 +1310,10 @@ pub fn conversion_save_custom_dictionaries(
     for name in sanitized_removals {
         let rel = format!("custom-dictionaries/{name}");
         set_dictionary_enabled(settings_path, &rel, true)?;
-        let target = custom_dir.join(&name);
-        if target.exists() {
-            std::fs::remove_file(&target).map_err(|e| format!("{}: {e}", target.display()))?;
+        for target in layout::places(folder, &rel) {
+            if target.exists() {
+                std::fs::remove_file(&target).map_err(|e| format!("{}: {e}", target.display()))?;
+            }
         }
     }
 
@@ -1313,7 +1323,7 @@ pub fn conversion_save_custom_dictionaries(
 #[tauri::command]
 pub fn conversion_open_custom_dictionaries_folder(files: State<Files>) -> Result<(), String> {
     let folder = files.folder().ok_or("設定フォルダの場所がわかりません")?;
-    let custom_dir = folder.join("custom-dictionaries");
+    let custom_dir = layout::user_path(folder, "custom-dictionaries");
     std::fs::create_dir_all(&custom_dir).map_err(|e| format!("{}: {e}", custom_dir.display()))?;
     open_path_in_os(&custom_dir, false)
 }
@@ -1336,7 +1346,7 @@ pub async fn conversion_install_zenz(
         .folder()
         .ok_or("設定フォルダの場所がわかりません")?
         .to_path_buf();
-    let models_dir = folder.join("models");
+    let models_dir = layout::app_path(&folder, "models");
     std::fs::create_dir_all(&models_dir)
         .map_err(|e| format!("{}: {e}", models_dir.display()))?;
 
@@ -1427,7 +1437,7 @@ pub async fn conversion_install_zenz(
 
     let mut current = conversion_settings(&settings_path)?;
     current.backend = "zenz".into();
-    current.model = format!("models/{}", spec.filename);
+    current.model = layout::setting_name(&target, &folder);
     current.model_version = spec.version.into();
     save_conversion_settings(&settings_path, &current)?;
 

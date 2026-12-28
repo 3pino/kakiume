@@ -3,6 +3,7 @@
 //! the user has a mode of that name. An unchanged `math.tsv` stays where it is: a version that was running during the
 //! update, or one gone back to, still reads it.
 use crate::config;
+use crate::layout;
 use crate::modes::{default_mode_tables, modes_config, parse_mode_table, ModesConfig, MODE_TABLE_DIR};
 use std::collections::HashSet;
 use std::fs;
@@ -14,11 +15,17 @@ pub(crate) const MATH: &str = "math";
 // The tables as shipped up to 0.11.17, to tell a file the user has not changed from their own.
 const OLD_GREEK_MATH: &str = include_str!("old_tables/greek_math.tsv");
 const OLD_MATH: &str = include_str!("old_tables/math.tsv");
-/// In the settings folder once `greek_math` has had every row of the old `math` table.
-const MERGED: &str = "local/math-in-greek_math";
+/// In `local/` once `greek_math` has had every row of the old `math` table.
+const MERGED: &str = "math-in-greek_math";
 
 fn table(folder: &Path, name: &str) -> PathBuf {
-    folder.join(MODE_TABLE_DIR).join(format!("{name}.tsv"))
+    layout::user_path(folder, format!("{MODE_TABLE_DIR}/{name}.tsv"))
+}
+
+fn merged(folder: &Path) -> bool {
+    layout::places(folder, Path::new("local").join(MERGED))
+        .iter()
+        .any(|mark| mark.is_file())
 }
 
 // Line ends and a byte order mark aside: an editor changes them without the user meaning to.
@@ -36,7 +43,7 @@ pub fn math_is_greek_math(folder: &Path, config: &ModesConfig) -> bool {
     }
     let math = table(folder, MATH);
     match fs::metadata(&math) {
-        Ok(_) => folder.join(MERGED).is_file() && unchanged(&math, OLD_MATH),
+        Ok(_) => merged(folder) && unchanged(&math, OLD_MATH),
         Err(error) => error.kind() == io::ErrorKind::NotFound,
     }
 }
@@ -57,9 +64,8 @@ fn replace(path: &Path, text: &str) -> io::Result<()> {
 /// its start and after saving the modes. A table the user has changed, or has made a link, stays as it is.
 pub fn update_bundled_tables(settings_path: &Path) -> io::Result<()> {
     let folder = settings_path.parent().unwrap_or(Path::new("."));
-    let mark = folder.join(MERGED);
     // Once only: an old table the user puts back later stays.
-    if mark.is_file() {
+    if merged(folder) {
         return Ok(());
     }
     let config = if settings_path.exists() {
@@ -100,10 +106,9 @@ pub fn update_bundled_tables(settings_path: &Path) -> io::Result<()> {
         .flat_map(|text| parse_mode_table(&text).0)
         .collect();
     if parse_mode_table(OLD_MATH).0.iter().all(|row| rows.contains(row)) {
-        if let Some(local) = mark.parent() {
-            fs::create_dir_all(local)?;
-        }
-        fs::write(mark, "")?;
+        let local = layout::app_path(folder, "local");
+        fs::create_dir_all(&local)?;
+        fs::write(local.join(MERGED), "")?;
     }
     Ok(())
 }
@@ -193,7 +198,7 @@ mod tests {
         folder.update();
         assert_eq!(folder.get(GREEK_MATH), None);
         assert!(folder.merged());
-        assert!(!folder.0.join(MERGED).exists());
+        assert!(!folder.0.join("local").join(MERGED).exists());
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! the paths shown in the settings. The pages never touch a file themselves; they
 //! read and write the same files the IME does, through kakiume_core.
 use crate::options::Options;
-use kakiume_core::{learning, userdict, Dictionary, PersonalFiles};
+use kakiume_core::{layout, learning, userdict, Dictionary, PersonalFiles};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -61,12 +61,21 @@ impl Files {
         self.settings_path.as_deref()?.parent()
     }
 
+    /// `path` where it is now: a file of the settings folder may have moved since the tool started.
+    fn now(&self, path: PathBuf) -> PathBuf {
+        match self.folder() {
+            Some(folder) => layout::current(&path, folder),
+            None => path,
+        }
+    }
+
     /// The character table now in use: the one chosen on the page, else the one the settings name.
     pub fn romaji(&self) -> Option<PathBuf> {
-        if let Some(path) = self.romaji_choice.lock().ok()?.clone() {
-            return Some(path);
-        }
-        self.files.as_ref().ok()?.romaji.clone()
+        let path = match self.romaji_choice.lock().ok()?.clone() {
+            Some(path) => path,
+            None => self.files.as_ref().ok()?.romaji.clone()?,
+        };
+        Some(self.now(path))
     }
 
     /// Writes `settings.jsonc` to name this character table, and uses it from now on.
@@ -79,22 +88,23 @@ impl Files {
 
     /// The symbols table now in use, or `None` when disabled.
     pub fn symbols(&self) -> Option<PathBuf> {
-        if let Some(choice) = self.symbols_choice.lock().ok()?.clone() {
-            return choice;
-        }
-        self.files.as_ref().ok()?.symbols.clone()
+        let path = match self.symbols_choice.lock().ok()?.clone() {
+            Some(choice) => choice?,
+            None => self.files.as_ref().ok()?.symbols.clone()?,
+        };
+        Some(self.now(path))
     }
 
     /// Enables symbol input in `settings.jsonc` (`"symbols": "symbols.tsv"`), creating `symbols.tsv`
     /// from the bundled standard table when it does not exist yet.
     pub fn enable_symbols(&self) -> Result<PathBuf, String> {
         let folder = self.folder().ok_or("設定フォルダの場所がわかりません")?;
-        let target = folder.join("symbols.tsv");
+        let target = layout::user_path(folder, "symbols.tsv");
         if !target.exists() {
             std::fs::write(&target, kakiume_core::default_symbols())
                 .map_err(|error| format!("{}: {error}", target.display()))?;
         }
-        self.choose_symbols(target.clone(), "symbols.tsv")?;
+        self.choose_symbols(target.clone(), &layout::setting_name(&target, folder))?;
         Ok(target)
     }
 
@@ -108,22 +118,23 @@ impl Files {
 
     /// The key assignments file now in use, or `None` when the settings name none (the standard ones apply).
     pub fn bindings(&self) -> Option<PathBuf> {
-        if let Some(path) = self.bindings_choice.lock().ok()?.clone() {
-            return Some(path);
-        }
-        self.files.as_ref().ok()?.bindings.clone()
+        let path = match self.bindings_choice.lock().ok()?.clone() {
+            Some(path) => path,
+            None => self.files.as_ref().ok()?.bindings.clone()?,
+        };
+        Some(self.now(path))
     }
 
     /// Starts customizing the key assignments: writes `bindings.tsv` from the standard ones when it does not
     /// exist yet, and names it in `settings.jsonc` (`"bindings": "bindings.tsv"`).
     pub fn enable_bindings(&self) -> Result<PathBuf, String> {
         let folder = self.folder().ok_or("設定フォルダの場所がわかりません")?;
-        let target = folder.join("bindings.tsv");
+        let target = layout::user_path(folder, "bindings.tsv");
         if !target.exists() {
             std::fs::write(&target, kakiume_core::default_bindings())
                 .map_err(|error| format!("{}: {error}", target.display()))?;
         }
-        self.choose_bindings(target.clone(), "bindings.tsv")?;
+        self.choose_bindings(target.clone(), &layout::setting_name(&target, folder))?;
         Ok(target)
     }
 
@@ -135,9 +146,9 @@ impl Files {
         Ok(())
     }
 
-    /// The dictionaries directory (`<settings_dir>/dictionaries`), if known.
+    /// The dictionaries directory (`dictionaries` or `app/dictionaries` in the settings folder), if known.
     pub fn dictionaries_dir(&self) -> Option<PathBuf> {
-        Some(self.folder()?.join("dictionaries"))
+        Some(layout::app_path(self.folder()?, "dictionaries"))
     }
 
     /// All active compiled/configured dictionaries currently visible (prioritizing `dictionaries/*.kdict`).
@@ -213,7 +224,7 @@ impl Files {
     /// The primary compiled dictionary now available, if any (`mozc.kdict` preferred).
     pub fn dictionary(&self) -> Option<PathBuf> {
         if let Some(choice) = self.dictionary_choice.lock().ok()?.clone() {
-            return Some(choice);
+            return Some(self.now(choice));
         }
         Self::pick_primary(&self.dictionaries())
     }
@@ -224,8 +235,9 @@ impl Files {
         Ok(())
     }
 
-    fn user_dictionary(&self) -> Option<&Path> {
-        self.files.as_ref().ok()?.user_dictionary.as_deref()
+    fn user_dictionary(&self) -> Option<PathBuf> {
+        let path = self.files.as_ref().ok()?.user_dictionary.clone()?;
+        Some(self.now(path))
     }
 }
 
@@ -251,16 +263,20 @@ pub fn list_tables(
 ) -> Vec<TableChoice> {
     let mut tables = Vec::new();
     if let Some(folder) = folder {
-        let mut names: Vec<String> = std::fs::read_dir(folder)
-            .into_iter()
-            .flatten()
-            .flatten()
+        // The user's tables are in `user/` or, as earlier versions put them, in the folder itself.
+        let mut names: Vec<String> = [folder.join("user"), folder.to_owned()]
+            .iter()
+            .flat_map(|dir| std::fs::read_dir(dir).into_iter().flatten().flatten())
             .filter(|entry| entry.path().extension().is_some_and(|e| e.eq_ignore_ascii_case("tsv")))
             .filter_map(|entry| entry.file_name().into_string().ok())
             .collect();
         names.sort();
+        names.dedup();
         for name in names {
-            let path = folder.join(&name);
+            let path = [folder.join("user").join(&name), folder.join(&name)]
+                .into_iter()
+                .find(|path| current == Some(path.as_path()))
+                .unwrap_or_else(|| layout::user_path(folder, &name));
             let in_use = current == Some(path.as_path());
             if !in_use && excluded.contains(&path.as_path()) {
                 continue;
@@ -276,6 +292,16 @@ pub fn list_tables(
         tables.insert(0, TableChoice { name: path.display().to_string(), current: true });
     }
     tables
+}
+
+/// The file of the table `name` of [`list_tables`], and what `settings.jsonc` says for it.
+pub fn table_choice(folder: &Path, name: &str) -> (PathBuf, String) {
+    if Path::new(name).is_absolute() {
+        return (PathBuf::from(name), name.to_owned());
+    }
+    let path = layout::user_path(folder, name);
+    let setting = layout::setting_name(&path, folder);
+    (path, setting)
 }
 
 /// Opens a text file with the desktop's default editor.
@@ -424,7 +450,13 @@ fn history(files: &Files) -> Result<Option<&learning::Store>, String> {
         files
             .learning_path
             .clone()
-            .map(|path| learning::Store::open(path, 0.0))
+            .map(|path| {
+                let store = learning::Store::open(path, 0.0)?;
+                Ok(match files.folder() {
+                    Some(folder) => store.in_folder(folder),
+                    None => store,
+                })
+            })
     });
     match loaded {
         None => Ok(None),
@@ -506,7 +538,7 @@ pub fn dictionary_load(files: State<Files>) -> Result<Option<Dictionary_>, Strin
     let Some(path) = files.user_dictionary() else {
         return Ok(None);
     };
-    let (entries, skipped) = userdict::read(path)?;
+    let (entries, skipped) = userdict::read(&path)?;
     Ok(Some(Dictionary_ {
         words: entries.into_iter().map(Word::from).collect(),
         skipped,
@@ -554,7 +586,7 @@ pub fn dictionary_save(files: State<Files>, words: Vec<Word>) -> Result<(), Stri
     let path = files
         .user_dictionary()
         .ok_or("ユーザー辞書は無効です（settings.jsonc の user_dictionary）。")?;
-    save(path, &words)
+    save(&path, &words)
 }
 
 /// Adds one word to the file as it is now: other editors' changes stay.
@@ -577,7 +609,7 @@ fn register_into(path: Option<&Path>, word: &Word) -> Result<(), String> {
 
 #[tauri::command]
 pub fn dictionary_register(files: State<Files>, word: Word) -> Result<(), String> {
-    register_into(files.user_dictionary(), &word)
+    register_into(files.user_dictionary().as_deref(), &word)
 }
 
 /// Whether the compiled dictionary can place user words: `None` without one.

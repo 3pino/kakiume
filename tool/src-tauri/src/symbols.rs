@@ -1,7 +1,7 @@
 //! The symbol input page: `symbols.tsv` as lines across `[[candidates]]`,
 //! `[[autocursor]]`, and `[[pairs]]`. Untouched lines stay verbatim; edited
 //! `items` lines are written back tab-separated using `escape_symbol`.
-use crate::commands::{list_tables, open_text_file, Files, TableChoice};
+use crate::commands::{list_tables, open_text_file, table_choice, Files, TableChoice};
 use kakiume_core::romaji_tsv::{
     self, escape_symbol, SymbolLine, SymbolSection, SymbolsDocument,
 };
@@ -173,8 +173,8 @@ pub fn symbols_select(files: State<Files>, name: String) -> Result<(), String> {
         return Err(format!("{name}: 記号表として読めるファイルではありません。"));
     }
     let folder = files.folder().ok_or("設定フォルダがわかりません")?;
-    let path = if Path::new(&name).is_absolute() { PathBuf::from(&name) } else { folder.join(&name) };
-    files.choose_symbols(path, &name)
+    let (path, setting) = table_choice(folder, &name);
+    files.choose_symbols(path, &setting)
 }
 
 #[tauri::command]

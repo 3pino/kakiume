@@ -3,7 +3,7 @@
 //! stay verbatim; an edited row is written back tab-separated.
 use crate::commands::{open_text_file, Files};
 use kakiume_core::{
-    default_mode_tables, math_is_greek_math, mode_name_problem, modes_config, parse_mode_table, CaseRule,
+    default_mode_tables, layout, math_is_greek_math, mode_name_problem, modes_config, parse_mode_table, CaseRule,
     ModesConfig, MODE_TABLE_DIR,
 };
 use serde::{Deserialize, Serialize};
@@ -75,16 +75,14 @@ fn settings_of(path: &Path) -> Result<Value, String> {
 }
 
 fn table_path(folder: &Path, name: &str) -> PathBuf {
-    folder.join(MODE_TABLE_DIR).join(format!("{name}.tsv"))
+    layout::user_path(folder, format!("{MODE_TABLE_DIR}/{name}.tsv"))
 }
 
-/// The names of the tables in the mode folder.
+/// The names of the tables in the mode folder, of either layout.
 fn table_names(folder: &Path) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(folder.join(MODE_TABLE_DIR)) else {
-        return Vec::new();
-    };
-    entries
-        .flatten()
+    layout::places(folder, MODE_TABLE_DIR)
+        .iter()
+        .flat_map(|dir| std::fs::read_dir(dir).into_iter().flatten().flatten())
         .map(|entry| entry.path())
         .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "tsv"))
         .filter_map(|path| path.file_stem()?.to_str().map(str::to_owned))
@@ -296,7 +294,7 @@ fn save(settings: &Path, data: &Modes) -> Result<(), String> {
         .modes
         .iter()
         .flat_map(|mode| mode.files.iter().flatten())
-        .map(|file| folder.join(file))
+        .map(|file| layout::current(&folder.join(file), folder))
         .collect();
     for removed in before
         .modes
@@ -307,7 +305,7 @@ fn save(settings: &Path, data: &Modes) -> Result<(), String> {
         let own = removed
             .files
             .as_ref()
-            .is_none_or(|files| files.iter().any(|file| folder.join(file) == path));
+            .is_none_or(|files| files.iter().any(|file| layout::current(&folder.join(file), folder) == path));
         if own && path.is_file() && !used.contains(&path) {
             std::fs::remove_file(&path)
                 .map_err(|error| format!("{}: {error}", path.display()))?;
@@ -382,28 +380,28 @@ fn dictionaries_in(folder: &Path) -> Vec<String> {
         ("custom-dictionaries", &["tsv", "kdict"]),
         (MODE_TABLE_DIR, &["tsv"]),
     ] {
-        let Ok(entries) = std::fs::read_dir(folder.join(directory)) else {
-            continue;
+        let dirs = if directory.is_empty() {
+            vec![folder.to_owned()]
+        } else {
+            layout::places(folder, directory).to_vec()
         };
-        let mut names: Vec<String> = entries
-            .flatten()
-            .filter(|entry| entry.path().is_file())
-            .filter_map(|entry| entry.file_name().into_string().ok())
-            .filter(|name| {
-                Path::new(name)
+        // Of two files with one name, the one of the new layout.
+        let mut files: Vec<(std::ffi::OsString, PathBuf)> = Vec::new();
+        for entry in dirs.iter().flat_map(|dir| std::fs::read_dir(dir).into_iter().flatten().flatten()) {
+            let path = entry.path();
+            let known = files.iter().any(|(name, _)| *name == entry.file_name());
+            if !known
+                && path.is_file()
+                && path
                     .extension()
                     .and_then(|extension| extension.to_str())
                     .is_some_and(|extension| extensions.contains(&extension))
-            })
-            .collect();
-        names.sort();
-        found.extend(names.into_iter().map(|name| {
-            if directory.is_empty() {
-                name
-            } else {
-                format!("{directory}/{name}")
+            {
+                files.push((entry.file_name(), path));
             }
-        }));
+        }
+        files.sort();
+        found.extend(files.iter().map(|(_, path)| layout::setting_name(path, folder)));
     }
     found
 }
