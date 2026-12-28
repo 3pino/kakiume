@@ -148,12 +148,12 @@ fn an_install_moves_and_reads_the_same() {
     let before = folder.contents();
     let moved = folder.run();
     assert_eq!(moved.left, 0);
-    assert_eq!(folder.top(), [".git", "app", "notes.txt", "settings.jsonc", "user"]);
+    assert_eq!(folder.top(), [".git", "app", "notes.txt", "settings.jsonc", "unlisted.kdict", "user"]);
     assert_eq!(folder.read(SETTINGS), WRITTEN);
     for name in [
         "user/romaji.tsv",
         "user/other.lua",
-        "user/unlisted.kdict",
+        "unlisted.kdict",
         "user/custom-dictionaries/listed.kdict",
         "user/custom-dictionaries/mine.tsv",
         "user/special-characters/greek.tsv",
@@ -238,14 +238,42 @@ fn a_move_that_stopped_finishes() {
     for name in ["user", "app/dictionaries"] {
         fs::create_dir_all(folder.0.join(name)).unwrap();
     }
-    // Between the two names of a file, and halfway through a folder
-    fs::hard_link(folder.0.join("romaji.tsv"), folder.0.join("user/romaji.tsv")).unwrap();
+    // Some files moved, and halfway through a folder
     fs::rename(folder.0.join("dictionaries/extra.kdict"), folder.0.join("app/dictionaries/extra.kdict")).unwrap();
     fs::rename(folder.0.join("symbols.tsv"), folder.0.join("user/symbols.tsv")).unwrap();
     assert_eq!(folder.contents(), before, "read the same halfway");
     assert_eq!(folder.run().left, 0);
-    assert_eq!(folder.top(), [".git", "app", "notes.txt", "settings.jsonc", "user"]);
+    assert_eq!(folder.top(), [".git", "app", "notes.txt", "settings.jsonc", "unlisted.kdict", "user"]);
     assert_eq!(folder.contents(), before);
+}
+
+#[test]
+fn a_taken_name_is_not_written_over() {
+    let folder = Folder::empty("taken");
+    folder.write("a", "a");
+    folder.write("b", "b");
+    assert!(rename_to_free(&folder.0.join("a"), &folder.0.join("b")).is_err());
+    assert_eq!((folder.read("a"), folder.read("b")), ("a".into(), "b".into()));
+    rename_to_free(&folder.0.join("a"), &folder.0.join("c")).unwrap();
+    assert_eq!(folder.read("c"), "a");
+}
+
+#[test]
+fn nothing_moves_while_another_kakiume_holds_a_lock() {
+    let folder = Folder::install("locked");
+    folder.write("local/reload.lock", "");
+    let before = folder.top();
+    let lock = OpenOptions::new().read(true).write(true).open(folder.0.join("local/reload.lock")).unwrap();
+    lock.lock().unwrap();
+    assert!(move_folder(&folder.0, &|| false).is_err());
+    // Only the folders that the move itself made are new
+    let mut expected = before;
+    expected.extend([APP.to_owned(), USER.to_owned()]);
+    expected.sort();
+    assert_eq!(folder.top(), expected);
+    drop(lock);
+    assert_eq!(folder.run().left, 0);
+    assert!(folder.has("app/local/reload.lock"));
 }
 
 #[cfg(unix)]
@@ -290,10 +318,13 @@ fn a_loaded_library_counts_as_in_use() {
     let library = folder.0.join("releases/one").join(LIBRARY);
     fs::create_dir_all(library.parent().unwrap()).unwrap();
     fs::copy(system, &library).unwrap();
-    folder.write("installed.dll", "another version");
-    let installed = folder.0.join("installed.dll");
+    let installed = folder.0.join("releases/two").join(LIBRARY);
+    fs::create_dir_all(installed.parent().unwrap()).unwrap();
+    fs::write(&installed, "another version").unwrap();
+    folder.write("unregistered.dll", "a version that is not registered");
 
     assert!(!other_loaded(&folder.0, Some(&installed)));
+    assert!(other_loaded(&folder.0, Some(&folder.0.join("unregistered.dll"))));
     let name: Vec<u16> = library.as_os_str().encode_wide().chain([0]).collect();
     let module = unsafe { LoadLibraryW(name.as_ptr()) };
     assert_ne!(module, 0);

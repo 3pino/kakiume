@@ -4,11 +4,11 @@
 //! start tries again. The caller says whether a version that does not look in the new places is still running.
 
 use crate::config::{parse_jsonc, resolve};
-use crate::data_dir::{self, aside_name, is_link, present, same, same_content, JOURNALS, WORDS};
+use crate::data_dir::{self, aside_name, is_link, present, same_content, JOURNALS, WORDS};
 use app_paths::AppPaths;
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
@@ -72,6 +72,10 @@ fn move_folder(root: &Path, busy: &dyn Fn() -> bool) -> Result<Moved, String> {
         .map_err(failed("cannot make the lock"))?;
     // Freed when the file closes, also when the process dies
     lock.try_lock().map_err(|_| "another move is running".to_owned())?;
+    let held = hold_local_locks(root)?;
+    // Windows does not rename a folder in which a file is open.
+    #[cfg(windows)]
+    drop(held);
 
     let pinned = pinned(root, &settings).map_err(failed("cannot follow the links"))?;
     // That `~/.kakiume` has moved may be noted only in the `local/` that goes now.
@@ -92,7 +96,27 @@ fn move_folder(root: &Path, busy: &dyn Fn() -> bool) -> Result<Moved, String> {
     if let Some(app) = app.filter(|app| recorded && matches!(data_dir::recorded(app), Ok(false))) {
         data_dir::write_record(&app).map_err(failed("cannot write the record"))?;
     }
+    #[cfg(not(windows))]
+    drop(held);
     Ok(mover.result)
+}
+
+/// Takes every lock in `local/` of either layout: another Kakiume holds one while it restarts the input method or
+/// moves `~/.kakiume`.
+fn hold_local_locks(root: &Path) -> Result<Vec<File>, String> {
+    let mut held = Vec::new();
+    for folder in [root.join("local"), root.join(APP).join("local")] {
+        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.extension() != Some(OsStr::new("lock")) || !path.is_file() {
+                continue;
+            }
+            let file = OpenOptions::new().read(true).write(true).open(path).map_err(failed("cannot open a lock"))?;
+            file.try_lock().map_err(|_| "another Kakiume is at work".to_owned())?;
+            held.push(file);
+        }
+    }
+    Ok(held)
 }
 
 fn has_old_model(root: &Path, settings: &Settings) -> bool {
@@ -181,10 +205,10 @@ fn destination(name: &str, is_dir: bool, listed: bool, named: bool) -> Option<Pa
         return match (listed, named) {
             (true, _) if name == "mozc.kdict" => to("app/dictionaries", name),
             (true, _) => to("user/custom-dictionaries", name),
-            // Only a mode uses it: in either folder of dictionaries it would convert everywhere.
-            (false, true) => None,
             (false, false) if name == "mozc.kdict" => to(OLD, name),
-            (false, false) => to(USER, name),
+            // Only a mode uses it, or nothing does: in a folder of dictionaries it would convert everywhere, and
+            // anywhere else the settings would not find it when they list it again.
+            _ => None,
         };
     }
     // Left by the settings of earlier versions
@@ -275,21 +299,61 @@ fn pinned(root: &Path, settings: &Settings) -> io::Result<HashSet<OsString>> {
     Ok(pinned)
 }
 
-/// Gives the file or folder another name, never one that is taken.
+/// Gives the file or folder another name, never one that is taken: in one step, also against another process that
+/// takes the name or replaces the file at the same time.
+#[cfg(target_os = "linux")]
 fn rename_to_free(from: &Path, to: &Path) -> io::Result<()> {
-    if fs::symlink_metadata(from)?.is_file() {
-        // Fails on a taken name, where a rename would take the place of the other file.
-        match fs::hard_link(from, to) {
-            Ok(()) => return fs::remove_file(from),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Err(error),
-            // A file system without hard links
-            Err(_) => {}
-        }
+    use std::os::unix::ffi::OsStrExt;
+    let text = |path: &Path| std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(io::Error::other);
+    let (from_name, to_name) = (text(from)?, text(to)?);
+    // SAFETY: two strings that end in 0 and outlive the call
+    let done = unsafe {
+        libc::renameat2(
+            libc::AT_FDCWD,
+            from_name.as_ptr(),
+            libc::AT_FDCWD,
+            to_name.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if done == 0 {
+        return Ok(());
     }
+    let error = io::Error::last_os_error();
+    match error.raw_os_error() {
+        // A file system without this
+        Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP) => rename_if_free(from, to),
+        _ => Err(error),
+    }
+}
+
+#[cfg(windows)]
+fn rename_to_free(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> i32;
+    }
+    let wide = |path: &Path| path.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
+    // Without flags it fails on a taken name, where `fs::rename` would take the place of the other file.
+    // SAFETY: two strings that end in 0 and outlive the call
+    match unsafe { MoveFileExW(wide(from).as_ptr(), wide(to).as_ptr(), 0) } {
+        0 => Err(io::Error::last_os_error()),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(not(windows))]
+fn rename_if_free(from: &Path, to: &Path) -> io::Result<()> {
     if present(to) {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
     fs::rename(from, to)
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn rename_to_free(from: &Path, to: &Path) -> io::Result<()> {
+    rename_if_free(from, to)
 }
 
 struct Mover<'a> {
@@ -321,18 +385,7 @@ impl Mover<'_> {
     fn relocate(&mut self, from: &Path, to: &Path) {
         if !present(to) {
             self.rename(from, to);
-            return;
-        }
-        // Two names of one file, as a move that stopped leaves it: the old name goes.
-        if !is_link(to) && same(from, to) {
-            if from.is_file() && !is_link(from) && fs::remove_file(from).is_ok() {
-                self.result.moved += 1;
-            } else {
-                self.result.left += 1;
-            }
-            return;
-        }
-        if is_link(from) || is_link(to) {
+        } else if is_link(from) || is_link(to) {
             self.result.left += 1;
         } else if from.is_dir() && to.is_dir() {
             let Ok(entries) = fs::read_dir(from) else {
@@ -340,7 +393,13 @@ impl Mover<'_> {
                 return;
             };
             for entry in entries.flatten() {
-                self.relocate(&entry.path(), &to.join(entry.file_name()));
+                let path = entry.path();
+                // A link in a folder that moves in parts keeps its place: it may name its target from there.
+                if is_link(&path) {
+                    self.result.left += 1;
+                } else {
+                    self.relocate(&path, &to.join(entry.file_name()));
+                }
             }
             // Stays while something is left in it
             let _ = fs::remove_dir(from);
@@ -409,9 +468,16 @@ fn other_loaded(installs: &Path, current: Option<&Path>) -> bool {
     };
     let releases = fs::read_dir(installs.join("releases")).into_iter().flatten().flatten();
     // The oldest installs had the files in the folder itself.
-    std::iter::once(installs.to_owned()).chain(releases.map(|entry| entry.path())).any(|folder| {
-        let same_version = current.is_some_and(|current| same_content(current, &folder.join(LIBRARY)));
-        !same_version
+    let folders: Vec<PathBuf> =
+        std::iter::once(installs.to_owned()).chain(releases.map(|entry| entry.path())).collect();
+    let is_current = |folder: &PathBuf| current.is_some_and(|current| same_content(current, &folder.join(LIBRARY)));
+    // None of the copies is this version: it is not registered, and what starts now loads an older one.
+    let installed = folders.iter().any(|folder| folder.join(LIBRARY).is_file());
+    if current.is_some() && installed && !folders.iter().any(is_current) {
+        return true;
+    }
+    folders.iter().any(|folder| {
+        !is_current(folder)
             && [LIBRARY, "kakiume_tsf.dll", "kakiume-tool.exe"].iter().any(|name| in_use(folder.join(name)))
     })
 }

@@ -763,7 +763,8 @@ fn merge_words(from: &Path, into: &Path) -> Result<(), String> {
     merge_word_lists(&layout::user_path(into, WORDS), &layout::user_path(from, WORDS)).map(drop)
 }
 
-/// Adds to the word list `into` the words that only `from` has. `true`: `into` has every word of `from` now.
+/// Adds to the word list `into` the words that only `from` has. `false`: nothing was added, as `into` cannot be
+/// written again.
 pub(crate) fn merge_word_lists(into: &Path, from: &Path) -> Result<bool, String> {
     if !from.is_file() || same(from, into) {
         return Ok(true);
@@ -776,12 +777,12 @@ pub(crate) fn merge_word_lists(into: &Path, from: &Path) -> Result<bool, String>
     let known: HashSet<(String, String)> =
         words.iter().map(|word| (word.reading.clone(), word.surface.clone())).collect();
     let count = words.len();
-    let (theirs, unread) = userdict::read(from)?;
+    let (theirs, _) = userdict::read(from)?;
     words.extend(theirs.into_iter().filter(|word| !known.contains(&(word.reading.clone(), word.surface.clone()))));
     if words.len() != count {
         userdict::write(into, &words)?;
     }
-    Ok(unread == 0)
+    Ok(true)
 }
 
 /// What a run has added to the new folder, so that it can take it back.
