@@ -226,7 +226,7 @@ fn main() {
             let window = if register {
                 window
                     .title("Kakiume 単語登録")
-                    .inner_size(440.0, 362.0)
+                    .inner_size(440.0, 330.0)
                     .resizable(false)
                     // No title bar: the page draws its own (the title is the drag handle), and Esc / Cancel close it.
                     .decorations(false)

@@ -49,7 +49,7 @@
 <svelte:window onkeydown={(e) => e.key === 'Escape' && void api.quit()} />
 
 <form
-  class="register"
+  class="modal-form register"
   bind:this={form}
   onsubmit={(e) => {
     e.preventDefault();
