@@ -346,7 +346,9 @@ impl KakiumeContext {
         let generic = base(key);
         let is_mod = modifier(key) != 0;
         self.settings.bindings.keys().any(|(c, ctx)| {
-            (!is_mod || self.ime_enabled || *ctx == Context::ImeOff)
+            // With Japanese input off only the assignments of that state can run, so only
+            // they keep a key back.
+            (self.ime_enabled || *ctx == Context::ImeOff)
                 && c.groups.iter().enumerate().any(|(i, group)| {
                     (group.contains(&key) || (is_mod && group.contains(&generic)))
                         && (i + 1 < c.groups.len() || group.len() > 1)
@@ -361,6 +363,18 @@ impl KakiumeContext {
             return true;
         }
         self.binding_uses_prefix(key)
+    }
+    // A key the application has not seen, whose own action waits for its release.
+    fn holding_back(&self) -> bool {
+        self.keyboard.pressed.iter().any(|p| {
+            !p.delivered
+                && !p.used
+                && !p.claimed
+                && !p.stopped
+                && !p.fired
+                && p.repeat.is_none()
+                && modifier(p.event.codepoint) == 0
+        })
     }
     fn held_bound_win(&self) -> bool {
         self.keyboard
@@ -501,7 +515,12 @@ impl KakiumeContext {
         // Holding it back and replaying it behind the modifier loses the modifier in
         // some hosts (fcitx5 on Wayland), so only Enter would arrive.
         let shortcut = modifier(event.codepoint) == 0 && stroke.mask != 0;
-        prefix && self.keyboard.hold_modifiers && !shortcut
+        if prefix && self.keyboard.hold_modifiers && !shortcut {
+            return true;
+        }
+        // With Japanese input off, a key typed before a held back one is delivered would
+        // overtake it ("fo" typed quickly would arrive as "of"): it is queued behind.
+        !self.ime_enabled && modifier(event.codepoint) == 0 && self.holding_back()
     }
     pub(super) fn handle(&mut self, event: &KakiumeKeyEvent) -> Output {
         self.handle_physical(ForwardEvent {
