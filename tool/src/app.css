@@ -133,6 +133,7 @@
   box-sizing: border-box;
   border: 1px solid var(--border);
   padding: var(--space-7);
+  background: var(--surface);
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
@@ -150,22 +151,6 @@
 .register-title > .icon {
   pointer-events: none;
   color: var(--accent);
-}
-.register-fields {
-  display: grid;
-  grid-template-columns: 3.5em minmax(0, 1fr);
-  align-items: center;
-  gap: var(--space-4) var(--space-6);
-}
-.register-fields > label {
-  color: var(--text-muted);
-  font-size: var(--fs-sm);
-}
-.register-actions {
-  margin-top: var(--space-4);
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-4);
 }
 .toggle-label {
   display: inline-flex;
