@@ -86,7 +86,10 @@ fn main() {
     }
     if options::is_reload_ime(&args) {
         data_folder::migrate();
-        std::process::exit(ime::reload_from_command_line());
+        let code = ime::reload_from_command_line();
+        // The old fcitx5 is gone now.
+        data_folder::move_layout();
+        std::process::exit(code);
     }
     let options = match options::parse(args) {
         Ok(options) => options,

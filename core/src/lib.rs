@@ -9,6 +9,7 @@ mod input;
 mod kanji;
 mod keyboard;
 pub mod layout;
+pub mod layout_move;
 mod keyscript;
 pub mod learning;
 mod modes;

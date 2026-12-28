@@ -79,7 +79,7 @@ Kakiume は IME 本体（コア・アドオン）とツールで 1 つの版で�
 - **区切り**: 読みと表記に同じ数の `|` を入れると、その位置で語を分ける（例: 読み `でんし|きゅういん`、表記 `電子|求引`）。分けた語の**後半は、前半の文節が直前に確定しているときだけ**先頭に出る（「電子」の次の「求引」）。`|` で分けた各部分は、その読みの候補にも**辞書の最良の語の次の順位**で加わる（`きゅういん` → 吸引、求引）。辞書にある部分は重複しない。これで、文節が部分の途中で切れたときも選んで学習できる。普通の変換の第1候補は、辞書にその読みの語がなければ別として変わらない。語全体の変換（`でんしきゅういん` → 電子求引）はこれまでどおり。`|` は変換の読み・表記には含まれない。
 - `|` を書かなくても、辞書（や登録済みの別の語）の語で先頭から分けられるときは自動で分ける。前半は読みが2文字以上で、辞書の語の読み・表記がともに先頭と一致するもののうち最長を選び、残りを後半とする。語の分かれ方が意図と違うときは `|` で指定する（指定が優先）。3つ以上に分けた場合、組になるのは最初の前半と、残り全体。`短縮よみ` は分けない。
 - 同じ読みと表記の重複、空の読み・表記は保存できない。
-- ファイルは `settings.jsonc` と同じフォルダの `user_dictionary.tsv`（UTF-8・タブ区切り: 読み、表記、品詞、コメント）。場所の変更・無効化は [configuration.md](configuration.md#ユーザー辞書)。
+- ファイルは `settings.jsonc` と同じフォルダの `user/user_dictionary.tsv`（UTF-8・タブ区切り: 読み、表記、品詞、コメント）。場所の変更・無効化は [configuration.md](configuration.md#ユーザー辞書)。
 
 ### 辞書の品詞表
 
@@ -87,16 +87,16 @@ Kakiume は IME 本体（コア・アドオン）とツールで 1 つの版で�
 
 ```sh
 # Mozc: 辞書を作ったときと同じ版の id.def を指定する
-kakiume-dict add-pos ~/.3pino-works/kakiume/mozc.kdict /path/to/mozc/src/data/dictionary_oss/id.def ~/.3pino-works/kakiume/mozc.kdict
+kakiume-dict add-pos ~/.3pino-works/kakiume/app/dictionaries/mozc.kdict /path/to/mozc/src/data/dictionary_oss/id.def ~/.3pino-works/kakiume/app/dictionaries/mozc.kdict
 # IPADIC: UTF-8 CSV のフォルダを指定する
-kakiume-dict add-pos ~/.3pino-works/kakiume/ipadic.kdict /path/to/ipadic-utf8 ~/.3pino-works/kakiume/ipadic.kdict
+kakiume-dict add-pos ~/.3pino-works/kakiume/app/dictionaries/ipadic.kdict /path/to/ipadic-utf8 ~/.3pino-works/kakiume/app/dictionaries/ipadic.kdict
 ```
 
 `add-pos` は id.def の行数（または IPADIC の接続行列の大きさ）が辞書と一致しない場合は失敗する。変換結果は変わらない（品詞表を足すだけ）。IPADIC の CSV を直接読む `mecab-ipadic` 形式では、読み込み時に品詞表を作る。
 
 ## ローマ字表
 
-`settings.jsonc` の `romaji` に指定した `romaji.tsv`（[romaji.md](romaji.md)）を、規則の表で編集する。上のツール行の右の、**表の名前のボタン**で、使う表を選べる（`settings.jsonc` と同じフォルダの `.tsv` のうち、文字変換表として読めるもの。末尾の規則・記号・学習履歴・ユーザー辞書のファイルは除く）。選ぶと `settings.jsonc` の `romaji` を書き換え（他の項目もコメントもそのまま）、IME を再起動する。編集中の変更があるときは、捨ててよいか確認する。**Shift** の切り替え（既定・ignore・fallback・strict。メモの下、グループの上にある）は、表の設定 `shiftMode`（[romaji.md](romaji.md#shift-の扱いshiftmode)）を、`[romaji]` の下の行として書き換える。キー・出力・次の入力（ファイルでは「残す入力」）を編集する。グループ → 規則行の木の形で、グループはアニメーションつきで開閉できる。**グループの見出しを押したまま縦に動かすと、グループを並べ替えられ、規則の行を押したまま縦に動かすと、行も同じグループ内や別の開いているグループへ並べ替えられる**（つまみはない。グループを動かしている間は全グループが閉じ、周りのグループが滑って空きを作り、離したところへ入る。Esc でやめる。元に戻す Ctrl+Z も効く。見出しのない先頭のグループは動かせない）。絞り込みは出力・次の入力の他、キー名の大文字小文字を区別せず、画面に表示される記号文字でも一致する。保存や表の切り替えの結果は、アプリ内の通知（画面上部）で表示する。`[romaji]` より上（ファイルの説明）は、表の上のメモ欄（普通のテキスト欄）で直せ、保存しても `[romaji]` の前にコメントとして残る。
+`settings.jsonc` の `romaji` に指定した `romaji.tsv`（[romaji.md](romaji.md)）を、規則の表で編集する。上のツール行の右の、**表の名前のボタン**で、使う表を選べる（`user/` の `.tsv` のうち、文字変換表として読めるもの。末尾の規則・記号・学習履歴・ユーザー辞書のファイルは除く）。選ぶと `settings.jsonc` の `romaji` を書き換え（他の項目もコメントもそのまま）、IME を再起動する。編集中の変更があるときは、捨ててよいか確認する。**Shift** の切り替え（既定・ignore・fallback・strict。メモの下、グループの上にある）は、表の設定 `shiftMode`（[romaji.md](romaji.md#shift-の扱いshiftmode)）を、`[romaji]` の下の行として書き換える。キー・出力・次の入力（ファイルでは「残す入力」）を編集する。グループ → 規則行の木の形で、グループはアニメーションつきで開閉できる。**グループの見出しを押したまま縦に動かすと、グループを並べ替えられ、規則の行を押したまま縦に動かすと、行も同じグループ内や別の開いているグループへ並べ替えられる**（つまみはない。グループを動かしている間は全グループが閉じ、周りのグループが滑って空きを作り、離したところへ入る。Esc でやめる。元に戻す Ctrl+Z も効く。見出しのない先頭のグループは動かせない）。絞り込みは出力・次の入力の他、キー名の大文字小文字を区別せず、画面に表示される記号文字でも一致する。保存や表の切り替えの結果は、アプリ内の通知（画面上部）で表示する。`[romaji]` より上（ファイルの説明）は、表の上のメモ欄（普通のテキスト欄）で直せ、保存しても `[romaji]` の前にコメントとして残る。
 
 - **グループ**は、`#` のコメントの行（見出し）と、そのあとの規則。見出しの文字はその場で直せる。画面の一番下の「グループを追加」の行でファイルの終わりに新しいグループを作り、各グループの一番下の「行を追加」の行で規則を足す。グループの削除は、見出し・説明・中の規則をまとめて消す（確認する）。
 - **1 行 = ファイルの 1 行**。キーが 1 つしかない行も、`KA,KI,KU,KE,KO　か,き,く,け,こ` のようにカンマでまとめた行も、同じように一つのカードになり、**展開せずに、まとめたまま**編集する。カードは項目を横に並べ、項目ごとに キー・出力・（開いていれば）次の入力を縦に置く。最後の項目の右の「+」で項目を足し、キーのセルで Delete を押すとその項目を消す（キーがなくなれば行ごと消える）。「+」の下のボタンで、次の入力を足す。
@@ -132,7 +132,7 @@ kakiume-dict add-pos ~/.3pino-works/kakiume/ipadic.kdict /path/to/ipadic-utf8 ~/
 
 `settings.jsonc` の `conversion` と辞書・モデルを設定する画面。
 
-- **辞書とモデルの導入・追加辞書・カスタム追加辞書**: 「Mozc 最新辞書」のインストール／更新ボタンで `google/mozc` の最新 `src/data/dictionary_oss/` を取得して `dictionaries/mozc.kdict` をコンパイル・配置できる。「zenz v3.2 モデル（GGUF）」のインストールボタンで `zenz-v3.2-small-Q5_K_M.gguf` を `models/` へダウンロードして `conversion` に設定する（進捗表示つき）。「追加辞書」ボタンからは別画面へ遷移し、単漢字・絵文字・顔文字・記号・読み修正（`google/mozc`）、英語読み（JMdict + CMUdict）、UT 辞書（基本・SudachiDict・NEologd・SKK/EDICT2/Canna）、漢方・生薬（KNApSAcK KAMPO）、医療・医薬品（万病・百薬）、インターネットミーム・サブカル辞書の取得・再取得・ON/OFF 切り替え（`disabled_dictionaries`）・削除を行える（いずれも「保存」を押して反映）。その下の「カスタム追加辞書」ボタンからも別画面へ遷移し、`custom-dictionaries/` フォルダ（未作成時は自動作成）内の自作 `.tsv` 辞書の追加（ファイル選択・ドラッグ＆ドロップ）・フォルダを開く操作・ON/OFF 切り替え・削除を行える（「保存」を押して反映）。
+- **辞書とモデルの導入・追加辞書・カスタム追加辞書**: 「Mozc 最新辞書」のインストール／更新ボタンで `google/mozc` の最新 `src/data/dictionary_oss/` を取得して `app/dictionaries/mozc.kdict` をコンパイル・配置できる。「zenz v3.2 モデル（GGUF）」のインストールボタンで `zenz-v3.2-small-Q5_K_M.gguf` を `app/models/` へダウンロードして `conversion` に設定する（進捗表示つき）。「追加辞書」ボタンからは別画面へ遷移し、単漢字・絵文字・顔文字・記号・読み修正（`google/mozc`）、英語読み（JMdict + CMUdict）、UT 辞書（基本・SudachiDict・NEologd・SKK/EDICT2/Canna）、漢方・生薬（KNApSAcK KAMPO）、医療・医薬品（万病・百薬）、インターネットミーム・サブカル辞書の取得・再取得・ON/OFF 切り替え（`disabled_dictionaries`）・削除を行える（いずれも「保存」を押して反映）。その下の「カスタム追加辞書」ボタンからも別画面へ遷移し、`user/custom-dictionaries/` フォルダ（未作成時は自動作成）内の自作 `.tsv` 辞書の追加（ファイル選択・ドラッグ＆ドロップ）・フォルダを開く操作・ON/OFF 切り替え・削除を行える（「保存」を押して反映）。
 - **変換設定の編集**: `backend`（zenz / 辞書のみ）・`model`・`model_version`（v3.2）・`margin`・`threads`・`gpu_layers`・`inference_limit`・`candidates`・`live_window`・`live_context`・`english`・`numbers` を GUI で編集し、保存（Ctrl+S）で既存のコメントや他の設定を保ったまま `settings.jsonc` へ書き込んで IME へ反映する。
 
 ## 必要な環境
