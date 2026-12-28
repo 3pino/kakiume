@@ -91,7 +91,7 @@ fn a_callback_error_shows_beside_the_caret_until_the_next_key() {
         "function keyevent()\n  if key == 'Q' then inser('a') end\n  if key == 'W' then command('fly') end\n  default()\nend",
     ));
     let mut c = KakiumeContext::with_settings(Arc::new(settings));
-    let mut send = |c: &mut KakiumeContext, kind, key: u8| {
+    let send = |c: &mut KakiumeContext, kind, key: u8| {
         c.handle(&KakiumeKeyEvent {
             kind,
             codepoint: u32::from(key),
