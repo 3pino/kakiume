@@ -19,17 +19,6 @@ const APP: &str = "app";
 const OLD: &str = "app/old";
 /// The model Kakiume used to download.
 const OLD_MODEL: &str = "models/zenz-v3-small-Q5_K_M.gguf";
-/// What is found in the new place first once a file is there (`layout`), or holds the records of this computer: none
-/// of it may be left at the top when Pinohub Sync starts.
-const SHADOWED: [&str; 7] = [
-    "learning.tsv",
-    "mode_learning.tsv",
-    "user_dictionary.tsv",
-    "dictionaries",
-    "special-characters",
-    "custom-dictionaries",
-    "local",
-];
 
 /// What a move did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -48,20 +37,48 @@ pub fn move_into_layout(busy: impl Fn() -> bool) -> Result<Moved, String> {
     move_folder(&root, &busy)
 }
 
-/// Whether the files that Pinohub Sync takes are all in `user/` and `app/`. Nothing of the layout before may be left
-/// at the top: what Pinohub brings to the new places would take its place, and it would not be sent.
+/// Whether the files that Pinohub Sync takes are all read in `user/` and `app/`. A file which only the top has would
+/// give way to what Pinohub brings to its new place, and would not be sent. One whose new place is taken is not read
+/// any more, and does not count.
 pub(crate) fn finished(root: &Path) -> bool {
-    if ![USER, APP].iter().all(|name| root.join(name).is_dir()) {
+    let app = root.join(APP);
+    // Pinohub looks for the records of this computer in `app/local/` alone.
+    if !(root.join(USER).is_dir() && app.is_dir()) || present(&root.join("local")) && !present(&app.join("local")) {
         return false;
     }
-    if SHADOWED.iter().any(|name| present(&root.join(name))) {
+    let mut synced = vec![root.join(USER), app.join("dictionaries")];
+    synced.extend(JOURNALS.iter().map(|name| app.join(name)));
+    let (Ok(settings), Ok(entries)) = (Settings::read(root), fs::read_dir(root)) else {
+        return false;
+    };
+    entries.into_iter().all(|entry| {
+        let Ok(entry) = entry else {
+            return false;
+        };
+        let (name, path) = (entry.file_name(), entry.path());
+        let Some(text) = name.to_str().filter(|text| ![SETTINGS, USER, APP].contains(text)) else {
+            return true;
+        };
+        match destination(text, path.is_dir(), settings.lists(&path), settings.names(&path)) {
+            Some(to) if synced.iter().any(|place| root.join(&to).starts_with(place)) => shadowed(&path, &root.join(to)),
+            _ => true,
+        }
+    })
+}
+
+/// Whether what is at `from` is read no more: the new place has a file of its name, or one of each of its files.
+fn shadowed(from: &Path, to: &Path) -> bool {
+    if !present(to) {
         return false;
     }
-    let (user, dictionaries) = (root.join(USER), root.join(APP).join("dictionaries"));
-    Settings::read(root)
-        .ok()
-        .and_then(|settings| plan(root, &settings).ok())
-        .is_some_and(|plan| !plan.iter().any(|(_, to)| to.starts_with(&user) || to.starts_with(&dictionaries)))
+    if !from.is_dir() {
+        return true;
+    }
+    fs::read_dir(from).is_ok_and(|entries| {
+        entries
+            .into_iter()
+            .all(|entry| entry.is_ok_and(|entry| shadowed(&entry.path(), &to.join(entry.file_name()))))
+    })
 }
 
 fn failed(what: &'static str) -> impl Fn(io::Error) -> String {

@@ -247,15 +247,17 @@ fn the_sync_is_recorded_once_the_files_are_in_user_and_app() {
     assert_eq!(app_paths::migrate::active_side(&app, SYNC_ID).unwrap(), app_paths::migrate::ActiveSide::Legacy);
 
     crate::layout_move::move_into_layout(|| false).unwrap();
-    // one of the layout before is there again (written by an older program): not while it is
-    words(&folder, "ふる");
-    record_sync();
-    assert!(!recorded_sync());
-    fs::remove_file(folder.join("user_dictionary.tsv")).unwrap();
+    // a file which only the top has: what Pinohub brings to `user/` would be read in its place
     fs::write(folder.join("mine.tsv"), "a\tb\n").unwrap();
     record_sync();
     assert!(!recorded_sync());
+    fs::create_dir(folder.join("custom-dictionaries")).unwrap();
+    fs::rename(folder.join("mine.tsv"), folder.join("custom-dictionaries/second.tsv")).unwrap();
+    record_sync();
+    assert!(!recorded_sync());
     crate::layout_move::move_into_layout(|| false).unwrap();
+    // one which is not read any more, as an older program writes it again: it does not hold the sync back
+    words(&folder, "ふる");
     record_sync();
     record_sync();
     assert!(recorded_sync());
