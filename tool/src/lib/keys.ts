@@ -223,11 +223,6 @@ export function appendKeys(keys: Keys, group: string[], joiner: Sep = ''): Keys 
   return { tokens, seps };
 }
 
-/** 最後のキーを取り除く */
-export function dropLast(keys: Keys): Keys {
-  return { tokens: keys.tokens.slice(0, -1), seps: keys.seps.slice(0, -1) };
-}
-
 /** 選べるキーの名前（押せないキーを足すとき）: 名前の表のもの、F1〜F24 */
 export function selectableNames(names: readonly KeyName[]): string[] {
   return [...names.map((n) => n.name), ...Array.from({ length: 24 }, (_, i) => `F${i + 1}`)];

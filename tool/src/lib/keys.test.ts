@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   appendKeys,
-  dropLast,
   includesShift,
   KeyRecorder,
   mixesSeparators,
@@ -122,7 +121,6 @@ describe('押したキー', () => {
     expect(serializeKeys(keys)).toBe('KA');
     keys = appendKeys(keys, ['Shift', 'Left']);
     expect(keys.seps).toEqual(['', '', '>']);
-    expect(dropLast(keys).tokens).toEqual(['K', 'A', 'Shift']);
   });
 });
 
