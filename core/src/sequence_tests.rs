@@ -104,7 +104,8 @@ fn a_later_key_with_its_own_assignment_completes_the_longer_one() {
 fn keys_stay_typed_where_the_command_does_not_apply() {
     let mut c = keyed("input GG commit");
     assert_eq!(typed(&mut c, "GG"), "");
-    assert_eq!(c.preedit(), "gg");
+    // `gg` as the romaji table reads it.
+    assert_eq!(c.preedit(), "っg");
 }
 
 #[test]
@@ -115,7 +116,7 @@ fn a_dropped_start_is_not_completed() {
     c.keyboard.suspend();
     c.discard_pending_sequence();
     assert_eq!(tap(&mut c, 'G'), "");
-    assert_eq!(c.preedit(), "かgg");
+    assert_eq!(c.preedit(), "かっg");
 }
 
 #[test]
