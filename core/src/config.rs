@@ -248,16 +248,94 @@ fn sequential_keys(name: &str) -> Result<Option<Vec<u32>>, String> {
     }
     Ok(Some(keys))
 }
+// The names that start with two capitals. In a run of single keys they are read as two keys
+// (`LShift` is `L` then `Shift`), except next to `>` or `+`, where only the one name makes sense.
+const SIDE_NAMES: [&str; 8] = [
+    "LShift", "RShift", "LCtrl", "RCtrl", "LAlt", "RAlt", "LWin", "RWin",
+];
+
+// One key name at the start of `text`, as in a run of single keys: `F12`, `N1` or a capital with
+// the small letters that follow it.
+fn name_length(text: &[u8]) -> usize {
+    let mut end = 1;
+    if matches!(text[0], b'F' | b'N') && text.get(1).is_some_and(u8::is_ascii_digit) {
+        if text[0] == b'N' {
+            return 2;
+        }
+        while text.get(end).is_some_and(u8::is_ascii_digit) {
+            end += 1;
+        }
+    } else {
+        while text.get(end).is_some_and(u8::is_ascii_lowercase) {
+            end += 1;
+        }
+    }
+    end
+}
+
+/// The strokes of a key string that has combinations in it. `>` and `+` bind tighter than
+/// writing names next to each other: `Ctrl>KCtrl>S` is `Ctrl>K` and then `Ctrl>S`.
+fn parse_strokes(name: &str) -> Result<Vec<Chord>, String> {
+    let bytes = name.as_bytes();
+    let joins = |b: Option<&u8>| matches!(b, Some(b'>' | b'+'));
+    let mut strokes: Vec<String> = Vec::new();
+    let mut joined = false;
+    let mut start = 0;
+    while start < bytes.len() {
+        if joins(bytes.get(start)) {
+            let Some(stroke) = strokes.last_mut().filter(|_| !joined) else {
+                return Err(format!("invalid key combination: {name:?}; use Plus for +"));
+            };
+            stroke.push(char::from(bytes[start]));
+            joined = true;
+            start += 1;
+            continue;
+        }
+        if !bytes[start].is_ascii_uppercase() {
+            return Err(format!("invalid key sequence: {name}"));
+        }
+        let end = start
+            + SIDE_NAMES
+                .iter()
+                .find(|side| {
+                    bytes[start..].starts_with(side.as_bytes())
+                        && (joined || joins(bytes.get(start + side.len())))
+                })
+                .map_or_else(|| name_length(&bytes[start..]), |side| side.len());
+        let key = &name[start..end];
+        match strokes.last_mut().filter(|_| joined) {
+            Some(stroke) => stroke.push_str(key),
+            None => strokes.push(key.into()),
+        }
+        joined = false;
+        start = end;
+    }
+    if joined || strokes.is_empty() {
+        return Err(format!("invalid key combination: {name:?}"));
+    }
+    strokes.iter().map(|stroke| parse_chord(stroke)).collect()
+}
+
 pub(crate) fn parse_rule_key(name: &str) -> Result<Vec<Chord>, String> {
-    if name.contains(['+', '>', '|'])
-        || matches!(name, "Shift" | "Ctrl" | "Alt" | "Win")
-    {
+    if name.contains('|') || matches!(name, "Shift" | "Ctrl" | "Alt" | "Win") {
         return parse_chord(name).map(|c| vec![c]);
+    }
+    if name.contains(['+', '>']) {
+        return parse_strokes(name);
     }
     let Some(keys) = sequential_keys(name)? else {
         return Err(format!("invalid key sequence: {name}"));
     };
     Ok(keys.into_iter().map(Chord::single).collect())
+}
+
+/// The keys of an assignment: one key or combination, or several strokes (`GG`, `Ctrl>KCtrl>S`).
+pub(crate) fn parse_binding_keys(name: &str) -> Result<Vec<Chord>, String> {
+    match parse_chord(name) {
+        Ok(chord) => Ok(vec![chord]),
+        // What is wrong with a single key says more than what is wrong with a run of keys.
+        Err(error) => parse_rule_key(name).map_err(|_| error),
+    }
 }
 
 pub(crate) fn parse_chord(name: &str) -> Result<Chord, String> {
@@ -579,6 +657,11 @@ pub struct Settings {
     pub key_script: Option<KeyScript>,
     pub max_key_len: usize,
     pub bindings: HashMap<(Chord, Context), Command>,
+    /// Assignments of several strokes (`GG`, `Ctrl>KCtrl>S`).
+    pub binding_sequences: HashMap<(Vec<Chord>, Context), Command>,
+    /// `romaji` rules of several strokes with a combination among them (`Space>FS`); the
+    /// rules of single keys alone are in `romaji`.
+    pub romaji_sequences: HashMap<Vec<Chord>, RomajiRule>,
     /// Main keys the input context hands to the application without Lua hooks.
     pub passthrough: Vec<u32>,
     /// Main keys swallowed without effect while the IME is on; they never join another stroke.
@@ -636,6 +719,8 @@ pub(crate) fn mode_settings(base: &Settings, files: &[PathBuf]) -> Settings {
         key_script: base.key_script.clone(),
         max_key_len: base.max_key_len,
         bindings: base.bindings.clone(),
+        binding_sequences: base.binding_sequences.clone(),
+        romaji_sequences: base.romaji_sequences.clone(),
         passthrough: base.passthrough.clone(),
         ignore: base.ignore.clone(),
         trigger_on_press: base.trigger_on_press,
@@ -1828,7 +1913,9 @@ fn load_final(path: &Path, result: &mut Settings) -> Result<(), String> {
 }
 
 // `bindings.tsv`: which key runs which command (the whole table, not additions to the standard one).
-fn load_bindings(path: &Path) -> Result<HashMap<(Chord, Context), Command>, String> {
+fn load_bindings(
+    path: &Path,
+) -> Result<(crate::bindings_tsv::Bindings, crate::bindings_tsv::Sequences), String> {
     let name = path.display().to_string();
     if !is_tsv(path) {
         return Err(format!("{name}: the key assignments are a .tsv file (docs/keyevent.md)"));
@@ -2069,6 +2156,7 @@ pub(crate) fn apply_romaji(result: &mut Settings, root: &Table, name: &str) -> R
         _ => return Err(format!("{name}: expected `return {{ romaji = {{...}} }}`")),
     };
     result.romaji.clear();
+    result.romaji_sequences.clear();
     result.max_key_len = 0;
     let mut seen = HashSet::new();
     for entry in map.pairs::<Value, Value>() {
@@ -2078,15 +2166,19 @@ pub(crate) fn apply_romaji(result: &mut Settings, root: &Table, name: &str) -> R
         };
         let key = key.to_str().map_err(|e| e.to_string())?.to_owned();
         let tokens = parse_rule_key(&key).map_err(|error| format!("{name}: {error}"))?;
-        let is_chord = tokens.len() == 1 && !tokens[0].is_single();
+        let has_chord = tokens.iter().any(|c| !c.is_single());
         let rule = parse_rule(value, name, &key)?;
-        if is_chord && !matches!(rule, RomajiRule::Output(_) | RomajiRule::Text(_)) {
+        if has_chord && !matches!(rule, RomajiRule::Output(_) | RomajiRule::Text(_)) {
             return Err(format!(
                 "{name}: chords require a string or text rule for {key:?}"
             ));
         }
         if !seen.insert(tokens.clone()) {
             return Err(format!("{name}: duplicate key: {key:?}"));
+        }
+        if has_chord && tokens.len() > 1 {
+            result.romaji_sequences.insert(tokens, rule);
+            continue;
         }
         result.max_key_len = result.max_key_len.max(tokens.len());
         result.romaji.insert(tokens, rule);
@@ -3038,7 +3130,8 @@ pub fn defaults() -> Result<Settings, String> {
         source: Arc::from(include_bytes!("../../examples/keyevent.lua").as_slice()),
         source_name: "examples/keyevent.lua".into(),
     };
-    result.bindings = crate::bindings_tsv::parse(DEFAULT_BINDINGS, "examples/bindings.tsv")?;
+    (result.bindings, result.binding_sequences) =
+        crate::bindings_tsv::parse(DEFAULT_BINDINGS, "examples/bindings.tsv")?;
     result.passthrough = crate::keyscript::Runtime::load(&script)?
         .passthrough()
         .cloned()
@@ -3190,7 +3283,7 @@ fn load_with_options(
         Value::Nil => (),
         Value::String(file) => {
             let path = resolve(&file.to_str().map_err(|e| e.to_string())?, base)?;
-            result.bindings = load_bindings(&path)?;
+            (result.bindings, result.binding_sequences) = load_bindings(&path)?;
         }
         _ => return Err("bindings must be the path of a bindings.tsv".into()),
     }
@@ -3470,6 +3563,56 @@ mod tests {
         }
         for bad in ["a", "Space+a", "Shift>?", ">", "+", "L>>D", "Gt+gt"] {
             assert!(parse_chord(bad).is_err(), "{bad}");
+        }
+        let strokes = |names: &[&str]| -> Vec<Chord> {
+            names.iter().map(|name| parse_chord(name).unwrap()).collect()
+        };
+        for (written, read) in [
+            ("Ctrl>KCtrl>S", &["Ctrl>K", "Ctrl>S"][..]),
+            ("Space>FS", &["Space>F", "S"]),
+            ("Ctrl+Alt>VW", &["Ctrl+Alt>V", "W"]),
+            ("GG", &["G", "G"]),
+            ("AShift>LeftF12", &["A", "Shift>Left", "F12"]),
+            // The left and right modifiers are one name only next to `>` or `+`.
+            ("LShiftA", &["L", "Shift", "A"]),
+            ("LShift>A", &["LShift>A"]),
+            ("GA>LShiftB", &["G", "A>LShift", "B"]),
+        ] {
+            assert_eq!(parse_rule_key(written).unwrap(), strokes(read), "{written}");
+        }
+        for bad in ["GG>", ">GG", "G>>G", "GG+", "Ctrl>k", "G>G"] {
+            assert!(parse_rule_key(bad).is_err(), "{bad}");
+        }
+        // An assignment that is one key name stays that key.
+        assert_eq!(parse_binding_keys("LShift").unwrap(), strokes(&["LShift"]));
+        assert_eq!(parse_binding_keys("GG").unwrap(), strokes(&["G", "G"]));
+        assert!(parse_binding_keys("NoSuchKey").unwrap_err().contains("NoSuchKey"));
+        // Any two keys written next to each other are read back as those two, also when they
+        // form a combination; only the left and right modifiers need the combination.
+        let mut names: Vec<String> = KEY_NAMES.iter().map(|(name, _)| (*name).into()).collect();
+        names.extend((b'A'..=b'Z').map(|c| char::from(c).to_string()));
+        names.extend((0..10).map(|n| format!("N{n}")));
+        names.extend((1..=24).map(|n| format!("F{n}")));
+        let side = |name: &str| SIDE_NAMES.contains(&name);
+        for first in &names {
+            for second in &names {
+                if !side(first) && !side(second) {
+                    let written = format!("{first}{second}");
+                    assert_eq!(
+                        sequential_keys(&written).unwrap(),
+                        Some(vec![key_code(first).unwrap(), key_code(second).unwrap()]),
+                        "{written}"
+                    );
+                }
+                if first != second {
+                    let written = format!("{first}>{second}G");
+                    assert_eq!(
+                        parse_rule_key(&written).unwrap(),
+                        strokes(&[&format!("{first}>{second}"), "G"]),
+                        "{written}"
+                    );
+                }
+            }
         }
         assert_eq!(
             sequential_keys("EnterA").unwrap(),

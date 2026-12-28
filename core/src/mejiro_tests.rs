@@ -9,7 +9,7 @@ fn context() -> KakiumeContext {
         source_name: "examples/mejiro.lua".into(),
     };
     let vm = keyscript::Runtime::load(&def).unwrap();
-    s.bindings = bindings_tsv::parse(
+    (s.bindings, s.binding_sequences) = bindings_tsv::parse(
         include_str!("../../examples/mejiro-bindings.tsv"),
         "examples/mejiro-bindings.tsv",
     )

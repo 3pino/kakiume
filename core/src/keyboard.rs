@@ -5,6 +5,8 @@ use crate::{last_error, KakiumeContext, KakiumeKeyEvent, Output, KEY_DOWN, KEY_U
 use std::collections::VecDeque;
 use std::ffi::CString;
 
+mod sequence;
+
 pub(crate) fn base(key: u32) -> u32 {
     match key {
         config::LSHIFT_KEY | config::RSHIFT_KEY => config::SHIFT_KEY,
@@ -170,6 +172,8 @@ pub(crate) struct Keyboard {
     pub hold_modifiers: bool,
     pub forward: VecDeque<ForwardEvent>,
     sequence: Vec<Press>,
+    /// A key string of several strokes that has been started.
+    pending: Option<Box<sequence::Pending>>,
 }
 impl Default for Keyboard {
     fn default() -> Self {
@@ -179,6 +183,7 @@ impl Default for Keyboard {
             hold_modifiers: true,
             forward: VecDeque::new(),
             sequence: Vec::new(),
+            pending: None,
         }
     }
 }
@@ -244,10 +249,12 @@ impl Keyboard {
     }
     pub fn discard_sequence(&mut self) {
         self.sequence.clear();
+        self.pending = None;
     }
     pub fn suspend(&mut self) {
         self.forward.clear();
         self.sequence.clear();
+        self.pending = None;
         self.pressed.retain(|p| p.delivered);
         for p in &mut self.pressed {
             p.used = true;
@@ -259,7 +266,8 @@ impl Keyboard {
 }
 
 // Only editor data is rolled back. Lua locals deliberately persist, as with Lua exceptions.
-struct EditorBackup {
+#[derive(Clone)]
+struct Editor {
     mode: Option<crate::modes::Active>,
     swallow: Option<crate::modes::Swallow>,
     settings: std::sync::Arc<crate::config::Settings>,
@@ -271,9 +279,8 @@ struct EditorBackup {
     layout: Option<crate::composition::LivePreview>,
     pending_conversion: Option<crate::input::InputText>,
     enabled: bool,
-    keyboard: Keyboard,
 }
-impl EditorBackup {
+impl Editor {
     fn take(c: &KakiumeContext) -> Self {
         Self {
             mode: c.mode.clone(),
@@ -287,7 +294,6 @@ impl EditorBackup {
             layout: c.conversion_layout.clone(),
             pending_conversion: c.pending_conversion.clone(),
             enabled: c.ime_enabled,
-            keyboard: c.keyboard.clone(),
         }
     }
     fn restore(self, c: &mut KakiumeContext) {
@@ -302,6 +308,22 @@ impl EditorBackup {
         c.conversion_layout = self.layout;
         c.pending_conversion = self.pending_conversion;
         c.ime_enabled = self.enabled;
+    }
+}
+
+struct EditorBackup {
+    editor: Editor,
+    keyboard: Keyboard,
+}
+impl EditorBackup {
+    fn take(c: &KakiumeContext) -> Self {
+        Self {
+            editor: Editor::take(c),
+            keyboard: c.keyboard.clone(),
+        }
+    }
+    fn restore(self, c: &mut KakiumeContext) {
+        self.editor.restore(c);
         c.keyboard = self.keyboard;
     }
 }
@@ -345,7 +367,13 @@ impl KakiumeContext {
     fn binding_uses_prefix(&self, key: u32) -> bool {
         let generic = base(key);
         let is_mod = modifier(key) != 0;
-        self.settings.bindings.keys().any(|(c, ctx)| {
+        let single = self.settings.bindings.keys().map(|(c, ctx)| (c, ctx));
+        let strokes = self
+            .settings
+            .binding_sequences
+            .keys()
+            .flat_map(|(keys, ctx)| keys.iter().map(move |c| (c, ctx)));
+        single.chain(strokes).any(|(c, ctx)| {
             // With Japanese input off only the assignments of that state can run, so only
             // they keep a key back.
             (self.ime_enabled || *ctx == Context::ImeOff)
@@ -434,6 +462,7 @@ impl KakiumeContext {
             && self.settings.passthrough.contains(&key)
             && !self.modifier_candidate(key)
             && self.binding(s).is_none()
+            && !self.sequence_takes(s)
     }
     // Modifiers captured by the hold policy that the application has not seen yet.
     fn held_modifiers(&self, s: &Stroke) -> Vec<Press> {
@@ -469,6 +498,9 @@ impl KakiumeContext {
         }
         let prefix = self.modifier_candidate(event.codepoint);
         let stroke = self.probe_stroke(event);
+        if self.sequence_takes(&stroke) {
+            return true;
+        }
         // Leave unbound Win keys (and modifiers pressed behind a passed Win key) alone:
         // Windows shell hotkeys (Win+V, Win+Shift+S, ...) consume the companion key
         // before WH_GETMESSAGE sees it, so replaying Win on release opens the Start menu.
@@ -680,13 +712,16 @@ impl KakiumeContext {
             // delivered to the host (e.g. Win+V releasing Win before V, or Shift+Win+S
             // releasing Win before Shift), so dispatching it could emit stray text,
             // run Lua hooks, or flush an earlier held modifier.
-            if !(passed && binding.is_none()) {
+            if !(passed && binding.is_none() && !self.in_sequence(&s)) {
                 for p in &s.keys[..s.keys.len() - 1] {
                     if let Some(p) = self.keyboard.press_mut(p.id) {
                         p.used = true;
                     }
                 }
                 self.dispatch(&s, binding, &mut commit);
+            } else {
+                // The application has this key already: a key string ends here.
+                self.break_off(&mut commit);
             }
         }
         // Replayed downs own their releases too: an original up must not
@@ -724,7 +759,8 @@ impl KakiumeContext {
     }
     // Keys of the `romaji` table's simultaneous-press rules (`A+B`, `Shift>B`).
     fn in_character_chord(&self, key: u32) -> bool {
-        self.settings.romaji.keys().flatten().any(|c| {
+        let strings = self.settings.romaji.keys();
+        strings.chain(self.settings.romaji_sequences.keys()).flatten().any(|c| {
             c.groups.iter().enumerate().any(|(i, group)| {
                 group.contains(&key) && (i + 1 < c.groups.len() || group.len() > 1)
             })
@@ -761,6 +797,8 @@ impl KakiumeContext {
     // Deliver a passthrough press at its key-down. A captured one is replayed
     // behind the held modifiers; its OS repeats and release then follow it.
     fn pass_through(&mut self, s: &Stroke) {
+        // A key that starts over: what was typed of a key string is already done.
+        self.keyboard.pending = None;
         self.flush_sequence();
         for press in self.held_modifiers(s) {
             self.forward_one(&press, false);
@@ -967,7 +1005,12 @@ impl KakiumeContext {
         }
         Ok(())
     }
-    fn dispatch(&mut self, s: &Stroke, binding: Option<Command>, commit: &mut String) -> bool {
+    fn dispatch_stroke(
+        &mut self,
+        s: &Stroke,
+        binding: Option<Command>,
+        commit: &mut String,
+    ) -> bool {
         // A question waits: this key answers it and does nothing else.
         let key = s.main().event.codepoint;
         if self.confirm.is_some() && modifier(key) == 0 {
