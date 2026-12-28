@@ -23,6 +23,19 @@ export type Start = {
   posLabels: string[];
 };
 
+/** settings.jsonc の `keyevent` のスクリプトと、IME が読み込めない理由（読み込めるなら `error` は null） */
+export type KeyScript = {
+  name: string;
+  path: string;
+  error: {
+    kind: 'syntax' | 'load' | 'missing';
+    line: number | null;
+    /** ファイルのその行 */
+    source: string | null;
+    message: string;
+  } | null;
+};
+
 export type CommitPart = { reading: string; surface: string; manual: boolean };
 export type CommitEntry = { before: string | null; reading: string; surface: string; manual: boolean };
 export type Commit = { id: string; reading: string; surface: string; parts: CommitPart[]; entries: CommitEntry[] };
@@ -216,6 +229,9 @@ export const api = {
   bindingsSelect: (name: string) => invoke<void>('bindings_select', { name }),
   /** 標準の割り当てから bindings.tsv を作って（なければ）、settings.jsonc の bindings に書く */
   bindingsEnable: () => invoke<void>('bindings_enable'),
+  /** 指定がなければ（同梱のスクリプトを使う）null */
+  keyeventCheck: () => invoke<KeyScript | null>('keyevent_check'),
+  keyeventOpen: () => invoke<void>('keyevent_open'),
   modesLoad: () => invoke<ModesPage>('modes_load'),
   modesStamp: () => invoke<string | null>('modes_stamp'),
   /** 保存できない理由（できるなら null） */

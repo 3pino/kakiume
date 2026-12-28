@@ -16,16 +16,18 @@ mod search;
 mod segmenter;
 pub mod userdict;
 pub use config::{
-    add_binary_dictionary, check_bindings, check_romaji, check_settings, check_symbols, clear_setting, settings_value,
+    add_binary_dictionary, check_bindings, check_key_script, check_romaji, check_settings, check_symbols, clear_setting, settings_value,
     command_names, configured_binary_dictionaries, conversion_settings, default_bindings,
     default_path, default_symbols,
     dictionary_is_disabled, disabled_dictionaries, folder_custom_dictionaries,
     folder_dictionaries, key_names, personal_files,
     remove_binary_dictionary, save_conversion_settings, set_dictionary_enabled, set_setting,
-    set_setting_json, setting_string, upsert_binary_dictionary, ConversionSettings, PersonalFiles,
+    set_setting_json, setting_string, upsert_binary_dictionary, ConversionSettings, KeyScriptCheck,
+    PersonalFiles,
 };
 pub use dictionary::Dictionary;
 pub use keyboard::ForwardEvent;
+pub use keyscript::ScriptError;
 pub use modes::{
     default_mode_tables, mode_name_problem, modes_config, parse_mode_table, CaseRule, ModeEntry,
     ModeOptions, ModesConfig, MODE_TABLE_DIR,
@@ -855,6 +857,8 @@ mod real_dictionary_tests;
 mod restruct_tests;
 #[cfg(test)]
 mod revision_tests;
+#[cfg(test)]
+mod script_check_tests;
 #[cfg(test)]
 mod style_tests;
 #[cfg(test)]

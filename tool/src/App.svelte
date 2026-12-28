@@ -25,6 +25,7 @@
   import { conversion } from './lib/conversion.svelte';
   import { dictionary } from './lib/dictionary.svelte';
   import { checkImeStale } from './lib/imeStale';
+  import { checkKeyScript, keyScript } from './lib/keyScript.svelte';
   import { loadStart } from './lib/start.svelte';
   import { modes } from './lib/modes.svelte';
   import { romaji } from './lib/romaji.svelte';
@@ -57,8 +58,14 @@
     { id: 'bindings', label: 'キー割り当て', icon: Keyboard },
     { id: 'modes', label: 'モード', icon: Sigma },
     { id: 'conversion', label: '変換', icon: Sparkles },
-    { id: 'settings', label: '設定', icon: Settings, alert: showUpdateBadge(updater.state) ? UPDATE_BADGE_LABEL : null },
+    { id: 'settings', label: '設定', icon: Settings, alert: settingsAlert() },
   ]);
+
+  function settingsAlert(): string | null {
+    const script = keyScript();
+    if (script?.error) return `${script.name} に誤りがあります`;
+    return showUpdateBadge(updater.state) ? UPDATE_BADGE_LABEL : null;
+  }
 
   let mainEl = $state<HTMLElement>();
   watchTabSlide({
@@ -143,6 +150,15 @@
     const check = () => {
       if (!conversion.saving && !conversion.installing) void checkImeStale();
     };
+    untrack(check);
+    window.addEventListener('focus', check);
+    return () => window.removeEventListener('focus', check);
+  });
+
+  // keyevent.lua の誤りは、起動時と、ウィンドウにフォーカスが戻ったときに調べる（単語登録のウィンドウでは調べない）
+  $effect(() => {
+    if (!start || start.register) return;
+    const check = () => void checkKeyScript(page === 'settings' ? null : () => (page = 'settings'));
     untrack(check);
     window.addEventListener('focus', check);
     return () => window.removeEventListener('focus', check);

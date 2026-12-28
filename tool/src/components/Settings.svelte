@@ -16,6 +16,7 @@
   import { osName } from '@3pino/app-kit-web/core/platform';
   import type { SettingBinding, SettingControl } from '@3pino/app-kit-web/settings';
   import { api, errorText, type Paths } from '../lib/api';
+  import { keyScript, scriptProblem } from '../lib/keyScript.svelte';
   import { paths } from '../lib/start.svelte';
   import { theme, parseTheme } from '../lib/theme.svelte';
   import { ui } from '../lib/ui.svelte';
@@ -25,6 +26,7 @@
   watchSubSlide(() => subpage, (s) => (s === 'main' ? 0 : 1));
 
   const found = $derived(paths());
+  const script = $derived(keyScript());
   const none = '（無効）';
   // Linux: the tool restarts fcitx5 by itself when it sees the file changed (lib/imeStale.ts)
   const settingsHelp =
@@ -60,6 +62,14 @@
       return `${p.dictionariesDir}（${names.join(', ')}）`;
     }
     return files[0];
+  }
+
+  async function openScript() {
+    try {
+      await api.keyeventOpen();
+    } catch (e) {
+      ui.toast(errorText(e), 'error');
+    }
   }
 
   async function open(target: 'folder' | 'file') {
@@ -101,6 +111,19 @@
         <Button icon={FileText} disabled={!found?.settings} onclick={() => open('file')}>開く</Button>
       {/snippet}
     </SettingRow>
+    {#if script}
+      <SettingRow name={script.name} description={script.path}>
+        {#snippet control()}
+          <Button icon={FileText} disabled={script.error?.kind === 'missing'} onclick={openScript}>開く</Button>
+        {/snippet}
+      </SettingRow>
+      {#if script.error}
+        <StatusLine kind="error">{scriptProblem(script.error)}</StatusLine>
+        {#if script.error.source}<pre class="script-source">{script.error.source}</pre>{/if}
+      {:else}
+        <StatusLine kind="ok">誤りなし</StatusLine>
+      {/if}
+    {/if}
   </Section>
 
   <Section title="アプリについて">

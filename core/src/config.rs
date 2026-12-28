@@ -2584,6 +2584,36 @@ pub fn check_bindings(source: &str, name: &str) -> Result<(), String> {
     crate::bindings_tsv::parse(source, name).map(|_| ())
 }
 
+/// The key script `settings.jsonc` names, and what keeps the input method from loading it.
+#[derive(Clone, Debug)]
+pub struct KeyScriptCheck {
+    pub path: PathBuf,
+    pub error: Option<crate::keyscript::ScriptError>,
+}
+
+/// Reads and checks the key script as the input method does when it starts (the same Lua);
+/// `None` when the settings name none, and the bundled script is used.
+pub fn check_key_script(settings: &Path) -> Result<Option<KeyScriptCheck>, String> {
+    let lua = execute(settings)?;
+    let Some(file) = field_string(&returned_table(&lua)?, "keyevent")? else {
+        return Ok(None);
+    };
+    let path = resolve(&file, settings.parent().unwrap_or_else(|| Path::new(".")))?;
+    let error = match fs::read(&path) {
+        Ok(source) => crate::keyscript::check(&KeyScript {
+            source: Arc::from(source),
+            source_name: path.display().to_string(),
+        })
+        .err(),
+        Err(error) => Some(crate::keyscript::ScriptError {
+            line: None,
+            syntax: false,
+            message: error.to_string(),
+        }),
+    };
+    Ok(Some(KeyScriptCheck { path, error }))
+}
+
 /// The bundled standard `examples/bindings.tsv` text.
 pub fn default_bindings() -> &'static str {
     DEFAULT_BINDINGS

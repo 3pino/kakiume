@@ -110,6 +110,14 @@
 .setting-row-description {
   word-break: break-all;
 }
+/* keyevent.lua の誤りがある行 */
+.script-source {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--text-muted);
+  user-select: text;
+}
 .about {
   display: flex;
   align-items: center;
