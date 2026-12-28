@@ -8,6 +8,7 @@ import {
   normalizeKey,
   parseKeys,
   serializeKeys,
+  toggleSep,
   showToken,
   tokenOf,
   type KeyName,
@@ -122,6 +123,14 @@ describe('押したキー', () => {
     keys = appendKeys(keys, ['Shift', 'Left']);
     expect(keys.seps).toEqual(['', '', '>']);
     expect(dropLast(keys).tokens).toEqual(['K', 'A', 'Shift']);
+  });
+});
+
+describe('印の切り替え', () => {
+  it('`>` は `+` に切り替わり、もう一度で戻る。続けて押す印は変わらない', () => {
+    expect(toggleSep('>')).toBe('+');
+    expect(toggleSep('+')).toBe('>');
+    expect(toggleSep('')).toBe('');
   });
 });
 

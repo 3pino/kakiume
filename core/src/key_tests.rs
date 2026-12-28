@@ -1521,3 +1521,51 @@ fn keys_typed_with_japanese_input_off_keep_their_order() {
     );
     assert_eq!(c.keyboard.pressed_count(), 0);
 }
+
+#[test]
+fn plus_takes_shift_ctrl_alt_and_win_in_any_order() {
+    let script = r#"log={}
+function after_bindings() if binding_command then log[#log+1]=key end end
+function keyevent() default() end"#;
+    let v = u32::from(b'V');
+    let modifiers = [
+        ("Shift", config::LSHIFT_KEY),
+        ("Ctrl", config::LCTRL_KEY),
+        ("Alt", config::LALT_KEY),
+        ("Win", config::LWIN_KEY),
+    ];
+    for (first_name, first) in modifiers {
+        for (second_name, second) in modifiers {
+            if first == second {
+                continue;
+            }
+            let table = format!("input {first_name}+{second_name}>V modifiers_hold");
+            // Either of the two may be pressed first.
+            for held in [[first, second], [second, first]] {
+                let mut c = keyed(&table, script);
+                down(&mut c, held[0]);
+                down(&mut c, held[1]);
+                tap(&mut c, v);
+                up(&mut c, held[1]);
+                up(&mut c, held[0]);
+                assert_eq!(log(&c).len(), 1, "{table}: {held:?}");
+                assert_eq!(c.preedit(), "", "{table}: {held:?}");
+                assert_eq!(c.keyboard.pressed_count(), 0);
+            }
+        }
+    }
+    // The ordinary key may be the first one.
+    for (name, modifier) in modifiers {
+        let table = format!("input {name}+V modifiers_hold");
+        for held in [[v, modifier], [modifier, v]] {
+            let mut c = keyed(&table, script);
+            down(&mut c, held[0]);
+            tap(&mut c, held[1]);
+            up(&mut c, held[0]);
+            assert_eq!(log(&c).len(), 1, "{table}: {held:?}");
+            assert_eq!(c.preedit(), "", "{table}: {held:?}");
+            assert!(forwarded(&mut c).is_empty(), "{table}: {held:?}");
+            assert_eq!(c.keyboard.pressed_count(), 0);
+        }
+    }
+}

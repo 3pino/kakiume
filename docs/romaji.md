@@ -1,6 +1,6 @@
 # 文字変換表（romaji.tsv）・末尾の規則（final.tsv）・記号（symbols.tsv）
 
-最終更新: v0.11.15
+最終更新: v0.11.17-beta.1
 
 `settings.jsonc` の `romaji` に、文字変換表のファイル `romaji.tsv` を指定する。`~/.3pino-works/kakiume` に表を何枚か置いておき、[Kakiume ツール](tool.md#ローマ字表)のローマ字表のページで使う表を選べる（ローマ字の表、かな配列の表、…）。書いた規則だけを使う（表全体を置き換える）。通常の日本語配列には、全規則を含む [`examples/romaji.tsv`](../examples/romaji.tsv) をコピーして編集する。入力の末尾でだけ使う規則は別ファイル `final.tsv`（[下](#finaltsv)）、記号・括弧の変換候補は別ファイル `symbols.tsv`（[symbols.md](symbols.md)）。設定ファイル全体の構成は [configuration.md](configuration.md)、キー名は [key-names.md](key-names.md)、キー制御（`insert` など）は [keyevent.md](keyevent.md)。
 
@@ -102,7 +102,7 @@ kya	きゃ
 
 連続入力はキーの名前を連結して書く（長さの上限はない）。英字は `A`～`Z`、数字は `N0`～`N9`、Fキーは `F1`～`F24`。`F12` はF12、`F1N2` はF1と数字2の連続。`EnterA` はEnterを離してからAを押す連続入力。特殊キーの連続は物理入力で認識し、不一致の保留キー列は順にアプリへ配送する。bindingsを優先するため、Enterを連続規則に使うときはEnterの単独bindingも調整する。
 
-`l+a` は順不同、`l>a` は押下順を指定した組み合わせ（`+` と `>` のあいだの1文字の英小文字・数字は、そのキー）。OS修飾キーには `Shift>Left`、`Ctrl>J` のように `>` を使う。[キー名](key-names.md)を参照。
+`l+a` は順不同、`l>a` は押下順を指定した組み合わせ（`+` と `>` のあいだの1文字の英小文字・数字は、そのキー）。`Shift>Left`、`Ctrl+Alt>V` のように、Shift・Ctrl・Alt・Win にも同じ書き方を使う。[キー名](key-names.md)を参照。
 
 文字変換は、その位置から適用できる最長の規則を選ぶ。`Comma` と `CommaA` の両方を定義すると、`,a` には `CommaA` を適用する。`A+B` と `B+A` 等、正規化後の重複は設定エラー。
 

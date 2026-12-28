@@ -285,25 +285,6 @@ pub(crate) fn parse_chord(name: &str) -> Result<Chord, String> {
             if token.is_empty() {
                 return Err(format!("invalid key combination: {name:?}; use Plus for +"));
             }
-            if stage.contains('+')
-                && matches!(
-                    token,
-                    "Shift"
-                        | "Ctrl"
-                        | "Alt"
-                        | "Win"
-                        | "LShift"
-                        | "RShift"
-                        | "LCtrl"
-                        | "RCtrl"
-                        | "LAlt"
-                        | "RAlt"
-                        | "LWin"
-                        | "RWin"
-                )
-            {
-                return Err("use > for OS modifiers".into());
-            }
             let key = key_code(token)?;
             if !seen.insert(key) {
                 return Err(format!("duplicate key in {name:?}"));

@@ -12,13 +12,14 @@
     SEP_LABEL,
     serializeKeys,
     showToken,
+    toggleSep,
     tokenOf,
     type KeyName,
     type Keys,
   } from '../lib/keys';
 
   // キー列を、キーを押して入力するダイアログ。開いたときは空欄で、押したキーが順に並ぶ（文字は押した文字で決まる: Shift+2 で `@` なら `At`）。
-  // 「続けて押す」「この順に押す（押しながら）」は、押し方で決まる。順を問わない同時押し（`+`）は、画面では入力しない。
+  // 「続けて押す」（`·`）と「この順に押す」（`>`）は押し方で決まる。`>` は押すと `+`（同時に押す・順不同）に切り替わる。
   // キーはすべて入力になるので、決定とキャンセルはボタンで行う。
   let {
     names,
@@ -72,6 +73,10 @@
     };
   });
 
+  function toggle(at: number) {
+    keys.seps[at] = toggleSep(keys.seps[at]);
+  }
+
   function addPicked(e: Event & { currentTarget: HTMLSelectElement }) {
     const select = e.currentTarget;
     if (select.value) add([select.value]);
@@ -83,9 +88,18 @@
   <div class="capture-keys" role="status" aria-live="polite">
     {#each keys.tokens as token, i}
       {#if i > 0}
-        <span class="capture-sep" class:capture-sep-plain={keys.seps[i - 1] === ''} title={SEP_LABEL[keys.seps[i - 1]]}
-          >{keys.seps[i - 1] || '·'}</span
-        >
+        {@const sep = keys.seps[i - 1]}
+        {#if sep === ''}
+          <span class="capture-sep-plain" title={SEP_LABEL[sep]}>·</span>
+        {:else}
+          <button
+            type="button"
+            class="capture-sep"
+            title={SEP_LABEL[sep]}
+            aria-label={`${keys.tokens[i - 1]}と${token}: ${SEP_LABEL[sep]}`}
+            onclick={() => toggle(i - 1)}>{sep}</button
+          >
+        {/if}
       {/if}
       <kbd class="kbd capture-key" title={token}>{showToken(token, names)}</kbd>
     {:else}
@@ -134,11 +148,20 @@
   .capture-none {
     color: var(--text-muted);
   }
+  /* 押して切り替えられる印（`>`・`+`）は枠のあるボタン、続けて押す印はただの文字 */
   .capture-sep {
-    min-width: 20px;
-    text-align: center;
+    min-width: 28px;
+    padding: var(--space-1) var(--space-2);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
     color: var(--accent);
+    font: inherit;
     font-weight: var(--fw-bold);
+    cursor: pointer;
+  }
+  .capture-sep:hover {
+    background: var(--hover);
   }
   .capture-sep-plain {
     color: var(--text-muted);
