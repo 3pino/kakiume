@@ -192,6 +192,9 @@ inline void kakiume_append_argument(std::wstring& command, const std::wstring& a
 // Starts kakiume-tool.exe, from the directory of this DLL, with `arguments`
 // (already quoted, each after a space).
 inline bool kakiume_start_tool(HMODULE module, const std::wstring& arguments) {
+    // Nothing is started while the session ends: the process would fail with a dialog that holds up the
+    // sign-out. Not a failure to report: the user is leaving.
+    if (GetSystemMetrics(SM_SHUTTINGDOWN)) return true;
     wchar_t path[MAX_PATH];
     DWORD n = GetModuleFileNameW(module, path, MAX_PATH);
     if (!n || n == MAX_PATH) return false;
