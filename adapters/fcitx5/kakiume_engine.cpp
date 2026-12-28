@@ -11,6 +11,7 @@
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include <fcitx-utils/capabilityflags.h>
 #include <fcitx-utils/event.h>
@@ -29,6 +30,7 @@
 #include <fcitx/instance.h>
 #include <fcitx/statusarea.h>
 #include <fcitx/userinterfacemanager.h>
+#include <notifications_public.h>
 
 #include "key_mapping.h"
 #include "preedit_text.h"
@@ -239,6 +241,29 @@ public:
     }
 
 private:
+    FCITX_ADDON_DEPENDENCY_LOADER(notifications, instance_->addonManager());
+    bool told_settings_error_ = false;
+
+    // Why Kakiume takes no input (a mistake in settings.jsonc, a table or keyevent.lua), once per fcitx5. The
+    // reason can quote the user's files: it is shown on screen, not written to the logs.
+    void notify_settings_error() {
+        if (told_settings_error_) return;
+        told_settings_error_ = true;
+        // The notification body takes markup ("near <eof>" would vanish).
+        std::string reason;
+        for (const char c : std::string(kakiume_last_error())) {
+            if (c == '&') reason += "&amp;";
+            else if (c == '<') reason += "&lt;";
+            else if (c == '>') reason += "&gt;";
+            else reason += c;
+        }
+        if (auto* addon = notifications())
+            addon->call<fcitx::INotifications::sendNotification>(
+                "Kakiume", 0, "fcitx_kakiume_direct", "Kakiume の設定を読み込めません", reason,
+                std::vector<std::string>{}, -1, fcitx::NotificationActionCallback{},
+                fcitx::NotificationClosedCallback{});
+    }
+
     bool ensure_core(KakiumeState* state) {
         if (state->core) return true;
         state->core = kakiume_context_create();
@@ -246,6 +271,7 @@ private:
             KAKIUME_ERROR() << "cannot create context";
             KAKIUME_DEBUG() << "cannot create context: " << kakiume_last_error();
             diag_log(KAKIUME_LOG_ERROR, "cannot create context");
+            notify_settings_error();
         }
         else {
             if (!state->enabled) {

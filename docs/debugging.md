@@ -1,6 +1,6 @@
 # 診断ログと入力トレース
 
-最終更新: v0.11.13
+最終更新: v0.11.16
 
 Kakiume は `~/.3pino-works/kakiume/logs` に診断ログを残します（1 ファイル 256 KiB、プロセスごとに 2 世代、全体で最大 2 MiB・40 ファイル）。Kakiume ツールの「設定」→「診断ログ」で、レポートの内容を確認して「保存」「コピー」「削除」ができます。Pinohub にサーバーを設定していて、サーバーが対応していれば「サーバーに送信」もできます。
 
@@ -24,6 +24,6 @@ Kakiume は `~/.3pino-works/kakiume/logs` に診断ログを残します（1 フ
 
 ## fcitx5
 
-fcitx5 の詳細ログは `fcitx5 --verbose 'kakiume=5'` で有効にできます。設定を読み込めない理由は、詳細ログにのみ出ます。詳細ログの理由には、設定やスクリプトの文章が含まれることがあります。KDE Plasma の Wayland などでは既存の fcitx5 を手動起動で置き換えず、[環境に合った再起動手順](configuration.md#windows-と-linux-の違い) を参照してください。
+fcitx5 の詳細ログは `fcitx5 --verbose 'kakiume=5'` で有効にできます。設定を読み込めない理由は、通知と詳細ログに出ます。理由には、設定やスクリプトの文章が含まれることがあります。KDE Plasma の Wayland などでは既存の fcitx5 を手動起動で置き換えず、[環境に合った再起動手順](configuration.md#windows-と-linux-の違い) を参照してください。
 
 実装のトレース項目と変換の計測は [開発用の診断と計測](../development/diagnostics.md) を参照してください。

@@ -3,6 +3,7 @@ use crate::config::{self, Chord, Command, Context, KeyOutput, ShiftMode};
 use crate::keyscript::{Operation, Runtime, Script, ScriptKind, Snapshot};
 use crate::{last_error, KakiumeContext, KakiumeKeyEvent, Output, KEY_DOWN, KEY_UP, TEXT};
 use std::collections::VecDeque;
+use std::ffi::CString;
 
 pub(crate) fn base(key: u32) -> u32 {
     match key {
@@ -1027,6 +1028,12 @@ impl KakiumeContext {
                 backup.restore(self);
                 commit.truncate(checkpoint);
                 last_error(&error);
+                // Beside the caret until the next key, like why a mode could not be entered.
+                self.mode_error = self
+                    .key_runtime
+                    .as_mut()
+                    .and_then(Runtime::take_problem)
+                    .and_then(|problem| CString::new(problem.replace('\0', "")).ok());
                 false
             }
         };

@@ -16,6 +16,7 @@ endif()
 
 find_package(Fcitx5Core REQUIRED)
 find_package(Fcitx5Utils REQUIRED)
+find_package(Fcitx5Module REQUIRED COMPONENTS Notifications)
 
 get_filename_component(KAKIUME_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(KAKIUME_CORE_DIR "${KAKIUME_ROOT}/core/target/release" CACHE PATH "Directory containing libkakiume_core.so")
@@ -25,7 +26,7 @@ find_library(KAKIUME_CORE kakiume_core PATHS "${KAKIUME_CORE_DIR}" NO_DEFAULT_PA
 add_library(kakiume MODULE kakiume_engine.cpp)
 set_target_properties(kakiume PROPERTIES PREFIX "" BUILD_RPATH "${KAKIUME_CORE_DIR}" INSTALL_RPATH "\$ORIGIN")
 target_include_directories(kakiume PRIVATE "${KAKIUME_ROOT}/include")
-target_link_libraries(kakiume PRIVATE Fcitx5::Core Fcitx5::Utils "${KAKIUME_CORE}")
+target_link_libraries(kakiume PRIVATE Fcitx5::Core Fcitx5::Utils Fcitx5::Module::Notifications "${KAKIUME_CORE}")
 include(GNUInstallDirs)
 set(KAKIUME_TOOL "${KAKIUME_ROOT}/tool/src-tauri/target/release/kakiume-tool" CACHE FILEPATH "kakiume-tool executable to install")
 # The status area menu starts the installed tool by absolute path (fcitx5 may not see ~/.local/bin):

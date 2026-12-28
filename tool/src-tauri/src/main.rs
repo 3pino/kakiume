@@ -10,6 +10,7 @@ mod conversion;
 mod data_folder;
 mod diag;
 mod ime;
+mod keyevent;
 mod modes;
 mod options;
 mod romaji;
@@ -183,6 +184,8 @@ fn main() {
             bindings::bindings_tables,
             bindings::bindings_select,
             bindings::bindings_enable,
+            keyevent::keyevent_check,
+            keyevent::keyevent_open,
             modes::modes_load,
             modes::modes_stamp,
             modes::modes_check,
