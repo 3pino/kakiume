@@ -6,6 +6,7 @@ pub mod data_dir;
 pub mod diag;
 mod dictionary;
 mod input;
+mod kanji;
 mod keyboard;
 mod keyscript;
 pub mod learning;
@@ -840,6 +841,8 @@ mod documentation_tests;
 mod fixed_input_tests;
 #[cfg(test)]
 mod kana_tests;
+#[cfg(test)]
+mod kanji_tests;
 #[cfg(test)]
 mod key_tests;
 #[cfg(test)]
