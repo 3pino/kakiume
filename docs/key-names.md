@@ -1,6 +1,6 @@
 # キー名
 
-最終更新: v0.11.12
+最終更新: v0.11.17-beta.1
 
 `romaji.tsv`、`bindings.tsv`、制御スクリプトの `key` / `modifiers` は同じ正規キー名を使う。大文字・小文字を区別する。
 
@@ -28,7 +28,7 @@ Gt	＞
 
 - 英字：`A`～`Z`。名前の大文字はShift入力を意味しない。
 - 数字：`N0`～`N9`。
-- OS修飾キー：`Shift`、`Ctrl`、`Alt`、`Win`。単独指定も可能。組み合わせは `Shift>Left`、`Ctrl>Shift>J` のように押下順で書く。
+- OS修飾キー：`Shift`、`Ctrl`、`Alt`、`Win`。単独指定も可能。組み合わせは `Shift>Left`、`Ctrl>Shift>J` のように押下順で書く。順を問わないときは `Ctrl+Shift>J` のように `+` で書く。
 - 左右の区別: `LShift` / `RShift`、`LCtrl` / `RCtrl`、`LAlt` / `RAlt`、`LWin` / `RWin`。`LShift>Left` 等のbindingsでは左右を区別して照合する。
 - `key` と `modifiers` では標準修飾キーを統合し、`modifierslr` では左右を区別する。集合の参照例は `modifiers.Shift`、`modifierslr.LShift`。
 

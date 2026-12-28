@@ -96,12 +96,15 @@ export function showToken(token: string, names: readonly KeyName[]): string {
   return SHOWN[token] ?? token;
 }
 
-/** 区切りの名前（ツールチップ）。`+` はファイルに書いた行にのみ現れる（画面では入力しない） */
+/** 区切りの名前（ツールチップ） */
 export const SEP_LABEL: Record<Sep, string> = {
   '': '続けて押す',
   '+': '同時に押す（順不同）',
   '>': 'この順に押す',
 };
+
+/** 記録した `>` は `+`（順不同）に切り替えられ、もう一度で戻る。続けて押す（`''`）は切り替わらない */
+export const toggleSep = (sep: Sep): Sep => (sep === '>' ? '+' : sep === '+' ? '>' : sep);
 
 // ---- キーボードのイベント ----
 
