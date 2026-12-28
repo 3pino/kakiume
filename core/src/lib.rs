@@ -8,6 +8,7 @@ mod dictionary;
 mod input;
 mod kanji;
 mod keyboard;
+pub mod layout;
 mod keyscript;
 pub mod learning;
 mod modes;
@@ -853,6 +854,8 @@ mod live_tests;
 mod live_window_tests;
 #[cfg(test)]
 mod mejiro_tests;
+#[cfg(test)]
+mod layout_tests;
 #[cfg(test)]
 mod mode_tests;
 #[cfg(test)]

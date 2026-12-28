@@ -4,7 +4,7 @@
 //! writes for all the keys is copied to each); a line it edited is written from its cells, and the items
 //! that are all the same are written as a single one again. A line the page did not touch is written
 //! back as it was. A comment line is the title of the rules after it; the page groups the lines that way.
-use crate::commands::{list_tables, open_text_file, Files, TableChoice};
+use crate::commands::{list_tables, open_text_file, table_choice, Files, TableChoice};
 use kakiume_core::romaji_tsv::{self, Cells, Document, Line};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -146,8 +146,8 @@ pub fn romaji_select(files: State<Files>, name: String) -> Result<(), String> {
         return Err(format!("{name}: 文字変換表として読めるファイルではありません。"));
     }
     let folder = files.folder().ok_or("設定フォルダがわかりません")?;
-    let path = if Path::new(&name).is_absolute() { PathBuf::from(&name) } else { folder.join(&name) };
-    files.choose_romaji(path, &name)
+    let (path, setting) = table_choice(folder, &name);
+    files.choose_romaji(path, &setting)
 }
 
 /// One item for each key: a single item is copied to all of them; none is empty ones.

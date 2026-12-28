@@ -49,7 +49,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
-      - run: cargo test --manifest-path core/Cargo.toml --no-default-features --locked data_dir -- --nocapture
+      - run: cargo test --manifest-path core/Cargo.toml --no-default-features --locked -- data_dir layout --nocapture
 
   # 編集ツール（Tauri + Svelte）
   tool:

@@ -8,6 +8,7 @@
 //! safely, it leaves as it is, and the next start tries again.
 
 use crate::config::{check_settings, home, parse_jsonc, resolve};
+use crate::layout;
 use crate::userdict;
 use app_paths::{AppPaths, WorksHome};
 use std::collections::HashSet;
@@ -180,13 +181,13 @@ impl Places {
         if is_folder(&legacy) && (overlaps(&legacy, app.root()) || same(&legacy, app.root())) {
             return Err(kept("the old and the new folder are inside one another"));
         }
-        app_paths::fs::ensure_dir(&app.local_dir()).map_err(failed("cannot make the new folder"))?;
+        app_paths::fs::ensure_dir(&local_dir(app)).map_err(failed("cannot make the new folder"))?;
         let lock = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
-            .open(app.migration_lock())
+            .open(local_dir(app).join("migration.lock"))
             .map_err(failed("cannot make the lock"))?;
         // Freed when the file closes, also when the process dies
         lock.try_lock().map_err(|_| kept("another move is running"))?;
@@ -204,7 +205,7 @@ impl Places {
         }
         // `~/.kakiume` itself under another name: it gets there once everything is in the new folder. The list (or
         // the link) shows that a move made it.
-        if is_folder(&aside) && (app.local_dir().join(LIST).exists() || links_to(&legacy, app.root())) {
+        if is_folder(&aside) && (local_file(app, LIST).exists() || links_to(&legacy, app.root())) {
             return self.resume(app, run);
         }
         if is_link(&relink) {
@@ -247,7 +248,7 @@ impl Places {
         let Some(app) = self.app.as_ref().filter(|_| !self.overridden) else {
             return;
         };
-        if matches!(recorded(app), Ok(false)) && app_paths::fs::ensure_dir(&app.local_dir()).is_ok() {
+        if matches!(recorded(app), Ok(false)) && app_paths::fs::ensure_dir(&local_dir(app)).is_ok() {
             // If it cannot be written, the next start tries again.
             let _ = write_record(app);
         }
@@ -302,7 +303,7 @@ impl Places {
         merge_journals(&relink, app.root()).map_err(failed("cannot merge the history"))?;
         merge_words(&relink, app.root()).map_err(|_| kept("cannot merge the words"))?;
         run.at("replaced folder merged")?;
-        let mut kept_at = app.local_dir().join(format!("replaced-{}", seconds()));
+        let mut kept_at = local_dir(app).join(format!("replaced-{}", seconds()));
         if present(&kept_at) {
             kept_at = aside_name(&kept_at);
         }
@@ -372,7 +373,7 @@ impl Places {
             Err(Stop::Crashed) => return Err(Stop::Crashed),
             Err(why) => {
                 made.undo();
-                let _ = fs::remove_file(app.local_dir().join(LIST));
+                let _ = fs::remove_file(local_file(app, LIST));
                 #[cfg(unix)]
                 keep_stamp(app, before, &settings);
                 return Err(why);
@@ -470,7 +471,7 @@ fn remove_link(path: &Path) -> io::Result<()> {
 }
 
 /// `path` with every link and `..` resolved as far as it exists.
-fn physical(path: &Path) -> PathBuf {
+pub(crate) fn physical(path: &Path) -> PathBuf {
     let parts: Vec<Component<'_>> = path.components().collect();
     for keep in (1..=parts.len()).rev() {
         let prefix: PathBuf = parts[..keep].iter().collect();
@@ -505,12 +506,29 @@ fn overlaps(a: &Path, b: &Path) -> bool {
     a.starts_with(&b) || b.starts_with(&a)
 }
 
+/// `local/` in the layout the folder has now (`layout`).
+fn local_dir(app: &AppPaths) -> PathBuf {
+    layout::app_path(app.root(), "local")
+}
+
+/// A file of `local/`: the one either layout has, or where a new one goes.
+fn local_file(app: &AppPaths, name: &str) -> PathBuf {
+    layout::places(app.root(), Path::new("local").join(name))
+        .into_iter()
+        .find(|path| present(path))
+        .unwrap_or_else(|| local_dir(app).join(name))
+}
+
 fn recorded(app: &AppPaths) -> io::Result<bool> {
-    Ok(app_paths::migrate::active_side(app, ID)? == app_paths::migrate::ActiveSide::New)
+    let moved = |app: &AppPaths| -> io::Result<bool> {
+        Ok(app_paths::migrate::active_side(app, ID)? == app_paths::migrate::ActiveSide::New)
+    };
+    // The `local/` of either layout may hold the record.
+    Ok(moved(app)? || AppPaths::from_root(app.root().join("app")).map_or(Ok(false), |app| moved(&app))?)
 }
 
 fn write_record(app: &AppPaths) -> io::Result<()> {
-    let path = app.migration_state_json();
+    let path = local_file(app, "migration-state.json");
     let mut state = fs::read(&path)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
@@ -540,7 +558,7 @@ fn scan(root: &Path) -> io::Result<Vec<(PathBuf, Kind)>> {
             let entry = entry?;
             let relative = folder.join(entry.file_name());
             // The records of a move belong to the folder they are about.
-            if folder == Path::new("local") && is_record(&entry.file_name()) {
+            if (folder == Path::new("local") || folder == Path::new("app/local")) && is_record(&entry.file_name()) {
                 continue;
             }
             let kind = entry.file_type()?;
@@ -583,11 +601,11 @@ fn write_list(app: &AppPaths, tree: &[(PathBuf, Kind)], new_wins: bool) -> io::R
         .map(|entry| list_name(&entry.0))
         .collect();
     let note = serde_json::json!({ "newWins": new_wins, "files": files });
-    app_paths::fs::atomic_write(&app.local_dir().join(LIST), note.to_string().as_bytes())
+    app_paths::fs::atomic_write(&local_file(app, LIST), note.to_string().as_bytes())
 }
 
 fn read_list(app: &AppPaths) -> Option<Note> {
-    let json: serde_json::Value = serde_json::from_slice(&fs::read(app.local_dir().join(LIST)).ok()?).ok()?;
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(local_file(app, LIST)).ok()?).ok()?;
     let files = json["files"].as_array()?;
     Some(Note {
         new_wins: json["newWins"].as_bool()?,
@@ -726,7 +744,7 @@ fn trim_return(line: &[u8]) -> &[u8] {
 /// Merges the histories of a folder that is not in use into the one that is.
 fn merge_journals(from: &Path, into: &Path) -> io::Result<()> {
     for name in JOURNALS {
-        let (from, into) = (from.join(name), into.join(name));
+        let (from, into) = (layout::app_path(from, name), layout::app_path(into, name));
         if from.is_file() && !same(&from, &into) {
             merge_journal(&into, &from)?;
         }
@@ -736,7 +754,7 @@ fn merge_journals(from: &Path, into: &Path) -> io::Result<()> {
 
 /// Adds to the user dictionary of `into` the words that only the one of `from` has.
 fn merge_words(from: &Path, into: &Path) -> Result<(), String> {
-    let (from, into) = (from.join(WORDS), into.join(WORDS));
+    let (from, into) = (layout::user_path(from, WORDS), layout::user_path(into, WORDS));
     if !from.is_file() || same(&from, &into) {
         return Ok(());
     }
@@ -1046,7 +1064,7 @@ fn same_place(now: &Path, later: &Path, legacy: &Path, new: &Path) -> bool {
 
 /// A copy of everything but the dictionaries and models, which are large and can be made again.
 fn back_up(legacy: &Path, app: &AppPaths, tree: &[(PathBuf, Kind)]) -> Result<PathBuf, Stop> {
-    let mut folder = app.local_dir().join(format!("before-move-{}", seconds()));
+    let mut folder = local_dir(app).join(format!("before-move-{}", seconds()));
     if present(&folder) {
         folder = aside_name(&folder);
     }
@@ -1126,7 +1144,7 @@ fn finish(app: &AppPaths, aside: &Path, new_wins: bool, run: &mut Run<'_>) -> Re
     let _ = fs::remove_dir(aside.join("local"));
     let _ = fs::remove_dir(aside);
     if !present(aside) {
-        let _ = fs::remove_file(app.local_dir().join(LIST));
+        let _ = fs::remove_file(local_file(app, LIST));
     }
     Ok(())
 }
@@ -1178,7 +1196,7 @@ struct ChangeStamp {
 
 #[cfg(unix)]
 fn read_stamp(app: &AppPaths) -> Option<ChangeStamp> {
-    let json: serde_json::Value = serde_json::from_slice(&fs::read(app.local_dir().join(STAMP)).ok()?).ok()?;
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(local_file(app, STAMP)).ok()?).ok()?;
     let time = |name: &str| Some((json[name][0].as_i64()?, json[name][1].as_i64()?));
     Some(ChangeStamp {
         mtime: time("mtime")?,
@@ -1204,7 +1222,7 @@ fn keep_stamp(app: &AppPaths, before: Option<(Time, Time)>, settings: &Path) {
         if mtime == now && before != after {
             let pair = |time: Time| serde_json::json!([time.0, time.1]);
             let stamp = serde_json::json!({ "mtime": pair(mtime), "before": pair(before), "after": pair(after) });
-            let _ = app_paths::fs::atomic_write(&app.local_dir().join(STAMP), stamp.to_string().as_bytes());
+            let _ = app_paths::fs::atomic_write(&local_file(app, STAMP), stamp.to_string().as_bytes());
         }
     }
 }

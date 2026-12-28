@@ -150,10 +150,18 @@ mod linux {
         busctl(&["--auto-start=no", "call", service, object, interface, method])
     }
 
-    /// A file of this computer's state (`~/.3pino-works/kakiume/local`).
+    /// A file of this computer's state (`local/` of `~/.3pino-works/kakiume`, where it is now).
     fn local_file(name: &str) -> Option<PathBuf> {
         let app = tauri_kit::app_paths::WorksHome::resolve().ok()?.app("kakiume").ok()?;
-        Some(app.local_dir().join(name))
+        Some(kakiume_core::layout::app_path(app.root(), "local").join(name))
+    }
+
+    /// The file `name` of `local/` in either layout: it may have been written before a move.
+    fn local_files(name: &str) -> Vec<PathBuf> {
+        let app = tauri_kit::app_paths::WorksHome::resolve().ok().and_then(|home| home.app("kakiume").ok());
+        app.map_or_else(Vec::new, |app| {
+            kakiume_core::layout::places(app.root(), Path::new("local").join(name)).into()
+        })
     }
 
     /// Left while the virtual keyboard is off ([`switch_off`]).
@@ -258,7 +266,7 @@ mod linux {
         }
 
         fn marked(&mut self) -> bool {
-            local_file(MARK).is_some_and(|path| path.exists())
+            local_files(MARK).iter().any(|path| path.exists())
         }
 
         fn set_mark(&mut self, off: bool) {
@@ -269,7 +277,9 @@ mod linux {
                     kakiume_core::diag::warn("fcitx5 reload: the mark of the switched-off keyboard is not written");
                 }
             } else {
-                let _ = std::fs::remove_file(path);
+                for path in local_files(MARK) {
+                    let _ = std::fs::remove_file(path);
+                }
             }
         }
 

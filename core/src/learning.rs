@@ -15,7 +15,7 @@ use crate::search::{self, Piece};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 /// Cost bonus of the first manual choice; repeated choices grow logarithmically.
@@ -335,11 +335,15 @@ struct State {
     // Bytes of the journal already applied. Records are idempotent by ID, so
     // reading back our own appended lines is harmless.
     offset: u64,
+    // The file that was read: after a move (`layout`), the offset says nothing about another one.
+    read_from: Option<PathBuf>,
     next_id: u64,
 }
 
 pub struct Store {
     path: Option<PathBuf>,
+    /// The settings folder, when the journal may move in it while this process runs.
+    folder: Option<PathBuf>,
     zenz_margin: f32,
     /// Readings shorter than this many characters are not learned (a short
     /// stretch is likely a typo being fixed). They stay context for a pair.
@@ -773,10 +777,27 @@ impl Store {
     pub(crate) fn open_lazy(path: PathBuf, zenz_margin: f32) -> Self {
         Self {
             path: Some(path),
+            folder: None,
             zenz_margin,
             min_length: 1,
             state: Mutex::default(),
         }
+    }
+
+    /// Follows the journal when it moves within the settings folder `folder`.
+    #[must_use]
+    pub fn in_folder(mut self, folder: &Path) -> Self {
+        self.folder = Some(folder.to_owned());
+        self
+    }
+
+    // Where the journal is now.
+    fn path(&self) -> Option<PathBuf> {
+        let path = self.path.as_deref()?;
+        Some(match &self.folder {
+            Some(folder) => crate::layout::current(path, folder),
+            None => path.to_owned(),
+        })
     }
 
     /// Does not learn readings shorter than `min_length` characters.
@@ -790,6 +811,7 @@ impl Store {
     pub(crate) fn memory(zenz_margin: f32) -> Self {
         Self {
             path: None,
+            folder: None,
             zenz_margin,
             min_length: 1,
             state: Mutex::default(),
@@ -1068,7 +1090,7 @@ impl Store {
     // Our own line is already applied: skip it when the journal was read up
     // to where it was written, so replaying it cannot undo later changes.
     fn append(&self, state: &mut State, line: &str) -> Result<(), String> {
-        let Some(path) = &self.path else {
+        let Some(path) = self.path() else {
             return Ok(());
         };
         let error = |error: std::io::Error| format!("{}: {error}", path.display());
@@ -1076,7 +1098,7 @@ impl Store {
         options.read(true).append(true).create(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let mut file = options.open(path).map_err(error)?;
+        let mut file = options.open(&path).map_err(error)?;
         let mut data = String::new();
         let length = file.metadata().map_err(error)?.len();
         if length == 0 {
@@ -1095,34 +1117,37 @@ impl Store {
         data.push('\n');
         // One append-mode write per record; concurrent processes do not interleave.
         file.write_all(data.as_bytes()).map_err(error)?;
-        if length == state.offset {
+        if length == state.offset && state.read_from.as_ref().is_none_or(|read| *read == path) {
             let end = file.stream_position().map_err(error)?;
             if end == length + data.len() as u64 {
                 state.offset = end;
+                state.read_from = Some(path.clone());
             }
         }
         Ok(())
     }
 
     fn sync(&self, state: &mut State) -> Result<(), String> {
-        let Some(path) = &self.path else {
+        let Some(path) = self.path() else {
             return Ok(());
         };
         let error = |error: std::io::Error| format!("{}: {error}", path.display());
-        let mut file = match fs::File::open(path) {
+        let mut file = match fs::File::open(&path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(format!("{}: {error}", path.display())),
         };
         let length = file.metadata().map_err(error)?.len();
-        if length < state.offset {
-            // Replaced or truncated: rebuild from the beginning.
+        let moved = state.read_from.as_ref().is_some_and(|read| *read != path);
+        if length < state.offset || moved {
+            // Replaced, truncated or moved: rebuild from the beginning.
             let next_id = state.next_id;
             *state = State {
                 next_id,
                 ..State::default()
             };
         }
+        state.read_from = Some(path.clone());
         if length == state.offset {
             return Ok(());
         }
@@ -1215,6 +1240,7 @@ impl Store {
         *state = State {
             seen,
             offset: state.offset,
+            read_from: state.read_from.take(),
             next_id: state.next_id,
             paused: state.paused,
             ..State::default()

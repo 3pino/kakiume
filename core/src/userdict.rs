@@ -456,6 +456,8 @@ struct State {
 
 pub struct Store {
     path: PathBuf,
+    /// The settings folder, when the file may move in it while this process runs.
+    folder: Option<PathBuf>,
     guard_margin: f32,
     state: Mutex<State>,
 }
@@ -471,9 +473,16 @@ impl Store {
     pub(crate) fn new(path: PathBuf, guard_margin: f32) -> Self {
         Self {
             path,
+            folder: None,
             guard_margin,
             state: Mutex::default(),
         }
+    }
+
+    /// Follows the file when it moves within the settings folder `folder`.
+    pub(crate) fn in_folder(mut self, folder: &Path) -> Self {
+        self.folder = Some(folder.to_owned());
+        self
     }
 
     pub(crate) fn words(&self) -> Arc<Words> {
@@ -486,17 +495,21 @@ impl Store {
 
     /// Re-reads the file if it changed since the last read.
     pub(crate) fn refresh(&self, dict: Option<&Dictionary>) -> Result<(), String> {
-        let stamp = match fs::metadata(&self.path) {
+        let path = match &self.folder {
+            Some(folder) => crate::layout::current(&self.path, folder),
+            None => self.path.clone(),
+        };
+        let stamp = match fs::metadata(&path) {
             Ok(meta) => Some((meta.len(), meta.modified().ok())),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(format!("{}: {error}", self.path.display())),
+            Err(error) => return Err(format!("{}: {error}", path.display())),
         };
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         if state.stamp == stamp && stamp.is_some() {
             return Ok(());
         }
         state.stamp = stamp;
-        let (entries, _) = read(&self.path)?;
+        let (entries, _) = read(&path)?;
         let (mut words, warning) = match dict {
             Some(dict) if !entries.is_empty() => Words::build(dict, &entries),
             _ => (Words::default(), None),

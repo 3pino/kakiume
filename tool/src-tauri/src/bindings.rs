@@ -1,7 +1,7 @@
 //! The key assignments page: `bindings.tsv` as lines of `context<TAB>keys<TAB>command`.
 //! Untouched lines stay verbatim (comments, blank lines, spacing); an edited assignment is
 //! written back tab-separated.
-use crate::commands::{list_tables, open_text_file, Files, TableChoice};
+use crate::commands::{list_tables, open_text_file, table_choice, Files, TableChoice};
 use crate::symbols::stamp;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -165,8 +165,8 @@ pub fn bindings_select(files: State<Files>, name: String) -> Result<(), String> 
         return Err(format!("{name}: キーの割り当てとして読めるファイルではありません。"));
     }
     let folder = files.folder().ok_or("設定フォルダがわかりません")?;
-    let path = if Path::new(&name).is_absolute() { PathBuf::from(&name) } else { folder.join(&name) };
-    files.choose_bindings(path, &name)
+    let (path, setting) = table_choice(folder, &name);
+    files.choose_bindings(path, &setting)
 }
 
 #[tauri::command]

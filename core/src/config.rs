@@ -711,6 +711,7 @@ pub(crate) fn mode_settings(base: &Settings, files: &[PathBuf]) -> Settings {
         sources,
         english: true,
         numbers: true,
+        ..DictPlan::default()
     };
     Settings {
         romaji: base.romaji.clone(),
@@ -749,12 +750,19 @@ enum DictFormat {
 #[derive(Clone, Debug, Default)]
 struct DictPlan {
     sources: Vec<(DictFormat, PathBuf)>,
+    /// The settings folder: a file of it may move before the dictionary is first needed.
+    folder: PathBuf,
     english: bool,
     numbers: bool,
 }
 
 impl DictPlan {
     fn load(&self) -> Result<Option<Dictionary>, String> {
+        let sources: Vec<(DictFormat, PathBuf)> = self
+            .sources
+            .iter()
+            .map(|(format, path)| (*format, crate::layout::current(path, &self.folder)))
+            .collect();
         let mut primary: Option<Dictionary> = None;
         let mut dirty = HashSet::new();
         let mut binary_batch: Vec<&Path> = Vec::new();
@@ -765,7 +773,7 @@ impl DictPlan {
             }
             Ok(())
         };
-        for (format, path) in &self.sources {
+        for (format, path) in &sources {
             match (&mut primary, format) {
                 (None, DictFormat::Binary) => {
                     primary = Some(Dictionary::load_compiled_indexed(
@@ -1761,7 +1769,12 @@ fn json_to_lua(lua: &Lua, value: &serde_json::Value, name: &str) -> Result<Value
     })
 }
 
+/// The file that `path` in the settings of the folder `base` names, where it is now (`layout`).
 pub(crate) fn resolve(path: &str, base: &Path) -> Result<PathBuf, String> {
+    Ok(crate::layout::current(&as_written(path, base)?, base))
+}
+
+fn as_written(path: &str, base: &Path) -> Result<PathBuf, String> {
     if path.is_empty() {
         return Err("empty path".into());
     }
@@ -2496,11 +2509,10 @@ fn parse_learning(
     let Some((path, zenz_margin, min_length)) = learning_options(settings, base)? else {
         return Ok(None);
     };
-    let store = if lazy {
-        crate::learning::Store::open_lazy(path, zenz_margin)
-    } else {
-        crate::learning::Store::open(path, zenz_margin)?
-    };
+    let store = crate::learning::Store::open_lazy(path, zenz_margin).in_folder(base);
+    if !lazy {
+        store.refresh()?;
+    }
     Ok(Some(Arc::new(store.with_min_length(min_length))))
 }
 
@@ -2511,7 +2523,7 @@ fn learning_options(
 ) -> Result<Option<(PathBuf, f32, usize)>, String> {
     // Unit tests never read or write a history file unless they configure one.
     let mut enabled = !cfg!(test);
-    let mut path = base.join("learning.tsv");
+    let mut path = crate::layout::app_path(base, "learning.tsv");
     let mut zenz_margin = 2.0f32;
     let mut min_length = 3usize;
     match settings
@@ -2570,7 +2582,7 @@ fn user_dictionary_options(
 ) -> Result<Option<(PathBuf, f32)>, String> {
     // Unit tests never read a user dictionary unless they configure one.
     let mut enabled = !cfg!(test);
-    let mut path = base.join("user_dictionary.tsv");
+    let mut path = crate::layout::user_path(base, "user_dictionary.tsv");
     let mut zenz_margin = crate::userdict::DEFAULT_GUARD_MARGIN;
     match settings
         .get::<Value>("user_dictionary")
@@ -2890,6 +2902,14 @@ pub fn remove_binary_dictionary(path: &Path, setting: &str) -> Result<(), String
     set_setting_json(path, "dictionaries", &serde_json::Value::Array(next))
 }
 
+// A name in the folder without the part that only says which layout it is in (`app/dictionaries/x.kdict` and
+// `dictionaries/x.kdict` are one file).
+fn without_layout(name: &str) -> &str {
+    name.strip_prefix("app/")
+        .or_else(|| name.strip_prefix("user/"))
+        .unwrap_or(name)
+}
+
 fn entry_matches_disabled(candidate: &Path, base: &Path, item: &str) -> bool {
     let want = normalized_rel(item.trim());
     if want.is_empty() {
@@ -2902,7 +2922,7 @@ fn entry_matches_disabled(candidate: &Path, base: &Path, item: &str) -> bool {
         .map(normalized_rel);
     let file_name = candidate.file_name().and_then(|n| n.to_str());
     let full = candidate.to_str().map(normalized_rel);
-    rel.as_deref() == Some(want.as_str())
+    rel.as_deref().map(without_layout) == Some(without_layout(&want))
         || file_name == Some(want.as_str())
         || full.as_deref() == Some(want.as_str())
         // A path in full can reach the same file another way (~/.kakiume is a link to the data folder).
@@ -2919,12 +2939,13 @@ pub fn dictionary_is_disabled(candidate: &Path, base: &Path, disabled: &[String]
 
 fn disabled_key(setting: &str) -> String {
     let norm = normalized_rel(setting.trim());
-    Path::new(&norm)
+    let norm = without_layout(&norm);
+    Path::new(norm)
         .file_name()
         .and_then(|n| n.to_str())
         .filter(|_| norm.starts_with("dictionaries/") || !norm.contains('/'))
-        .map(str::to_owned)
         .unwrap_or(norm)
+        .to_owned()
 }
 
 /// Returns the list of disabled dictionary filenames/paths from `settings.jsonc`.
@@ -2959,13 +2980,15 @@ pub fn set_dictionary_enabled(path: &Path, setting: &str, enabled: bool) -> Resu
         return Err("dictionary name must not be empty".into());
     }
     let want_norm = normalized_rel(setting.trim());
-    let want_name = Path::new(&want_norm).file_name().and_then(|n| n.to_str());
+    let want_norm = without_layout(&want_norm);
+    let want_name = Path::new(want_norm).file_name().and_then(|n| n.to_str());
     let matches_entry = |existing: &str| {
         let ex_norm = normalized_rel(existing.trim());
+        let ex_norm = without_layout(&ex_norm);
         ex_norm == key
             || ex_norm == want_norm
-            || disabled_key(&ex_norm) == key
-            || (enabled && !ex_norm.contains('/') && want_name == Some(ex_norm.as_str()))
+            || disabled_key(ex_norm) == key
+            || (enabled && !ex_norm.contains('/') && want_name == Some(ex_norm))
     };
     let mut list = disabled_dictionaries(path)?;
     if enabled {
@@ -3035,10 +3058,26 @@ fn sorted_folder_files(dir: &Path, extension: &str) -> Result<Vec<PathBuf>, Stri
     Ok(files)
 }
 
-/// Returns all `.kdict` files in `base.join("dictionaries")`, ordered with
+// The files of the folder `name` in both layouts, sorted by name; of two with one name, the one of the new layout.
+fn files_of(base: &Path, name: &str, extensions: &[&str]) -> Result<Vec<PathBuf>, String> {
+    let mut files: Vec<PathBuf> = Vec::new();
+    for dir in crate::layout::places(base, name) {
+        for extension in extensions {
+            for file in sorted_folder_files(&dir, extension)? {
+                if !files.iter().any(|known| known.file_name() == file.file_name()) {
+                    files.push(file);
+                }
+            }
+        }
+    }
+    files.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+    Ok(files)
+}
+
+/// Returns all `.kdict` files in the `dictionaries` folder, ordered with
 /// `mozc.kdict` first (if present) followed by remaining files sorted by name.
 pub fn folder_dictionaries(base: &Path) -> Result<Vec<PathBuf>, String> {
-    let mut files = sorted_folder_files(&base.join("dictionaries"), "kdict")?;
+    let mut files = files_of(base, "dictionaries", &["kdict"])?;
     if let Some(pos) = files
         .iter()
         .position(|p| p.file_name().is_some_and(|n| n == "mozc.kdict"))
@@ -3049,9 +3088,9 @@ pub fn folder_dictionaries(base: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(files)
 }
 
-/// Returns all `.tsv` files in `base.join("custom-dictionaries")`, sorted by name.
+/// Returns the user's own dictionaries (`.tsv` and `.kdict` in the `custom-dictionaries` folder), sorted by name.
 pub fn folder_custom_dictionaries(base: &Path) -> Result<Vec<PathBuf>, String> {
-    sorted_folder_files(&base.join("custom-dictionaries"), "tsv")
+    files_of(base, "custom-dictionaries", &["tsv", "kdict"])
 }
 
 /// Reads only the file locations from settings.jsonc; never loads dictionaries
@@ -3125,7 +3164,8 @@ pub fn defaults() -> Result<Settings, String> {
     let mut result = Settings::default();
     result.preedit_style.underline = Underline::Solid;
     result.converting_style.underline = Underline::Bold;
-    result.conversion.model = crate::data_dir::data_dir()?.join("models/zenz-v3.2-small-Q5_K_M.gguf");
+    result.conversion.model =
+        crate::layout::app_path(&crate::data_dir::data_dir()?, "models/zenz-v3.2-small-Q5_K_M.gguf");
     let script = KeyScript {
         source: Arc::from(include_bytes!("../../examples/keyevent.lua").as_slice()),
         source_name: "examples/keyevent.lua".into(),
@@ -3351,6 +3391,15 @@ fn load_with_options(
         }
         _ => return Err("dictionaries must be a list".into()),
     }
+    let own = folder_custom_dictionaries(base)?;
+    let compiled = |path: &Path| path.extension().is_some_and(|e| e.eq_ignore_ascii_case("kdict"));
+    for path in own.iter().filter(|path| compiled(path)) {
+        let key = fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+        if dictionary_is_disabled(path, base, &disabled) || !loaded_paths.insert(key) {
+            continue;
+        }
+        sources.push((DictFormat::Binary, path.clone()));
+    }
     // Load `mozc.kdict` first regardless of whether it came from `dictionaries/` or `settings.jsonc`.
     if let Some(idx) = sources
         .iter()
@@ -3361,7 +3410,7 @@ fn load_with_options(
             sources.insert(0, mozc);
         }
     }
-    for custom_path in folder_custom_dictionaries(base)? {
+    for custom_path in own.into_iter().filter(|path| !compiled(path)) {
         if dictionary_is_disabled(&custom_path, base, &disabled) {
             continue;
         }
@@ -3372,13 +3421,14 @@ fn load_with_options(
     }
     let plan = DictPlan {
         sources,
+        folder: base.to_owned(),
         english: result.conversion.english,
         numbers: result.conversion.numbers,
     };
     result.learning = parse_learning(&settings, base, lazy)?;
     result.user_dictionary = user_dictionary_options(&settings, base)?.map(|(path, margin)| {
         // Problems are reported when a session refreshes it; input still works.
-        Arc::new(crate::userdict::Store::new(path, margin))
+        Arc::new(crate::userdict::Store::new(path, margin).in_folder(base))
     });
     let modes = settings_value(path)
         .and_then(|value| crate::modes::modes_config(&value))

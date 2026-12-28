@@ -186,7 +186,7 @@ impl Client {
         if !cfg!(test)
             && self.worker.is_none()
             && settings.conversion.backend == Backend::Zenz
-            && settings.conversion.model.is_file()
+            && crate::layout::current_model(&settings.conversion.model).is_file()
         {
             self.worker = Some(shared_worker(settings));
         }

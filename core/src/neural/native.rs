@@ -21,7 +21,7 @@ pub(super) fn run(settings: Arc<Settings>, receiver: mpsc::Receiver<Weak<Mutex<M
         return;
     }
     let loaded = (|| {
-        let path = &settings.conversion.model;
+        let path = &crate::layout::current_model(&settings.conversion.model);
         if !path.is_file() {
             return Err(format!(
                 "zenz model not found: {}; using dictionary conversion",

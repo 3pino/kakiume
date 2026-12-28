@@ -415,6 +415,40 @@ fn different_files_in_the_new_folder_are_set_aside() {
 }
 
 #[test]
+fn the_record_of_the_move_is_read_from_either_layout() {
+    let home = Home::new("layout-record");
+    home.install();
+    let new = home.new_folder();
+    fs::create_dir_all(new.join("app/local")).unwrap();
+    assert_eq!(home.places().folder(), home.old());
+    write_record(&home.places().app.unwrap()).unwrap();
+    assert!(new.join("app/local/migration-state.json").is_file());
+    assert!(!present(&new.join("local")));
+    assert_eq!(home.places().folder(), new);
+    // As a move of `local/` that has not finished leaves it
+    fs::create_dir_all(new.join("local")).unwrap();
+    fs::rename(new.join("app/local/migration-state.json"), new.join("local/migration-state.json")).unwrap();
+    assert_eq!(home.places().folder(), new);
+}
+
+#[test]
+fn what_a_folder_put_back_learned_joins_the_new_layout() {
+    let home = Home::new("layout-merge");
+    let new = home.new_folder();
+    for folder in ["app", "user"] {
+        fs::create_dir_all(new.join(folder)).unwrap();
+    }
+    assert_eq!(home.places().migrate(), Outcome::Nothing);
+    assert!(new.join("app/local/migration-state.json").is_file());
+    learn(&new.join("app"), "あと");
+    // Settings and history put back into ~/.kakiume, as an earlier version would use them
+    home.install();
+    assert_eq!(home.places().migrate(), Outcome::Nothing);
+    assert_eq!(learned(&new.join("app")), ["あと".to_owned(), "はじめ".to_owned()].into());
+    assert!(!present(&new.join(LEARNING)));
+}
+
+#[test]
 fn a_new_install_keeps_its_files_when_a_folder_appears() {
     let home = Home::new("appears");
     home.install();
