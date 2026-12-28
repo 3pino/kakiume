@@ -331,7 +331,7 @@
 
 {#if capture}
   {#key capture.line.key}
-    <KeyCapture value={capture.line.keys} names={bindings.names} onsave={saveKey} oncancel={cancelKey} />
+    <KeyCapture names={bindings.names} onsave={saveKey} oncancel={cancelKey} />
   {/key}
 {/if}
 

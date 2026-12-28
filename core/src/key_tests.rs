@@ -1436,3 +1436,88 @@ fn explicit_win_bindings_keep_working_only_for_their_bound_key_and_mode() {
     assert!(event(&mut c, KEY_UP, config::LCTRL_KEY, 0).consumed);
     assert_eq!(forwarded(&mut c), [(KEY_UP, config::LCTRL_KEY)]);
 }
+
+#[test]
+fn every_key_can_be_held_for_another() {
+    let keys = [
+        ("A", u32::from(b'A')),
+        ("N1", u32::from(b'1')),
+        ("Semicolon", u32::from(b';')),
+        ("Space", 32),
+        ("Enter", config::ENTER_KEY),
+        ("Escape", config::ESCAPE_KEY),
+        ("Backspace", config::BACKSPACE_KEY),
+        ("Tab", config::TAB_KEY),
+        ("Left", config::LEFT_KEY),
+        ("F1", config::F1_KEY),
+        ("Muhenkan", config::MUHENKAN_KEY),
+        ("LShift", config::LSHIFT_KEY),
+        ("RCtrl", config::RCTRL_KEY),
+        ("LAlt", config::LALT_KEY),
+        ("LWin", config::LWIN_KEY),
+    ];
+    for trigger in ["release", "press"] {
+        let script = format!(
+            r#"trigger = "{trigger}"
+log={{}}
+function after_bindings() if binding_command then log[#log+1]=key end end
+function keyevent() default() end"#
+        );
+        for (held_name, held) in keys {
+            let targets: Vec<_> = keys.iter().filter(|(_, key)| *key != held).collect();
+            let table: String = targets
+                .iter()
+                .map(|(name, _)| format!("input {held_name}>{name} modifiers_hold\n"))
+                .collect();
+            let mut c = keyed(&table, &script);
+            down(&mut c, held);
+            // The OS repeats a key that is held for a while.
+            down(&mut c, held);
+            for (i, (name, key)) in targets.iter().enumerate() {
+                down(&mut c, *key);
+                let out = up(&mut c, *key);
+                assert_eq!(log(&c).len(), i + 1, "{held_name}>{name} ({trigger})");
+                assert_eq!(out.commit, "", "{held_name}>{name} ({trigger})");
+                assert_eq!(c.preedit(), "", "{held_name}>{name} ({trigger})");
+            }
+            up(&mut c, held);
+            // Neither the held key nor the others reached the application.
+            assert!(forwarded(&mut c).is_empty(), "{held_name} ({trigger})");
+            assert_eq!(c.keyboard.pressed_count(), 0);
+        }
+    }
+}
+
+#[test]
+fn keys_typed_with_japanese_input_off_keep_their_order() {
+    let [a, c_key] = [u32::from(b'A'), u32::from(b'C')];
+    let script = "function keyevent() default() end";
+    // An assignment of the input state does not hold the key back with Japanese input off.
+    let mut c = keyed("input Muhenkan ime_off\ninput A>B modifiers_hold", script);
+    tap(&mut c, config::MUHENKAN_KEY);
+    assert!(!down(&mut c, a).consumed);
+    assert!(!down(&mut c, c_key).consumed);
+    assert!(!up(&mut c, a).consumed);
+    assert!(!up(&mut c, c_key).consumed);
+    assert!(c.keyboard.forward.is_empty());
+    // One of the off state does: what is typed before it is delivered waits behind it.
+    let mut c = keyed("input Muhenkan ime_off\nimeoff A>B modifiers_hold", script);
+    tap(&mut c, config::MUHENKAN_KEY);
+    assert!(down(&mut c, a).consumed);
+    assert!(down(&mut c, c_key).consumed);
+    up(&mut c, a);
+    up(&mut c, c_key);
+    assert_eq!(
+        forwarded(&mut c),
+        [(KEY_DOWN, a), (KEY_UP, a), (KEY_DOWN, c_key), (KEY_UP, c_key)]
+    );
+    down(&mut c, a);
+    down(&mut c, c_key);
+    up(&mut c, c_key);
+    up(&mut c, a);
+    assert_eq!(
+        forwarded(&mut c),
+        [(KEY_DOWN, a), (KEY_DOWN, c_key), (KEY_UP, c_key), (KEY_UP, a)]
+    );
+    assert_eq!(c.keyboard.pressed_count(), 0);
+}

@@ -1,6 +1,6 @@
 # Lua によるキー制御
 
-最終更新: v0.11.16
+最終更新: v0.11.17-beta.1
 
 通常の文字変換表は `romaji.tsv`、キーの割り当て（bindings）は `bindings.tsv`、キー制御は `keyevent` スクリプトに分離する。
 
@@ -368,6 +368,8 @@ passthrough = {"Left", "Right", "Up", "Down", "Backspace", "Delete", "Home", "En
 ## IMEオフ中の扱い
 
 入力の開始時に `context = "imeoff"` なら、その表のbindingsを照合し、該当コマンドを実行する。未登録・適用不可のキーはアプリへ配送する。`before_bindings()` / `after_bindings()` / `keyevent()` は呼ばない。オンへ戻る入力もこの経路で処理する。
+
+IMEオフ中に離すまで保留するのは、`imeoff` のbindingsで押しながら使うキーと、Shift・Ctrl・Alt・Win。保留しているキーがあるあいだに打ったキーは、打った順でアプリへ渡す。
 
 標準では `Henkan`（`ime_on`）で日本語モードへ戻る。`input` の `ime_off` は未確定入力と属性・保留中の変換を全消去し、確定文字列を出さずに英語モードへ移る。物理キーの観測・修飾キー候補の配送方針は継続する。
 
