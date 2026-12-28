@@ -158,7 +158,7 @@ C ABI に `kakiume_poll` / `kakiume_has_pending` / `kakiume_suspend` を追加�
 
 ### fcitx5 の再起動
 
-アドオンの .so と設定（`DEFAULT_SETTINGS`）は fcitx5 のプロセスに読み込まれるので、更新や設定の保存は再起動で反映する（[`tool/src-tauri/src/ime.rs`](../tool/src-tauri/src/ime.rs)。`ReloadConfig`（`fcitx5-remote -r`）は fcitx5 自体の設定のみ）。
+アドオンの .so と辞書は fcitx5 のプロセスに読み込まれるので、更新や辞書の追加・削除は再起動で反映する。設定と表は、入力を始めるときに変わっていれば読み直す（[`core/src/reload.rs`](../core/src/reload.rs)）。ツールは保存のあとも再起動する（[`tool/src-tauri/src/ime.rs`](../tool/src-tauri/src/ime.rs)。`ReloadConfig`（`fcitx5-remote -r`）は fcitx5 自体の設定のみ）。
 
 - KWin が接続した fcitx5 は自分で再起動できない（`CanRestart` が偽）。KWin が起動した子プロセス（環境変数 `WAYLAND_SOCKET` がある）も、Fcitx 5 Wayland Launcher が D-Bus でソケットを渡した fcitx5（親は KWin でない）も同じ。このうち KWin の仮想キーボード（`org.kde.kwin.VirtualKeyboard` の `enabled`）が入のものは、仮想キーボードを切って入れ直す。
   - 入れる前に、残った fcitx5 を `Controller1.Exit` で終わらせる（`fcitx5 -k`、切っている間に `fcitx5-remote` などで D-Bus が起動したもの）。残ると KWin の fcitx5 が起動できない。

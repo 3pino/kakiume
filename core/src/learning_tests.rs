@@ -351,6 +351,60 @@ fn processes_share_one_journal_and_damaged_lines_are_skipped() {
     assert_eq!(bonus(&reopened, "はし", "橋"), None);
 }
 
+/// Lines of another device are joined at the end, where they are older than what precedes them
+/// (Pinohub Sync): they are read in the order they were written.
+#[test]
+fn lines_joined_from_another_device_are_read_in_time_order() {
+    let dir = TempFile::new("joined");
+    let line = |time: u32, surface: &str| format!("R\t1-{time:x}-1\tM\tはし\t{surface}\n");
+    let append = |text: &str| {
+        use std::io::Write;
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(dir.path())
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+    };
+    // this device: 橋 is learned, everything is cleared, then 箸
+    let own = format!(
+        "# kakiume-learning 1\n{}C\t1-30-2\n{}",
+        line(0x10, "橋"),
+        line(0x50, "箸")
+    );
+    std::fs::write(dir.path(), own).unwrap();
+    let store = Store::open(dir.path(), 2.0).unwrap();
+    let commits = |store: &Store| {
+        store
+            .commits()
+            .unwrap()
+            .into_iter()
+            .map(|commit| commit.surface)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(commits(&store), ["箸"]);
+    // the other device typed both before and after the clear, without knowing of it
+    append(&format!("{}{}", line(0x20, "端"), line(0x40, "嘴")));
+    store.refresh().unwrap();
+    assert_eq!(bonus(&store, "はし", "橋"), None);
+    assert_eq!(bonus(&store, "はし", "端"), None);
+    assert_eq!(bonus(&store, "はし", "嘴"), Some(MANUAL_BONUS));
+    assert_eq!(commits(&store), ["箸", "嘴"]);
+    // newer than every clear, older than the last record: only the order of the history changes
+    append(&line(0x45, "梯"));
+    store.refresh().unwrap();
+    assert_eq!(commits(&store), ["箸", "梯", "嘴"]);
+    // a clear made on the other device before 箸 takes away what was older than it
+    append("C\t1-48-3\n");
+    store.refresh().unwrap();
+    assert_eq!(commits(&store), ["箸"]);
+    assert_eq!(commits(&Store::open(dir.path(), 2.0).unwrap()), ["箸"]);
+    // a pause and its end apply as they were made, not as they arrived
+    append("P\t1-70-4\t0\nP\t1-60-5\t1\n");
+    store.refresh().unwrap();
+    assert!(!store.paused());
+}
+
 #[test]
 fn learned_guard_vetoes_weak_corrections_only() {
     let evaluation = Evaluation {

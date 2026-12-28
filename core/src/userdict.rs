@@ -485,6 +485,12 @@ impl Store {
         self
     }
 
+    /// Whether `other` reads the same file in the same way.
+    pub(crate) fn same_as(&self, other: &Self) -> bool {
+        (&self.path, &self.folder, self.guard_margin)
+            == (&other.path, &other.folder, other.guard_margin)
+    }
+
     pub(crate) fn words(&self) -> Arc<Words> {
         self.state
             .lock()

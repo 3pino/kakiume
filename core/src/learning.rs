@@ -338,6 +338,31 @@ struct State {
     // The file that was read: after a move (`layout`), the offset says nothing about another one.
     read_from: Option<PathBuf>,
     next_id: u64,
+    // The time of the newest line applied, and of the newest one which changes what lines before
+    // it taught (clear, delete, pause). Lines joined from another device can be older.
+    latest: u128,
+    barrier: u128,
+}
+
+/// When the line with this ID was written (nanoseconds).
+fn time_of(id: &str) -> Option<u128> {
+    u128::from_str_radix(id.split('-').nth(1)?, 16).ok()
+}
+
+/// The lines of `data` in the order they were written: the file is in the order they arrived,
+/// which differs once the lines of another device were joined to it. A line with an ID of another
+/// form stays behind the one before it; a forgetting is at the time of what it forgets.
+fn in_time_order(data: &[u8], mut time: u128) -> Vec<(u128, Line)> {
+    let mut lines: Vec<(u128, Line)> = data
+        .split(|&byte| byte == b'\n')
+        .filter_map(|line| parse_line(std::str::from_utf8(line).ok()?.trim_end_matches('\r')))
+        .map(|line| {
+            time = time_of(line.id()).unwrap_or(time);
+            (time, line)
+        })
+        .collect();
+    lines.sort_by_key(|(time, _)| *time);
+    lines
 }
 
 pub struct Store {
@@ -658,6 +683,19 @@ enum Line {
     Pause(String, bool),
 }
 
+impl Line {
+    fn id(&self) -> &str {
+        match self {
+            Self::Record(record) => &record.id,
+            Self::Forget(id)
+            | Self::Shown(id, _)
+            | Self::Delete(id, _)
+            | Self::Clear(id)
+            | Self::Pause(id, _) => id,
+        }
+    }
+}
+
 fn entry_fields(entry: &Entry, line: &mut String) {
     let kind = match (&entry.before, entry.manual) {
         (None, true) => "M",
@@ -746,6 +784,13 @@ impl State {
             .map_or(0, |time| time.as_nanos());
         format!("{:x}-{nanos:x}-{:x}", std::process::id(), self.next_id)
     }
+    // A clear, a deletion or a pause: lines older than it must be applied before it.
+    fn bar(&mut self, id: &str) {
+        let time = time_of(id).unwrap_or(0);
+        self.latest = self.latest.max(time);
+        self.barrier = self.barrier.max(time);
+    }
+
     fn count(&mut self, entry: &Entry) -> &mut Count {
         match &entry.before {
             None => self
@@ -789,6 +834,12 @@ impl Store {
     pub fn in_folder(mut self, folder: &Path) -> Self {
         self.folder = Some(folder.to_owned());
         self
+    }
+
+    /// Whether `other` reads the same journal in the same way.
+    pub(crate) fn same_as(&self, other: &Self) -> bool {
+        (&self.path, &self.folder, self.zenz_margin, self.min_length)
+            == (&other.path, &other.folder, other.zenz_margin, other.min_length)
     }
 
     // Where the journal is now.
@@ -1160,24 +1211,48 @@ impl Store {
         let Some(end) = data.iter().rposition(|&byte| byte == b'\n') else {
             return Ok(());
         };
-        state.offset += end as u64 + 1;
-        for line in data[..end].split(|&byte| byte == b'\n') {
-            let Ok(line) = std::str::from_utf8(line) else {
-                continue;
+        let newest = state.latest;
+        let lines = in_time_order(&data[..end], if state.offset == 0 { 0 } else { newest });
+        // A line from another device which came in behind a clear, a deletion or a pause that
+        // follows it, or one of those behind records that follow it: everything is read again in
+        // order.
+        let out_of_order = |(time, line): &(u128, Line)| {
+            let before = match line {
+                Line::Record(_) => state.barrier,
+                Line::Delete(..) | Line::Clear(_) | Line::Pause(..) => state.latest,
+                Line::Forget(_) | Line::Shown(..) => return false,
             };
-            match parse_line(line.trim_end_matches('\r')) {
-                Some(Line::Record(record)) => self.apply_record(state, record),
-                Some(Line::Forget(id)) => self.apply_forget(state, &id),
-                Some(Line::Shown(id, shown)) => {
+            *time < before && !state.seen.contains(line.id())
+        };
+        if state.offset > 0 && lines.iter().any(out_of_order) {
+            let next_id = state.next_id;
+            *state = State {
+                next_id,
+                ..State::default()
+            };
+            return self.sync(state);
+        }
+        state.offset += end as u64 + 1;
+        let behind = lines.first().is_some_and(|(time, _)| *time < newest);
+        for (_, line) in lines {
+            match line {
+                Line::Record(record) => self.apply_record(state, record),
+                Line::Forget(id) => self.apply_forget(state, &id),
+                Line::Shown(id, shown) => {
                     if let Some(record) = state.records.iter_mut().rev().find(|r| r.id == id) {
                         record.shown = shown;
                     }
                 }
-                Some(Line::Delete(id, entries)) => self.apply_delete(state, &id, &entries),
-                Some(Line::Clear(id)) => Self::apply_clear(state, &id),
-                Some(Line::Pause(id, paused)) => Self::apply_pause(state, &id, paused),
-                None => (),
+                Line::Delete(id, entries) => self.apply_delete(state, &id, &entries),
+                Line::Clear(id) => Self::apply_clear(state, &id),
+                Line::Pause(id, paused) => Self::apply_pause(state, &id, paused),
             }
+        }
+        // The history shows the latest first.
+        if behind {
+            state
+                .records
+                .sort_by_cached_key(|record| time_of(&record.id).unwrap_or(0));
         }
         Ok(())
     }
@@ -1186,6 +1261,7 @@ impl Store {
         if !state.seen.insert(record.id.clone()) {
             return;
         }
+        state.latest = state.latest.max(time_of(&record.id).unwrap_or(0));
         for entry in &record.entries {
             let count = state.count(entry);
             if entry.manual {
@@ -1219,6 +1295,7 @@ impl Store {
         if !state.seen.insert(id.to_owned()) {
             return;
         }
+        state.bar(id);
         let same = |a: &Entry, b: &Entry| {
             a.before == b.before && a.reading == b.reading && a.surface == b.surface
         };
@@ -1243,13 +1320,17 @@ impl Store {
             read_from: state.read_from.take(),
             next_id: state.next_id,
             paused: state.paused,
+            latest: state.latest,
+            barrier: state.barrier,
             ..State::default()
         };
+        state.bar(id);
     }
 
     fn apply_pause(state: &mut State, id: &str, paused: bool) {
         if state.seen.insert(id.to_owned()) {
             state.paused = paused;
+            state.bar(id);
         }
     }
 

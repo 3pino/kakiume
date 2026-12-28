@@ -228,6 +228,24 @@ fn a_new_install_uses_the_new_folder() {
 }
 
 #[test]
+fn the_sync_is_recorded_once_the_folder_has_moved() {
+    let home = Home::new("sync");
+    let recorded_sync = || {
+        let app = home.places().app.unwrap();
+        app_paths::migrate::active_side(&app, SYNC_ID).unwrap() == app_paths::migrate::ActiveSide::New
+    };
+    home.install();
+    record_sync();
+    assert!(!recorded_sync());
+    assert!(!present(&home.new_folder()));
+    assert_eq!(home.places().migrate(), Outcome::Moved);
+    record_sync();
+    record_sync();
+    assert!(recorded_sync());
+    assert!(recorded(&home.places().app.unwrap()).unwrap());
+}
+
+#[test]
 fn the_old_folder_is_used_until_it_has_moved() {
     let home = Home::new("before");
     home.install();

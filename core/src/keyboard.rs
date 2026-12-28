@@ -188,6 +188,17 @@ impl Default for Keyboard {
     }
 }
 impl Keyboard {
+    /// No key is held, and nothing waits to be delivered or completed.
+    pub(super) fn is_idle(&self) -> bool {
+        self.pressed.is_empty()
+            && self.forward.is_empty()
+            && self.sequence.is_empty()
+            && self.pending.is_none()
+    }
+    /// Goes on numbering the presses where `old` was.
+    pub(super) fn keep_ids(&mut self, old: &Self) {
+        self.next_id = old.next_id;
+    }
     fn index(&self, event: &ForwardEvent) -> Option<usize> {
         self.pressed.iter().position(|p| {
             if event.physical != 0 {
@@ -564,6 +575,9 @@ impl KakiumeContext {
         })
     }
     pub(super) fn handle_physical(&mut self, mut event: ForwardEvent) -> Output {
+        if event.kind != KEY_UP {
+            self.follow_settings();
+        }
         if self.ime_enabled {
             self.settings.preload_async();
         }
