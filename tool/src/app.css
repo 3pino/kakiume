@@ -134,9 +134,6 @@
   border: 1px solid var(--border);
   padding: var(--space-7);
   background: var(--surface);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
 }
 .register-title {
   cursor: default;

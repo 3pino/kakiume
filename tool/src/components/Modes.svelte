@@ -384,14 +384,16 @@
 {#if naming}
   <Modal title="モードを追加" onclose={() => (naming = null)} width={380}>
     <form
-      class="field"
+      class="modal-form"
       onsubmit={(e) => {
         e.preventDefault();
         submitName();
       }}
     >
-      <label class="field-label" for="mode-name">名前</label>
-      <TextInput id="mode-name" bind:value={naming.name} spellcheck="false" />
+      <div class="field">
+        <label class="field-label" for="mode-name">名前</label>
+        <TextInput id="mode-name" bind:value={naming.name} spellcheck="false" />
+      </div>
       {#if nameProblem}
         <StatusLine kind="error">{nameProblem}</StatusLine>
       {/if}
