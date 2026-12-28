@@ -248,7 +248,7 @@ fn auto_commit_takes_the_rest_of_the_reading() {
     chord(&mut c, SLASH);
     assert_eq!(type_keys(&mut c, "al").commit, "α");
     assert_eq!(type_keys(&mut c, "ph").preedit, "");
-    let typed = type_keys(&mut c, "be");
+    let typed = type_keys(&mut c, "bet");
     assert_eq!(typed.commit, "β", "`b` is not the rest: a new reading starts");
     chord(&mut c, SLASH);
     assert_eq!(label(&c), "");
