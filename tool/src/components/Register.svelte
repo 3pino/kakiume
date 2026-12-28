@@ -57,12 +57,16 @@
   }}
 >
   <h1 class="register-title" data-tauri-drag-region><Icon icon="kakiume-logo" size={22} />ユーザー辞書に登録</h1>
-  <div class="register-fields">
-    <label for="register-reading">読み</label>
+  <div class="field">
+    <label class="field-label" for="register-reading">読み</label>
     <input id="register-reading" class="input" bind:this={readingInput} bind:value={word.reading} />
-    <label for="register-surface">表記</label>
+  </div>
+  <div class="field">
+    <label class="field-label" for="register-surface">表記</label>
     <input id="register-surface" class="input" bind:this={surfaceInput} bind:value={word.surface} />
-    <label for="register-pos">品詞</label>
+  </div>
+  <div class="field">
+    <label class="field-label" for="register-pos">品詞</label>
     <select id="register-pos" class="select" bind:value={word.pos}>
       {#each posLabels() as label}<option value={label}>{label}</option>{/each}
     </select>
@@ -70,9 +74,9 @@
   {#if error}
     <StatusLine kind="error">{error}</StatusLine>
   {:else}
-    <StatusLine kind="muted">読みはひらがなで入力します。Enter で登録、Esc で閉じます。</StatusLine>
+    <p class="field-hint">読みはひらがなで入力します。Enter で登録、Esc で閉じます。</p>
   {/if}
-  <div class="register-actions">
+  <div class="modal-actions">
     <Button onclick={() => api.quit()}>キャンセル</Button>
     <Button variant="primary" type="submit" disabled={busy}>登録</Button>
   </div>

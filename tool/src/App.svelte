@@ -270,7 +270,7 @@
 {/if}
 
 {#if dictionary.askBeforeClose}
-  <Modal title="未保存の変更" onclose={() => (dictionary.askBeforeClose = false)} width={400}>
+  <Modal title="未保存の変更" onclose={() => (dictionary.askBeforeClose = false)} width={460}>
     <p class="confirm-message">
       {[
         dictionary.dirty ? 'ユーザー辞書' : '',
