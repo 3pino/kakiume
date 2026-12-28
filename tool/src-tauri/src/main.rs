@@ -139,6 +139,8 @@ fn main() {
     };
     // The updater installs the signed Windows installer or Linux .deb (see src/lib/updater.svelte.ts).
     builder
+        // Windows: no process starts once a sign-out or shutdown begins (it would show a dialog that holds it up)
+        .with_session_end()
         .plugin(tauri_plugin_opener::init())
         .with_updater()
         // Windows: a quick click on the title of the word registration window (it has no title bar) must not stop

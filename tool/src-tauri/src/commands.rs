@@ -307,7 +307,7 @@ pub fn table_choice(folder: &Path, name: &str) -> (PathBuf, String) {
 /// Opens a text file with the desktop's default editor.
 pub fn open_text_file(path: &Path) -> Result<(), String> {
     let result = if cfg!(windows) {
-        std::process::Command::new("notepad.exe").arg(path).spawn()
+        tauri_kit::session_end::spawn(std::process::Command::new("notepad.exe").arg(path))
     } else {
         std::process::Command::new("xdg-open").arg(path).spawn()
     };
@@ -626,9 +626,8 @@ pub async fn dictionary_has_pos(files: State<'_, Files>) -> Result<Option<bool>,
 
 pub(crate) fn open_path_in_os(path: &Path, text: bool) -> Result<(), String> {
     let result = if cfg!(windows) {
-        std::process::Command::new(if text { "notepad.exe" } else { "explorer.exe" })
-            .arg(path)
-            .spawn()
+        let program = if text { "notepad.exe" } else { "explorer.exe" };
+        tauri_kit::session_end::spawn(std::process::Command::new(program).arg(path))
     } else {
         std::process::Command::new("xdg-open").arg(path).spawn()
     };
