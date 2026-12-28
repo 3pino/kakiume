@@ -413,11 +413,14 @@ impl ConversionSegment {
             .get(self.selected)
             .and_then(|surface| self.tail_plans.get(surface))
     }
-    fn trim_candidates(&mut self, limit: usize) {
-        let fallback = self
-            .source
+    // The text of the clause as it was typed.
+    fn typed(&self) -> String {
+        self.source
             .as_ref()
-            .map_or_else(|| self.reading.clone(), InputText::text);
+            .map_or_else(|| self.reading.clone(), InputText::text)
+    }
+    fn trim_candidates(&mut self, limit: usize) {
+        let fallback = self.typed();
         while self.candidates.len() > limit {
             let discard = (1..self.candidates.len())
                 .rev()
@@ -1049,6 +1052,18 @@ impl KakiumeContext {
         }
     }
 
+    // Selects again what a clause showed before its candidates were searched. Text as typed
+    // that a mode left out of them gives way to the first candidate.
+    fn prefer_shown(&mut self, index: usize, shown: String) {
+        let segment = &self.segments[index];
+        if !segment.candidates.contains(&shown)
+            && self.mode_omits(&segment.reading, &segment.typed(), &shown)
+        {
+            return;
+        }
+        self.prefer(index, shown);
+    }
+
     pub(super) fn poll_neural(&mut self) -> Option<Output> {
         let reply = self.neural.poll()?;
         last_error(&self.neural.error);
@@ -1249,6 +1264,7 @@ impl KakiumeContext {
                 }
             }
         }
+        candidates.retain(|surface| !self.mode_omits(reading, reading, surface));
         candidates
     }
 
@@ -1286,6 +1302,12 @@ impl KakiumeContext {
                 )
             };
             let mut candidates = candidates;
+            candidates.retain(|surface| {
+                !self.mode_omits(&self.segments[index].reading, prepared.literal(), surface)
+            });
+            if candidates.is_empty() {
+                candidates.push(prepared.literal().to_owned());
+            }
             self.rank_by_mode(&self.segments[index].reading, &mut candidates);
             self.segments[index].candidates = candidates;
             self.segments[index].tail_plans.clear();
@@ -1353,7 +1375,11 @@ impl KakiumeContext {
         self.refresh_segment(index);
         if preserve {
             if let Some(selected) = selected {
-                self.prefer(index, selected);
+                if was_manual {
+                    self.prefer(index, selected);
+                } else {
+                    self.prefer_shown(index, selected);
+                }
                 if was_ranked {
                     let segment = &mut self.segments[index];
                     let head = segment.candidates.remove(segment.selected);
@@ -1431,6 +1457,7 @@ impl KakiumeContext {
             };
             let first_surface = first.surface.clone();
             if first.reading == current_first_reading
+                || self.mode_omits(&first.reading, &first.reading, &first_surface)
                 || self.segments[index].candidates.contains(&first_surface)
                 || tail_plans.contains_key(&first_surface)
             {
@@ -1687,7 +1714,7 @@ impl KakiumeContext {
                                 [self.segments[index].selected]
                                 .clone();
                             self.refresh_segment(index);
-                            self.prefer(index, selected);
+                            self.prefer_shown(index, selected);
                             // The live conversion already chose this head with the model;
                             // the others stay in dictionary order, so show them at once.
                             let segment = &mut self.segments[index];
