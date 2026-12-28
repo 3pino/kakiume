@@ -239,6 +239,22 @@ class ModesStore {
     return mode.lines[mode.lines.length - 1];
   }
 
+  /** 付属の表にあって、このモードの表に無い行 */
+  missingRows(mode: EditMode): ModeLine[] {
+    const table = mode.files ? undefined : this.bundled.find((t) => t.name === mode.name);
+    if (!table) return [];
+    const key = (line: ModeLine) => `${line.reading}\t${line.surface}`;
+    const have = new Set(mode.lines.filter((line) => line.kind === 'row').map(key));
+    return table.lines.filter((line) => line.kind === 'row' && !have.has(key(line)));
+  }
+
+  /** 付属の表の行を足す。今の行は変えない */
+  addRows(mode: EditMode, lines: ModeLine[]): void {
+    this.checkpoint();
+    mode.lines.push(...lines.map((line) => ({ ...line, key: nextKey++ })));
+    this.schedule();
+  }
+
   setRow(line: EditLine, change: { reading?: string; surface?: string }): void {
     this.checkpoint(`row:${line.key}:${Object.keys(change).join()}`);
     Object.assign(line, change);

@@ -54,13 +54,13 @@ int main() {
           "\"}], \"conversion\": {\"backend\": \"dictionary\"}}");
     stdfs::copy_file(root / "examples/romaji.tsv", tmp / "home/.3pino-works/kakiume/romaji.tsv");
     stdfs::copy_file(root / "examples/final.tsv", tmp / "home/.3pino-works/kakiume/final.tsv");
-    // The standard assignments plus two dictionary modes with the bundled tables.
+    // The standard assignments plus the dictionary mode with the bundled table, under its name and its old one.
     stdfs::copy_file(root / "examples/bindings.tsv", tmp / "home/.3pino-works/kakiume/bindings.tsv");
     std::ofstream(tmp / "home/.3pino-works/kakiume/bindings.tsv", std::ios::app)
         << "input\tCtrl>Quote\tmode:math\nimeoff\tCtrl>Semicolon\tmode_once:greek_math\n";
     stdfs::create_directories(tmp / "home/.3pino-works/kakiume/special-characters");
-    for (const char* name : {"math.tsv", "greek_math.tsv"})
-        stdfs::copy_file(root / "examples/special-characters" / name, tmp / "home/.3pino-works/kakiume/special-characters" / name);
+    stdfs::copy_file(root / "examples/special-characters/greek_math.tsv",
+                     tmp / "home/.3pino-works/kakiume/special-characters/greek_math.tsv");
     for (const char* name : {"testfrontend"})
         write(tmp / "data/addon" / (std::string(name) + ".conf"),
               "[Addon]\nName=" + std::string(name) + "\nType=SharedLibrary\nLibrary=lib" + name + "\nCategory=Frontend\n");
@@ -225,7 +225,7 @@ int main() {
             ic->focusIn();
             tap("Henkan_Mode");
             CHECK(ctrl_tap(FcitxKey_apostrophe, 48));
-            CHECK(aux() == "math");
+            CHECK(aux() == "greek_math");
             type("su");
             CHECK(preedit() == "su");
             CHECK(contains(candidates(), "∑  sum"));
@@ -244,13 +244,13 @@ int main() {
             const auto commits = g_commits.size();
             CHECK(tap("Return"));
             CHECK(g_commits.size() == commits + 1 && g_commits.back() == "∑");
-            CHECK(aux() == "math");
+            CHECK(aux() == "greek_math");
             CHECK(reaches_host("Down") && reaches_host("Up")); // Nothing typed.
             // A reset while composing discards the core; the mode comes with the new one.
             type("su");
             ic->reset();
             CHECK(preedit().empty());
-            CHECK(aux() == "math");
+            CHECK(aux() == "greek_math");
             type("sum");
             CHECK(preedit() == "∑");
             CHECK(tap("Return"));

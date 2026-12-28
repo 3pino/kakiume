@@ -3,8 +3,8 @@
 //! stay verbatim; an edited row is written back tab-separated.
 use crate::commands::{open_text_file, Files};
 use kakiume_core::{
-    default_mode_tables, mode_name_problem, modes_config, parse_mode_table, CaseRule, ModesConfig,
-    MODE_TABLE_DIR,
+    default_mode_tables, math_is_greek_math, mode_name_problem, modes_config, parse_mode_table, CaseRule,
+    ModesConfig, MODE_TABLE_DIR,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -100,8 +100,12 @@ pub fn names(files: &Files) -> Vec<String> {
     let config = settings_of(path)
         .and_then(|value| modes_config(&value))
         .unwrap_or_default();
+    let folder = path.parent().unwrap_or(Path::new("."));
     let mut names: Vec<String> = config.modes.keys().cloned().collect();
-    names.extend(table_names(path.parent().unwrap_or(Path::new("."))));
+    names.extend(table_names(folder));
+    if math_is_greek_math(folder, &config) {
+        names.retain(|name| name != "math");
+    }
     names.sort();
     names.dedup();
     names
@@ -157,6 +161,12 @@ fn text_of(mode: &Mode) -> Result<String, String> {
 }
 
 fn page_of(folder: &Path, config: &ModesConfig) -> Result<Modes, String> {
+    // While `math` is an old name of `greek_math`, a table left from it is no mode, and its options are greek_math's.
+    let merged = math_is_greek_math(folder, config);
+    let mut config = config.clone();
+    if merged {
+        config.merge_math();
+    }
     let mut all: BTreeMap<String, Mode> = BTreeMap::new();
     let blank = |name: &str| Mode {
         name: name.to_owned(),
@@ -165,7 +175,7 @@ fn page_of(folder: &Path, config: &ModesConfig) -> Result<Modes, String> {
         files: None,
         lines: Vec::new(),
     };
-    for name in table_names(folder) {
+    for name in table_names(folder).into_iter().filter(|name| !(merged && name == "math")) {
         all.insert(name.clone(), blank(&name));
     }
     for (name, entry) in &config.modes {
@@ -318,6 +328,8 @@ fn save(settings: &Path, data: &Modes) -> Result<(), String> {
     if modes_changed {
         kakiume_core::set_setting_json(settings, "modes", &Value::Object(modes))?;
     }
+    // greek_math may have the symbols of math now. The save itself has succeeded.
+    let _ = kakiume_core::update_bundled_tables(settings);
     Ok(())
 }
 
@@ -546,9 +558,33 @@ mod tests {
     }
 
     #[test]
+    fn a_table_left_from_math_is_not_a_mode() {
+        let dir = folder("left");
+        let settings = dir.join("settings.jsonc");
+        std::fs::write(&settings, "{\"modes\": {\"math\": {\"case\": \"upper\"}}}").unwrap();
+        std::fs::create_dir_all(dir.join(MODE_TABLE_DIR)).unwrap();
+        // The tables as the version before had them.
+        let math = include_str!("../../../core/src/old_tables/math.tsv");
+        std::fs::write(table_path(&dir, "math"), math).unwrap();
+        std::fs::write(table_path(&dir, "greek_math"), include_str!("../../../core/src/old_tables/greek_math.tsv"))
+            .unwrap();
+        kakiume_core::update_bundled_tables(&settings).unwrap();
+        let data = load(&settings).unwrap().data;
+        assert_eq!(data.modes.len(), 1);
+        assert_eq!((data.modes[0].name.as_str(), data.modes[0].case.as_deref()), ("greek_math", Some("upper")));
+        // Removing greek_math does not bring math back, and its file stays.
+        let mut removed = data.clone();
+        removed.modes.clear();
+        save(&settings, &removed).unwrap();
+        assert!(load(&settings).unwrap().data.modes.is_empty());
+        assert_eq!(std::fs::read_to_string(table_path(&dir, "math")).unwrap(), math);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn bundled_tables_are_offered_as_lines() {
         let tables = modes_bundled();
-        assert_eq!(tables.len(), 2);
+        assert_eq!(tables.len(), 1);
         assert!(tables.iter().all(|table| table.lines.iter().any(|line| line.kind == "row")));
     }
 }

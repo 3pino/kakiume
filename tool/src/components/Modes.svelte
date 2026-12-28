@@ -256,6 +256,7 @@
         {/if}
         {#each modes.data.modes as mode (mode.key)}
           {@const open = isOpen(mode)}
+          {@const missing = modes.missingRows(mode)}
           {#if !filtering || open}
             <div class="mode-section">
               <div class="mode-heading">
@@ -303,6 +304,9 @@
                     {/if}
                     {#if !mode.files}
                       <div class="tools-spacer"></div>
+                      {#if missing.length > 0}
+                        <Button icon={Plus} onclick={() => modes.addRows(mode, missing)}>付属の記号を追加</Button>
+                      {/if}
                       <Button icon={FilePen} onclick={() => openExternal(mode)}>tsv を開く</Button>
                     {/if}
                   </div>

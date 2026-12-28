@@ -28,8 +28,8 @@ impl Drop for Folder {
     }
 }
 impl Folder {
-    /// A settings folder with the bundled tables and the standard assignments plus `BINDINGS`.
-    /// `extra` is more members of settings.jsonc.
+    /// A settings folder with the bundled table, a `math` table of the user's own (the one once bundled) and the
+    /// standard assignments plus `BINDINGS`. `extra` is more members of settings.jsonc.
     fn new(extra: &str) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
@@ -42,6 +42,7 @@ impl Folder {
         for (name, text) in default_mode_tables() {
             folder.write(&format!("{MODE_TABLE_DIR}/{name}.tsv"), text);
         }
+        folder.write("special-characters/math.tsv", include_str!("old_tables/math.tsv"));
         folder.write("romaji.tsv", include_str!("../../examples/romaji.tsv"));
         folder.write(
             "bindings.tsv",
@@ -652,12 +653,12 @@ fn leaving_a_mode() {
 #[test]
 fn a_missing_table_leaves_input_as_it_was() {
     let folder = Folder::new("");
-    fs::remove_file(folder.0.join(MODE_TABLE_DIR).join("math.tsv")).unwrap();
+    fs::remove_file(folder.0.join(MODE_TABLE_DIR).join("greek_math.tsv")).unwrap();
     let mut c = folder.open();
     type_keys(&mut c, "a");
-    let typed = chord(&mut c, QUOTE);
+    let typed = chord(&mut c, SLASH);
     assert_eq!((typed.commit.as_str(), typed.preedit.as_str()), ("", "あ"));
-    assert_eq!(label(&c), "モード「math」の辞書がありません");
+    assert_eq!(label(&c), "モード「greek_math」の辞書がありません");
     assert_eq!(current(&c), "");
     assert_eq!(type_keys(&mut c, "i").preedit, "あい");
     assert_eq!(label(&c), "");
@@ -733,6 +734,40 @@ fn keyevent_lua_sees_and_enters_modes() {
     let typed = type_keys(&mut c, "a");
     assert_eq!((typed.commit.as_str(), typed.preedit.as_str()), ("α", "あ"));
     assert_eq!(label(&c), "");
+}
+
+// `math` became part of `greek_math`: without a math table of the user's own, what names it means greek_math.
+#[test]
+fn math_is_an_old_name_of_greek_math() {
+    let folder = Folder::new(", \"modes\": {\"math\": {\"auto_commit\": true}}");
+    fs::remove_file(folder.0.join(MODE_TABLE_DIR).join("math.tsv")).unwrap();
+    // Committed in math before the update.
+    folder.write("mode_learning.tsv", "# kakiume-mode-learning 1\na-1\tmath\tsubset\t⊂\n");
+    let mut c = folder.open();
+    chord(&mut c, QUOTE);
+    assert_eq!((label(&c).as_str(), current(&c).as_str()), ("greek_math", "greek_math"));
+    // What was learned in math, and the options given to it.
+    assert_eq!(type_keys(&mut c, "su").candidates[0], "⊂  subset");
+    tap(&mut c, config::ESCAPE_KEY, 0);
+    assert_eq!(type_keys(&mut c, "al").commit, "α");
+    assert!(folder.read("mode_learning.tsv").contains("\tgreek_math\talpha\tα"));
+    // The keys of both names are keys of one mode.
+    chord(&mut c, QUOTE);
+    assert_eq!(label(&c), "");
+    chord(&mut c, SLASH);
+    chord(&mut c, QUOTE);
+    assert_eq!(label(&c), "");
+
+    // With a held key, the reading goes on in the same mode.
+    folder.write(
+        "keyevent.lua",
+        "function keyevent() if modifiers.Space then default {mode = 'math'} else default() end end",
+    );
+    let mut c = folder.open();
+    event(&mut c, KEY_DOWN, u32::from(b' '), 0);
+    let typed = type_keys(&mut c, "su");
+    assert_eq!((typed.commit.as_str(), typed.preedit.as_str()), ("", "su"));
+    assert_eq!(label(&c), "greek_math");
 }
 
 #[test]

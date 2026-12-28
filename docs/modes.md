@@ -1,12 +1,12 @@
 # 辞書のモード
 
-最終更新: v0.11.16
+最終更新: v0.11.18
 
 指定した辞書のみで変換するモードです。ギリシャ文字や記号を読みで入力できます。専門用語の辞書のみで変換することもできます。
 
 ## 使い始める
 
-1. [Kakiume ツール](tool.md#モード)の「モード」で、付属の表を追加します。
+1. [Kakiume ツール](tool.md#モード)の「モード」で、付属の表 `greek_math` を追加します。ギリシャ文字と数学の記号の表です。
 2. 「キー割り当て」で、モードに入るキーを決めます。
 
 `bindings.tsv` で書くと、次のようになります。
@@ -14,9 +14,9 @@
 ```bindings
 input	Ctrl>Semicolon	mode_once:greek_math
 imeoff	Ctrl>Semicolon	mode_once:greek_math
-input	Ctrl>Quote	mode:math
-conversion	Ctrl>Quote	mode:math
-imeoff	Ctrl>Quote	mode:math
+input	Ctrl>Quote	mode:greek_math
+conversion	Ctrl>Quote	mode:greek_math
+imeoff	Ctrl>Quote	mode:greek_math
 ```
 
 標準の割り当てはありません。`bindings.tsv` は、標準の割り当ても含めた表全体です（[書き方](keyevent.md#bindings-の書き方)）。
@@ -46,6 +46,8 @@ Alpha	Α
 ->	→
 ```
 
+`math` という名前の表や指定が無いときは、`mode:math`・`mode_once:math` は `greek_math` のモードに入ります。
+
 ## 表のモードの入力
 
 - 打った読みがちょうど一致すると、入力欄に文字が出ます。一致しないときは、打ったままです。
@@ -63,7 +65,7 @@ Alpha	Α
   "mode_options": { "auto_commit": false, "case": "exact" },
   "modes": {
     "greek_math": { "auto_commit": true },
-    "math": { "files": ["special-characters/math.tsv", "special-characters/greek_math.tsv"] },
+    "units": { "files": ["special-characters/units.tsv", "special-characters/greek_math.tsv"] },
     "医学用語": { "files": ["dictionaries/medical.kdict"] }
   }
 }
