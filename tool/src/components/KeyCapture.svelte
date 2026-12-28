@@ -3,20 +3,20 @@
   import {
     appendKeys,
     KeyRecorder,
-    mixesSeparators,
     modifierOf,
     selectableNames,
     SEP_LABEL,
     serializeKeys,
     showToken,
     toggleSep,
+    unwritableKey,
     tokenOf,
     type KeyName,
     type Keys,
   } from '../lib/keys';
 
   // キー列を、キーを押して入力するダイアログ。開いたときは空欄で、押したキーが順に並ぶ（文字は押した文字で決まる: Shift+2 で `@` なら `At`）。
-  // 「続けて押す」（`·`）と「この順に押す」（`>`）は押し方で決まる。`>` は押すと `+`（同時に押す・順不同）に切り替わる。
+  // 「続けて押す」（`→`）と「この順に押す」（`>`）は押し方で決まる。`>` は押すと `+`（同時に押す・順不同）に切り替わる。
   // 外枠（塗りつぶし・キャンセル・記録終了）は共通の部品で、ここは並びの作り方と見せ方のみを持つ。
   let {
     names,
@@ -27,7 +27,7 @@
   let keys = $state<Keys>({ tokens: [], seps: [] });
   const recorder = new KeyRecorder();
 
-  const mixed = $derived(mixesSeparators(keys));
+  const unwritable = $derived(unwritableKey(keys));
 
   function add(group: string[]) {
     keys = appendKeys(keys, group);
@@ -65,7 +65,7 @@
 <KeyRecordDialog
   title="キーを記録"
   empty={keys.tokens.length === 0}
-  blocked={mixed}
+  blocked={unwritable !== null}
   onkeydown={press}
   onkeyup={release}
   onblur={() => recorder.reset()}
@@ -77,7 +77,7 @@
     {#if i > 0}
       {@const sep = keys.seps[i - 1]}
       {#if sep === ''}
-        <span class="capture-sep-plain" title={SEP_LABEL[sep]}>·</span>
+        <span class="capture-sep-plain" title={SEP_LABEL[sep]}>→</span>
       {:else}
         <button
           type="button"
@@ -91,8 +91,8 @@
     <kbd class="kbd" title={token}>{showToken(token, names)}</kbd>
   {/each}
   {#snippet extra()}
-    {#if mixed}
-      <p class="capture-error">「続けて押す」と「この順に押す」は、混ぜられません。</p>
+    {#if unwritable !== null}
+      <p class="capture-error">{unwritable} は、続けて押す並びに入れられません。</p>
     {/if}
     <select class="select capture-pick" onchange={addPicked} aria-label="押せないキーを足す">
       <option value="" selected>押せないキーを足す…</option>

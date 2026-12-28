@@ -533,29 +533,6 @@ fn escape(text: &str) -> String {
 // Key names are the ones of the Lua table (`KA`, `Exclam`, `F12`, `L>D`); a lowercase letter or a digit
 // outside a name is a key of its own: `ka` is `KA`, `1` is `N1`.
 pub fn normalize_key(text: &str) -> String {
-    fn single(token: &str) -> String {
-        let mut chars = token.chars();
-        match (chars.next(), chars.next()) {
-            (Some(c), None) if c.is_ascii_lowercase() => c.to_ascii_uppercase().to_string(),
-            (Some(c), None) if c.is_ascii_digit() => format!("N{c}"),
-            _ => token.to_owned(),
-        }
-    }
-    if text.contains(['+', '>']) {
-        let mut out = String::new();
-        let mut token = String::new();
-        for c in text.chars() {
-            if c == '+' || c == '>' {
-                out.push_str(&single(&token));
-                token.clear();
-                out.push(c);
-            } else {
-                token.push(c);
-            }
-        }
-        out.push_str(&single(&token));
-        return out;
-    }
     let mut out = String::new();
     // Inside a name (`Exclam`, `F12`): the rest of its letters and digits belong to it.
     let mut in_name = false;
@@ -1000,6 +977,8 @@ mod tests {
             ("l>d", "L>D"),
             ("Shift>Left", "Shift>Left"),
             ("a+b", "A+B"),
+            ("Ctrl>KCtrl>S", "Ctrl>KCtrl>S"),
+            ("Space>fs", "Space>FS"),
         ] {
             assert_eq!(normalize_key(text), expected, "{text}");
         }

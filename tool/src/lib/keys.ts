@@ -9,22 +9,13 @@ export type Keys = { tokens: string[]; seps: Sep[] };
 export type Sep = '' | '+' | '>';
 
 /** 1 つのキーの名前（`A`・`N1`・`F12`・`Exclam`）の形 */
-const TOKEN = /N\d|F\d+|[A-Z][a-z]*/g;
-const ONE_TOKEN = /^(?:N\d|F\d+|[A-Z][a-z]*)$/;
+const NAME = /^(?:N\d|F\d+|[A-Z][a-z]*)/;
+/** 左右の付いた修飾キーの名前。大文字が 2 つ続くので、`>`・`+` の隣と、それだけのときのみ 1 つの名前 */
+const SIDE = /^[LR](?:Shift|Ctrl|Alt|Win)/;
+const SIDE_ONLY = /^[LR](?:Shift|Ctrl|Alt|Win)$/;
 
 /** 書かれたキー列を正規の名前にする（core の `normalize_key` と同じ: `ka` は `KA`、`1` は `N1`） */
 export function normalizeKey(text: string): string {
-  const single = (token: string): string => {
-    if (/^[a-z]$/.test(token)) return token.toUpperCase();
-    if (/^\d$/.test(token)) return `N${token}`;
-    return token;
-  };
-  if (/[+>]/.test(text)) {
-    return text
-      .split(/([+>])/)
-      .map((part) => (part === '+' || part === '>' ? part : single(part)))
-      .join('');
-  }
   let out = '';
   // 名前（`Exclam`・`F12`）の中では、続く小文字と数字はその名前のもの
   let inName = false;
@@ -55,25 +46,31 @@ export function normalizeKey(text: string): string {
   return out;
 }
 
-/** キー列を、キーの並びに分ける。読めなければ null */
+/** キー列を、キーの並びに分ける。`>`・`+` は、並べて書くより先につながる（`Ctrl>KCtrl>S` は `Ctrl>K` のあと `Ctrl>S`）。読めなければ null */
 export function parseKeys(text: string): Keys | null {
   const normal = normalizeKey(text.trim());
-  if (normal === '') return { tokens: [], seps: [] };
-  if (/[+>]/.test(normal)) {
-    const parts = normal.split(/([+>])/);
-    const tokens: string[] = [];
-    const seps: Sep[] = [];
-    for (let i = 0; i < parts.length; i++) {
-      if (i % 2 === 0) {
-        if (!ONE_TOKEN.test(parts[i])) return null;
-        tokens.push(parts[i]);
-      } else seps.push(parts[i] as Sep);
+  if (SIDE_ONLY.test(normal)) return { tokens: [normal], seps: [] };
+  const tokens: string[] = [];
+  const seps: Sep[] = [];
+  let joined: Sep = '';
+  for (let at = 0; at < normal.length; ) {
+    const c = normal[at];
+    if (c === '+' || c === '>') {
+      if (tokens.length === 0 || joined !== '') return null;
+      joined = c;
+      at++;
+      continue;
     }
-    return { tokens, seps };
+    const rest = normal.slice(at);
+    const side = SIDE.exec(rest)?.[0];
+    const name = side && (joined !== '' || /^[+>]/.test(rest.slice(side.length))) ? side : NAME.exec(rest)?.[0];
+    if (!name) return null;
+    if (tokens.length > 0) seps.push(joined);
+    tokens.push(name);
+    joined = '';
+    at += name.length;
   }
-  const tokens = normal.match(TOKEN) ?? [];
-  if (tokens.join('') !== normal) return null;
-  return { tokens, seps: tokens.slice(1).map(() => '') };
+  return joined === '' ? { tokens, seps } : null;
 }
 
 /** キーの並びを、ファイルに書く形にする（正規の名前: `KA`・`N1`・`CommaA`・`Shift>Left`） */
@@ -81,9 +78,48 @@ export function serializeKeys(keys: Keys): string {
   return keys.tokens.map((token, i) => (i === 0 ? '' : keys.seps[i - 1]) + token).join('');
 }
 
-/** 連続のキーと、同時・順番のキーは混ぜて書けない */
-export function mixesSeparators(keys: Keys): boolean {
-  return keys.seps.includes('') && keys.seps.some((s) => s !== '');
+/** 左右の付いた修飾キーを単独で並べると、2 つのキーに読まれる（`LShiftA` は L・Shift・A）。書けないときは、その名前 */
+export function unwritableKey(keys: Keys): string | null {
+  if (keys.tokens.length < 2) return null;
+  return keys.tokens.find((t, i) => SIDE_ONLY.test(t) && !keys.seps[i - 1] && !keys.seps[i]) ?? null;
+}
+
+/** 打つ順の組に分ける（`Ctrl>K` と `Ctrl>S`）。組の中は、`tokens` の番号 */
+export function strokesOf(keys: Keys): number[][] {
+  const out: number[][] = [];
+  keys.tokens.forEach((_, i) => {
+    if (i > 0 && keys.seps[i - 1] !== '') out[out.length - 1].push(i);
+    else out.push([i]);
+  });
+  return out;
+}
+
+/** 同じ組か比べるための形（`A+B` と `B+A` は同じ） */
+function strokeIds(keys: Keys): string[] {
+  return strokesOf(keys).map((stroke) =>
+    stroke
+      .map((i, at) => (at === 0 ? '' : keys.seps[i - 1]) + keys.tokens[i])
+      .join('')
+      .split('>')
+      .map((stage) => stage.split('+').sort().join('+'))
+      .join('>'),
+  );
+}
+
+/**
+ * `key` が動かない理由の割り当て。並びの先頭と同じ割り当てが `all` にあると、そちらが先に動く
+ * （`G` があると `GG` は動かない）。動くなら null
+ */
+export function shadowedBy(all: readonly string[], key: string): string | null {
+  const ids = (text: string): string[] => strokeIds(parseKeys(text) ?? { tokens: [], seps: [] });
+  const own = ids(key);
+  if (own.length < 2) return null;
+  return (
+    all.find((other) => {
+      const head = ids(other);
+      return head.length > 0 && head.length < own.length && head.every((stroke, i) => stroke === own[i]);
+    }) ?? null
+  );
 }
 
 const SHOWN: Record<string, string> = { Up: '↑', Down: '↓', Left: '←', Right: '→', Pageup: 'PageUp', Pagedown: 'PageDown' };
@@ -94,6 +130,15 @@ export function showToken(token: string, names: readonly KeyName[]): string {
   if (glyph) return glyph;
   if (/^N\d$/.test(token)) return token[1];
   return SHOWN[token] ?? token;
+}
+
+/** 文にするときのキー列（`Ctrl>K → Ctrl>S`）。打つ順の区切りは、Fixplor と同じ `→` */
+export function formatKeys(text: string, names: readonly KeyName[]): string {
+  const keys = parseKeys(text);
+  if (!keys) return text;
+  return strokesOf(keys)
+    .map((stroke) => stroke.map((i, at) => (at === 0 ? '' : keys.seps[i - 1]) + showToken(keys.tokens[i], names)).join(''))
+    .join(' → ');
 }
 
 /** 区切りの名前（ツールチップ） */

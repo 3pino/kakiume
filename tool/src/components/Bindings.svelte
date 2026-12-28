@@ -11,6 +11,7 @@
   import Save from '@lucide/svelte/icons/save';
   import Table2 from '@lucide/svelte/icons/table-2';
   import Trash2 from '@lucide/svelte/icons/trash-2';
+  import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
   import Undo2 from '@lucide/svelte/icons/undo-2';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import IconButton from '@3pino/ui-kit-web/IconButton.svelte';
@@ -22,13 +23,21 @@
   import { api, errorText, type BindingContext } from '../lib/api';
   import { bindings, type BindingLine } from '../lib/bindings.svelte';
   import { commandLabel, CONTEXTS } from '../lib/bindings';
-  import { parseKeys, showToken } from '../lib/keys';
+  import { formatKeys, parseKeys, shadowedBy, showToken } from '../lib/keys';
   import { loadStart } from '../lib/start.svelte';
   import { ui } from '../lib/ui.svelte';
   import KeyCapture from './KeyCapture.svelte';
 
   let tableMenu = $state(false);
   const currentTable = $derived(bindings.tables.find((t) => t.current)?.name ?? '');
+
+  /** 動かない割り当ての警告（並びの先頭と同じ割り当てが、同じ context にある） */
+  function warningOf(line: BindingLine): string | null {
+    const all = bindings.lines.filter((l) => l.kind === 'binding' && l.context === line.context).map((l) => l.keys);
+    const short = shadowedBy(all, line.keys);
+    if (short === null) return null;
+    return `${formatKeys(line.keys, bindings.names)} は、${formatKeys(short, bindings.names)} があるため動きません`;
+  }
 
   const filtering = $derived(bindings.filter.trim() !== '');
   const isClosed = (context: BindingContext) => !filtering && bindings.closed.has(context);
@@ -105,7 +114,11 @@
       });
       if (!ok) return;
     }
-    await bindings.save();
+    if (!(await bindings.save())) return;
+    for (const line of bindings.lines) {
+      const warning = line.kind === 'binding' ? warningOf(line) : null;
+      if (warning !== null) ui.toast(warning);
+    }
   }
 
   async function enable() {
@@ -282,7 +295,8 @@
                           <span class="bind-hint-cell">キー…</span>
                         {:else if parsed}
                           {#each parsed.tokens as token, i}
-                            {#if i > 0 && parsed.seps[i - 1] !== ''}<span class="key-sep">{parsed.seps[i - 1]}</span>{/if}
+                            {#if i > 0 && parsed.seps[i - 1] !== ''}<span class="key-sep">{parsed.seps[i - 1]}</span>
+                            {:else if i > 0}<span class="key-next">→</span>{/if}
                             <kbd class="kbd key-chip">{showToken(token, bindings.names)}</kbd>
                           {/each}
                         {:else}
@@ -311,6 +325,10 @@
                         <span></span>
                       {/if}
                     </div>
+                    {@const warning = warningOf(line)}
+                    {#if warning !== null}
+                      <StatusLine kind="warn" icon={TriangleAlert} class="bind-warning">{warning}</StatusLine>
+                    {/if}
                   {/each}
                   {#if rows.length === 0}
                     <p class="bind-empty">割り当てはまだありません。</p>
@@ -321,7 +339,7 @@
           {/if}
         {/each}
         <p class="bind-note">
-          キーのあいだの <code>+</code> は順不同の同時押し、<code>&gt;</code> はこの順に押す印です。同じ context に同じキーは 2 つ割り当てられません。割り当てに無いキーは、ローマ字表とキー制御スクリプトが扱います。
+          キーのあいだの <code>+</code> は順不同の同時押し、<code>&gt;</code> はこの順に押す、<code>→</code> は続けて押す印です。同じ context に同じキーは 2 つ割り当てられません。割り当てに無いキーは、ローマ字表とキー制御スクリプトが扱います。
         </p>
       </div>
     </div>
@@ -427,9 +445,15 @@
   .key-chip {
     padding: 0 var(--space-3);
   }
+  .key-next {
+    color: var(--text-muted);
+  }
   .key-sep {
     color: var(--accent);
     font-weight: var(--fw-bold);
+  }
+  :global(.bind-warning) {
+    margin: 0 var(--space-5) var(--space-2);
   }
   .key-unknown {
     color: var(--danger, #e5484d);
