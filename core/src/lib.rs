@@ -1,4 +1,5 @@
 mod bindings_tsv;
+mod bundled_tables;
 mod composition;
 mod config;
 pub mod data_dir;
@@ -25,6 +26,7 @@ pub use config::{
     set_setting_json, setting_string, upsert_binary_dictionary, ConversionSettings, KeyScriptCheck,
     PersonalFiles,
 };
+pub use bundled_tables::{math_is_greek_math, update_bundled_tables};
 pub use dictionary::Dictionary;
 pub use keyboard::ForwardEvent;
 pub use keyscript::ScriptError;

@@ -1279,7 +1279,7 @@ impl KakiumeContext {
     }
     // `default {mode = "名前"}`: this key is typed in the mode.
     fn mode_stroke(&mut self, name: &str, s: &Stroke, commit: &mut String) {
-        if !self.mode.as_ref().is_some_and(|mode| mode.name == name) {
+        if !self.mode_is(name) {
             self.end_held_mode(commit);
             if self.enter_mode(name, false, commit) {
                 if let Some(mode) = &mut self.mode {

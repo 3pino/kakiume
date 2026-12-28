@@ -76,6 +76,16 @@ describe('モードの編集', () => {
     ]);
   });
 
+  it('adds the bundled rows a table does not have, keeping the ones it has', () => {
+    modes.bundled = [{ name: 'greek_math', lines: [comment, row('alpha', 'α'), row('sum', '∑')] }];
+    const mode = modes.data.modes[0];
+    modes.addRows(mode, modes.missingRows(mode));
+    expect(mode.lines.map((l) => l.text)).toEqual(['# 表', 'alpha\tα', 'sum\t∑']);
+    expect(modes.missingRows(mode)).toEqual([]);
+    modes.undo();
+    expect(modes.dirty).toBe(false);
+  });
+
   it('does not save what the check refuses', async () => {
     api.modesCheck.mockResolvedValue('「greek_math」の 1 行目: 読みと文字を入力してください');
     modes.addRow(modes.data.modes[0]);

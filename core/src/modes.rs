@@ -2,6 +2,7 @@
 //! on, only its dictionaries convert. A table whose readings are letters and symbols is typed as
 //! it is and looked up here; other dictionaries (`.kdict`, kana readings) go through the normal
 //! conversion with the mode's own settings (`config::mode_settings`). See docs/modes.md.
+use crate::bundled_tables::{math_is_greek_math, GREEK_MATH, MATH};
 use crate::config::{self, Command, Settings};
 use crate::learning::{escape, unescape};
 use crate::{last_error, neural, KakiumeContext};
@@ -106,6 +107,20 @@ impl ModesConfig {
                 .and_then(|entry| entry.case)
                 .unwrap_or(self.defaults.case),
         }
+    }
+
+    /// Once `math` is an old name of `greek_math` ([`crate::math_is_greek_math`]): what the settings say of `math`
+    /// applies to `greek_math` where they say nothing of that.
+    pub fn merge_math(&mut self) {
+        let Some(math) = self.modes.remove(MATH) else {
+            return;
+        };
+        if math.auto_commit.is_none() && math.case.is_none() {
+            return;
+        }
+        let greek = self.modes.entry(GREEK_MATH.to_owned()).or_default();
+        greek.auto_commit = greek.auto_commit.or(math.auto_commit);
+        greek.case = greek.case.or(math.case);
     }
 }
 
@@ -246,16 +261,10 @@ pub fn parse_mode_table(text: &str) -> (Vec<(String, String)>, Vec<usize>) {
 
 /// The bundled tables: the mode name and the text of its file.
 pub fn default_mode_tables() -> &'static [(&'static str, &'static str)] {
-    &[
-        (
-            "greek_math",
-            include_str!("../../examples/special-characters/greek_math.tsv"),
-        ),
-        (
-            "math",
-            include_str!("../../examples/special-characters/math.tsv"),
-        ),
-    ]
+    &[(
+        GREEK_MATH,
+        include_str!("../../examples/special-characters/greek_math.tsv"),
+    )]
 }
 
 #[derive(Debug, Default)]
@@ -275,6 +284,8 @@ struct Choice {
 pub(crate) struct TableInput {
     data: Arc<TableData>,
     options: ModeOptions,
+    /// A name the mode had before: what was committed under it counts too.
+    old_name: Option<&'static str>,
     pub(crate) typed: String,
     selected: Option<usize>,
 }
@@ -355,7 +366,7 @@ pub(crate) fn key_char(key: u32, mask: u32) -> Option<char> {
 }
 
 enum Loaded {
-    Table(Arc<TableData>, ModeOptions),
+    Table(Arc<TableData>, ModeOptions, Option<&'static str>),
     Dictionary(Arc<Settings>),
 }
 
@@ -396,6 +407,15 @@ impl Modes {
             .unwrap_or_else(|_| self.config.clone())
     }
 
+    // The name the mode `name` goes by now.
+    fn canonical<'a>(&self, name: &'a str) -> &'a str {
+        if name == MATH && math_is_greek_math(&self.base, &self.current_config()) {
+            GREEK_MATH
+        } else {
+            name
+        }
+    }
+
     // The error is the message shown beside the caret.
     fn load(&self, name: &str, settings: &Settings) -> Result<Loaded, String> {
         let missing = || format!("モード「{name}」の辞書がありません");
@@ -403,7 +423,11 @@ impl Modes {
         if mode_name_problem(name).is_some() {
             return Err(missing());
         }
-        let config = self.current_config();
+        let mut config = self.current_config();
+        let old_name = (name == GREEK_MATH && math_is_greek_math(&self.base, &config)).then(|| {
+            config.merge_math();
+            MATH
+        });
         let files: Vec<PathBuf> = match config.modes.get(name).and_then(|mode| mode.files.as_ref()) {
             Some(files) => files
                 .iter()
@@ -435,6 +459,7 @@ impl Modes {
                 return Ok(Loaded::Table(
                     Arc::new(TableData { rows }),
                     config.options(name),
+                    old_name,
                 ));
             }
         }
@@ -690,7 +715,13 @@ impl KakiumeContext {
         }
         let store = self.mode_store();
         found.sort_by_cached_key(|(choice, row)| {
-            let used = store.map_or(0, |store| store.surface_count(&mode.name, &choice.surface));
+            let used = store.map_or(0, |store| {
+                [Some(mode.name.as_str()), table.old_name]
+                    .into_iter()
+                    .flatten()
+                    .map(|name| store.surface_count(name, &choice.surface))
+                    .sum::<u32>()
+            });
             (!choice.exact, std::cmp::Reverse(used), *row)
         });
         found.into_iter().map(|(choice, _)| choice).collect()
@@ -965,10 +996,25 @@ impl KakiumeContext {
         }
     }
 
+    // The name the mode `name` goes by now.
+    fn canonical_mode<'a>(&self, name: &'a str) -> &'a str {
+        self.base_settings
+            .modes
+            .as_ref()
+            .map_or(name, |modes| modes.canonical(name))
+    }
+
+    /// Whether the mode that is on is the one `name` asks for.
+    pub(crate) fn mode_is(&self, name: &str) -> bool {
+        self.mode
+            .as_ref()
+            .is_some_and(|mode| mode.name == self.canonical_mode(name))
+    }
+
     /// The part of `execute_command` that modes change; `None`: the command runs as usual.
     pub(crate) fn mode_command(&mut self, command: Command, commit: &mut String) -> Option<bool> {
         if let Some((name, once)) = command.mode() {
-            if self.mode.as_ref().is_some_and(|mode| mode.name == name) {
+            if self.mode_is(name) {
                 self.commit_composing(commit);
                 self.leave_mode();
             } else {
@@ -1007,6 +1053,7 @@ impl KakiumeContext {
     /// Enters a mode, committing what is being typed. `false` (and a message beside the caret)
     /// when its dictionaries cannot be used; nothing changes then.
     pub(crate) fn enter_mode(&mut self, name: &str, once: bool, commit: &mut String) -> bool {
+        let name = self.canonical_mode(name);
         let loaded = match &self.base_settings.modes {
             Some(modes) => modes.load(name, &self.base_settings),
             None => Err(format!("モード「{name}」の辞書がありません")),
@@ -1027,9 +1074,10 @@ impl KakiumeContext {
         let restore_off = !self.ime_enabled;
         self.ime_enabled = true;
         let table = match loaded {
-            Loaded::Table(data, options) => Some(TableInput {
+            Loaded::Table(data, options, old_name) => Some(TableInput {
                 data,
                 options,
+                old_name,
                 typed: String::new(),
                 selected: None,
             }),
