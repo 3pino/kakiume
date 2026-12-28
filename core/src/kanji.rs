@@ -56,8 +56,8 @@ impl<'a> Pattern<'a> {
         (!kanji.is_empty()).then_some(Self { runs, kanji })
     }
 
-    /// Whether `surface` keeps every kanji in its place: the kana between them
-    /// may be written in any way, but not left out.
+    /// Whether `surface` keeps every kanji in its place and writes the kana
+    /// between them.
     fn fits(&self, surface: &str) -> bool {
         fits(&self.runs, &self.kanji, surface)
     }
@@ -66,17 +66,30 @@ impl<'a> Pattern<'a> {
 fn fits(runs: &[&str], kanji: &[char], surface: &str) -> bool {
     let run = runs[0];
     let Some(&first) = kanji.first() else {
-        return run.is_empty() == surface.is_empty();
+        return writes(surface, run);
     };
-    let after = |at: usize| fits(&runs[1..], &kanji[1..], &surface[at + first.len_utf8()..]);
-    if run.is_empty() {
-        surface.starts_with(first) && after(0)
-    } else {
-        surface
-            .char_indices()
-            .skip(1)
-            .any(|(at, ch)| ch == first && after(at))
+    surface.match_indices(first).any(|(at, found)| {
+        writes(&surface[..at], run)
+            && fits(&runs[1..], &kanji[1..], &surface[at + found.len()..])
+    })
+}
+
+// Whether `surface` writes the typed `run`. Kana alone are the typed ones. With
+// kanji, the kana at both ends are still the typed ones (上る is not 上がる), and
+// nothing is left out or added.
+fn writes(surface: &str, run: &str) -> bool {
+    let plain = |ch| hiragana(ch).unwrap_or(ch);
+    let surface: Vec<char> = surface.chars().map(plain).collect();
+    let run: Vec<char> = run.chars().map(plain).collect();
+    let kana = |ch: &&char| matches!(**ch, 'ぁ'..='ゔ' | 'ー');
+    let head = surface.iter().take_while(kana).count();
+    if head == surface.len() {
+        return surface == run;
     }
+    let tail = surface.iter().rev().take_while(kana).count();
+    surface.len() <= run.len()
+        && run.starts_with(&surface[..head])
+        && run.ends_with(&surface[surface.len() - tail..])
 }
 
 fn hiragana(ch: char) -> Option<char> {
@@ -345,6 +358,11 @@ mod tests {
         assert!(!fits("速こう", "速"));
         assert!(!fits("速", "速い")); // and none is added around the kanji
         assert!(!fits("せん生", "生線"));
+        assert!(fits("上る", "上る"));
+        assert!(!fits("上る", "上がる")); // 送り仮名 is what was typed
+        assert!(!fits("上るさか", "上がる坂"));
+        assert!(fits("生びーる", "生ビール"));
+        assert!(fits("行きさき", "行き先"));
         assert!(Pattern::new("かな").is_none());
         assert!(Pattern::new("一二三").is_none());
     }
