@@ -227,18 +227,35 @@ fn a_new_install_uses_the_new_folder() {
     assert!(is_folder(&home.old()));
 }
 
+/// Pinohub Sync looks in `user/` and `app/` alone: started while files are still at the top of the folder, it would
+/// bring another device's there, which would be read instead, and send none of this one's.
 #[test]
-fn the_sync_is_recorded_once_the_folder_has_moved() {
+fn the_sync_is_recorded_once_the_files_are_in_user_and_app() {
     let home = Home::new("sync");
+    let folder = home.new_folder();
+    // where Pinohub reads it
     let recorded_sync = || {
-        let app = home.places().app.unwrap();
+        let app = AppPaths::from_root(folder.join("app")).unwrap();
         app_paths::migrate::active_side(&app, SYNC_ID).unwrap() == app_paths::migrate::ActiveSide::New
     };
     home.install();
     record_sync();
-    assert!(!recorded_sync());
-    assert!(!present(&home.new_folder()));
+    assert!(!present(&folder));
     assert_eq!(home.places().migrate(), Outcome::Moved);
+    record_sync();
+    let app = home.places().app.unwrap();
+    assert_eq!(app_paths::migrate::active_side(&app, SYNC_ID).unwrap(), app_paths::migrate::ActiveSide::Legacy);
+
+    crate::layout_move::move_into_layout(|| false).unwrap();
+    // one of the layout before is there again (written by an older program): not while it is
+    words(&folder, "ふる");
+    record_sync();
+    assert!(!recorded_sync());
+    fs::remove_file(folder.join("user_dictionary.tsv")).unwrap();
+    fs::write(folder.join("mine.tsv"), "a\tb\n").unwrap();
+    record_sync();
+    assert!(!recorded_sync());
+    crate::layout_move::move_into_layout(|| false).unwrap();
     record_sync();
     record_sync();
     assert!(recorded_sync());

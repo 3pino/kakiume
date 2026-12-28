@@ -24,8 +24,9 @@ Windows・Linux ともに、ユーザーのホームディレクトリにある 
 Pinohub の Sync の「アプリの設定」で、`settings.jsonc`・`user/`・`app/dictionaries/`・`app/learning.tsv`・`app/mode_learning.tsv` が Windows と Linux の PC の間でそろう。`app/models/`・`app/local/`・`app/logs/`・`app/old/` は送らない。
 
 - 学習履歴は行を足し合わせる。どのデバイスで入力した分も残る。全消去と削除も全デバイスに反映する。`learning.tsv` を削除した場合は、サーバーから戻る。
-- `user_dictionary.tsv` は、両方で変えた場合も行の単位で合わせる。削除した語は戻らない。
+- `user_dictionary.tsv` は、両方で変えた場合も行の単位で合わせる。削除した語は戻らない。同期を始めるデバイスの語は、サーバーの語と合わせる。1 行目が `# kakiume-user-dictionary 1` でないファイルは送らない。
 - 他のファイルは、後の変更が残る。もう一方は Pinohub の版から戻せる。
+- 同期は、ファイルが `user/` と `app/` に移ってから始まる。以前の版の配置のデバイスは、サインインし直して Kakiume ツールを起動する。
 
 ## Windows と Linux の違い
 

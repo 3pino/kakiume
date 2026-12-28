@@ -405,6 +405,34 @@ fn lines_joined_from_another_device_are_read_in_time_order() {
     assert!(!store.paused());
 }
 
+/// A deletion made on a computer whose clock is ahead: what is typed here once it has arrived is not taken by it.
+#[test]
+fn what_is_typed_after_a_clear_of_a_clock_ahead_is_kept() {
+    use std::io::Write;
+    let dir = TempFile::new("clock");
+    let dict = dictionary();
+    let store = Store::open(dir.path(), 2.0).unwrap();
+    store.learn(Some(&dict), &[clause("はし", "橋", true)]).unwrap();
+    let ahead = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos()
+        + 3_600_000_000_000;
+    // joined from the other computer
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(dir.path())
+        .unwrap()
+        .write_all(format!("C\t1-{ahead:x}-1\n").as_bytes())
+        .unwrap();
+    store.learn(Some(&dict), &[clause("はし", "箸", true)]).unwrap();
+    let reopened = Store::open(dir.path(), 2.0).unwrap();
+    for store in [&store, &reopened] {
+        assert_eq!(bonus(store, "はし", "橋"), None);
+        assert_eq!(bonus(store, "はし", "箸"), Some(MANUAL_BONUS));
+    }
+}
+
 #[test]
 fn learned_guard_vetoes_weak_corrections_only() {
     let evaluation = Evaluation {

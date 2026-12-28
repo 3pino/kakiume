@@ -97,9 +97,11 @@ pub fn data_dir() -> Result<PathBuf, String> {
     Ok(Places::from_env()?.folder())
 }
 
-/// Records that an IME which takes what Pinohub Sync brings (learning joined line by line, settings read again) has
-/// run on this computer: Pinohub synchronises Kakiume's files from then on. Only for a folder which has moved.
-pub(crate) fn record_sync() {
+/// Records that the Kakiume which runs on this computer takes what Pinohub Sync brings (learning joined line by line,
+/// settings read again): Pinohub synchronises Kakiume's files from then on. Only once they are where it looks for
+/// them, in `user/` and `app/` (`layout_move`): else what is here would be neither sent nor read. The IME records it
+/// when it starts, and the tool after it has moved the files.
+pub fn record_sync() {
     if let Ok(places) = Places::from_env() {
         if let Some(app) = places.app.as_ref().filter(|_| !places.overridden) {
             let _ = record_sync_in(app);
@@ -109,7 +111,7 @@ pub(crate) fn record_sync() {
 
 fn record_sync_in(app: &AppPaths) -> io::Result<()> {
     let done = app_paths::migrate::active_side(app, SYNC_ID)? == app_paths::migrate::ActiveSide::New;
-    if !done && recorded(app)? {
+    if !done && recorded(app)? && crate::layout_move::finished(app.root()) {
         record(app, SYNC_ID)?;
     }
     Ok(())

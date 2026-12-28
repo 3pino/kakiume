@@ -779,9 +779,12 @@ fn parse_line(line: &str) -> Option<Line> {
 impl State {
     fn new_id(&mut self) -> String {
         self.next_id += 1;
-        let nanos = std::time::SystemTime::now()
+        let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |time| time.as_nanos());
+        // After the newest clear, deletion or pause which was read, also when the clock of the computer it came from
+        // is ahead of this one: what is written now was not there to be taken back.
+        let nanos = now.max(self.barrier.saturating_add(1));
         format!("{:x}-{nanos:x}-{:x}", std::process::id(), self.next_id)
     }
     // A clear, a deletion or a pause: lines older than it must be applied before it.

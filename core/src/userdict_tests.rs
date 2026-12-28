@@ -65,8 +65,17 @@ fn file_round_trip_and_damaged_lines() {
         },
         entry("よろ", "よろしくお願いします", Pos::Abbreviation),
     ];
+    assert!(!userdict::is_complete(&path));
     userdict::write(&path, &entries).unwrap();
     assert_eq!(userdict::read(&path).unwrap(), (entries.clone(), 0));
+    // what Pinohub Sync sends, and what says that a word which is not in it was removed
+    assert!(userdict::is_complete(&path));
+    let written = std::fs::read(&path).unwrap();
+    for broken in [&b""[..], b"\0\0\0\0", b"# kakiume-user-dic"] {
+        std::fs::write(&path, broken).unwrap();
+        assert!(!userdict::is_complete(&path), "{broken:?}");
+    }
+    std::fs::write(&path, written).unwrap();
     let mut text = std::fs::read_to_string(&path).unwrap();
     text.push_str("broken line\nあ\tア\t動詞\n\n");
     std::fs::write(&path, text).unwrap();

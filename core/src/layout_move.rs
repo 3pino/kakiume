@@ -19,6 +19,17 @@ const APP: &str = "app";
 const OLD: &str = "app/old";
 /// The model Kakiume used to download.
 const OLD_MODEL: &str = "models/zenz-v3-small-Q5_K_M.gguf";
+/// What is found in the new place first once a file is there (`layout`), or holds the records of this computer: none
+/// of it may be left at the top when Pinohub Sync starts.
+const SHADOWED: [&str; 7] = [
+    "learning.tsv",
+    "mode_learning.tsv",
+    "user_dictionary.tsv",
+    "dictionaries",
+    "special-characters",
+    "custom-dictionaries",
+    "local",
+];
 
 /// What a move did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -35,6 +46,22 @@ pub fn move_into_layout(busy: impl Fn() -> bool) -> Result<Moved, String> {
         return Err("the data folder has not moved yet".into());
     };
     move_folder(&root, &busy)
+}
+
+/// Whether the files that Pinohub Sync takes are all in `user/` and `app/`. Nothing of the layout before may be left
+/// at the top: what Pinohub brings to the new places would take its place, and it would not be sent.
+pub(crate) fn finished(root: &Path) -> bool {
+    if ![USER, APP].iter().all(|name| root.join(name).is_dir()) {
+        return false;
+    }
+    if SHADOWED.iter().any(|name| present(&root.join(name))) {
+        return false;
+    }
+    let (user, dictionaries) = (root.join(USER), root.join(APP).join("dictionaries"));
+    Settings::read(root)
+        .ok()
+        .and_then(|settings| plan(root, &settings).ok())
+        .is_some_and(|plan| !plan.iter().any(|(_, to)| to.starts_with(&user) || to.starts_with(&dictionaries)))
 }
 
 fn failed(what: &'static str) -> impl Fn(io::Error) -> String {
