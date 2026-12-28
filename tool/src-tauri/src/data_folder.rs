@@ -17,6 +17,11 @@ pub fn move_layout() {
         )),
         Err(why) => kakiume_core::diag::warn(&format!("layout: not moved: {why}")),
     }
+    // Pinohub Sync waits for this: the files are where it looks for them (checked there), and no older Kakiume reads
+    // them.
+    if !crate::ime::old_version_running() {
+        data_dir::record_sync();
+    }
 }
 
 pub fn migrate() -> Outcome {

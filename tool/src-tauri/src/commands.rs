@@ -530,6 +530,8 @@ pub struct Dictionary_ {
     words: Vec<Word>,
     /// Lines that could not be read (they are lost on the next save).
     skipped: usize,
+    /// The file starts as Kakiume writes it: a word which is not in it was removed.
+    complete: bool,
 }
 
 /// The user dictionary, or `None` when it is disabled.
@@ -542,6 +544,7 @@ pub fn dictionary_load(files: State<Files>) -> Result<Option<Dictionary_>, Strin
     Ok(Some(Dictionary_ {
         words: entries.into_iter().map(Word::from).collect(),
         skipped,
+        complete: userdict::is_complete(&path),
     }))
 }
 
@@ -596,7 +599,11 @@ fn register_into(path: Option<&Path>, word: &Word) -> Result<(), String> {
     if let Some(problem) = entry.problem() {
         return Err(problem.to_owned());
     }
-    let (mut entries, _) = userdict::read(path)?;
+    let (mut entries, skipped) = userdict::read(path)?;
+    // A broken file written anew with this word alone would take the others from every synchronised device.
+    if entries.is_empty() && skipped > 0 && !userdict::is_complete(path) {
+        return Err("ユーザー辞書を読み込めません。".to_owned());
+    }
     if entries
         .iter()
         .any(|e| e.reading == entry.reading && e.surface == entry.surface)
@@ -698,6 +705,10 @@ mod tests {
         assert!(register_into(Some(&path), &word("", "海", "名詞")).is_err());
         assert!(register_into(Some(&path), &word("うみ", "海2", "動詞")).is_err());
         assert!(register_into(None, &word("うみ", "海", "名詞")).is_err());
+        // A broken file is not written anew with the one word.
+        std::fs::write(&path, b"\0\0\0\0").unwrap();
+        assert!(register_into(Some(&path), &word("うみ", "海", "名詞")).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"\0\0\0\0");
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 

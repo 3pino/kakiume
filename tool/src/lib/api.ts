@@ -42,7 +42,8 @@ export type Commit = { id: string; reading: string; surface: string; parts: Comm
 export type History = { commits: Commit[]; paused: boolean };
 
 export type Word = { reading: string; surface: string; pos: string; comment: string };
-export type UserDictionary = { words: Word[]; skipped: number };
+/** `complete`: the file is there with its first line: it is not empty, broken or half written */
+export type UserDictionary = { words: Word[]; skipped: number; complete: boolean };
 
 /**
  * romaji.tsv の 1 行。`rules` の行は、カンマで区切った項目の n 番目どうしが 1 つの規則（`KA,KI  か,き`）。

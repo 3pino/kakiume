@@ -885,6 +885,29 @@ impl Settings {
         res.as_ref().ok()?.as_ref()
     }
 
+    /// Keeps of `old`, which these settings take the place of, what would only be read anew: the
+    /// history and the words when the same files hold them, and the dictionaries, whose changes
+    /// take effect at the next start of the IME (loading them again beside the ones in use would
+    /// double their memory).
+    pub(crate) fn keep_loaded(&mut self, old: &Settings) {
+        if let (Some(new), Some(had)) = (&self.learning, &old.learning) {
+            if new.same_as(had) {
+                self.learning = Some(had.clone());
+            }
+        }
+        if let (Some(new), Some(had)) = (&self.user_dictionary, &old.user_dictionary) {
+            if new.same_as(had) {
+                self.user_dictionary = Some(had.clone());
+            }
+        }
+        // None loaded, or a failed load: there is nothing to double, and the new ones are read.
+        if let Some(had) = old.dictionary_loader.as_ref().filter(|had| {
+            !had.plan.sources.is_empty() && !matches!(had.loaded.get(), Some(Err(_)))
+        }) {
+            self.dictionary_loader = Some(had.clone());
+        }
+    }
+
     pub(crate) fn preload_async(&self) {
         if self.dictionary.is_some() {
             return;
@@ -3272,6 +3295,14 @@ pub(crate) fn load_light(path: &Path, missing_is_default: bool) -> Result<Settin
     load_with_options(path, missing_is_default, true)
 }
 
+/// Whether `path` is in the dictionary folder of the settings folder `base`, which
+/// Pinohub Sync brings.
+fn arrives(path: &Path, base: &Path) -> bool {
+    crate::layout::places(base, "dictionaries")
+        .iter()
+        .any(|folder| path.starts_with(folder))
+}
+
 fn load_with_options(
     path: &Path,
     missing_is_default: bool,
@@ -3373,6 +3404,12 @@ fn load_with_options(
                     "kakiume-binary" => DictFormat::Binary,
                     _ => return Err("dictionaries: unsupported format".into()),
                 };
+                // One of the folder which other devices share may still be on its way: the
+                // IME goes on without it.
+                if lazy && kind == DictFormat::Binary && !path.exists() && arrives(&path, base) {
+                    crate::diag::warn("dictionary_missing");
+                    continue;
+                }
                 if lazy {
                     if kind == DictFormat::Ipadic {
                         let matrix_path = path.join("matrix.def");

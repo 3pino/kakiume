@@ -14,6 +14,7 @@ mod keyscript;
 pub mod learning;
 mod modes;
 mod neural;
+mod reload;
 pub mod romaji_tsv;
 mod restructure;
 mod search;
@@ -49,7 +50,20 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-static DEFAULT_SETTINGS: OnceLock<Result<Arc<Settings>, String>> = OnceLock::new();
+static DEFAULT_SETTINGS: OnceLock<Result<reload::Reloading, String>> = OnceLock::new();
+
+/// The settings of the default folder, as its files say now.
+fn default_settings() -> Result<Arc<Settings>, String> {
+    DEFAULT_SETTINGS
+        .get_or_init(|| {
+            // Pinohub Sync brings Kakiume's files once an IME which takes them has run.
+            data_dir::record_sync();
+            config::default_path().map(reload::Reloading::new)
+        })
+        .as_ref()
+        .map_err(Clone::clone)?
+        .settings()
+}
 thread_local! { static LAST_ERROR: RefCell<CString> = RefCell::new(CString::default()); }
 /// Keeps `message` for `kakiume_last_error`. The diagnostic log gets only where it came from:
 /// messages can quote typed text, scripts, tables, dictionaries and paths.
@@ -115,6 +129,8 @@ pub struct KakiumeContext {
     registration_text: Option<(CString, CString)>,
     /// The settings as loaded; `settings` differs while a conversion mode is on.
     base_settings: Arc<Settings>,
+    /// The settings are those of the default folder, and are read again when they change.
+    follows_default: bool,
     /// The dictionary mode that is on (modes.rs).
     mode: Option<modes::Active>,
     /// The rest of a reading that was committed automatically.
@@ -173,6 +189,7 @@ impl KakiumeContext {
             pending_script: None,
             ime_enabled: true,
             base_settings: settings.clone(),
+            follows_default: false,
             settings,
             mode: None,
             swallow: None,
@@ -189,6 +206,41 @@ impl KakiumeContext {
     #[cfg(test)]
     fn with_settings(settings: Arc<Settings>) -> Self {
         Self::try_with_settings(settings).unwrap()
+    }
+    /// Before an input starts: takes the settings as they are now. Nothing is being typed or
+    /// held, so nothing of the old ones is left.
+    fn follow_settings(&mut self) {
+        if !self.follows_default || !self.idle() {
+            return;
+        }
+        if let Ok(settings) = default_settings() {
+            self.take_settings(settings);
+        }
+    }
+    fn idle(&self) -> bool {
+        !self.composing()
+            && self.mode.is_none()
+            && self.swallow.is_none()
+            && self.confirm.is_none()
+            && self.pending_conversion.is_none()
+            && self.pending_script.is_none()
+            && self.keyboard.is_idle()
+    }
+    fn take_settings(&mut self, settings: Arc<Settings>) {
+        if Arc::ptr_eq(&settings, &self.base_settings) {
+            return;
+        }
+        match Self::try_with_settings(settings) {
+            Ok(mut next) => {
+                next.follows_default = self.follows_default;
+                next.ime_enabled = self.ime_enabled;
+                next.sensitive = self.sensitive;
+                next.recent_commit = self.recent_commit.take();
+                next.keyboard.keep_ids(&self.keyboard);
+                *self = next;
+            }
+            Err(error) => last_error(&error),
+        }
     }
     fn context(&self) -> Context {
         if !self.ime_enabled {
@@ -429,26 +481,12 @@ fn create(settings: Result<Arc<Settings>, String>) -> *mut KakiumeContext {
 #[no_mangle]
 pub extern "C" fn kakiume_context_create() -> *mut KakiumeContext {
     catch_unwind(|| {
-        let mut loaded_now = false;
-        let settings = DEFAULT_SETTINGS.get_or_init(|| {
-            loaded_now = true;
-            config::default_path()
-                .and_then(|p| config::load_light(&p, true))
-                .map(Arc::new)
-        });
-        if loaded_now {
-            match settings {
-                Ok(s) => diag::info(&format!(
-                    "settings_loaded policy={} trigger={} bindings={} backend={:?}",
-                    if s.modifiers_pass { "pass" } else { "hold" },
-                    if s.trigger_on_press { "press" } else { "release" },
-                    s.bindings.len(),
-                    s.conversion.backend,
-                )),
-                Err(_) => diag::error("settings_load_failed"),
-            }
+        let context = create(default_settings());
+        // SAFETY: just made, and not handed out yet.
+        if let Some(context) = unsafe { context.as_mut() } {
+            context.follows_default = true;
         }
-        create(settings.as_ref().map(Arc::clone).map_err(Clone::clone))
+        context
     })
     .unwrap_or_else(|_| {
         last_error("panic while loading settings");

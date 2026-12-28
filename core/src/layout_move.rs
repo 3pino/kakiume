@@ -37,6 +37,50 @@ pub fn move_into_layout(busy: impl Fn() -> bool) -> Result<Moved, String> {
     move_folder(&root, &busy)
 }
 
+/// Whether the files that Pinohub Sync takes are all read in `user/` and `app/`. A file which only the top has would
+/// give way to what Pinohub brings to its new place, and would not be sent. One whose new place is taken is not read
+/// any more, and does not count.
+pub(crate) fn finished(root: &Path) -> bool {
+    let app = root.join(APP);
+    // Pinohub looks for the records of this computer in `app/local/` alone.
+    if !(root.join(USER).is_dir() && app.is_dir()) || present(&root.join("local")) && !present(&app.join("local")) {
+        return false;
+    }
+    let mut synced = vec![root.join(USER), app.join("dictionaries")];
+    synced.extend(JOURNALS.iter().map(|name| app.join(name)));
+    let (Ok(settings), Ok(entries)) = (Settings::read(root), fs::read_dir(root)) else {
+        return false;
+    };
+    entries.into_iter().all(|entry| {
+        let Ok(entry) = entry else {
+            return false;
+        };
+        let (name, path) = (entry.file_name(), entry.path());
+        let Some(text) = name.to_str().filter(|text| ![SETTINGS, USER, APP].contains(text)) else {
+            return true;
+        };
+        match destination(text, path.is_dir(), settings.lists(&path), settings.names(&path)) {
+            Some(to) if synced.iter().any(|place| root.join(&to).starts_with(place)) => shadowed(&path, &root.join(to)),
+            _ => true,
+        }
+    })
+}
+
+/// Whether what is at `from` is read no more: the new place has a file of its name, or one of each of its files.
+fn shadowed(from: &Path, to: &Path) -> bool {
+    if !present(to) {
+        return false;
+    }
+    if !from.is_dir() {
+        return true;
+    }
+    fs::read_dir(from).is_ok_and(|entries| {
+        entries
+            .into_iter()
+            .all(|entry| entry.is_ok_and(|entry| shadowed(&entry.path(), &to.join(entry.file_name()))))
+    })
+}
+
 fn failed(what: &'static str) -> impl Fn(io::Error) -> String {
     move |error| format!("{what} ({:?})", error.kind())
 }

@@ -227,6 +227,43 @@ fn a_new_install_uses_the_new_folder() {
     assert!(is_folder(&home.old()));
 }
 
+/// Pinohub Sync looks in `user/` and `app/` alone: started while files are still at the top of the folder, it would
+/// bring another device's there, which would be read instead, and send none of this one's.
+#[test]
+fn the_sync_is_recorded_once_the_files_are_in_user_and_app() {
+    let home = Home::new("sync");
+    let folder = home.new_folder();
+    // where Pinohub reads it
+    let recorded_sync = || {
+        let app = AppPaths::from_root(folder.join("app")).unwrap();
+        app_paths::migrate::active_side(&app, SYNC_ID).unwrap() == app_paths::migrate::ActiveSide::New
+    };
+    home.install();
+    record_sync();
+    assert!(!present(&folder));
+    assert_eq!(home.places().migrate(), Outcome::Moved);
+    record_sync();
+    let app = home.places().app.unwrap();
+    assert_eq!(app_paths::migrate::active_side(&app, SYNC_ID).unwrap(), app_paths::migrate::ActiveSide::Legacy);
+
+    crate::layout_move::move_into_layout(|| false).unwrap();
+    // a file which only the top has: what Pinohub brings to `user/` would be read in its place
+    fs::write(folder.join("mine.tsv"), "a\tb\n").unwrap();
+    record_sync();
+    assert!(!recorded_sync());
+    fs::create_dir(folder.join("custom-dictionaries")).unwrap();
+    fs::rename(folder.join("mine.tsv"), folder.join("custom-dictionaries/second.tsv")).unwrap();
+    record_sync();
+    assert!(!recorded_sync());
+    crate::layout_move::move_into_layout(|| false).unwrap();
+    // one which is not read any more, as an older program writes it again: it does not hold the sync back
+    words(&folder, "ふる");
+    record_sync();
+    record_sync();
+    assert!(recorded_sync());
+    assert!(recorded(&home.places().app.unwrap()).unwrap());
+}
+
 #[test]
 fn the_old_folder_is_used_until_it_has_moved() {
     let home = Home::new("before");

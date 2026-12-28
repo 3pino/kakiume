@@ -29,6 +29,8 @@ const RELINK: &str = ".kakiume.relink";
 const SETTINGS: &str = "settings.jsonc";
 /// In `local/migration-state.json` once `~/.kakiume` has moved.
 const ID: &str = "data";
+/// There too once the IME takes what Pinohub Sync brings (`record_sync`).
+const SYNC_ID: &str = "sync";
 /// Files that only grow: two of them are merged line by line.
 const LEARNING: &str = "learning.tsv";
 pub(crate) const JOURNALS: [&str; 2] = [LEARNING, "mode_learning.tsv"];
@@ -93,6 +95,26 @@ fn failed(what: &'static str) -> impl Fn(io::Error) -> Stop {
 /// The folder Kakiume keeps its files in: `~/.3pino-works/kakiume`, or `~/.kakiume` until that has moved.
 pub fn data_dir() -> Result<PathBuf, String> {
     Ok(Places::from_env()?.folder())
+}
+
+/// Records that the Kakiume which runs on this computer takes what Pinohub Sync brings (learning joined line by line,
+/// settings read again): Pinohub synchronises Kakiume's files from then on. Only once they are where it looks for
+/// them, in `user/` and `app/` (`layout_move`): else what is here would be neither sent nor read. The IME records it
+/// when it starts, and the tool after it has moved the files.
+pub fn record_sync() {
+    if let Ok(places) = Places::from_env() {
+        if let Some(app) = places.app.as_ref().filter(|_| !places.overridden) {
+            let _ = record_sync_in(app);
+        }
+    }
+}
+
+fn record_sync_in(app: &AppPaths) -> io::Result<()> {
+    let done = app_paths::migrate::active_side(app, SYNC_ID)? == app_paths::migrate::ActiveSide::New;
+    if !done && recorded(app)? && crate::layout_move::finished(app.root()) {
+        record(app, SYNC_ID)?;
+    }
+    Ok(())
 }
 
 /// Moves `~/.kakiume` to the new folder if that is safe now.
@@ -534,6 +556,10 @@ pub(crate) fn recorded(app: &AppPaths) -> io::Result<bool> {
 }
 
 pub(crate) fn write_record(app: &AppPaths) -> io::Result<()> {
+    record(app, ID)
+}
+
+fn record(app: &AppPaths, id: &str) -> io::Result<()> {
     let path = local_file(app, "migration-state.json");
     let mut state = fs::read(&path)
         .ok()
@@ -541,8 +567,8 @@ pub(crate) fn write_record(app: &AppPaths) -> io::Result<()> {
         .filter(|state| state["migratedIds"].is_array())
         .unwrap_or_else(|| serde_json::json!({ "schemaVersion": 1, "migratedIds": [] }));
     if let Some(ids) = state["migratedIds"].as_array_mut() {
-        if !ids.iter().any(|id| id == ID) {
-            ids.push(ID.into());
+        if !ids.iter().any(|had| had == id) {
+            ids.push(id.into());
         }
     }
     app_paths::fs::atomic_write(&path, state.to_string().as_bytes())

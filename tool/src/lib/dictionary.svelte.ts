@@ -12,11 +12,24 @@ const snapshot = (rows: Row[]) => JSON.stringify(rows.map((r) => r.word));
 
 const identity = (word: Word) => JSON.stringify([word.reading, word.surface]);
 
-/** The words the file has gained since `base` was read (the word registration window writes it) that the table does
- * not have: saving the table must not take them out */
-function addedOutside(base: Word[], file: Word[], rows: Row[]): Row[] {
+const exact = (word: Word) => JSON.stringify([word.reading, word.surface, word.pos, word.comment]);
+
+/** The table with what changed in the file since `base` was read (another device, the word registration window): a row
+ * which was not changed here follows the file, and `added` are the words which the file has gained. `removals`: the file
+ * is whole, so that a word which is not in it was removed */
+function follow(base: Word[], file: Word[], rows: Row[], removals: boolean): { rows: Row[]; added: Word[] } {
+  const before = new Set(base.map(exact));
+  const now = new Set(file.map(exact));
+  const changed = new Map(file.filter((word) => !before.has(exact(word))).map((word) => [identity(word), word]));
+  const followed = rows.flatMap((r) => {
+    if (!before.has(exact(r.word)) || now.has(exact(r.word))) return [r];
+    const theirs = changed.get(identity(r.word));
+    if (theirs) return [{ key: r.key, word: theirs }];
+    return removals ? [] : [r];
+  });
   const known = new Set([...base, ...rows.map((r) => r.word)].map(identity));
-  return file.filter((word) => !known.has(identity(word))).map(row);
+  const added = file.filter((word) => !known.has(identity(word)));
+  return { rows: [...followed, ...added.map(row)], added };
 }
 
 /** ユーザー辞書の編集中の表。保存するまでファイルには書かない */
@@ -39,6 +52,9 @@ class DictionaryStore {
   private checking = 0;
   /** Edits brought back after an update that the page has not shown yet */
   private restored = false;
+  /** Of the file as it was read: whether it is one Kakiume wrote, and how many of its lines could not be read */
+  private whole = false;
+  private damaged = 0;
 
   dirty = $derived(snapshot(this.rows) !== this.saved);
   /** 保存できない最初の行と理由 */
@@ -67,9 +83,9 @@ class DictionaryStore {
    * the file in the meantime */
   async restoreEdits(edits: DictionaryEdits): Promise<void> {
     const read = await this.load();
-    const rows = edits.words.map(row);
+    let rows = edits.words.map(row);
     if (read) {
-      rows.push(...addedOutside(edits.base, this.rows.map((r) => r.word), rows));
+      rows = follow(edits.base, this.rows.map((r) => r.word), rows, this.whole).rows;
     } else {
       // The file could not be read: the save compares with what the edits were made on
       this.saved = JSON.stringify(edits.base);
@@ -86,6 +102,8 @@ class DictionaryStore {
       const dictionary = await api.dictionaryLoad();
       read = true;
       this.disabled = dictionary === null;
+      this.whole = !!dictionary?.complete;
+      this.damaged = dictionary?.skipped ?? 0;
       this.rows = (dictionary?.words ?? []).map(row);
       this.saved = snapshot(this.rows);
       this.error = null;
@@ -136,15 +154,21 @@ class DictionaryStore {
   /** 保存できたか */
   async save(): Promise<boolean> {
     try {
-      // Words registered while the table was edited stay, and show in the table
+      // What changed in the file while the table was edited stays, and shows in the table: words registered in the
+      // other window, and what Pinohub Sync brought from another device
       const file = await api.dictionaryLoad();
-      const base = JSON.parse(this.saved) as Word[];
-      const added = addedOutside(base, file?.words ?? [], this.rows);
-      if (added.length > 0) {
-        this.rows.push(...added);
+      if (file) {
+        const base = JSON.parse(this.saved) as Word[];
+        // A file which is not whole (empty, being written, broken) says nothing about what was removed
+        const removals = !!file.complete && file.skipped <= this.damaged;
+        const { rows, added } = follow(base, file.words, this.rows, removals);
+        const differs = rows.length !== this.rows.length || rows.some((r, at) => r !== this.rows[at]);
         // Seen by the table from here on: removed from it, after a failed save too, they are not taken in again
-        this.saved = JSON.stringify([...base, ...added.map((r) => r.word)]);
-        await this.check();
+        this.saved = JSON.stringify(removals ? file.words : [...base, ...added]);
+        if (differs) {
+          this.rows = rows;
+          await this.check();
+        }
       }
     } catch (e) {
       this.error = errorText(e);

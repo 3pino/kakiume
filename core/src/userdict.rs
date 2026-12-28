@@ -146,6 +146,16 @@ pub fn read(path: &Path) -> Result<(Vec<Entry>, usize), String> {
     }
 }
 
+/// Whether the file starts with the line Kakiume writes first: it is not missing, empty, broken or half written.
+/// Pinohub Sync sends only such a file.
+pub fn is_complete(path: &Path) -> bool {
+    fs::read(path).is_ok_and(|bytes| {
+        let text = bytes.strip_prefix("\u{feff}".as_bytes()).unwrap_or(&bytes);
+        let first = text.split(|&byte| byte == b'\n').next().unwrap_or_default();
+        first.strip_suffix(b"\r").unwrap_or(first) == HEADER.as_bytes()
+    })
+}
+
 fn parse(text: &str) -> (Vec<Entry>, usize) {
     let mut entries = Vec::new();
     let mut skipped = 0;
@@ -483,6 +493,12 @@ impl Store {
     pub(crate) fn in_folder(mut self, folder: &Path) -> Self {
         self.folder = Some(folder.to_owned());
         self
+    }
+
+    /// Whether `other` reads the same file in the same way.
+    pub(crate) fn same_as(&self, other: &Self) -> bool {
+        (&self.path, &self.folder, self.guard_margin)
+            == (&other.path, &other.folder, other.guard_margin)
     }
 
     pub(crate) fn words(&self) -> Arc<Words> {
