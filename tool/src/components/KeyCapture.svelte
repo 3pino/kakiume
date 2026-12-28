@@ -8,7 +8,6 @@
     KeyRecorder,
     mixesSeparators,
     modifierOf,
-    nextSep,
     selectableNames,
     SEP_LABEL,
     serializeKeys,
@@ -19,7 +18,7 @@
   } from '../lib/keys';
 
   // キー列を、キーを押して入力するダイアログ。開いたときは空欄で、押したキーが順に並ぶ（文字は押した文字で決まる: Shift+2 で `@` なら `At`）。
-  // 「続けて押す」「同時に押す」「この順に押す」は、キーのあいだの印を押して切り替える。
+  // 「続けて押す」「この順に押す（押しながら）」は、押し方で決まる。順を問わない同時押し（`+`）は、画面では入力しない。
   // キーはすべて入力になるので、決定とキャンセルはボタンで行う。
   let {
     names,
@@ -73,10 +72,6 @@
     };
   });
 
-  function cycle(at: number) {
-    keys.seps[at] = nextSep(keys.seps[at]);
-  }
-
   function addPicked(e: Event & { currentTarget: HTMLSelectElement }) {
     const select = e.currentTarget;
     if (select.value) add([select.value]);
@@ -88,13 +83,8 @@
   <div class="capture-keys" role="status" aria-live="polite">
     {#each keys.tokens as token, i}
       {#if i > 0}
-        <button
-          type="button"
-          class="capture-sep"
-          class:capture-sep-plain={keys.seps[i - 1] === ''}
-          title={`${SEP_LABEL[keys.seps[i - 1]]}（押すと切り替え）`}
-          aria-label={`${keys.tokens[i - 1]}と${token}: ${SEP_LABEL[keys.seps[i - 1]]}`}
-          onclick={() => cycle(i - 1)}>{keys.seps[i - 1] || '·'}</button
+        <span class="capture-sep" class:capture-sep-plain={keys.seps[i - 1] === ''} title={SEP_LABEL[keys.seps[i - 1]]}
+          >{keys.seps[i - 1] || '·'}</span
         >
       {/if}
       <kbd class="kbd capture-key" title={token}>{showToken(token, names)}</kbd>
@@ -102,11 +92,8 @@
       <span class="capture-none">キーを押してください…</span>
     {/each}
   </div>
-  <p class="capture-note">
-    キーのあいだの印: <b>·</b> 続けて押す　<b>+</b> 同時に押す（順不同）　<b>&gt;</b> この順に押す（Shift&gt;Left など）
-  </p>
   {#if mixed}
-    <p class="capture-error">「続けて押す」と「同時に押す・この順に押す」は、同じキー列に混ぜられません。</p>
+    <p class="capture-error">「続けて押す」と「この順に押す」は、混ぜられません。</p>
   {/if}
   <div class="capture-extra">
     <select class="select" onchange={addPicked} aria-label="押せないキーを足す">
@@ -123,11 +110,6 @@
 </Modal>
 
 <style>
-  .capture-note {
-    margin: 0 0 var(--space-4);
-    color: var(--text-muted);
-    font-size: var(--fs-sm);
-  }
   .capture-error {
     margin: 0 0 var(--space-4);
     color: var(--danger, #e5484d);
@@ -154,20 +136,12 @@
   }
   .capture-sep {
     min-width: 20px;
-    padding: 0 var(--space-1);
-    background: none;
-    border: none;
-    border-radius: var(--radius-sm);
+    text-align: center;
     color: var(--accent);
-    font: inherit;
     font-weight: var(--fw-bold);
-    cursor: pointer;
   }
   .capture-sep-plain {
     color: var(--text-muted);
-  }
-  .capture-sep:hover {
-    background: var(--hover);
   }
   .capture-extra {
     display: flex;
