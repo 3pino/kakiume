@@ -1,6 +1,6 @@
 # ビルドと検証
 
-最終更新: v0.11.15
+最終更新: v0.11.21-beta.1
 
 開発の要点は [CONTRIBUTING](../CONTRIBUTING.md)、利用者向けの導入は [README](../README.md#インストール)。配布物の作成とアダプタの検証は [Release ワークフロー](../.github/workflows/release.yml)、コア（推論なし）とツールの検証は [CI ワークフロー](../.github/workflows/ci.yml) を参照する。
 
@@ -53,7 +53,7 @@ Visual Studio 2022 の「C++ によるデスクトップ開発」（Windows SDK 
 
 `build/windows-x64/` にコア・TSF の DLL とツールを出力し、C ABI スモーク・表示属性・キーマッピング等の試験を実行する。WSL の UNC パスからビルドする場合、MSBuild が UNC 上の出力先を扱えないので `CARGO_TARGET_DIR` を Windows のローカルパスに設定する。DLL を移す場合は 2 本とも同じフォルダへ置く。
 
-管理者として開いた Windows PowerShell から `./adapters/windows/register.ps1` で登録し、[Windows の利用手順](../docs/windows.md#インストール)に従って選択する。UNC 上の DLL を直接 `regsvr32` に渡さず、スクリプトでローカルにコピーして登録する。更新は `-Update`、解除は `-Unregister`。`-Update` は使用中の DLL を上書きせず参照先を切り替えるが、自動ロールバックはない。変更後は入力先アプリを開き直す。
+管理者として開いた Windows PowerShell から `./adapters/windows/register.ps1` で登録し、[Windows の利用手順](../docs/windows.md#インストール)に従って選択する。UNC 上の DLL を直接 `regsvr32` に渡さず、スクリプトでローカルにコピーして登録する。更新は `-Update`、解除は `-Unregister`。`-Update` は使用中の DLL を上書きせず参照先を切り替えるが、自動ロールバックはない。変更後は入力先アプリを再起動する。
 
 32 ビット版は x86 用の開発シェルで `./adapters/windows/build.ps1 -Arch x86 -NoZenz` を実行し、x64 を登録してから `./adapters/windows/register.ps1 -Arch x86` で COM クラスを登録する。更新・解除にも `-Arch x86` を付ける。入力プロファイルとツールは x64 版を使う。
 
