@@ -259,7 +259,7 @@ dependencies = [
 
 [[package]]
 name = "kakiume_core"
-version = "0.11.21-beta.1"
+version = "0.11.21"
 dependencies = [
  "app-paths",
  "diag-log",
