@@ -11,11 +11,11 @@ const CN_FIVE: &str = "CN\t感\tかん\t\\0\t\\0";
 const OTHERS: &str = "CM\t動\tうご\t\\0\tk\nCC\t公\tこう\tえん\t\\0\nCS\t公\tこう\tえん\ts";
 const MORE: &str = "XA\t感動\t\\0\t\\0\nXB\tください\t\\0\t\\0\nXC\t→\t\\0\t\\0\nXD\t動き\t\\0\t\\0\nCK\t公\t\\0\tえん\t\\0";
 
-// 1 is `insert` as the 4-column CK writes 公, 2 as the 5-column CC does.
+// 1 is what the 4-column CK writes, 2 what the 5-column CC does, both with `insert`.
 const KEYS: &str = r#"
 function keyevent()
-    if key == "N1" then insert("公")
-    elseif key == "N2" then insert{text="公", reading="こう", restruct=true}
+    if key == "N1" then insert("公"); insert("えん")
+    elseif key == "N2" then insert{text="公", reading="こう", restruct=true}; insert("えん")
     else default() end
 end
 "#;
@@ -199,7 +199,7 @@ fn cs_tells_shita_from_suru() {
 #[test]
 fn the_confirmed_text_is_converted_as_insert_text_is() {
     // Four columns: `insert("公")`; five: `insert{text="公", reading="こう", restruct=true}`.
-    for (rule, inserted, lines) in [("ck", "1en", MORE), ("cc", "2en", OTHERS)] {
+    for (rule, inserted, lines) in [("ck", "1", MORE), ("cc", "2", OTHERS)] {
         let by_rule = candidates(&mut context(lines), rule);
         let by_insert = candidates(&mut context(lines), inserted);
         assert_eq!(by_rule, by_insert, "{rule}");
