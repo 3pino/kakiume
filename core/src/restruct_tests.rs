@@ -14,6 +14,7 @@ fn run(text: &str, fixed: bool, restruct: bool, reading: Option<&str>) -> InputR
         reading: reading.map(str::to_owned),
         alternatives: vec![],
         romaji: None,
+        closed: false,
     }
 }
 fn dictionary() -> Dictionary {

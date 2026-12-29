@@ -301,7 +301,7 @@ describe('ローマ字表の編集', () => {
     romaji.touch(romaji.groups[0].items[0]);
     expect(await romaji.save()).toBe(true);
     const sent = api.romajiSave.mock.calls[0][0] as Record<string, unknown>[];
-    expect(Object.keys(sent[5]).sort()).toEqual(['comment', 'edited', 'keys', 'kind', 'options', 'outputs', 'pendings', 'text']);
+    expect(Object.keys(sent[5]).sort()).toEqual(['comment', 'confirmed', 'edited', 'keys', 'kind', 'options', 'outputs', 'pendings', 'readings', 'text']);
     expect(api.romajiLoad).toHaveBeenCalledTimes(2);
   });
 

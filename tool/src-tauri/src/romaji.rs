@@ -20,6 +20,12 @@ pub struct LineText {
     text: String,
     /// The keys, one per rule. A `rules` line has at least one.
     keys: Vec<String>,
+    /// The confirmed text (four and five columns): one for each key; empty has none.
+    #[serde(default)]
+    confirmed: Vec<String>,
+    /// The reading of the confirmed text (five columns): one for each key; empty names none.
+    #[serde(default)]
+    readings: Vec<String>,
     /// The outputs: one for each key.
     outputs: Vec<String>,
     /// The input to keep (shown as the next input): one for each key; empty keeps nothing.
@@ -38,6 +44,8 @@ impl LineText {
             kind: kind.into(),
             text: text.into(),
             keys: vec![],
+            confirmed: vec![],
+            readings: vec![],
             outputs: vec![],
             pendings: vec![],
             options: vec![],
@@ -57,19 +65,37 @@ impl LineText {
                 items
             }
         };
-        let mut pendings = trimmed(&self.pendings);
-        if pendings.iter().all(String::is_empty) {
-            pendings.clear();
+        // A column none of whose items is written is left out.
+        let column = |items: &[String]| -> Vec<String> {
+            let mut items = trimmed(items);
+            if items.iter().all(String::is_empty) {
+                items.clear();
+            }
+            once(items)
+        };
+        // An empty item is `\0` (a bare empty item would make a TAB beside a comma).
+        let nothing = |items: Vec<String>| -> Vec<String> {
+            items.into_iter().map(|item| if item.is_empty() { NOTHING.to_owned() } else { item }).collect()
+        };
+        let mut confirmed = column(&self.confirmed);
+        let readings = nothing(column(&self.readings));
+        // A reading alone is kept, so that the check says what is missing.
+        if confirmed.is_empty() && !readings.is_empty() {
+            confirmed = vec![String::new()];
         }
-        // A key that keeps nothing is `\0` (a bare empty item would make a TAB beside a comma).
-        let pendings = once(pendings);
-        let pendings = if pendings.len() > 1 {
-            pendings.into_iter().map(|item| if item.is_empty() { NOTHING.to_owned() } else { item }).collect()
+        let confirmed = nothing(confirmed);
+        // Confirmed text takes all the columns, so an empty output is written too.
+        let (outputs, pendings) = if confirmed.is_empty() {
+            let pendings = column(&self.pendings);
+            let pendings = if pendings.len() > 1 { nothing(pendings) } else { pendings };
+            (once(trimmed(&self.outputs)), pendings)
         } else {
-            pendings
+            (nothing(once(trimmed(&self.outputs))), nothing(column(&self.pendings)))
         };
         Cells {
-            outputs: once(trimmed(&self.outputs)),
+            confirmed,
+            readings,
+            outputs,
             pendings,
             keys,
             options: self.options.iter().map(|option| option.trim().to_owned()).filter(|o| !o.is_empty()).collect(),
@@ -152,14 +178,15 @@ pub fn romaji_select(files: State<Files>, name: String) -> Result<(), String> {
 
 /// One item for each key: a single item is copied to all of them; none is empty ones.
 fn each_key(items: &[String], count: usize) -> Vec<String> {
+    let shown = |item: &String| if item == NOTHING { String::new() } else { item.clone() };
     match items {
         [] => vec![String::new(); count],
-        [one] => vec![one.clone(); count],
-        many => many.iter().map(|item| if item == NOTHING { String::new() } else { item.clone() }).collect(),
+        [one] => vec![shown(one); count],
+        many => many.iter().map(shown).collect(),
     }
 }
 
-/// The item of the kept inputs that keeps nothing.
+/// The item that is nothing: an empty column, or an empty item among several.
 const NOTHING: &str = "\\0";
 
 fn lines_of(document: &Document) -> Vec<LineText> {
@@ -173,6 +200,8 @@ fn lines_of(document: &Document) -> Vec<LineText> {
             Line::Setting { text, .. } => LineText::plain("setting", text),
             Line::Rules { text, cells, .. } => LineText {
                 keys: cells.keys.clone(),
+                confirmed: each_key(&cells.confirmed, cells.keys.len()),
+                readings: each_key(&cells.readings, cells.keys.len()),
                 outputs: each_key(&cells.outputs, cells.keys.len()),
                 pendings: each_key(&cells.pendings, cells.keys.len()),
                 options: cells.options.clone(),
@@ -306,6 +335,29 @@ mod tests {
         lines[1].edited = true;
         lines[1].outputs[1] = "さ".into();
         assert_eq!(text_of(&lines), "BB,CC\tっ\tB,\\0\nSA,SI\tさ\n");
+    }
+
+    #[test]
+    fn lines_with_confirmed_text_keep_their_columns() {
+        let source = "CN\t感\t\\0\t\\0\nCM\t動\tうご\t\\0\tk\nCS\t公\tこう\tえん\ts\nxa,xb\t感,動\t\\0\t\\0\n";
+        let mut lines = lines_of(&romaji_tsv::parse(source, "t.tsv").unwrap());
+        assert_eq!(text_of(&lines), source);
+        assert_eq!((lines[0].confirmed[0].as_str(), lines[0].readings[0].as_str(), lines[0].outputs[0].as_str()), ("感", "", ""));
+        assert_eq!((lines[1].readings[0].as_str(), lines[1].pendings[0].as_str()), ("うご", "k"));
+        // Written again from its cells, every line is the same.
+        for line in &mut lines {
+            line.edited = true;
+        }
+        assert_eq!(text_of(&lines), source);
+        assert!(romaji_check(lines.clone()).is_none());
+        // A reading without confirmed text is not dropped silently.
+        lines[1].confirmed[0].clear();
+        assert_eq!(text_of(&lines[1..2]), "CM\t\\0\tうご\t\\0\tk\n");
+        assert!(romaji_check(lines[1..2].to_vec()).is_some());
+        // Without confirmed text and reading, it is a line of the old form.
+        lines[2].confirmed[0].clear();
+        lines[2].readings[0].clear();
+        assert_eq!(text_of(&lines[2..3]), "CS\tえん\ts\n");
     }
 
     #[test]

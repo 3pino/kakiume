@@ -1190,6 +1190,7 @@ impl KakiumeContext {
                     reading: None,
                     alternatives: Vec::new(),
                     romaji: Some(letter.to_ascii_lowercase().to_string()),
+                    closed: false,
                 });
                 if let Some(p) = self.keyboard.press_mut(s.main().id) {
                     p.claimed = true;
@@ -1441,6 +1442,14 @@ impl KakiumeContext {
                                     &crate::config::KeyOutput::Text(t.clone().into()),
                                     commit,
                                 );
+                                self.keyboard.mark_claimed(s);
+                                return;
+                            }
+                            // Keeps no input (`apply_romaji`).
+                            crate::config::RomajiRule::Confirmed { confirmed, output, .. } => {
+                                let after = output.clone().into();
+                                self.append_output(&crate::config::KeyOutput::Text(confirmed.clone()), commit);
+                                self.append_output(&crate::config::KeyOutput::Text(after), commit);
                                 self.keyboard.mark_claimed(s);
                                 return;
                             }

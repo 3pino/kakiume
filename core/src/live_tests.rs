@@ -315,6 +315,7 @@ fn fixed_and_or_provenance_survive_live_conversion_and_cancel() {
             reading: None,
             alternatives: vec![],
             romaji: None,
+            closed: false,
         },
         InputRun {
             text: "はし".into(),
@@ -324,6 +325,7 @@ fn fixed_and_or_provenance_survive_live_conversion_and_cancel() {
             reading: None,
             alternatives: vec!["はし".into(), "ばし".into()],
             romaji: None,
+            closed: false,
         },
         InputRun {
             text: "はし".into(),
@@ -333,6 +335,7 @@ fn fixed_and_or_provenance_survive_live_conversion_and_cancel() {
             reading: None,
             alternatives: vec![],
             romaji: None,
+            closed: false,
         },
     ]);
     let original = ctx.kana.clone();

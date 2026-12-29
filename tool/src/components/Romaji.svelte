@@ -9,6 +9,7 @@
   import FolderPlus from '@lucide/svelte/icons/folder-plus';
   import Plus from '@lucide/svelte/icons/plus';
   import CornerDownRight from '@lucide/svelte/icons/corner-down-right';
+  import Pin from '@lucide/svelte/icons/pin';
   import Redo2 from '@lucide/svelte/icons/redo-2';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
   import Save from '@lucide/svelte/icons/save';
@@ -28,6 +29,7 @@
   import { api, errorText } from '../lib/api';
   import {
     ADD_GROUP,
+    addConfirmedRef,
     addItemRef,
     addPendingRef,
     addRuleRef,
@@ -47,6 +49,7 @@
   import KeyCapture from './KeyCapture.svelte';
 
   let tableMenu = $state(false);
+  const CELL_NAMES = { confirmed: '確定文字', readings: '読み', outputs: '出力', pendings: '次の入力' };
   const currentTable = $derived(romaji.tables.find((t) => t.current)?.name ?? '');
   const SHIFT_MODES: { value: ShiftMode; label: string }[] = [
     { value: '', label: '既定' },
@@ -420,6 +423,11 @@
   let openPending = $state.raw<Set<number>>(new Set());
   /** 次の入力を入力欄で見せる行（値がある、または開いた） */
   const pendingShown = (l: Line) => openPending.has(l.key) || l.pendings.some((p) => p !== '');
+  /** 「確定文字」と「読み」を開いている行。扱いは「次の入力」と同じ */
+  let openConfirmed = $state.raw<Set<number>>(new Set());
+  const hasConfirmed = (l: Line) => l.confirmed.some((c) => c !== '') || l.readings.some((r) => r !== '');
+  const confirmedShown = (l: Line) => openConfirmed.has(l.key) || hasConfirmed(l);
+  const isConfirmedField = (field: string | undefined) => field === 'confirmed' || field === 'readings';
 
   // 画面に出ている場所（上から下、左から右）。メモ・グループの名前・行内や末尾の追加ボタンも含む。矢印キー・Tab・Enter はこの並びで動く
   const rows = $derived<CellRef[][]>([
@@ -432,7 +440,7 @@
         ...(isClosed(group.key)
           ? []
           : [
-              ...lines.flatMap((l) => rowsOf(l, pendingShown(l), true)),
+              ...lines.flatMap((l) => rowsOf(l, pendingShown(l), true, confirmedShown(l))),
               ...(filtering ? [] : [[addRuleRef(group.key)]]),
             ]),
       ];
@@ -470,7 +478,7 @@
   /** 直前に選んでいた規則のセル・ボタン（メモ・グループ名は含めない）。Tab でセルの並びに入るときの最初のフォーカス先にする */
   let anchor = $state<string | null>(null);
   const isRuleCell = (c: CellRef): c is CellRef & { field: Field } =>
-    c.field === 'keys' || c.field === 'outputs' || c.field === 'pendings';
+    c.field === 'keys' || isConfirmedField(c.field) || c.field === 'outputs' || c.field === 'pendings';
   const isTabCell = (c: CellRef): boolean => c.field !== 'memo' && c.field !== 'title';
   /** Tab で入れるセル（直前に選んでいたセル。なければ、最初の規則セルまたは先頭） */
   const current = $derived.by(() => {
@@ -570,17 +578,19 @@
     void select(here ? move(rows, here, direction) : first);
   }
 
-  // 元に戻す・やり直すと、開いていた「次の入力」は、値のあるものだけに戻る
+  // 元に戻す・やり直すと、開いていた「確定文字」「次の入力」は、値のあるものだけに戻る
   function undoEdit() {
     romaji.undo();
     openPending = new Set();
+    openConfirmed = new Set();
   }
   function redoEdit() {
     romaji.redo();
     openPending = new Set();
+    openConfirmed = new Set();
   }
 
-  // ---- 入力欄のセル（出力・次の入力）----
+  // ---- 入力欄のセル（確定文字・読み・出力・次の入力）----
 
   /** 入力欄の文字をセルに書く */
   function commit(input: HTMLInputElement) {
@@ -604,6 +614,17 @@
         const next = new Set(openPending);
         next.delete(at.line);
         openPending = next;
+      }
+    }
+    // 確定文字と読みも、どちらも空のまま外へ出たら閉じる
+    if (isConfirmedField(at.field) && openConfirmed.has(at.line)) {
+      const to = e.relatedTarget instanceof HTMLElement ? e.relatedTarget : null;
+      if (isConfirmedField(to?.dataset.field) && Number(to?.dataset.line) === at.line) return;
+      const l = lineOf(at.line);
+      if (l && !hasConfirmed(l)) {
+        const next = new Set(openConfirmed);
+        next.delete(at.line);
+        openConfirmed = next;
       }
     }
   }
@@ -716,7 +737,13 @@
     await select({ line: l.key, field: 'pendings', index: 0 });
   }
 
-  /** キーのセルで Delete: その項目（対の出力・次の入力も）を消す。キーがなくなれば、行ごと消える */
+  /** 行全体に「確定文字」と「読み」の入力欄を出して、最初の欄へ移る */
+  async function openConfirmedCells(l: Line) {
+    openConfirmed = new Set(openConfirmed).add(l.key);
+    await select({ line: l.key, field: 'confirmed', index: 0 });
+  }
+
+  /** キーのセルで Delete: その項目（対の出力・次の入力なども）を消す。キーがなくなれば、行ごと消える */
   function removeItem(at: CellRef) {
     const l = lineOf(at.line);
     if (!l) return;
@@ -822,20 +849,21 @@
   </div>
 {/snippet}
 
-{#snippet textCell(l: Line, field: 'outputs' | 'pendings', index: number)}
+{#snippet textCell(l: Line, field: Exclude<Field, 'keys'>, index: number)}
   {@const id = cellId({ line: l.key, field, index })}
   <input
     class="input cell-input"
     class:cell-active={active === id}
-    class:cell-small={field === 'pendings'}
+    class:cell-small={field === 'pendings' || field === 'readings'}
     tabindex={tabbable(id)}
     data-cell={id}
     data-line={l.key}
     data-field={field}
     data-index={index}
     value={valueOf(l, field, index)}
-    placeholder={field === 'outputs' ? '出力' : '次の入力'}
-    aria-label={field === 'outputs' ? '出力' : '次の入力'}
+    placeholder={CELL_NAMES[field]}
+    aria-label={CELL_NAMES[field]}
+    title={field === 'confirmed' || field === 'readings' ? CELL_NAMES[field] : undefined}
     autocomplete="off"
     spellcheck="false"
     onfocus={onInputFocus}
@@ -846,6 +874,7 @@
 
 {#snippet lineView(l: Line, group: Group, lineIndex: number)}
   {@const withPendings = pendingShown(l)}
+  {@const withConfirmed = confirmedShown(l)}
   {@const dropLine = lineDropMark(group, lineIndex)}
   {@const addItemId = cellId(addItemRef(l.key))}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -865,23 +894,44 @@
       {#each l.keys as _, i}
         <div class="card-item">
           {@render keyCell(l, i)}
+          {#if withConfirmed}
+            {@render textCell(l, 'confirmed', i)}
+            {@render textCell(l, 'readings', i)}
+          {/if}
           {@render textCell(l, 'outputs', i)}
           {#if withPendings}{@render textCell(l, 'pendings', i)}{/if}
         </div>
       {/each}
       <div class="card-side">
-        <IconButton
-          label="項目を足す"
-          icon={Plus}
-          iconSize={15}
-          active={active === addItemId}
-          tabindex={tabbable(addItemId)}
-          data-cell={addItemId}
-          data-line={l.key}
-          data-field="addItem"
-          data-index="0"
-          onclick={() => addItem(l)}
-        />
+        <div class="card-side-row">
+          <IconButton
+            label="項目を足す"
+            icon={Plus}
+            iconSize={15}
+            active={active === addItemId}
+            tabindex={tabbable(addItemId)}
+            data-cell={addItemId}
+            data-line={l.key}
+            data-field="addItem"
+            data-index="0"
+            onclick={() => addItem(l)}
+          />
+          {#if !withConfirmed}
+            {@const addConfirmedId = cellId(addConfirmedRef(l.key))}
+            <IconButton
+              label="確定文字を足す"
+              icon={Pin}
+              iconSize={15}
+              active={active === addConfirmedId}
+              tabindex={tabbable(addConfirmedId)}
+              data-cell={addConfirmedId}
+              data-line={l.key}
+              data-field="addConfirmed"
+              data-index="0"
+              onclick={() => void openConfirmedCells(l)}
+            />
+          {/if}
+        </div>
         {#if !withPendings}
           {@const addPendingId = cellId(addPendingRef(l.key))}
           <IconButton
@@ -1307,6 +1357,10 @@
     flex-direction: column;
     gap: var(--space-2);
   }
+  .card-side-row {
+    display: flex;
+    gap: var(--space-2);
+  }
   .card-item {
     display: flex;
     flex-direction: column;
@@ -1314,7 +1368,7 @@
     width: 92px;
   }
 
-  /* セル: 選んでいるセルは枠で示す。出力・次の入力は、移るとそのまま入力できる */
+  /* セル: 選んでいるセルは枠で示す。キー以外は、移るとそのまま入力できる */
   .cell,
   .cell-input {
     box-sizing: border-box;

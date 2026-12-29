@@ -19,6 +19,9 @@ pub(crate) struct InputRun {
     /// The romaji keystrokes this text was rendered from; `None` for text
     /// from `insert` and fixed output. Only typed text converts to alphabet.
     pub(crate) romaji: Option<String>,
+    /// The keys of this run wrote confirmed text as well, so they cannot be cut again. Text typed
+    /// next is a run of its own, which keeps its own keys usable.
+    pub(crate) closed: bool,
 }
 
 impl InputText {
@@ -86,6 +89,8 @@ impl InputText {
                     && run.merge
                     && last.alternatives.is_empty()
                     && last.romaji.is_some() == run.romaji.is_some()
+                    && !last.closed
+                    && !run.closed
             }) {
                 last.text.push_str(&run.text);
                 if let (Some(last), Some(romaji)) = (&mut last.romaji, &run.romaji) {
@@ -108,6 +113,7 @@ impl InputText {
             reading: None,
             alternatives: Vec::new(),
             romaji: romaji.map(str::to_owned),
+            closed: false,
         });
     }
     pub(crate) fn push_output(&mut self, output: &TextOutput) {
@@ -119,6 +125,21 @@ impl InputText {
             reading: output.reading.clone(),
             alternatives: output.alternatives.clone(),
             romaji: None,
+            closed: false,
+        });
+    }
+    /// The text to convert which a rule writes after its confirmed text. It counts as typed: it
+    /// is learned, and written in the kana of a script key, like the output of other rules.
+    pub(crate) fn push_after_confirmed(&mut self, text: &str, romaji: Option<&str>) {
+        self.append(InputRun {
+            text: text.to_owned(),
+            fixed: false,
+            split: true,
+            merge: true,
+            reading: None,
+            alternatives: Vec::new(),
+            romaji: romaji.map(str::to_owned),
+            closed: true,
         });
     }
     pub(crate) fn push_key_output(&mut self, output: &KeyOutput) {
@@ -240,6 +261,17 @@ pub(crate) fn render_with_pending(
                     let consumed_len = len.saturating_sub(carry.len());
                     let consumed = Chord::tokens_romaji_text(&pending[..consumed_len]);
                     out.push_typed(output, consumed.as_deref());
+                    pending.splice(..len, carry.iter().cloned());
+                }
+                RomajiRule::Confirmed {
+                    confirmed,
+                    output,
+                    pending: carry,
+                } => {
+                    let consumed_len = len.saturating_sub(carry.len());
+                    let consumed = Chord::tokens_romaji_text(&pending[..consumed_len]);
+                    out.push_output(confirmed);
+                    out.push_after_confirmed(output, consumed.as_deref());
                     pending.splice(..len, carry.iter().cloned());
                 }
             }
