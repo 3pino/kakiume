@@ -876,6 +876,8 @@ mod accuracy_probe;
 #[cfg(test)]
 mod chord_tests;
 #[cfg(test)]
+mod confirmed_text_tests;
+#[cfg(test)]
 mod documentation_tests;
 #[cfg(test)]
 mod fixed_input_tests;

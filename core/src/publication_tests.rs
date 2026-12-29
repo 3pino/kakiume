@@ -339,6 +339,7 @@ fn hiragana_and_katakana_are_manual_reading_choices() {
             reading: Some("こてい".into()),
             alternatives: vec![],
             romaji: None,
+            closed: false,
         },
         InputRun {
             text: "ヴヷヽー".into(),
@@ -348,6 +349,7 @@ fn hiragana_and_katakana_are_manual_reading_choices() {
             reading: None,
             alternatives: vec!["ヴヷヽー".into(), "かな".into()],
             romaji: None,
+            closed: false,
         },
     ]);
     assert!(ctx.execute_command(Command::Convert, &mut String::new()));

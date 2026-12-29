@@ -8,7 +8,7 @@ import { addItem, removeItem, setValue, type Field } from './romajiGrid';
 export type ShiftMode = '' | 'ignore' | 'fallback' | 'strict';
 
 /** 画面の 1 行。`key` は描画用の印 */
-export type Line = LineText & { key: number };
+export type Line = LineText & { key: number; confirmed: string[]; readings: string[] };
 /** The unsaved edits kept across an update, and the stamp of the file they were made on. A new version reads what an
  * older one saved: keep it readable */
 export type RomajiEdits = { lines: LineText[]; stamp: string };
@@ -32,14 +32,23 @@ const textLine = (kind: 'blank' | 'comment' | 'setting', text = ''): LineText =>
 export type Group = { key: number; title: Line | null; notes: Line[]; items: Line[] };
 
 let nextKey = 0;
-/** 出力・次の入力は、キーごとに 1 つ（足りなければ空） */
+/** 確定文字・読み・出力・次の入力は、キーごとに 1 つ（足りなければ空） */
 const line = (text: LineText): Line => {
-  const pad = (items: string[]) => text.keys.map((_, i) => items[i] ?? '');
-  return { ...text, outputs: pad(text.outputs), pendings: pad(text.pendings), key: nextKey++ };
+  const pad = (items: string[] = []) => text.keys.map((_, i) => items[i] ?? '');
+  return {
+    ...text,
+    confirmed: pad(text.confirmed),
+    readings: pad(text.readings),
+    outputs: pad(text.outputs),
+    pendings: pad(text.pendings),
+    key: nextKey++,
+  };
 };
 const copy = (l: Line): Line => ({
   ...l,
   keys: [...l.keys],
+  confirmed: [...l.confirmed],
+  readings: [...l.readings],
   outputs: [...l.outputs],
   pendings: [...l.pendings],
   options: [...l.options],
@@ -47,10 +56,12 @@ const copy = (l: Line): Line => ({
 /** 元に戻せる回数の上限 */
 const HISTORY = 200;
 const plain = (lines: Line[]): LineText[] =>
-  lines.map(({ kind, text, keys, outputs, pendings, options, comment, edited }) => ({
+  lines.map(({ kind, text, keys, confirmed, readings, outputs, pendings, options, comment, edited }) => ({
     kind,
     text,
     keys: [...keys],
+    confirmed: [...confirmed],
+    readings: [...readings],
     outputs: [...outputs],
     pendings: [...pendings],
     options: [...options],
@@ -245,7 +256,13 @@ class RomajiStore {
   visible(group: Group): Line[] {
     if (this.filter.trim() === '') return group.items;
     return group.items.filter((l) =>
-      matches(this.filter, [...l.keys.flatMap((k) => this.keySearchTexts(k)), ...l.outputs, ...l.pendings]),
+      matches(this.filter, [
+        ...l.keys.flatMap((k) => this.keySearchTexts(k)),
+        ...l.confirmed,
+        ...l.readings,
+        ...l.outputs,
+        ...l.pendings,
+      ]),
     );
   }
 
@@ -453,7 +470,7 @@ class RomajiStore {
     this.schedule();
   }
 
-  /** 項目（キーと、対の出力・次の入力）を行の最後に足す。足した項目の番号を返す */
+  /** 項目（キーと、対の確定文字・読み・出力・次の入力）を行の最後に足す。足した項目の番号を返す */
   addItem(l: Line): number {
     this.checkpoint();
     addItem(l);
