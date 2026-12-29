@@ -521,6 +521,47 @@ fn convert_waits_for_the_exact_live_result_without_blocking_input() {
     );
 }
 
+// Backspace inside a contracted sound (きゃ → き) rewrites the input, and twice it leaves two runs
+// that conversion joins again. The answers must still be taken: they were all dropped, so live
+// conversion stopped and Space did nothing until the input was cleared.
+#[test]
+fn conversion_goes_on_after_backspaces_leave_the_input_in_two_runs() {
+    let (mut ctx, _) = context(None, false);
+    text(&mut ctx, "hakya");
+    command(&mut ctx, config::BACKSPACE_KEY, 0);
+    command(&mut ctx, config::BACKSPACE_KEY, 0);
+    text(&mut ctx, "sha");
+    command(&mut ctx, config::BACKSPACE_KEY, 0);
+    text(&mut ctx, "wowataru");
+    let input = ctx.live_input().0;
+    assert_eq!(input.text(), "はしをわたる");
+    assert_eq!(input.0.len(), 3, "the premise: {input:?}");
+    drain(&mut ctx);
+    assert_eq!(ctx.preedit(), "橋を渡る");
+    command(&mut ctx, b' ' as u32, 0);
+    assert!(ctx.in_conversion());
+    assert_eq!(ctx.conversion_text(), "橋を渡る");
+}
+
+#[test]
+fn asking_again_converts_with_the_dictionary_while_the_model_does_not_answer() {
+    let (started_tx, started_rx) = mpsc::sync_channel(1);
+    let (release_tx, release_rx) = mpsc::channel();
+    let (mut ctx, _) = context(Some((started_tx, release_rx)), false);
+    text(&mut ctx, "hashiwowataru");
+    started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    command(&mut ctx, b' ' as u32, 0);
+    assert!(!ctx.in_conversion());
+    command(&mut ctx, b' ' as u32, 0);
+    assert!(ctx.in_conversion());
+    assert!(ctx.pending_conversion.is_none());
+    // The dictionary's order: the model, which prefers 橋, was not waited for.
+    assert_eq!(ctx.conversion_text(), "箸を渡る");
+    release_tx.send(()).unwrap();
+    drain(&mut ctx);
+    assert_eq!(ctx.conversion_text(), "箸を渡る");
+}
+
 #[test]
 fn edits_commit_cancel_and_focus_loss_invalidate_conversion_waiting() {
     for action in ["edit", "commit", "cancel", "suspend"] {
