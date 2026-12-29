@@ -12,13 +12,25 @@ use std::fmt::Write as _;
 const MAX_BYTES: usize = 1024 * 1024;
 // Rules one line can stand for.
 const MAX_EXPANSION: usize = 1000;
+// The item that is nothing: an empty column, or an empty item among several.
+const NOTHING: &str = "\\0";
+
+/// Text written as already converted: a line of four columns, or of five with its reading.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Confirmed {
+    pub text: String,
+    pub reading: Option<String>,
+}
 
 /// One rule: the keys, what they produce, and the input to keep after producing it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rule {
     /// The keys as written (`ka`, `Exclam`, `l>d`).
     pub key: String,
-    /// The output; several are alternative readings (`a|b`).
+    /// Confirmed text, written before the output.
+    pub confirmed: Option<Confirmed>,
+    /// The output; several are alternative readings (`a|b`). With confirmed text, the text to
+    /// convert, which may be empty.
     pub output: Vec<String>,
     /// The input that stays for the next rule (`bb っ b`).
     pub pending: Option<String>,
@@ -30,6 +42,14 @@ impl Rule {
     /// The line that writes this rule (one rule, no groups).
     pub fn to_text(&self) -> String {
         let output: Vec<String> = self.output.iter().map(|text| escape(text)).collect();
+        if let Some(confirmed) = &self.confirmed {
+            let column = |text: String| if text.is_empty() { NOTHING.to_owned() } else { text };
+            let mut columns = vec![escape(&self.key), escape(&confirmed.text)];
+            columns.extend(confirmed.reading.as_deref().map(escape));
+            columns.push(column(output.join("|")));
+            columns.push(column(self.pending.as_deref().map(escape).unwrap_or_default()));
+            return columns.join("\t");
+        }
         let mut line = format!("{}\t{}", escape(&self.key), output.join("|"));
         if let Some(pending) = &self.pending {
             let _ = write!(line, "\t{}", escape(pending));
@@ -46,6 +66,11 @@ impl Rule {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Cells {
     pub keys: Vec<String>,
+    /// The confirmed text (four and five columns): none, one for all the keys, or one for each
+    /// (`\0`: that key has none).
+    pub confirmed: Vec<String>,
+    /// The reading of the confirmed text (five columns).
+    pub readings: Vec<String>,
     pub outputs: Vec<String>,
     /// The input to keep: none, one for all the keys, or one for each (`\0` keeps nothing).
     pub pendings: Vec<String>,
@@ -57,9 +82,18 @@ pub struct Cells {
 
 impl Cells {
     pub fn to_text(&self) -> String {
-        let mut line = format!("{}\t{}", self.keys.join(","), self.outputs.join(","));
+        let mut line = self.keys.join(",");
+        // The number of columns tells the form, so those of confirmed text are all written.
+        let confirmed = !self.confirmed.is_empty();
+        for items in [&self.confirmed, &self.readings, &self.outputs] {
+            if !items.is_empty() {
+                let _ = write!(line, "\t{}", items.join(","));
+            }
+        }
         if !self.pendings.is_empty() {
             let _ = write!(line, "\t{}", self.pendings.join(","));
+        } else if confirmed {
+            let _ = write!(line, "\t{NOTHING}");
         }
         for option in &self.options {
             let _ = write!(line, "\t{option}");
@@ -211,7 +245,8 @@ fn parse_as(source: &str, name: &str, kind: Kind) -> Result<Document, String> {
             }
             document.lines.push(Line::Setting { text: text.to_owned(), name, value });
         } else {
-            let (cells, rules) = rules_of_line(text, kind).map_err(&at)?;
+            let tabs = raw[raw.trim_end().len()..].matches('\t').count();
+            let (cells, rules) = rules_of_line(text, kind, tabs).map_err(&at)?;
             for rule in &rules {
                 if kind == Kind::Romaji {
                     rule_value(rule).map_err(&at)?;
@@ -245,10 +280,10 @@ pub(crate) fn final_to_lua(source: &str, name: &str) -> Result<String, String> {
     parse_final(source, name)?.to_lua().map_err(|error| format!("{name}: {error}"))
 }
 
-/// The cells of a rule line, and the rules they stand for: item *n* of the keys, of the outputs and of
-/// the kept inputs make rule *n*.
-fn rules_of_line(line: &str, kind: Kind) -> Result<(Cells, Vec<Rule>), String> {
-    let (fields, comment) = split_fields(line);
+/// The cells of a rule line, and the rules they stand for: item *n* of each column make rule *n*.
+/// `tabs` counts the TABs the line ends with.
+fn rules_of_line(line: &str, kind: Kind, tabs: usize) -> Result<(Cells, Vec<Rule>), String> {
+    let (fields, comment, gap) = split_fields(line);
     let is_final = kind == Kind::Final;
     if fields.len() < 2 {
         return Err("write a key and its output on a line, separated by a TAB or spaces".into());
@@ -256,16 +291,43 @@ fn rules_of_line(line: &str, kind: Kind) -> Result<(Cells, Vec<Rule>), String> {
     if is_final && fields.len() > 2 {
         return Err("a final.tsv rule takes only a key and its output".into());
     }
-    // After the output: the input to keep, then the options (@...).
-    for (index, field) in fields.iter().enumerate().skip(2) {
-        if index > 2 && !field.starts_with('@') {
-            return Err(format!(
-                "unexpected {field}: after the output come the input to keep, then options that start with @"
-            ));
-        }
+    let columns = columns_of(&fields);
+    // An empty column made with TABs alone would be skipped, and the line would mean something
+    // else. Lines of two and three columns line up with several TABs; one of four cannot, as it
+    // may be a line of five with an empty column.
+    let ends_with_tab = comment.is_empty() && tabs > 0;
+    if !is_final && (ends_with_tab && tabs > 1 || columns == 4 && (gap || ends_with_tab)) {
+        return Err(
+            "an empty column is written \\0, not left between TABs or at the end of the line".into(),
+        );
+    }
+    if columns > 5 {
+        return Err("a line has at most five columns: key, confirmed text, its reading, text to convert, input to keep".into());
+    }
+    // After the columns: the options (@...).
+    if let Some(field) = fields.iter().skip(columns).find(|field| !field.starts_with('@')) {
+        return Err(format!(
+            "unexpected {field}: after the output come the input to keep, then options that start with @"
+        ));
+    }
+    let confirmed_line = columns >= 4;
+    if confirmed_line && fields.len() > columns {
+        return Err("a line with confirmed text takes no options".into());
     }
     let cells = cells_of_fields(&fields, comment);
     let count = cells.keys.len();
+    if confirmed_line && ![1, count].contains(&cells.confirmed.len()) {
+        return Err(format!(
+            "the confirmed text is one for all the keys, or one for each: {count} keys and {} texts",
+            cells.confirmed.len()
+        ));
+    }
+    if ![0, 1, count].contains(&cells.readings.len()) {
+        return Err(format!(
+            "the reading is one for all the keys, or one for each: {count} keys and {} readings",
+            cells.readings.len()
+        ));
+    }
     if ![1, count].contains(&cells.outputs.len()) {
         return Err(format!(
             "the output is one for all the keys, or one for each (separated by commas): {count} keys and {} outputs",
@@ -294,36 +356,68 @@ fn rules_of_line(line: &str, kind: Kind) -> Result<(Cells, Vec<Rule>), String> {
         if key.is_empty() {
             return Err("empty key".into());
         }
-        // Only the output of a [romaji] rule may list alternatives (a|b).
-        let output = match cells.outputs.as_slice() {
-            [one] => unescape(one, !is_final)?,
-            many => unescape(&many[item], !is_final)?,
+        // This key's item of a column (`None`: the line has no such column).
+        let column = |items: &[String], bar: bool| -> Result<Option<Vec<String>>, String> {
+            match items {
+                [] => Ok(None),
+                [one] => unescape(one, bar).map(Some),
+                many => unescape(&many[item], bar).map(Some),
+            }
         };
-        if output.iter().any(String::is_empty) {
+        let one = |items: &[String]| -> Result<String, String> {
+            Ok(column(items, false)?.map_or_else(String::new, |mut text| text.remove(0)))
+        };
+        let text = one(&cells.confirmed)?;
+        // One for each of several keys may be empty: that key has no confirmed text.
+        if confirmed_line && text.is_empty() && !(count > 1 && cells.confirmed.len() == count) {
+            return Err("empty confirmed text".into());
+        }
+        let reading = Some(one(&cells.readings)?).filter(|reading| !reading.is_empty());
+        if text.is_empty() && reading.is_some() {
+            return Err("a reading without confirmed text".into());
+        }
+        let confirmed = (!text.is_empty()).then_some(Confirmed { text, reading });
+        // Only the output of a [romaji] rule without confirmed text may list alternatives (a|b).
+        let output = column(&cells.outputs, !is_final && !confirmed_line)?.unwrap_or_default();
+        if confirmed.is_none() && output.iter().any(String::is_empty) {
             return Err("empty output".into());
         }
-        let pending = match cells.pendings.as_slice() {
-            [] => None,
-            [one] => Some(one),
-            many => Some(&many[item]),
-        };
         // One for each of several keys may be empty: that key keeps nothing (`BB,CC,SA  っ,っ,さ  B,C,\0`).
         let each = count > 1 && cells.pendings.len() == count;
-        let pending = match pending {
-            Some(text) => match unescape(text, false)?.remove(0) {
-                text if text.is_empty() && each => None,
+        let pending = match column(&cells.pendings, false)? {
+            Some(mut text) => match text.remove(0) {
+                text if text.is_empty() && (each || confirmed_line) => None,
                 text if text.is_empty() => return Err("empty input to keep".into()),
                 text => Some(text),
             },
             None => None,
         };
-        rules.push(Rule { key, output, pending, options: options.clone() });
+        // Checked here to name the line (`config::apply_romaji` checks the other rules).
+        let romaji = |text: &str| text.chars().all(|c| c.is_ascii_alphabetic() || c == '-' || c == '\'');
+        if confirmed.is_some()
+            && pending.as_deref().is_some_and(|pending| {
+                !romaji(pending) || pending.len() >= normalize_key(&key).len()
+            })
+        {
+            return Err("the input to keep is romaji shorter than the key; an empty column is written \\0".into());
+        }
+        rules.push(Rule { key, confirmed, output, pending, options: options.clone() });
     }
     Ok((cells, rules))
 }
 
-// The Lua value of one [romaji] rule: a plain output, `{output, kept}`, `{text = ...}` or `{alternatives = ...}`.
+// The Lua value of one [romaji] rule: a plain output, `{output, kept}`, `{text = ...}`,
+// `{alternatives = ...}` or `{confirmed = ...}`.
 fn rule_value(rule: &Rule) -> Result<String, String> {
+    if let Some(confirmed) = &rule.confirmed {
+        let mut parts = vec![format!("confirmed = {}", lua_string(&confirmed.text))];
+        let output = rule.output.first().filter(|output| !output.is_empty());
+        parts.extend(confirmed.reading.as_deref().map(|text| format!("reading = {}", lua_string(text))));
+        parts.extend(output.map(|text| format!("output = {}", lua_string(text))));
+        // The input to keep is typed text: `B` is `b`, like the keys of the file.
+        parts.extend(rule.pending.as_deref().map(|text| format!("pending = {}", lua_string(&text.to_ascii_lowercase()))));
+        return Ok(format!("{{{}}}", parts.join(", ")));
+    }
     let mut fields: Vec<(&str, String)> = Vec::new();
     let mut convert = None;
     for option in &rule.options {
@@ -403,12 +497,13 @@ fn list(items: impl Iterator<Item = String>) -> String {
 
 // Splits a line into fields at whitespace, except next to a comma (`KA, KI` is one field). A field that
 // starts with `#` begins a comment that runs to the end of the line (returned as written).
-// Escapes are kept as written.
-fn split_fields(line: &str) -> (Vec<String>, String) {
+// Escapes are kept as written. The last value: two TABs or more are between two of the fields.
+fn split_fields(line: &str) -> (Vec<String>, String, bool) {
     let chars: Vec<char> = line.chars().collect();
     let mut fields = Vec::new();
     let mut field = String::new();
     let mut comment = String::new();
+    let mut gap = false;
     let mut ends_with_comma = false;
     let mut at = 0;
     while at < chars.len() {
@@ -425,6 +520,8 @@ fn split_fields(line: &str) -> (Vec<String>, String) {
                 let next = chars[at..].iter().find(|c| !c.is_whitespace());
                 if !field.is_empty() && !ends_with_comma && next != Some(&',') {
                     fields.push(std::mem::take(&mut field));
+                    let space = chars[at - 1..].iter().take_while(|c| c.is_whitespace());
+                    gap |= space.filter(|c| **c == '\t').count() > 1 && next.is_some_and(|c| *c != '#');
                 }
             }
             '#' if field.is_empty() => {
@@ -440,25 +537,38 @@ fn split_fields(line: &str) -> (Vec<String>, String) {
     if !field.is_empty() {
         fields.push(field);
     }
-    (fields, comment)
+    (fields, comment, gap)
+}
+
+// The columns of a line: the key and the output, then what comes before the options.
+fn columns_of(fields: &[String]) -> usize {
+    fields.len().min(2) + fields.iter().skip(2).take_while(|field| !field.starts_with('@')).count()
 }
 
 /// The cells of a rule line as written: `fields` are those of `split_fields`.
 fn cells_of_fields(fields: &[String], comment: String) -> Cells {
-    let items = |field: Option<&String>| field.map_or_else(Vec::new, |field| split_items(field));
-    let pending_at = fields.get(2).filter(|field| !field.starts_with('@'));
+    let items = |index: Option<usize>| index.and_then(|at| fields.get(at)).map_or_else(Vec::new, |field| split_items(field));
+    let columns = columns_of(fields);
+    // Key, output, input to keep; with confirmed text: key, confirmed, (reading), output, input to keep.
+    let [confirmed, reading, output, pending] = match columns {
+        4 => [Some(1), None, Some(2), Some(3)],
+        5 => [Some(1), Some(2), Some(3), Some(4)],
+        _ => [None, None, Some(1), (columns > 2).then_some(2)],
+    };
     Cells {
-        keys: items(fields.first()),
-        outputs: items(fields.get(1)),
-        pendings: items(pending_at),
-        options: fields.iter().skip(if pending_at.is_some() { 3 } else { 2 }).cloned().collect(),
+        keys: items(Some(0)),
+        confirmed: items(confirmed),
+        readings: items(reading),
+        outputs: items(output),
+        pendings: items(pending),
+        options: fields.iter().skip(columns).cloned().collect(),
         comment,
     }
 }
 
 /// The cells of a rule line (one that `parse` accepted), as written.
 pub fn cells_of(line: &str) -> Cells {
-    let (fields, comment) = split_fields(line);
+    let (fields, comment, _) = split_fields(line);
     cells_of_fields(&fields, comment)
 }
 
@@ -865,7 +975,7 @@ mod tests {
             ("[symbols]\n", "t.tsv:1: [symbols] and [brackets] are in symbols.tsv"),
             ("ka\tか\t@color=red\n", "t.tsv:1: unknown option @color"),
             ("ka\tか|き\t@fixed\n", "t.tsv:1: an output with alternatives"),
-            ("ka\tか\tk\tx\n", "t.tsv:1: unexpected x"),
+            ("ka\tか\tk\tx\ty\tz\n", "t.tsv:1: a line has at most five columns"),
             ("ka\tか\t@fixed k\n", "t.tsv:1: unexpected k"),
             ("a|b\tあ\n", "t.tsv:1: | is only for alternatives"),
             ("[final]\nn\tん\n", "t.tsv:1: [final] is in final.tsv"),
@@ -873,6 +983,82 @@ mod tests {
             let error = to_lua(source, "t.tsv").unwrap_err();
             assert!(error.starts_with(expected), "{source:?}: {error}");
         }
+    }
+
+    fn confirmed(text: &str, reading: Option<&str>, output: &str, pending: &str) -> RomajiRule {
+        RomajiRule::Confirmed {
+            confirmed: config::TextOutput::confirmed(text.into(), reading.map(str::to_owned)),
+            output: output.into(),
+            pending: Chord::tokens_from_str(pending),
+        }
+    }
+
+    #[test]
+    fn four_and_five_columns_write_confirmed_text() {
+        let settings = load(
+            "CN\t感\t\\0\t\\0\nCM\t動\tうご\t\\0\tk\nCC\t公\tこう\tえん\t\\0\nCS\t公\tこう\tえん\tS\nxa 感動 \\0 した \\0 # spaces\nxb\t公\t\\0\tえん\ts\n",
+        )
+        .unwrap();
+        assert_eq!(settings.romaji_rule("cn"), Some(&confirmed("感", None, "", "")));
+        assert_eq!(settings.romaji_rule("cm"), Some(&confirmed("動", Some("うご"), "", "k")));
+        assert_eq!(settings.romaji_rule("cc"), Some(&confirmed("公", Some("こう"), "えん", "")));
+        assert_eq!(settings.romaji_rule("cs"), Some(&confirmed("公", Some("こう"), "えん", "s")));
+        assert_eq!(settings.romaji_rule("xa"), Some(&confirmed("感動", None, "した", "")));
+        assert_eq!(settings.romaji_rule("xb"), Some(&confirmed("公", None, "えん", "s")));
+        // Each column goes with the keys item by item; `\0` gives a key no confirmed text.
+        let settings = load("ya,yb,yc\t感,動,\\0\t\\0,\\0,か\t\\0,\\0,k\n").unwrap();
+        assert_eq!(settings.romaji_rule("ya"), Some(&confirmed("感", None, "", "")));
+        assert_eq!(settings.romaji_rule("yb"), Some(&confirmed("動", None, "", "")));
+        assert_eq!(settings.romaji_rule("yc"), Some(&RomajiRule::Carry { output: "か".into(), pending: Chord::tokens_from_str("k") }));
+    }
+
+    #[test]
+    fn confirmed_text_is_the_text_of_insert() {
+        let text = |text: &str, reading: Option<&str>| config::TextOutput::confirmed(text.into(), reading.map(str::to_owned));
+        // Kanji alone without a reading: `insert("感動")`.
+        assert_eq!(text("感動", None), config::TextOutput::from("感動"));
+        // With a reading, or with kana and symbols, it stays as written and may join its neighbours.
+        for output in [text("公", Some("こう")), text("動き", None), text("ください", None), text("→", None)] {
+            assert!(!output.convert && output.split && output.merge, "{output:?}");
+        }
+    }
+
+    #[test]
+    fn columns_left_empty_with_tabs_are_mistakes() {
+        let empty = "t.tsv:2: an empty column is written \\0";
+        for (line, expected) in [
+            ("CN\t感\t\t", empty),
+            ("CN\t感\tかん\t\t", empty),
+            ("CM\t動\tうご\t\tk", empty),
+            ("CC\t公\tこう\tえん\t", empty),
+            ("CC\t\t公\tえん\t\\0", empty),
+            // An editor took the TABs at the end away.
+            ("CC\t公\tこう\tえん", "t.tsv:2: the input to keep is romaji shorter than the key"),
+            ("CS\t公\tこう\tえん\tsu", "t.tsv:2: the input to keep is romaji shorter than the key"),
+            ("CC\t公\tえん\t\\0\t@fixed", "t.tsv:2: a line with confirmed text takes no options"),
+            ("CC\t\\0\tえん\t\\0", "t.tsv:2: empty confirmed text"),
+            ("CC,CD\t公\tえん\ts\t\\0\t\\0", "t.tsv:2: a line has at most five columns"),
+            ("CC,CD\t公,\\0\tこう\tえ,え\t\\0", "t.tsv:2: a reading without confirmed text"),
+            ("CC\t公\tえん|かい\t\\0", "t.tsv:2: | is only for alternatives"),
+        ] {
+            let error = to_lua(&format!("# table\n{line}\n"), "t.tsv").unwrap_err();
+            assert!(error.starts_with(expected), "{line:?}: {error}");
+        }
+        // `CN<TAB>感<TAB>かん` is a line of three columns, which the loader refuses.
+        assert!(load("CN\t感\tかん\n").is_err());
+    }
+
+    #[test]
+    fn lines_of_two_and_three_columns_may_line_up_with_tabs() {
+        let settings = load("ka\t\t\tか\nbb\t\tっ\t\tb # x\nl>d\t\tない\t\t@fixed\nsa\tさ\t\nsi\tし\t\t# y\nCN\t感\n").unwrap();
+        assert_eq!(settings.romaji_rule("ka"), Some(&RomajiRule::Output("か".into())));
+        assert_eq!(settings.romaji_rule("bb"), Some(&RomajiRule::Carry { output: "っ".into(), pending: Chord::tokens_from_str("b") }));
+        assert_eq!(settings.romaji_rule("sa"), Some(&RomajiRule::Output("さ".into())));
+        assert_eq!(settings.romaji_rule("cn"), Some(&RomajiRule::Output("感".into())));
+        // Five columns have no room for an empty one: TABs there only line them up.
+        assert!(load("CS\t\t公\t\tこう\t\tえん\ts\n").is_ok());
+        // The end-of-input rules are as they were.
+        assert!(final_to_lua("n\tん\t\t\n", "f.tsv").is_ok());
     }
 
     #[test]
@@ -937,8 +1123,10 @@ mod tests {
         assert_eq!(rules[0].to_text(), "l>d\tない\t@fixed");
         // What the tool writes reads back as the same rule.
         for rule in [
-            Rule { key: "ka".into(), output: vec!["# ( ) | , \\ x".into()], pending: None, options: vec![] },
-            Rule { key: "ka".into(), output: vec!["a".into(), "b".into()], pending: None, options: vec![] },
+            Rule { key: "ka".into(), confirmed: None, output: vec!["# ( ) | , \\ x".into()], pending: None, options: vec![] },
+            Rule { key: "ka".into(), confirmed: None, output: vec!["a".into(), "b".into()], pending: None, options: vec![] },
+            Rule { key: "cn".into(), confirmed: Some(Confirmed { text: "感".into(), reading: None }), output: vec![String::new()], pending: None, options: vec![] },
+            Rule { key: "cs".into(), confirmed: Some(Confirmed { text: "公".into(), reading: Some("こう".into()) }), output: vec!["えん".into()], pending: Some("s".into()), options: vec![] },
         ] {
             let again = parse(&rule.to_text(), "t.tsv").unwrap();
             let Line::Rules { rules, .. } = &again.lines[0] else { panic!() };

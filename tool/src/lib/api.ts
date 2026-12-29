@@ -53,6 +53,10 @@ export type LineText = {
   kind: 'blank' | 'comment' | 'heading' | 'setting' | 'rules';
   text: string;
   keys: string[];
+  /** 確定文字（4・5 列の行）。キーごとに 1 つ（空はなし）。以前の版が残した編集には無い */
+  confirmed?: string[];
+  /** 確定文字の読み。キーごとに 1 つ（空は指定なし） */
+  readings?: string[];
   /** キーごとに 1 つ（ファイルが全部に同じ 1 つとしているときは、読むときにキーごとにする） */
   outputs: string[];
   /** キーごとに 1 つ（空は「次の入力なし」）。書くとき、全部同じなら 1 つにまとめる */

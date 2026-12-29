@@ -19,6 +19,8 @@ import {
 const line = (key: number, keys: string[], outputs: string[], pendings = keys.map(() => '')): GridLine => ({
   key,
   keys,
+  confirmed: keys.map(() => ''),
+  readings: keys.map(() => ''),
   outputs,
   pendings,
 });
@@ -31,6 +33,16 @@ describe('セルの並び', () => {
       ['2:keys:0', '2:keys:1'],
       ['2:outputs:0', '2:outputs:1'],
       ['2:pendings:0', '2:pendings:1'],
+    ]);
+  });
+
+  it('確定文字を開いた行は、キー・確定文字・読み・出力の段', () => {
+    expect(ids(rowsOf(line(1, ['CN'], ['']), false, false, true))).toEqual([['1:keys:0'], ['1:confirmed:0'], ['1:readings:0'], ['1:outputs:0']]);
+    expect(ids(rowsOf(line(1, ['CN'], ['']), false, true, true))).toEqual([
+      ['1:keys:0', '1:addItem:0'],
+      ['1:confirmed:0'],
+      ['1:readings:0'],
+      ['1:outputs:0', '1:addPending:0'],
     ]);
   });
 
@@ -69,8 +81,10 @@ describe('セルの並び', () => {
       [addRuleRef(7)],
       [ADD_GROUP],
     ];
-    // 行末の右が「項目を足す」、その下が「次の入力を足す」
+    // 行末の右が「項目を足す」「確定文字を足す」、その下が「次の入力を足す」
     expect(cellId(move(rows, rows[1][1], 'right'))).toBe('1:addItem:0');
+    expect(cellId(move(rows, rows[1][2], 'right'))).toBe('1:addConfirmed:0');
+    expect(cellId(move(rows, rows[1][3], 'down'))).toBe('1:addPending:0');
     expect(cellId(move(rows, rows[1][2], 'down'))).toBe('1:addPending:0');
     expect(cellId(move(rows, rows[2][2], 'left'))).toBe('1:outputs:1');
     expect(cellId(move(rows, rows[2][2], 'up'))).toBe('1:addItem:0');
@@ -99,6 +113,7 @@ describe('項目', () => {
     const l = line(1, ['KA'], ['か'], ['k']);
     addItem(l);
     expect([l.keys, l.outputs, l.pendings]).toEqual([['KA', ''], ['か', ''], ['k', '']]);
+    expect([l.confirmed, l.readings]).toEqual([['', ''], ['', '']]);
     removeItem(l, 0);
     expect([l.keys, l.outputs, l.pendings]).toEqual([[''], [''], ['']]);
     removeItem(l, 0);

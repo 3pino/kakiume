@@ -207,12 +207,19 @@ impl KakiumeContext {
     }
 
     fn write_rule(&mut self, rule: RomajiRule, commit: &mut String) -> bool {
-        let text = match rule {
-            RomajiRule::Text(text) => text,
-            RomajiRule::Output(text) => text.into(),
+        let (text, after) = match rule {
+            RomajiRule::Text(text) => (text, String::new()),
+            RomajiRule::Output(text) => (text.into(), String::new()),
+            // A key string keeps no input (`apply_romaji`).
+            RomajiRule::Confirmed {
+                confirmed, output, ..
+            } => (confirmed, output),
             _ => return false,
         };
         self.append_output(&KeyOutput::Text(text), commit);
+        if !after.is_empty() {
+            self.append_output(&KeyOutput::Text(after.into()), commit);
+        }
         true
     }
 

@@ -414,6 +414,23 @@ impl From<&str> for TextOutput {
     }
 }
 
+impl TextOutput {
+    /// The confirmed text of a romaji rule, written as `insert` writes it. Without a reading, kanji
+    /// are `insert("感")`: they stay, and their reading is found from the kana around them. Kana and
+    /// symbols stay as written too, so text with them is `insert{text = .., restruct = true}`, and
+    /// with a reading it is that with `reading`.
+    pub(crate) fn confirmed(text: String, reading: Option<String>) -> Self {
+        if reading.is_none() && text.chars().all(crate::kanji::is_kanji) {
+            return text.into();
+        }
+        Self {
+            convert: false,
+            reading,
+            ..text.into()
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyOutput {
     Text(TextOutput),
@@ -435,6 +452,12 @@ pub enum RomajiRule {
     Text(TextOutput),
     Output(String),
     Carry { output: String, pending: Vec<Chord> },
+    /// Confirmed text, then text to convert (empty for none) and the input to keep (empty for none).
+    Confirmed {
+        confirmed: TextOutput,
+        output: String,
+        pending: Vec<Chord>,
+    },
     Final(String), // Only at the end of the input, when committing (the `final` table).
 }
 
@@ -2087,6 +2110,10 @@ pub(crate) fn parse_rule(value: Value, name: &str, key: &str) -> Result<RomajiRu
             if !matches!(macro_name, Value::Nil) {
                 return Err("macro is unsupported".into());
             }
+            let confirmed = table.raw_get::<Value>("confirmed").map_err(|e| e.to_string())?;
+            if !matches!(confirmed, Value::Nil) {
+                return parse_confirmed(&table, confirmed, name, key);
+            }
             let text = table.raw_get::<Value>("text").map_err(|e| e.to_string())?;
             if !matches!(text, Value::Nil) {
                 for field in table.clone().pairs::<Value, Value>() {
@@ -2170,20 +2197,55 @@ pub(crate) fn parse_rule(value: Value, name: &str, key: &str) -> Result<RomajiRu
                 name,
                 key,
             )?;
-            if pending.len() >= key.len()
-                || !pending
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b == b'-' || b == b'\'')
-            {
-                return Err(format!("{name}: invalid pending input for {key:?}: use a shorter lowercase romaji string"));
-            }
             Ok(RomajiRule::Carry {
                 output,
-                pending: Chord::tokens_from_str(&pending),
+                pending: kept_input(&pending, name, key)?,
             })
         }
         _ => Err(format!("{name}: invalid romaji value for {key:?}")),
     }
+}
+
+// The input a rule keeps. It is shorter than the key, so that reading it again comes to an end.
+fn kept_input(pending: &str, name: &str, key: &str) -> Result<Vec<Chord>, String> {
+    if pending.len() >= key.len()
+        || !pending
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b == b'-' || b == b'\'')
+    {
+        return Err(format!("{name}: invalid pending input for {key:?}: use a shorter lowercase romaji string"));
+    }
+    Ok(Chord::tokens_from_str(pending))
+}
+
+// `{confirmed = "公", reading = "こう", output = "えん", pending = "s"}`; all but `confirmed` may be left out.
+fn parse_confirmed(
+    table: &Table,
+    confirmed: Value,
+    name: &str,
+    key: &str,
+) -> Result<RomajiRule, String> {
+    for field in table.clone().pairs::<Value, Value>() {
+        let (field, _) = field.map_err(|e| e.to_string())?;
+        if !matches!(field, Value::String(ref s) if s.to_str().is_ok_and(|s| matches!(s.as_ref(), "confirmed" | "reading" | "output" | "pending")))
+        {
+            return Err(format!("{name}: invalid confirmed rule for {key:?}"));
+        }
+    }
+    let optional = |field: &str| -> Result<Option<String>, String> {
+        match table.raw_get::<Value>(field).map_err(|e| e.to_string())? {
+            Value::Nil => Ok(None),
+            value => rule_string(value, name, key).map(Some),
+        }
+    };
+    Ok(RomajiRule::Confirmed {
+        confirmed: TextOutput::confirmed(rule_string(confirmed, name, key)?, optional("reading")?),
+        output: optional("output")?.unwrap_or_default(),
+        pending: optional("pending")?
+            .map(|pending| kept_input(&pending, name, key))
+            .transpose()?
+            .unwrap_or_default(),
+    })
 }
 
 pub(crate) fn apply_romaji(result: &mut Settings, root: &Table, name: &str) -> Result<(), String> {
@@ -2204,7 +2266,12 @@ pub(crate) fn apply_romaji(result: &mut Settings, root: &Table, name: &str) -> R
         let tokens = parse_rule_key(&key).map_err(|error| format!("{name}: {error}"))?;
         let has_chord = tokens.iter().any(|c| !c.is_single());
         let rule = parse_rule(value, name, &key)?;
-        if has_chord && !matches!(rule, RomajiRule::Output(_) | RomajiRule::Text(_)) {
+        let keeps_nothing = match &rule {
+            RomajiRule::Output(_) | RomajiRule::Text(_) => true,
+            RomajiRule::Confirmed { pending, .. } => pending.is_empty(),
+            _ => false,
+        };
+        if has_chord && !keeps_nothing {
             return Err(format!(
                 "{name}: chords require a string or text rule for {key:?}"
             ));

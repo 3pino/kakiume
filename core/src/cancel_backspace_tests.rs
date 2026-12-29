@@ -125,6 +125,7 @@ fn deletion_after_cancel_preserves_fixed_attributes_and_removes_or_atomically() 
             reading: None,
             alternatives: vec![],
             romaji: None,
+            closed: false,
         },
         InputRun {
             text: "ない".into(),
@@ -134,6 +135,7 @@ fn deletion_after_cancel_preserves_fixed_attributes_and_removes_or_atomically() 
             reading: Some("ない".into()),
             alternatives: vec![],
             romaji: None,
+            closed: false,
         },
         InputRun {
             text: "かえり".into(),
@@ -143,6 +145,7 @@ fn deletion_after_cancel_preserves_fixed_attributes_and_removes_or_atomically() 
             reading: None,
             alternatives: vec!["かえり".into(), "かえ".into()],
             romaji: None,
+            closed: false,
         },
     ]);
     command(&mut ctx, b' ' as u32, 0);
