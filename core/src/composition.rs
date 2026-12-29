@@ -993,6 +993,9 @@ impl KakiumeContext {
         }) {
             self.pending_conversion = None;
         }
+        if self.pending_conversion.is_none() {
+            self.neural.stop_waiting("abandoned", &self.settings);
+        }
         let task = if !self.ime_enabled || !self.settings.has_dictionary() {
             None
         } else if self.in_conversion() {
@@ -1069,63 +1072,18 @@ impl KakiumeContext {
         last_error(&self.neural.error);
         let before = self.output(false, String::new());
         match reply {
-            neural::Reply::Live(runs) if !self.in_conversion() => {
-                let input = InputText(runs.iter().flat_map(|part| part.input.0.clone()).collect());
+            neural::Reply::Live { input, runs } if !self.in_conversion() => {
                 if input != self.live_input().0 {
+                    // `sync_neural` asks again for what is typed now.
+                    self.neural.rejected(&self.settings);
+                    self.sync_neural();
                     return None;
                 }
-                let dict = self.settings.wait_dictionary();
-                let mut segments = Vec::new();
-                for part in runs {
-                    let Some(path) = part.path else {
-                        segments.push(source_segment(part.input, dict));
-                        continue;
-                    };
-                    let prepared = restructure::Prepared::new(&part.input, dict);
-                    let mut clauses: Vec<(usize, usize, String)> = Vec::new();
-                    for piece in path.pieces {
-                        // No clause ends inside fixed text or text inserted with split = false.
-                        if (!piece.boundary_before || !prepared.boundary(piece.start))
-                            && !clauses.is_empty()
-                        {
-                            let clause = clauses.last_mut().unwrap();
-                            clause.1 = piece.end;
-                            clause.2.push_str(&piece.text);
-                        } else {
-                            clauses.push((piece.start, piece.end, piece.text));
-                        }
-                    }
-                    for (start, end, text) in clauses {
-                        let source = prepared
-                            .slice(start, end)
-                            .expect("dictionary path respects protected reading boundaries");
-                        let mut segment = source_segment(source, dict);
-                        segment.candidates = vec![text];
-                        segments.push(segment);
-                    }
-                }
-                for segment in segments.iter_mut().filter(|segment| !segment.fixed) {
-                    if let Some(surface) = self.mode_preferred(&segment.reading) {
-                        segment.candidates = vec![surface];
-                    }
-                }
-                let converting = self.pending_conversion.as_ref() == Some(&input);
-                let script = self
-                    .pending_script
-                    .take()
-                    .filter(|(wanted, _)| converting && *wanted == input)
-                    .map(|(_, command)| command);
-                self.live_preview = Some(LivePreview { input, segments });
-                if converting {
-                    self.pending_conversion = None;
-                    self.execute_command(Command::Convert, &mut String::new());
-                    if let Some(command) = script.filter(|_| self.in_conversion()) {
-                        self.apply_to_all_segments(command);
-                    }
-                    self.sync_neural();
-                }
+                self.neural.applied();
+                self.apply_live(input, runs);
             }
             neural::Reply::Focus(candidates) if self.in_conversion() => {
+                self.neural.applied();
                 let segment = &mut self.segments[self.focused_segment];
                 if !segment.fixed && !segment.manual && !segment.ranked && !candidates.is_empty() {
                     // The model decided the head of a clause that had no live choice
@@ -1151,6 +1109,61 @@ impl KakiumeContext {
             || output.focus_start != before.focus_start
             || output.focus_len != before.focus_len)
             .then_some(output)
+    }
+
+    // Shows the answer for `input` as the live preview, and converts it if that was asked.
+    fn apply_live(&mut self, input: InputText, runs: Vec<neural::LiveRun>) {
+        let dict = self.settings.wait_dictionary();
+        let mut segments = Vec::new();
+        for part in runs {
+            let Some(path) = part.path else {
+                segments.push(source_segment(part.input, dict));
+                continue;
+            };
+            let prepared = restructure::Prepared::new(&part.input, dict);
+            let mut clauses: Vec<(usize, usize, String)> = Vec::new();
+            for piece in path.pieces {
+                // No clause ends inside fixed text or text inserted with split = false.
+                if (!piece.boundary_before || !prepared.boundary(piece.start))
+                    && !clauses.is_empty()
+                {
+                    let clause = clauses.last_mut().unwrap();
+                    clause.1 = piece.end;
+                    clause.2.push_str(&piece.text);
+                } else {
+                    clauses.push((piece.start, piece.end, piece.text));
+                }
+            }
+            for (start, end, text) in clauses {
+                let source = prepared
+                    .slice(start, end)
+                    .expect("dictionary path respects protected reading boundaries");
+                let mut segment = source_segment(source, dict);
+                segment.candidates = vec![text];
+                segments.push(segment);
+            }
+        }
+        for segment in segments.iter_mut().filter(|segment| !segment.fixed) {
+            if let Some(surface) = self.mode_preferred(&segment.reading) {
+                segment.candidates = vec![surface];
+            }
+        }
+        let converting = self.pending_conversion.as_ref() == Some(&input);
+        let script = self
+            .pending_script
+            .take()
+            .filter(|(wanted, _)| converting && *wanted == input)
+            .map(|(_, command)| command);
+        self.live_preview = Some(LivePreview { input, segments });
+        if converting {
+            self.neural.stop_waiting("answered", &self.settings);
+            self.pending_conversion = None;
+            self.execute_command(Command::Convert, &mut String::new());
+            if let Some(command) = script.filter(|_| self.in_conversion()) {
+                self.apply_to_all_segments(command);
+            }
+            self.sync_neural();
+        }
     }
 
     fn composition_has_japanese(&self, extra_reading: Option<&str>) -> bool {
@@ -1676,8 +1689,18 @@ impl KakiumeContext {
                 if !ready && self.settings.has_dictionary() {
                     // Finalize the incomplete tail, then await this exact revision
                     // asynchronously. Never block TSF or construct fallback clauses.
+                    let again = self.pending_conversion.as_ref() == Some(&input);
                     self.kana = input.clone();
                     self.raw.clear();
+                    // Asked again with no answer yet (the model still loading, slow or stuck):
+                    // the dictionary converts now, so the text is not left unconverted.
+                    if again && self.settings.dictionary_ready() {
+                        self.neural.stop_waiting("dictionary", &self.settings);
+                        let runs = neural::dictionary_runs(&self.settings, input.clone());
+                        self.apply_live(input, runs);
+                        return true;
+                    }
+                    self.neural.wait(&self.settings, input.text().chars().count());
                     self.pending_conversion = Some(input);
                     self.pending_script = None;
                     self.sync_neural();

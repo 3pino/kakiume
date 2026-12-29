@@ -15,19 +15,49 @@ use std::num::NonZeroU32;
 const CONTEXT: usize = 512;
 static BACKEND: OnceLock<Result<LlamaBackend, String>> = OnceLock::new();
 
-pub(super) fn run(settings: Arc<Settings>, receiver: mpsc::Receiver<Weak<Mutex<Mailbox>>>) {
+// The model could not be used: `class` is for the log, which takes no error messages.
+fn give_up(
+    settings: &Settings,
+    receiver: mpsc::Receiver<Weak<Mutex<Mailbox>>>,
+    status: &Mutex<Status>,
+    class: &'static str,
+    error: String,
+) {
+    lock(status).model = class;
+    diag::conversion(diag::Level::Error, &format!("model {class} v={VERSION}"));
+    run_queue(settings, receiver, Box::new(Unavailable(error)), status);
+}
+
+pub(super) fn run(
+    settings: Arc<Settings>,
+    receiver: mpsc::Receiver<Weak<Mutex<Mailbox>>>,
+    status: &Mutex<Status>,
+) {
     if settings.conversion.backend == Backend::Dictionary {
-        run_queue(&settings, receiver, Box::new(Unavailable(String::new())));
+        lock(status).model = "off";
+        run_queue(
+            &settings,
+            receiver,
+            Box::new(Unavailable(String::new())),
+            status,
+        );
         return;
     }
-    let loaded = (|| {
+    lock(status).model = "loading";
+    diag::conversion(diag::Level::Info, &format!("model loading v={VERSION}"));
+    let started = Instant::now();
+    let load = || -> Result<_, (&'static str, String)> {
         let path = &crate::layout::current_model(&settings.conversion.model);
         if !path.is_file() {
-            return Err(format!(
-                "zenz model not found: {}; using dictionary conversion",
-                path.display()
+            return Err((
+                "unavailable:not_found",
+                format!(
+                    "zenz model not found: {}; using dictionary conversion",
+                    path.display()
+                ),
             ));
         }
+        let failed = |error: String| ("unavailable:load_failed", error);
         let backend = BACKEND
             .get_or_init(|| {
                 let mut backend = LlamaBackend::init().map_err(|error| error.to_string())?;
@@ -35,10 +65,11 @@ pub(super) fn run(settings: Arc<Settings>, receiver: mpsc::Receiver<Weak<Mutex<M
                 Ok(backend)
             })
             .as_ref()
-            .map_err(Clone::clone)?;
+            .map_err(|error| failed(error.clone()))?;
         let params = LlamaModelParams::default().with_n_gpu_layers(settings.conversion.gpu_layers);
         let mut params = Box::pin(params);
-        let metadata = GgufContext::from_file(path).ok_or("invalid zenz GGUF metadata")?;
+        let metadata = GgufContext::from_file(path)
+            .ok_or_else(|| failed("invalid zenz GGUF metadata".into()))?;
         let key = metadata.find_key("tokenizer.ggml.pre");
         // azooKey's llama.cpp fork maps this name to the same GPT-2 BPE
         // regex. Upstream does not know the alias. Override only this exact
@@ -56,13 +87,19 @@ pub(super) fn run(settings: Arc<Settings>, receiver: mpsc::Receiver<Weak<Mutex<M
                 .append_kv_override(c"tokenizer.ggml.pre", ParamOverrideValue::Str(alias));
         }
         let model = LlamaModel::load_from_file(backend, path, params.as_ref().get_ref())
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| failed(error.to_string()))?;
         Ok((backend, model))
-    })();
+    };
+    let loaded = catch_unwind(AssertUnwindSafe(load)).unwrap_or_else(|_| {
+        Err((
+            "unavailable:load_panicked",
+            "zenz model loading panicked; using dictionary conversion".into(),
+        ))
+    });
     let (backend, model) = match loaded {
         Ok(loaded) => loaded,
-        Err(error) => {
-            run_queue(&settings, receiver, Box::new(Unavailable(error)));
+        Err((class, error)) => {
+            give_up(&settings, receiver, status, class, error);
             return;
         }
     };
@@ -73,18 +110,29 @@ pub(super) fn run(settings: Arc<Settings>, receiver: mpsc::Receiver<Weak<Mutex<M
         .with_n_threads(settings.conversion.threads)
         .with_n_threads_batch(settings.conversion.threads);
     match model.new_context(backend, params) {
-        Ok(context) => run_queue(
+        Ok(context) => {
+            lock(status).model = "ready";
+            let ms = started.elapsed().as_millis();
+            diag::conversion(
+                diag::Level::Info,
+                &format!("model ready ms={ms} v={VERSION}"),
+            );
+            run_queue(
+                &settings,
+                receiver,
+                Box::new(Native {
+                    model: &model,
+                    context,
+                }),
+                status,
+            )
+        }
+        Err(error) => give_up(
             &settings,
             receiver,
-            Box::new(Native {
-                model: &model,
-                context,
-            }),
-        ),
-        Err(error) => run_queue(
-            &settings,
-            receiver,
-            Box::new(Unavailable(error.to_string())),
+            status,
+            "unavailable:context_failed",
+            error.to_string(),
         ),
     };
 }

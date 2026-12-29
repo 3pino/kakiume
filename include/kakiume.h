@@ -200,7 +200,7 @@ enum {
     KAKIUME_LOG_WARN = 1,
     KAKIUME_LOG_ERROR = 2
 };
-/* Always-on bounded diagnostic log (~/.3pino-works/kakiume/logs). Never pass typed text,
+/* Always-on bounded diagnostic log (~/.3pino-works/kakiume/app/logs). Never pass typed text,
  * error messages or secrets. */
 void kakiume_diag_log(uint32_t level, const char *message);
 void kakiume_result_destroy(KakiumeResult *result);

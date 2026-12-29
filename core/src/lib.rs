@@ -78,7 +78,7 @@ fn last_error(message: &str) {
         .with(|e| *e.borrow_mut() = CString::new(message.replace('\0', "?")).expect("sanitized"));
 }
 
-/// Appends one line to the bounded per-process diagnostic log (`~/.3pino-works/kakiume/logs`).
+/// Appends one line to the bounded per-process diagnostic log (`~/.3pino-works/kakiume/app/logs`).
 /// Callers must never pass typed text, preedit, commits, error messages, or secrets.
 /// # Safety
 /// `message` is null or a valid NUL-terminated UTF-8 string.

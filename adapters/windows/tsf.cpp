@@ -40,7 +40,7 @@ static volatile LONG g_config_error_reported = 0;
 static void report_config_error();
 
 // Explicit opt-in: KAKIUME_TRACE must be an absolute file path for full raw traces.
-// Always-on logs go to ~/.3pino-works/kakiume/logs via kakiume_diag_log and mask printable
+// Always-on logs go to ~/.3pino-works/kakiume/app/logs via kakiume_diag_log and mask printable
 // character keys so typed prose and passwords are never written to them.
 static HANDLE trace_file() {
     static HANDLE file = [] {

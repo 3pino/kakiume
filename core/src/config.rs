@@ -831,7 +831,16 @@ impl LazyDictionary {
     fn load_now(&self) -> &Result<Option<Dictionary>, String> {
         self.started.store(true, Ordering::Release);
         self.loaded.get_or_init(|| {
+            let started = std::time::Instant::now();
+            crate::diag::conversion(crate::diag::Level::Info, "dictionary loading");
             let res = self.plan.load();
+            let (level, outcome) = match &res {
+                Ok(_) => (crate::diag::Level::Info, "ready"),
+                // No message: it can quote a dictionary line.
+                Err(_) => (crate::diag::Level::Error, "failed"),
+            };
+            let ms = started.elapsed().as_millis();
+            crate::diag::conversion(level, &format!("dictionary {outcome} ms={ms}"));
             let dict = res.as_ref().ok().and_then(Option::as_ref);
             if let Some(store) = &self.learning {
                 let _ = store.refresh();
@@ -859,6 +868,23 @@ impl Settings {
                 .dictionary_loader
                 .as_ref()
                 .is_none_or(|l| l.loaded.get().is_some())
+    }
+
+    /// For the log: whether the dictionary is there.
+    pub(crate) fn dictionary_state(&self) -> &'static str {
+        if self.dictionary.is_some() {
+            return "ready";
+        }
+        let Some(loader) = self.dictionary_loader.as_ref() else {
+            return "none";
+        };
+        match loader.loaded.get() {
+            Some(Ok(Some(_))) => "ready",
+            Some(Ok(None)) => "none",
+            Some(Err(_)) => "failed",
+            None if loader.started.load(Ordering::Acquire) => "loading",
+            None => "not_loaded",
+        }
     }
 
     pub(crate) fn dictionary(&self) -> Option<&Dictionary> {
