@@ -1,11 +1,19 @@
 //! Shared background inference. The queue holds at most one waiting task per
 //! context; replies are revision checked, and no worker touches a UI/core pointer.
-use crate::{config::Settings, input::InputText, kanji, learning, restructure, search};
+use crate::{config::Settings, diag, input::InputText, kanji, learning, restructure, search};
 mod live;
 use std::collections::{HashMap, HashSet};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
-use std::sync::{mpsc, Arc, Mutex, OnceLock, Weak};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Backend {
@@ -111,7 +119,12 @@ pub(crate) struct LiveRun {
 }
 #[derive(Clone, Debug)]
 pub(crate) enum Reply {
-    Live(Vec<LiveRun>),
+    /// `input` is the task's own. The runs are regrouped (`restructure::groups`), which joins
+    /// runs that a deletion had left apart, so put together they need not compare equal to it.
+    Live {
+        input: InputText,
+        runs: Vec<LiveRun>,
+    },
     Focus(Vec<String>),
 }
 #[derive(Default)]
@@ -120,16 +133,67 @@ struct Mailbox {
     queued: bool,
     running: bool,
     request: Option<Task>,
+    requested_at: Option<Instant>,
     result: Option<(Reply, Option<String>)>,
     /// What live conversion decided last, per input group; dropped with the input.
     memos: Vec<Option<live::Memo>>,
     epoch: u64,
+    counts: Counts,
+}
+
+/// What became of the requests for one input, for the log. Counts and times only.
+#[derive(Default)]
+struct Counts {
+    requests: u32,
+    /// Replaced by a newer request before the worker took them.
+    replaced: u32,
+    started: u32,
+    /// Finished after the input had changed: the answer is dropped.
+    outdated: u32,
+    answered: u32,
+    applied: u32,
+    /// Answers for another input than the one being typed.
+    rejected: u32,
+    /// Answered without the model, which gave an error.
+    failed: u32,
+    panicked: u32,
+    max_queued: Duration,
+    max_run: Duration,
+}
+impl std::fmt::Display for Counts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "requests={} replaced={} started={} outdated={} answered={} applied={} rejected={} failed={} panicked={} max_queued_ms={} max_run_ms={}",
+            self.requests,
+            self.replaced,
+            self.started,
+            self.outdated,
+            self.answered,
+            self.applied,
+            self.rejected,
+            self.failed,
+            self.panicked,
+            self.max_queued.as_millis(),
+            self.max_run.as_millis(),
+        )
+    }
+}
+
+/// What a worker is doing, for the log: a slow or stuck one shows as busy for a long time.
+#[derive(Default)]
+struct Status {
+    /// Empty until the worker has started on the model.
+    model: &'static str,
+    busy: Option<Instant>,
 }
 
 pub(crate) struct Client {
     worker: Option<Arc<Worker>>,
     mailbox: Arc<Mutex<Mailbox>>,
     task: Option<Task>,
+    /// When a conversion the user asked for began to wait for its answer.
+    waiting: Option<Instant>,
     pub error: String,
 }
 // Workers (and their loaded models) stay alive while any context exists. A
@@ -154,17 +218,16 @@ impl Default for Client {
             worker: None,
             mailbox: Arc::default(),
             task: None,
+            waiting: None,
             error: String::new(),
         }
     }
 }
 impl Drop for Client {
     fn drop(&mut self) {
+        self.report(None);
         {
-            let mut mailbox = self
-                .mailbox
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
+            let mut mailbox = lock(&self.mailbox);
             mailbox.revision = mailbox.revision.wrapping_add(1);
             mailbox.request = None;
             mailbox.result = None;
@@ -195,13 +258,23 @@ impl Client {
         if same_task(self.task.as_ref(), task.as_ref()) {
             return;
         }
+        if task.is_none() {
+            self.report(Some(settings));
+        }
         self.task = task.clone();
-        let mut mailbox = self.mailbox.lock().expect("mailbox");
+        self.retire_stopped_worker();
+        let mut mailbox = lock(&self.mailbox);
         mailbox.revision = mailbox.revision.wrapping_add(1);
         mailbox.result = None;
         if task.is_none() {
             mailbox.memos.clear();
             mailbox.epoch = mailbox.epoch.wrapping_add(1);
+        } else {
+            if mailbox.request.is_some() {
+                mailbox.counts.replaced += 1;
+            }
+            mailbox.counts.requests += 1;
+            mailbox.requested_at = Some(Instant::now());
         }
         mailbox.request = task;
         if mailbox.request.is_some() && !mailbox.queued {
@@ -220,23 +293,138 @@ impl Client {
             }
         }
     }
+    // A worker ends early only by a failure outside its tasks; its queue takes nothing more.
+    fn retire_stopped_worker(&mut self) {
+        if !self.worker.as_ref().is_some_and(|worker| worker.stopped()) {
+            return;
+        }
+        diag::conversion(
+            diag::Level::Error,
+            &format!("worker stopped unexpectedly {}", self.state(None)),
+        );
+        self.worker = None;
+        let mut mailbox = lock(&self.mailbox);
+        mailbox.queued = false;
+        mailbox.running = false;
+    }
     pub fn poll(&mut self) -> Option<Reply> {
-        let (reply, warning) = self.mailbox.lock().expect("mailbox").result.take()?;
+        let (reply, warning) = lock(&self.mailbox).result.take()?;
         self.error = warning.unwrap_or_default();
         Some(reply)
     }
     pub fn pending(&self) -> bool {
-        let mailbox = self.mailbox.lock().expect("mailbox");
+        let mailbox = lock(&self.mailbox);
         mailbox.request.is_some() || mailbox.running || mailbox.result.is_some()
+    }
+    /// An answer was used.
+    pub fn applied(&mut self) {
+        lock(&self.mailbox).counts.applied += 1;
+    }
+    /// An answer was for another input than the one being typed, and is dropped.
+    pub fn rejected(&mut self, settings: &Settings) {
+        let first = {
+            let mut mailbox = lock(&self.mailbox);
+            mailbox.counts.rejected += 1;
+            mailbox.counts.rejected == 1
+        };
+        if first {
+            diag::conversion(
+                diag::Level::Warn,
+                &format!("answer rejected {}", self.state(Some(settings))),
+            );
+        }
+    }
+    /// The user asked for a conversion that has no answer yet.
+    pub fn wait(&mut self, settings: &Settings, chars: usize) {
+        self.waiting.get_or_insert_with(Instant::now);
+        diag::conversion(
+            diag::Level::Info,
+            &format!(
+                "convert waiting chars={chars} {}",
+                self.state(Some(settings))
+            ),
+        );
+    }
+    /// Ends the wait: `how` is `answered`, `dictionary` (asked again) or `abandoned` (the
+    /// input changed or was cancelled).
+    pub fn stop_waiting(&mut self, how: &str, settings: &Settings) {
+        let Some(since) = self.waiting.take() else {
+            return;
+        };
+        diag::conversion(
+            diag::Level::Info,
+            &format!(
+                "convert {how} wait_ms={} {}",
+                since.elapsed().as_millis(),
+                self.state(Some(settings))
+            ),
+        );
+    }
+    // The version, and the worker, model and dictionary as they are now.
+    fn state(&self, settings: Option<&Settings>) -> String {
+        let (worker, model) = self.worker.as_ref().map_or_else(
+            || ("none".to_owned(), "none"),
+            |worker| {
+                let status = lock(&worker.status);
+                let doing = if worker.stopped() {
+                    "stopped".to_owned()
+                } else {
+                    status.busy.map_or_else(
+                        || "idle".to_owned(),
+                        |since| format!("busy:{}ms", since.elapsed().as_millis()),
+                    )
+                };
+                let model = match status.model {
+                    "" => "starting",
+                    model => model,
+                };
+                (doing, model)
+            },
+        );
+        let mut state = format!("v={VERSION} worker={worker} model={model}");
+        if let Some(settings) = settings {
+            state.push_str(" dictionary=");
+            state.push_str(settings.dictionary_state());
+        }
+        state
+    }
+    // One line for what became of the requests for an input, when it ends.
+    fn report(&mut self, settings: Option<&Settings>) {
+        let (counts, unfinished) = {
+            let mut mailbox = lock(&self.mailbox);
+            if mailbox.counts.requests == 0 {
+                return;
+            }
+            let unfinished = mailbox.request.is_some() || mailbox.running;
+            (std::mem::take(&mut mailbox.counts), unfinished)
+        };
+        let unanswered = self.waiting.take().map(|since| since.elapsed().as_millis());
+        let level = if unanswered.is_some() || counts.rejected > 0 || counts.panicked > 0 {
+            diag::Level::Warn
+        } else {
+            diag::Level::Info
+        };
+        let unanswered =
+            unanswered.map_or_else(String::new, |ms| format!(" convert_unanswered_ms={ms}"));
+        diag::conversion(
+            level,
+            &format!(
+                "input ended {counts} unfinished={unfinished}{unanswered} {}",
+                self.state(settings)
+            ),
+        );
     }
     #[cfg(test)]
     pub fn with_evaluator(settings: Arc<Settings>, evaluator: Box<dyn Evaluator + Send>) -> Self {
         let (sender, receiver) = mpsc::channel();
-        let thread = std::thread::spawn(move || run_queue(&settings, receiver, evaluator));
+        let status = Arc::<Mutex<Status>>::default();
+        let shared = status.clone();
+        let thread = std::thread::spawn(move || run_queue(&settings, receiver, evaluator, &shared));
         let mut client = Self::default();
         client.worker = Some(Arc::new(Worker {
             sender: Some(sender),
             thread: Some(thread),
+            status,
         }));
         client
     }
@@ -245,6 +433,12 @@ impl Client {
 struct Worker {
     sender: Option<mpsc::Sender<Weak<Mutex<Mailbox>>>>,
     thread: Option<JoinHandle<()>>,
+    status: Arc<Mutex<Status>>,
+}
+impl Worker {
+    fn stopped(&self) -> bool {
+        self.thread.as_ref().is_none_or(JoinHandle::is_finished)
+    }
 }
 impl Drop for Worker {
     fn drop(&mut self) {
@@ -259,24 +453,36 @@ fn shared_worker(settings: &Arc<Settings>) -> Arc<Worker> {
     let mut registry = registry();
     // The worker owns a settings clone, so this address cannot be reused while registered.
     let key = Arc::as_ptr(settings) as usize;
-    if let Some(worker) = registry.workers.get(&key) {
+    if let Some(worker) = registry
+        .workers
+        .get(&key)
+        .filter(|worker| !worker.stopped())
+    {
         return worker.clone();
     }
     let (sender, receiver) = mpsc::channel();
     let settings = settings.clone();
+    let status = Arc::<Mutex<Status>>::default();
+    let shared = status.clone();
+    diag::conversion(diag::Level::Info, &format!("worker starting v={VERSION}"));
     let thread = std::thread::spawn(move || {
         #[cfg(feature = "zenz")]
-        native::run(settings, receiver);
+        native::run(settings, receiver, &shared);
         #[cfg(not(feature = "zenz"))]
-        run_queue(
-            &settings,
-            receiver,
-            Box::new(Unavailable("built without the zenz feature".into())),
-        );
+        {
+            lock(&shared).model = "off";
+            run_queue(
+                &settings,
+                receiver,
+                Box::new(Unavailable("built without the zenz feature".into())),
+                &shared,
+            );
+        }
     });
     let worker = Arc::new(Worker {
         sender: Some(sender),
         thread: Some(thread),
+        status,
     });
     registry.workers.insert(key, worker.clone());
     worker
@@ -377,238 +583,315 @@ fn run_queue(
     settings: &Settings,
     receiver: mpsc::Receiver<Weak<Mutex<Mailbox>>>,
     mut evaluator: Box<dyn Evaluator + '_>,
+    status: &Mutex<Status>,
 ) {
     for mailbox in receiver {
         let Some(mailbox) = mailbox.upgrade() else {
             continue;
         };
         let (revision, task, mut memos, epoch) = {
-            let mut state = mailbox.lock().expect("mailbox");
+            let mut state = lock(&mailbox);
             state.queued = false;
             let Some(task) = state.request.take() else {
                 continue;
             };
             state.running = true;
+            let queued = state.requested_at.map_or(Duration::ZERO, |at| at.elapsed());
+            state.counts.started += 1;
+            state.counts.max_queued = state.counts.max_queued.max(queued);
             let memos = std::mem::take(&mut state.memos);
             (state.revision, task, memos, state.epoch)
         };
-        let current = || mailbox.lock().expect("mailbox").revision == revision;
-        let mut warning = None;
-        // Wait for lazy dictionary/history/user-dictionary startup on the worker thread.
-        let dict = settings.wait_dictionary();
-        // One history snapshot per task: draft, guards and repairs agree.
-        let learned = settings.learning.as_ref().map(|store| store.index());
-        let learned = learned.as_deref();
-        let user = settings.user_dictionary.as_ref().map(|store| store.words());
-        let user = user.as_deref();
-        let reply = match task {
-            Task::Live(input) => {
-                let mut left = String::new();
-                let mut runs = Vec::new();
-                for (index, input) in restructure::groups(input).into_iter().enumerate() {
-                    if !current() {
-                        break;
-                    }
-                    let prepared = restructure::Prepared::new(&input, dict);
-                    let path = if input.0.iter().all(|run| {
-                        run.alternatives.is_empty() && (!run.fixed || run.split || run.merge)
-                    }) {
-                        dict.and_then(|dict| {
-                            let lexicon = search::Lexicon {
-                                dict,
-                                learned,
-                                user,
-                                before: None,
-                            };
-                            let mut best = prepared.paths(lexicon, 9, None).into_iter().next()?;
-                            if settings.conversion.backend == Backend::Zenz
-                                && input.0.iter().any(|run| !run.fixed)
-                                && japanese(&kanji::spoken(dict, &prepared.reading, &best.pieces))
-                            {
-                                let options = &settings.conversion;
-                                let window = live::window(
-                                    options,
-                                    &prepared,
-                                    &best,
-                                    memos.get(index).and_then(Option::as_ref),
-                                    &left,
-                                );
-                                let (reading, context, draft, pieces, before) = match &window {
-                                    Some(window) => (
-                                        window.reading.as_str(),
-                                        window.left.as_str(),
-                                        window.text.as_str(),
-                                        &window.pieces,
-                                        window.before.as_str(),
-                                    ),
-                                    None => (
-                                        prepared.reading.as_str(),
-                                        if options.live_window > 0 {
-                                            live::tail(&left, options.live_context)
-                                        } else {
-                                            left.as_str()
-                                        },
-                                        best.text.as_str(),
-                                        &best.pieces,
-                                        "",
-                                    ),
-                                };
-                                // The model reads kana: kanji typed without a reading
-                                // are given to it as the draft reads them.
-                                let spoken = kanji::spoken(dict, reading, pieces);
-                                match evaluate(&mut *evaluator, &spoken, context, "", draft) {
-                                    Ok(evaluation) => {
-                                        let guards = learning::guards(
-                                            learned,
-                                            user.map(|user| (user, dict)),
-                                            reading,
-                                            pieces,
-                                        );
-                                        let constraint = match evaluation
-                                            .correction(&guards, options.margin)
-                                        {
-                                            // What precedes the window is kept as it is.
-                                            Some(prefix) => {
-                                                Some([before.as_bytes(), prefix].concat())
-                                            }
-                                            None if window.as_ref().is_some_and(|w| w.anchored) => {
-                                                Some([before, draft].concat().into_bytes())
-                                            }
-                                            None => None,
-                                        };
-                                        if let Some(fixed) = constraint.and_then(|constraint| {
-                                            prepared
-                                                .paths(lexicon, 2, Some(&constraint))
-                                                .into_iter()
-                                                .next()
-                                        }) {
-                                            best = fixed;
-                                        }
-                                        if memos.len() <= index {
-                                            memos.resize(index + 1, None);
-                                        }
-                                        memos[index] = Some(live::Memo::new(&prepared, &best));
-                                    }
-                                    Err(error) => warning = Some(error),
-                                }
-                            }
-                            Some(best)
-                        })
-                    } else {
-                        None
-                    };
-                    left.push_str(
-                        path.as_ref()
-                            .map_or(prepared.literal(), |path| path.text.as_str()),
-                    );
-                    runs.push(LiveRun { input, path });
+        let current = || lock(&mailbox).revision == revision;
+        let started = Instant::now();
+        lock(status).busy = Some(started);
+        let (reply, warning, panicked) = guarded(task, |task| {
+            answer(settings, &mut *evaluator, task, &mut memos, &current)
+        });
+        lock(status).busy = None;
+        let mut state = lock(&mailbox);
+        state.running = false;
+        if state.epoch == epoch {
+            // A panic may have left the memos half made.
+            state.memos = if panicked { Vec::new() } else { memos };
+            let counts = &mut state.counts;
+            counts.max_run = counts.max_run.max(started.elapsed());
+            counts.failed += u32::from(warning.is_some() && !panicked);
+            counts.panicked += u32::from(panicked);
+        }
+        let outdated = state.revision != revision;
+        if state.epoch == epoch {
+            state.counts.outdated += u32::from(outdated);
+            state.counts.answered += u32::from(!outdated);
+        }
+        if !outdated {
+            state.result = Some((reply, warning));
+        }
+        drop(state);
+        if panicked {
+            // No message: it can quote the text.
+            diag::conversion(
+                diag::Level::Error,
+                &format!("conversion panicked v={VERSION}"),
+            );
+        }
+    }
+}
+
+/// Runs one task. A panic outside the model (dictionary search, regrouping) must not end the
+/// thread: every conversion after it would wait for an answer that never comes. The text is
+/// then left as typed.
+fn guarded(
+    task: Task,
+    run: impl FnOnce(Task) -> (Reply, Option<String>),
+) -> (Reply, Option<String>, bool) {
+    let kept = task.clone();
+    match catch_unwind(AssertUnwindSafe(|| run(task))) {
+        Ok((reply, warning)) => (reply, warning, false),
+        Err(_) => {
+            let reply = match kept {
+                Task::Live(input) => Reply::Live {
+                    runs: restructure::groups(input.clone())
+                        .into_iter()
+                        .map(|input| LiveRun { input, path: None })
+                        .collect(),
+                    input,
+                },
+                Task::Focus { candidates, .. } => Reply::Focus(candidates),
+            };
+            let warning = "conversion failed; the text is left as typed".to_owned();
+            (reply, Some(warning), true)
+        }
+    }
+}
+
+/// The dictionary's own answer for `input`, without the model: for a conversion asked again
+/// while the model has not answered. The dictionary must be loaded.
+pub(crate) fn dictionary_runs(settings: &Settings, input: InputText) -> Vec<LiveRun> {
+    let (reply, _) = answer(
+        settings,
+        &mut Unavailable(String::new()),
+        Task::Live(input),
+        &mut Vec::new(),
+        &|| true,
+    );
+    match reply {
+        Reply::Live { runs, .. } => runs,
+        Reply::Focus(_) => Vec::new(),
+    }
+}
+
+fn answer(
+    settings: &Settings,
+    evaluator: &mut dyn Evaluator,
+    task: Task,
+    memos: &mut Vec<Option<live::Memo>>,
+    current: &dyn Fn() -> bool,
+) -> (Reply, Option<String>) {
+    let mut warning = None;
+    // Wait for lazy dictionary/history/user-dictionary startup on the worker thread.
+    let dict = settings.wait_dictionary();
+    // One history snapshot per task: draft, guards and repairs agree.
+    let learned = settings.learning.as_ref().map(|store| store.index());
+    let learned = learned.as_deref();
+    let user = settings.user_dictionary.as_ref().map(|store| store.words());
+    let user = user.as_deref();
+    let reply = match task {
+        Task::Live(input) => {
+            let mut left = String::new();
+            let mut runs = Vec::new();
+            for (index, input) in restructure::groups(input.clone()).into_iter().enumerate() {
+                if !current() {
+                    break;
                 }
-                Reply::Live(runs)
-            }
-            Task::Focus {
-                reading,
-                source,
-                candidates,
-                before,
-                left,
-                right,
-            } => {
-                // Only the first candidate is decided by the model: it checks the
-                // dictionary's best path and, where it disagrees, repairs it with a
-                // constrained dictionary search. The other candidates keep their
-                // dictionary order, so the cost does not grow with their number.
-                let mut result = candidates.clone();
-                if settings.conversion.backend == Backend::Zenz
-                    && (japanese(&reading) || kanji::has_kanji(&reading))
-                {
-                    if let (Some(dict), Some(first)) = (dict, candidates.first()) {
-                        let prepared = source
-                            .as_ref()
-                            .map(|input| restructure::Prepared::new(input, Some(dict)));
-                        let before = before.as_ref().map(|(r, s)| (r.as_str(), s.as_str()));
+                let prepared = restructure::Prepared::new(&input, dict);
+                let path = if input.0.iter().all(|run| {
+                    run.alternatives.is_empty() && (!run.fixed || run.split || run.merge)
+                }) {
+                    dict.and_then(|dict| {
                         let lexicon = search::Lexicon {
                             dict,
                             learned,
                             user,
-                            before,
+                            before: None,
                         };
-                        let mut draft = first.clone();
-                        for _ in 0..settings.conversion.inference_limit {
-                            if !current() {
-                                break;
-                            }
-                            let spoken = if kanji::has_kanji(&reading) {
-                                search::exact_path(lexicon, &reading, &draft).map_or_else(
-                                    || std::borrow::Cow::from(reading.as_str()),
-                                    |path| kanji::spoken(dict, &reading, &path.pieces),
-                                )
-                            } else {
-                                reading.as_str().into()
+                        let mut best = prepared.paths(lexicon, 9, None).into_iter().next()?;
+                        if settings.conversion.backend == Backend::Zenz
+                            && input.0.iter().any(|run| !run.fixed)
+                            && japanese(&kanji::spoken(dict, &prepared.reading, &best.pieces))
+                        {
+                            let options = &settings.conversion;
+                            let window = live::window(
+                                options,
+                                &prepared,
+                                &best,
+                                memos.get(index).and_then(Option::as_ref),
+                                &left,
+                            );
+                            let (reading, context, draft, pieces, before) = match &window {
+                                Some(window) => (
+                                    window.reading.as_str(),
+                                    window.left.as_str(),
+                                    window.text.as_str(),
+                                    &window.pieces,
+                                    window.before.as_str(),
+                                ),
+                                None => (
+                                    prepared.reading.as_str(),
+                                    if options.live_window > 0 {
+                                        live::tail(&left, options.live_context)
+                                    } else {
+                                        left.as_str()
+                                    },
+                                    best.text.as_str(),
+                                    &best.pieces,
+                                    "",
+                                ),
                             };
-                            let evaluation =
-                                evaluate(&mut *evaluator, &spoken, &left, &right, &draft);
-                            let guards =
-                                focus_guards(learned, user, dict, before, &reading, &draft);
-                            match evaluation
-                                .as_ref()
-                                .map(|e| e.correction(&guards, settings.conversion.margin))
-                            {
-                                Ok(Some(prefix)) => {
-                                    let path = prepared.as_ref().map_or_else(
-                                        || search::with_prefix(lexicon, &reading, prefix),
-                                        |input| {
-                                            input.paths(lexicon, 2, Some(prefix)).into_iter().next()
-                                        },
+                            // The model reads kana: kanji typed without a reading
+                            // are given to it as the draft reads them.
+                            let spoken = kanji::spoken(dict, reading, pieces);
+                            match evaluate(&mut *evaluator, &spoken, context, "", draft) {
+                                Ok(evaluation) => {
+                                    let guards = learning::guards(
+                                        learned,
+                                        user.map(|user| (user, dict)),
+                                        reading,
+                                        pieces,
                                     );
-                                    let Some(path) = path else {
-                                        break;
+                                    let constraint = match evaluation
+                                        .correction(&guards, options.margin)
+                                    {
+                                        // What precedes the window is kept as it is.
+                                        Some(prefix) => Some([before.as_bytes(), prefix].concat()),
+                                        None if window.as_ref().is_some_and(|w| w.anchored) => {
+                                            Some([before, draft].concat().into_bytes())
+                                        }
+                                        None => None,
                                     };
-                                    if path.text == draft {
-                                        break;
+                                    if let Some(fixed) = constraint.and_then(|constraint| {
+                                        prepared
+                                            .paths(lexicon, 2, Some(&constraint))
+                                            .into_iter()
+                                            .next()
+                                    }) {
+                                        best = fixed;
                                     }
-                                    draft = path.text;
+                                    if memos.len() <= index {
+                                        memos.resize(index + 1, None);
+                                    }
+                                    memos[index] = Some(live::Memo::new(&prepared, &best));
                                 }
-                                Ok(None) => break,
-                                Err(error) => {
-                                    warning = Some(error.clone());
+                                Err(error) => warning = Some(error),
+                            }
+                        }
+                        Some(best)
+                    })
+                } else {
+                    None
+                };
+                left.push_str(
+                    path.as_ref()
+                        .map_or(prepared.literal(), |path| path.text.as_str()),
+                );
+                runs.push(LiveRun { input, path });
+            }
+            Reply::Live { input, runs }
+        }
+        Task::Focus {
+            reading,
+            source,
+            candidates,
+            before,
+            left,
+            right,
+        } => {
+            // Only the first candidate is decided by the model: it checks the
+            // dictionary's best path and, where it disagrees, repairs it with a
+            // constrained dictionary search. The other candidates keep their
+            // dictionary order, so the cost does not grow with their number.
+            let mut result = candidates.clone();
+            if settings.conversion.backend == Backend::Zenz
+                && (japanese(&reading) || kanji::has_kanji(&reading))
+            {
+                if let (Some(dict), Some(first)) = (dict, candidates.first()) {
+                    let prepared = source
+                        .as_ref()
+                        .map(|input| restructure::Prepared::new(input, Some(dict)));
+                    let before = before.as_ref().map(|(r, s)| (r.as_str(), s.as_str()));
+                    let lexicon = search::Lexicon {
+                        dict,
+                        learned,
+                        user,
+                        before,
+                    };
+                    let mut draft = first.clone();
+                    for _ in 0..settings.conversion.inference_limit {
+                        if !current() {
+                            break;
+                        }
+                        let spoken = if kanji::has_kanji(&reading) {
+                            search::exact_path(lexicon, &reading, &draft).map_or_else(
+                                || std::borrow::Cow::from(reading.as_str()),
+                                |path| kanji::spoken(dict, &reading, &path.pieces),
+                            )
+                        } else {
+                            reading.as_str().into()
+                        };
+                        let evaluation = evaluate(&mut *evaluator, &spoken, &left, &right, &draft);
+                        let guards = focus_guards(learned, user, dict, before, &reading, &draft);
+                        match evaluation
+                            .as_ref()
+                            .map(|e| e.correction(&guards, settings.conversion.margin))
+                        {
+                            Ok(Some(prefix)) => {
+                                let path = prepared.as_ref().map_or_else(
+                                    || search::with_prefix(lexicon, &reading, prefix),
+                                    |input| {
+                                        input.paths(lexicon, 2, Some(prefix)).into_iter().next()
+                                    },
+                                );
+                                let Some(path) = path else {
+                                    break;
+                                };
+                                if path.text == draft {
                                     break;
                                 }
+                                draft = path.text;
+                            }
+                            Ok(None) => break,
+                            Err(error) => {
+                                warning = Some(error.clone());
+                                break;
                             }
                         }
-                        if warning.is_none() && draft != *first {
-                            result.retain(|text| text != &draft);
-                            result.insert(0, draft);
-                        }
+                    }
+                    if warning.is_none() && draft != *first {
+                        result.retain(|text| text != &draft);
+                        result.insert(0, draft);
                     }
                 }
-                let mut seen = HashSet::new();
-                let mut unique = Vec::new();
-                for text in result {
-                    if unique.len() >= settings.conversion.candidates {
-                        break;
-                    }
-                    if seen.insert(text.clone()) {
-                        unique.push(text);
-                    }
-                }
-                if !seen.contains(&reading) && candidates.contains(&reading) {
-                    if unique.len() == settings.conversion.candidates {
-                        unique.pop();
-                    }
-                    unique.push(reading);
-                }
-                Reply::Focus(unique)
             }
-        };
-        let mut state = mailbox.lock().expect("mailbox");
-        state.running = false;
-        if state.epoch == epoch {
-            state.memos = memos;
+            let mut seen = HashSet::new();
+            let mut unique = Vec::new();
+            for text in result {
+                if unique.len() >= settings.conversion.candidates {
+                    break;
+                }
+                if seen.insert(text.clone()) {
+                    unique.push(text);
+                }
+            }
+            if !seen.contains(&reading) && candidates.contains(&reading) {
+                if unique.len() == settings.conversion.candidates {
+                    unique.pop();
+                }
+                unique.push(reading);
+            }
+            Reply::Focus(unique)
         }
-        if state.revision == revision {
-            state.result = Some((reply, warning));
-        }
-    }
+    };
+    (reply, warning)
 }
 
 // A focused clause draft is only a string: recover its dictionary pieces to
@@ -698,6 +981,51 @@ mod tests {
         drop(keepalive);
         // Other tests may still own contexts concurrently; the worker is joined
         // only when the process-wide context count reaches zero.
+    }
+    #[test]
+    fn a_task_that_panics_answers_with_the_text_as_typed() {
+        let mut input = InputText::default();
+        input.push_str("かな");
+        let (reply, warning, panicked) = guarded(Task::Live(input.clone()), |_| panic!("test"));
+        assert!(panicked && warning.is_some());
+        let Reply::Live { input: of, runs } = reply else {
+            panic!("a live reply");
+        };
+        assert_eq!(of, input);
+        assert!(runs.iter().all(|run| run.path.is_none()));
+    }
+    #[test]
+    fn a_stopped_worker_is_replaced() {
+        let mut settings = crate::config::defaults().unwrap();
+        settings.conversion.model =
+            std::path::PathBuf::from("/nonexistent/kakiume-test-stopped.gguf");
+        let settings = Arc::new(settings);
+        let thread = std::thread::spawn(|| {});
+        while !thread.is_finished() {
+            std::thread::yield_now();
+        }
+        let mut client = Client::default();
+        client.worker = Some(Arc::new(Worker {
+            sender: Some(mpsc::channel().0),
+            thread: Some(thread),
+            status: Arc::default(),
+        }));
+        client.submit(
+            &settings,
+            Some(Task::Focus {
+                reading: "A".into(),
+                source: None,
+                candidates: vec!["A".into()],
+                before: None,
+                left: String::new(),
+                right: String::new(),
+            }),
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while client.poll().is_none() {
+            assert!(std::time::Instant::now() < deadline, "no answer");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     }
     #[test]
     fn shared_worker_has_separate_context_mailboxes() {

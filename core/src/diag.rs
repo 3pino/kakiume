@@ -2,7 +2,7 @@
 //!
 //! Storage, rotation and secret redaction are `diag-log`'s multi-process log (the report,
 //! preview and clearing are the tool's `tauri-plugin-diag`). Each process appends to its own
-//! file pair in `~/.3pino-works/kakiume/logs`, so Windows TSF host processes never contend.
+//! file pair in `~/.3pino-works/kakiume/app/logs`, so Windows TSF host processes never contend.
 //! Callers must never pass typed text, preedit, commits, candidates, dictionary words or
 //! error messages (they can quote any of these).
 
@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 const DIAG_DIR_ENV: &str = "KAKIUME_DIAG_DIR";
 const SCOPE: &str = "ime";
 
-/// `~/.3pino-works/kakiume/logs` or `app/logs` (`layout`; under `THREEPINO_WORKS_HOME` when set), or
-/// `KAKIUME_DIAG_DIR`.
+/// `~/.3pino-works/kakiume/app/logs`, or `logs` where the folder has not moved to that layout yet
+/// (`layout`; under `THREEPINO_WORKS_HOME` when set), or `KAKIUME_DIAG_DIR`.
 pub fn default_dir() -> Result<PathBuf, String> {
     if let Some(dir) = std::env::var_os(DIAG_DIR_ENV).filter(|v| !v.is_empty()) {
         return Ok(PathBuf::from(dir));
@@ -64,20 +64,51 @@ impl Backoff {
     }
 }
 
+/// The folder inside the log folder for what conversion does (requests, loads, failures).
+/// Apart from the key log, which typing fills in about half an hour; the diagnostic report
+/// has a section of its own for it.
+pub const CONVERSION_DIR: &str = "conversion";
+static CONVERSION: Mutex<Option<(PathBuf, diag_log::MultiProcessLog)>> = Mutex::new(None);
+
 pub fn log(level: Level, message: &str) {
+    write(&GLOBAL, None, level, SCOPE, message);
+}
+
+/// Writes to the conversion log. The same rule: no text, candidates, words or error messages.
+pub fn conversion(level: Level, message: &str) {
+    write(
+        &CONVERSION,
+        Some(CONVERSION_DIR),
+        level,
+        "conversion",
+        message,
+    );
+}
+
+fn write(
+    log: &Mutex<Option<(PathBuf, diag_log::MultiProcessLog)>>,
+    folder: Option<&str>,
+    level: Level,
+    scope: &str,
+    message: &str,
+) {
     if cfg!(test) && std::env::var_os(DIAG_DIR_ENV).is_none() {
         return;
     }
-    let (Ok(dir), Ok(mut writer), Ok(mut backoff)) = (default_dir(), GLOBAL.lock(), BACKOFF.lock()) else {
+    let (Ok(mut dir), Ok(mut writer), Ok(mut backoff)) = (default_dir(), log.lock(), BACKOFF.lock())
+    else {
         return;
     };
+    if let Some(folder) = folder {
+        dir.push(folder);
+    }
     if writer.as_ref().is_none_or(|(known, _)| *known != dir) {
         *writer = Some((dir.clone(), diag_log::MultiProcessLog::new(dir)));
     }
     if let Some((_, writer)) = writer.as_ref() {
         // Logging must never disturb input.
         backoff.write(Instant::now(), || {
-            writer.append(level, SCOPE, message).is_ok()
+            writer.append(level, scope, message).is_ok()
         });
     }
 }

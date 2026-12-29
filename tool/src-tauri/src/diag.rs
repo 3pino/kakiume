@@ -6,7 +6,11 @@ use crate::commands::Files;
 use serde_json::Value;
 use std::path::Path;
 use tauri::Manager;
-use tauri_plugin_diag::{diag_log, DiagConfig, ReportSection};
+use tauri_plugin_diag::{diag_log, DiagConfig, ExtraLog, ReportSection};
+
+/// The newest part of the conversion log the report carries. The report is cut to 384 KiB, of
+/// which the key log takes 256 KiB: this much fits beside it and the settings without a cut.
+const CONVERSION_LOG_BYTES: usize = 64 * 1024;
 
 pub fn config() -> DiagConfig {
     let config = DiagConfig::new("kakiume", "Kakiume", env!("CARGO_PKG_VERSION"))
@@ -17,11 +21,13 @@ pub fn config() -> DiagConfig {
         .server_url(|_| tauri_plugin_pinohub::config::server_url())
         .context(|ctx| Some(context(&ctx.app.state::<Files>())))
         .extra_sections(|ctx| sections(&ctx.app.state::<Files>()))
+        .extra_logs(|ctx| ctx.logs_dir.map(conversion_log).into_iter().collect())
         // The multi-process clear removes crash.log too (clearing it again is harmless), but knows
-        // nothing of the old log folder.
+        // nothing of the conversion log or the old log folder.
         .clear_extra(|ctx| {
             if let Some(dir) = ctx.logs_dir {
                 let _ = diag_log::clear_crash_log(dir);
+                let _ = diag_log::clear_multi_dir(&dir.join(kakiume_core::diag::CONVERSION_DIR));
             }
             if let Ok(dir) = kakiume_core::data_dir::data_dir() {
                 remove_old_logs(&dir.join("diag"));
@@ -32,6 +38,18 @@ pub fn config() -> DiagConfig {
     match kakiume_core::diag::default_dir() {
         Ok(dir) => config.logs_dir_override(dir),
         Err(_) => config,
+    }
+}
+
+/// What conversion did in every process (`kakiume_core::diag::conversion`), in a section of its
+/// own: typing does not push it out, and cutting the key log leaves it.
+fn conversion_log(logs_dir: &Path) -> ExtraLog {
+    let dir = logs_dir.join(kakiume_core::diag::CONVERSION_DIR);
+    ExtraLog::Inline {
+        title: "conversion".to_owned(),
+        content: diag_log::read_multi_dir(&dir, CONVERSION_LOG_BYTES)
+            .unwrap_or_else(|_| "(read failed)".to_owned()),
+        max_bytes: Some(CONVERSION_LOG_BYTES),
     }
 }
 
@@ -463,6 +481,9 @@ mod tests {
         diag_log::MultiProcessLog::new(&logs)
             .warn("ime", "core_error at=composition.rs:1")
             .unwrap();
+        diag_log::MultiProcessLog::new(logs.join(kakiume_core::diag::CONVERSION_DIR))
+            .warn("conversion", "input ended requests=3 applied=0")
+            .unwrap();
 
         let files = Files::new(Options {
             page: Page::Settings,
@@ -473,11 +494,14 @@ mod tests {
             ReportInput::new(ReportMeta::new("kakiume", "Kakiume", "0.0.0", "linux", "x"));
         input.context = Some(context(&files));
         input.extra_sections = sections(&files);
+        input.extra_logs = vec![conversion_log(&logs)];
         input.log_source = LogSource::MultiProcess {
             dir: logs,
             max_bytes: 64 * 1024,
         };
         let text = diag_log::build_report(input).unwrap().text;
+        assert!(text.contains("===== conversion ====="), "{text}");
+        assert!(text.contains("input ended requests=3 applied=0"), "{text}");
 
         assert!(!text.contains("秘密"), "{text}");
         assert!(!text.contains("sk-himitsu"), "{text}");
