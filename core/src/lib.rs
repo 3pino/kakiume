@@ -481,7 +481,11 @@ fn create(settings: Result<Arc<Settings>, String>) -> *mut KakiumeContext {
             Box::into_raw(Box::new(ctx))
         }
         Err(error) => {
-            last_error(&error);
+            // Files which cannot be read fail the same way at every key until they are mended:
+            // the log takes it once.
+            if LAST_ERROR.with(|last| last.borrow().to_bytes() != error.as_bytes()) {
+                last_error(&error);
+            }
             std::ptr::null_mut()
         }
     }
