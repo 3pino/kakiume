@@ -13,6 +13,8 @@
   import DiagnosticsRow from '@3pino/app-kit-web/diag/DiagnosticsRow.svelte';
   import SettingsField from '@3pino/app-kit-web/settings/SettingsField.svelte';
   import UpdateSettings from '@3pino/app-kit-web/updater/UpdateSettings.svelte';
+  import ThemeSettings from '@3pino/app-kit-web/theme/ThemeSettings.svelte';
+  import { sharedTheme } from '../lib/sharedTheme';
   import type { SettingBinding, SettingControl } from '@3pino/app-kit-web/settings';
   import { api, errorText, type Paths } from '../lib/api';
   import { keyScript, scriptProblem } from '../lib/keyScript.svelte';
@@ -84,7 +86,10 @@
 {:else}
 <Page title="設定">
   <Section title="外観">
-    <SettingsField label="テーマ" binding={themeBinding} spec={themeSpec} />
+    <SettingsField label="明暗" binding={themeBinding} spec={themeSpec} />
+    {#if sharedTheme.state?.available}
+      <ThemeSettings theme={sharedTheme} />
+    {/if}
   </Section>
 
   <Section title="ファイル">

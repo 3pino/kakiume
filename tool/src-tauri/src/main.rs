@@ -148,6 +148,8 @@ fn main() {
         .with_window_drag_fix()
         .manage(Files::new(options))
         .plugin(tauri_plugin_diag::init(diag::config()))
+        // The theme shared by the apps
+        .plugin(tauri_plugin_theme::init("kakiume"))
         // `3pino-works dev kakiume`. The endpoint belongs to the first process that opens it: the tool,
         // or a word registration window opened while the tool is not running.
         .plugin(tauri_plugin_dev::init("kakiume"))

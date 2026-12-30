@@ -1,5 +1,5 @@
-// テーマ（システムに合わせる・ライト・ダーク）。disnans と同じ 3 択。
-// 選んだテーマはこの WebView に保存する（ツールの画面と単語登録のウィンドウで共通）。
+// 明暗（システムに合わせる・ライト・ダーク）。disnans と同じ 3 択。
+// 選んだ明暗はこの WebView に保存する（ツールの画面と単語登録のウィンドウで共通）。
 // 「システムに合わせる」のときは data-theme を付けず、design-system の prefers-color-scheme に任せる
 
 export type ThemePref = 'system' | 'light' | 'dark';

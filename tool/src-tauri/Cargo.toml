@@ -29,6 +29,8 @@ tauri-plugin-dev = { git = "https://github.com/3pino/tauri-kit", tag = "v0.24.1"
 tauri-plugin-opener = "2"
 # The diagnostic log page shared by the 3pino Works apps: preview, save, copy, delete, send to the server
 tauri-plugin-diag = { git = "https://github.com/3pino/tauri-kit", tag = "v0.24.1" }
+# The theme shared by the apps (works' docs/themes.md)
+tauri-plugin-theme = { git = "https://github.com/3pino/tauri-kit", tag = "v0.24.1" }
 # Only its reader of pinohub's config file (the server's address); the plugin itself is not registered
 tauri-plugin-pinohub = { git = "https://github.com/3pino/tauri-kit", tag = "v0.24.1" }
 # Registered by tauri-kit's with_updater; kept as direct dependencies so tauri-build finds their permissions
