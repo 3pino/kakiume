@@ -229,16 +229,14 @@ int main() {
             type("su");
             CHECK(preedit() == "su");
             CHECK(contains(candidates(), "∑  sum"));
-            // The arrows choose among the listed candidates, and the list highlights the choice.
-            CHECK(cursor() == -1);
-            CHECK(tap("Down"));
-            CHECK(preedit() == "∑" && cursor() == 0);
+            // The first candidate is highlighted (`commit` writes it), and the arrows move on from it.
+            CHECK(cursor() == 0);
             CHECK(tap("Down"));
             CHECK(preedit() == "⊂" && cursor() == 1);
             CHECK(tap("Up"));
             CHECK(preedit() == "∑" && cursor() == 0);
             CHECK(tap("Escape"));
-            CHECK(preedit() == "su" && cursor() == -1);
+            CHECK(preedit() == "su" && cursor() == 0);
             type("m");
             CHECK(preedit() == "∑");
             const auto commits = g_commits.size();
@@ -265,13 +263,22 @@ int main() {
             CHECK(aux() == "greek_math");
             CHECK(instance.inputMethodIcon(ic) == "fcitx_kakiume_direct");
             type("al");
-            CHECK(preedit() == "al" && cursor() == -1);
+            CHECK(preedit() == "al" && cursor() == 0);
             CHECK(tap("Down"));
             CHECK(preedit() == "α" && cursor() == 0);
             CHECK(tap("Return"));
             CHECK(g_commits.back() == "α");
             CHECK(aux().empty());
             CHECK(reaches_host("a"));
+            // Return short of the whole reading writes the highlighted candidate.
+            CHECK(ctrl_tap(FcitxKey_semicolon, 47));
+            CHECK(tap("Shift+D"));
+            type("el");
+            CHECK(preedit() == "Del" && cursor() == 0);
+            CHECK(contains(candidates(), "Δ  Delta"));
+            CHECK(tap("Return"));
+            CHECK(g_commits.back() == "Δ");
+            CHECK(preedit().empty() && aux().empty());
             return true;
         },
     };

@@ -157,7 +157,8 @@ void kakiume_suspend(KakiumeContext *context);
 void kakiume_set_sensitive(KakiumeContext *context, uint8_t sensitive);
 /* The host committed the composition on its own (Windows applications whose IMM
  * layer takes Enter before the IME): learns it like an Enter commit and discards
- * the composition. The committed text is not returned. */
+ * the composition. A reading a table mode shows as typed is not learned. The
+ * committed text is not returned. */
 void kakiume_learn_external_commit(KakiumeContext *context);
 /* A question waiting for an answer (UTF-8; "" when none), e.g. the confirmation of
  * the forget_last command. Adapters show it beside the caret after every result and

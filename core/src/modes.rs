@@ -758,14 +758,13 @@ impl KakiumeContext {
         if let Some(selected) = table.selected {
             return Some((list, selected));
         }
-        let exact = choices.first().is_some_and(|choice| choice.exact);
         // Nothing to choose when the only candidate is what is shown.
-        if exact && list.len() == 1 {
+        if list.len() == 1 && choices[0].exact {
             list.clear();
         }
         list.truncate(TYPING_CANDIDATES);
-        let selected = if exact { 0 } else { list.len() };
-        Some((list, selected))
+        // While typing, the first candidate is the highlighted one: `commit` writes it.
+        Some((list, 0))
     }
 
     /// Whether candidates are listed for the reading being typed, with the list not open yet.
@@ -810,24 +809,27 @@ impl KakiumeContext {
         surface
     }
 
-    /// Commits what a table mode shows.
+    /// Commits the highlighted candidate of a table mode, which may be of a longer reading than
+    /// the one typed; the reading as typed when there is none.
     pub(crate) fn table_commit(&mut self) -> String {
         let Some(table) = self.table_input() else {
             return String::new();
         };
-        let (typed, selected) = (table.typed.clone(), table.selected);
+        let (typed, index) = (table.typed.clone(), table.selected.unwrap_or(0));
         let mut choices = self.table_choices();
-        let index = match selected {
-            Some(selected) => Some(selected),
-            None => choices.first().filter(|choice| choice.exact).map(|_| 0),
-        };
-        match index.filter(|&index| index < choices.len()) {
-            Some(index) => {
-                let choice = choices.swap_remove(index);
-                self.table_done(choice.surface, Some(choice.reading))
-            }
-            None => self.table_done(typed, None),
+        if index < choices.len() {
+            let choice = choices.swap_remove(index);
+            self.table_done(choice.surface, Some(choice.reading))
+        } else {
+            self.table_done(typed, None)
         }
+    }
+
+    /// Whether a table mode shows the reading as typed: nothing chosen and no exact match.
+    pub(crate) fn table_shows_reading(&self) -> bool {
+        self.table_composing()
+            && !self.table_converting()
+            && !self.table_choices().first().is_some_and(|choice| choice.exact)
     }
 
     /// A character typed in a table mode. `false` when the mode ended before taking it (the
@@ -909,24 +911,16 @@ impl KakiumeContext {
     fn table_command(&mut self, command: Command, commit: &mut String) -> Option<bool> {
         match command {
             Command::Convert | Command::CandidateNext | Command::CandidatePrev => {
-                let choices = self.table_choices();
-                let count = choices.len();
-                let exact = choices.first().is_some_and(|choice| choice.exact);
+                let count = self.table_choices().len();
                 let table = self.table_input_mut()?;
                 if count > 0 {
-                    table.selected = Some(match table.selected {
+                    // While typing, the highlighted place is the first candidate.
+                    let at = table.selected.unwrap_or(0);
+                    table.selected = Some(match command {
                         // `convert` opens the list at its top.
-                        None if command == Command::Convert => 0,
-                        selected => {
-                            // While typing, the place in the list is what is shown: the exact
-                            // match, or else the reading, which is not in the list.
-                            let at = selected.or(exact.then_some(0));
-                            if command == Command::CandidatePrev {
-                                at.map_or(count - 1, |at| (at + count - 1) % count)
-                            } else {
-                                at.map_or(0, |at| (at + 1) % count)
-                            }
-                        }
+                        Command::Convert if table.selected.is_none() => 0,
+                        Command::CandidatePrev => (at + count - 1) % count,
+                        _ => (at + 1) % count,
                     });
                 }
             }
