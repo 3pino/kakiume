@@ -652,7 +652,11 @@ pub unsafe extern "C" fn kakiume_set_sensitive(context: *mut KakiumeContext, sen
 pub unsafe extern "C" fn kakiume_learn_external_commit(context: *mut KakiumeContext) {
     if !context.is_null() {
         let _ = catch_unwind(AssertUnwindSafe(|| {
-            (*context).finish();
+            // The host wrote what was shown. Where a table mode shows the reading as typed,
+            // the candidate `commit` would take was not written.
+            if !(*context).table_shows_reading() {
+                (*context).finish();
+            }
         }));
     }
 }

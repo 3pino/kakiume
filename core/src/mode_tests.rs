@@ -201,7 +201,7 @@ fn a_one_commit_mode_from_direct_input() {
     assert!(typed.consumed);
     assert_eq!(typed.preedit, "al");
     assert_eq!(typed.candidates, ["α  alpha"]);
-    assert_eq!(typed.selected, 1, "nothing is chosen yet");
+    assert_eq!(typed.selected, 0, "`commit` writes it");
     let typed = type_keys(&mut c, "pha");
     assert_eq!(typed.preedit, "α");
     assert!(typed.candidates.is_empty());
@@ -355,8 +355,8 @@ fn a_mode_can_have_its_own_options() {
     let typed = type_keys(&mut c, "al");
     assert_eq!((typed.commit.as_str(), typed.preedit.as_str()), ("", "al"));
     assert_eq!(typed.candidates, ["α  alpha"]);
-    // Entering another mode commits what is shown.
-    assert_eq!(chord(&mut c, QUOTE).commit, "al");
+    // Entering another mode commits as `commit` does.
+    assert_eq!(chord(&mut c, QUOTE).commit, "α");
     let typed = type_keys(&mut c, "SU");
     assert_eq!((typed.commit.as_str(), typed.preedit.as_str()), ("", "SU"));
     assert_eq!(type_keys(&mut c, "M").commit, "∑");
@@ -407,7 +407,7 @@ fn choosing_from_the_list() {
     // Cancel goes back to typing.
     let typed = tap(&mut c, config::ESCAPE_KEY, 0);
     assert_eq!(typed.preedit, "su");
-    assert_eq!(typed.selected, typed.candidates.len());
+    assert_eq!(typed.selected, 0);
     space(&mut c);
     space(&mut c);
     // The next character commits the choice.
@@ -475,19 +475,20 @@ fn the_arrows_choose_among_the_candidates_listed_while_typing() {
     let typed = type_keys(&mut c, "al");
     assert_eq!(typed.preedit, "al");
     assert_eq!(typed.candidates, ["α  alpha", "Α  Alpha"]);
-    assert_eq!(typed.selected, 2, "nothing is chosen yet");
+    assert_eq!(typed.selected, 0);
+    // The arrows move on from the highlighted first candidate.
     let typed = tap(&mut c, config::DOWN_KEY, 0);
     assert!(typed.consumed);
-    assert_eq!((typed.preedit.as_str(), typed.selected), ("α", 0));
+    assert_eq!((typed.preedit.as_str(), typed.selected), ("Α", 1));
     assert_eq!(typed.candidates, ["α  alpha", "Α  Alpha"]);
     assert!(c.keyboard.forward.is_empty(), "the key stays with the IME");
     // The ends wrap around as in the list.
-    assert_eq!(arrow(&mut c, config::DOWN_KEY), at("Α", 1));
     assert_eq!(arrow(&mut c, config::DOWN_KEY), at("α", 0));
-    assert_eq!(arrow(&mut c, config::UP_KEY), at("Α", 1));
+    assert_eq!(arrow(&mut c, config::DOWN_KEY), at("Α", 1));
     assert_eq!(arrow(&mut c, config::UP_KEY), at("α", 0));
+    assert_eq!(arrow(&mut c, config::UP_KEY), at("Α", 1));
     // Cancel goes back to typing, and Up from there takes the last candidate.
-    assert_eq!(arrow(&mut c, config::ESCAPE_KEY), at("al", 2));
+    assert_eq!(arrow(&mut c, config::ESCAPE_KEY), at("al", 0));
     assert_eq!(arrow(&mut c, config::UP_KEY), at("Α", 1));
     assert_eq!(enter(&mut c).commit, "Α");
     assert_eq!(label(&c), "");
@@ -510,7 +511,7 @@ fn the_arrows_choose_among_the_candidates_listed_while_typing() {
     tap(&mut c, config::DOWN_KEY, 0);
     let typed = type_keys(&mut c, "x");
     assert!(typed.consumed);
-    assert_eq!((typed.commit.as_str(), typed.preedit.as_str()), ("αx", ""));
+    assert_eq!((typed.commit.as_str(), typed.preedit.as_str()), ("Αx", ""));
     assert_eq!(label(&c), "");
     assert!(!indicator(&c));
     assert!(!type_keys(&mut c, "a").consumed, "direct input again");
@@ -523,7 +524,8 @@ fn the_arrows_choose_among_the_candidates_listed_while_typing() {
         type_keys(&mut c, "al");
         tap(&mut c, open, 0);
         let typed = type_keys(&mut c, "i");
-        assert_eq!((typed.commit.as_str(), typed.preedit.as_str()), ("α", "い"));
+        let chosen = if open == config::DOWN_KEY { "Α" } else { "α" };
+        assert_eq!((typed.commit.as_str(), typed.preedit.as_str()), (chosen, "い"));
         assert_eq!(label(&c), "");
         enter(&mut c);
     }
@@ -546,9 +548,9 @@ fn holding_an_arrow_keeps_moving_through_the_candidates() {
             .collect();
         // By release, the first move comes with the first repeat of the OS.
         let expected = if press {
-            ["∑", "⊂", "⊆", "⊃"]
+            ["⊂", "⊆", "⊃", "⊇"]
         } else {
-            ["su", "∑", "⊂", "⊆"]
+            ["su", "⊂", "⊆", "⊃"]
         };
         assert_eq!(held, expected, "press: {press}");
         let released = event(&mut c, KEY_UP, config::DOWN_KEY, 0);
@@ -603,16 +605,79 @@ fn the_keys_of_the_list_choose_while_typing() {
     type_keys(&mut c, "su");
     // Up and Down have no assignment here.
     arrows_reach_the_application(&mut c);
-    assert_eq!(arrow(&mut c, config::TAB_KEY), at("∑", 0));
     assert_eq!(arrow(&mut c, config::TAB_KEY), at("⊂", 1));
+    assert_eq!(arrow(&mut c, config::TAB_KEY), at("⊆", 2));
     let typed = tap(&mut c, config::TAB_KEY, config::SHIFT);
-    assert_eq!((typed.preedit.as_str(), typed.selected), ("∑", 0));
+    assert_eq!((typed.preedit.as_str(), typed.selected), ("⊂", 1));
     tap(&mut c, config::ESCAPE_KEY, 0);
     let typed = tap(&mut c, config::TAB_KEY, config::SHIFT);
     assert_eq!(typed.preedit, "⊇", "the last candidate");
     tap(&mut c, config::ESCAPE_KEY, 0);
     // A key that types a character still types it.
     assert_eq!(type_keys(&mut c, "j").preedit, "suj");
+}
+
+// Stopped short of a reading, `commit` writes the candidate the list highlights: the first one.
+#[test]
+fn commit_completes_an_unfinished_reading() {
+    for (case, reading, expected) in [
+        ("exact", "Del", "Δ"),
+        ("exact", "del", "δ"),
+        ("upper", "Del", "Δ"),
+        ("upper", "del", "δ"),
+        // Both match: `delta` is above `Delta` in the table.
+        ("ignore", "Del", "δ"),
+    ] {
+        let folder = Folder::new(&format!(", \"mode_options\": {{\"case\": \"{case}\"}}"));
+        let mut c = folder.open();
+        chord(&mut c, SLASH);
+        let typed = type_keys(&mut c, reading);
+        assert_eq!((typed.preedit.as_str(), typed.selected), (reading, 0), "{case}");
+        assert!(typed.candidates[0].starts_with(expected), "{case} {:?}", typed.candidates);
+        let typed = enter(&mut c);
+        assert_eq!((typed.commit.as_str(), typed.preedit.as_str()), (expected, ""), "{case} {reading}");
+    }
+
+    // Any key assigned to `commit` does the same.
+    let folder = Folder::new("");
+    folder.write(
+        "bindings.tsv",
+        &format!("{}{BINDINGS}input\tTab\tcommit\n", include_str!("../../examples/bindings.tsv")),
+    );
+    let mut c = folder.open();
+    chord(&mut c, SEMICOLON);
+    type_keys(&mut c, "Del");
+    assert_eq!(tap(&mut c, config::TAB_KEY, 0).commit, "Δ");
+    assert_eq!(label(&c), "", "a one-commit mode ends with it");
+    assert!(folder.read("mode_learning.tsv").contains("\tgreek_math\tDelta\tΔ"));
+
+    // Several candidates: the first of the list, which follows what was used.
+    chord(&mut c, QUOTE);
+    assert_eq!(type_keys(&mut c, "su").candidates[0], "∑  sum");
+    assert_eq!(enter(&mut c).commit, "∑");
+    for _ in 0..2 {
+        type_keys(&mut c, "subset");
+        assert_eq!(enter(&mut c).commit, "⊂");
+    }
+    let typed = type_keys(&mut c, "su");
+    assert_eq!((typed.candidates[0].as_str(), typed.selected), ("⊂  subset", 0));
+    assert_eq!(enter(&mut c).commit, "⊂");
+}
+
+// Windows: a host that takes Enter itself writes what was shown, not what `commit` would.
+#[test]
+fn a_reading_the_host_wrote_itself_is_not_learned_as_a_candidate() {
+    let folder = Folder::new("");
+    let mut c = folder.open();
+    chord(&mut c, SLASH);
+    type_keys(&mut c, "Del");
+    unsafe { kakiume_learn_external_commit(&mut c) };
+    assert!(!folder.read("mode_learning.tsv").contains('Δ'));
+    let mut c = folder.open();
+    chord(&mut c, SLASH);
+    type_keys(&mut c, "Delta");
+    unsafe { kakiume_learn_external_commit(&mut c) };
+    assert!(folder.read("mode_learning.tsv").contains("\tgreek_math\tDelta\tΔ"));
 }
 
 #[test]
