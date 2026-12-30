@@ -14,7 +14,7 @@ export type Line = LineText & { key: number; confirmed: string[]; readings: stri
 export type RomajiEdits = { lines: LineText[]; stamp: string };
 
 /** 規則のない行（空行・コメント） */
-const textLine = (kind: 'blank' | 'comment' | 'setting', text = ''): LineText => ({
+const textLine = (kind: 'blank' | 'comment' | 'setting' | 'section', text = ''): LineText => ({
   kind,
   text,
   keys: [],
@@ -30,6 +30,12 @@ const textLine = (kind: 'blank' | 'comment' | 'setting', text = ''): LineText =>
  * 先頭の見出しの前に規則があるときは、見出しのないまとまり（`title` が null）になる
  */
 export type Group = { key: number; title: Line | null; notes: Line[]; items: Line[] };
+
+/** 末尾の規則のまとまりの key */
+export const END_GROUP = -2;
+/** この行の下は、入力の末尾にあるときだけ使う規則 */
+const END_HEADING = '[[final]]';
+const startsEnd = (l: LineText): boolean => l.kind === 'section' && l.text === END_HEADING;
 
 let nextKey = 0;
 /** 確定文字・読み・出力・次の入力は、キーごとに 1 つ（足りなければ空） */
@@ -56,7 +62,7 @@ const copy = (l: Line): Line => ({
 /** 元に戻せる回数の上限 */
 const HISTORY = 200;
 const plain = (lines: Line[]): LineText[] =>
-  lines.map(({ kind, text, keys, confirmed, readings, outputs, pendings, options, comment, edited }) => ({
+  lines.map(({ kind, text, keys, confirmed, readings, outputs, pendings, options, comment, inherited, edited }) => ({
     kind,
     text,
     keys: [...keys],
@@ -66,17 +72,26 @@ const plain = (lines: Line[]): LineText[] =>
     pendings: [...pendings],
     options: [...options],
     comment,
+    ...(inherited ? { inherited: [...inherited] } : {}),
     edited,
   }));
 /** 中身の印（`edited` は含めない: 直して元に戻した行は、変えたことにしない） */
 const snapshot = (lines: Line[]) => JSON.stringify(plain(lines).map(({ edited: _edited, ...rest }) => rest));
 
-/** 行を、見出しのコメントごとのまとまりに分ける（空行は、まとまりの切れ目になるだけ） */
+/** 行を、見出しのコメントごとのまとまりに分ける（空行は、まとまりの切れ目になるだけ）。末尾の規則は入れない（`endOf`） */
 export function groupsOf(lines: readonly Line[]): Group[] {
   const groups: Group[] = [];
   let current: Group | null = null;
   let afterComment = false;
+  let end = false;
   for (const l of lines) {
+    if (l.kind === 'section') {
+      end = startsEnd(l);
+      current = null;
+      afterComment = false;
+      continue;
+    }
+    if (end) continue;
     if (l.kind === 'comment') {
       // 続けて書いたコメントは、見出しの説明（見出しの次の行から、規則が出るまで）
       if (afterComment && current && current.title && current.items.length === 0) current.notes.push(l);
@@ -90,12 +105,25 @@ export function groupsOf(lines: readonly Line[]): Group[] {
     afterComment = false;
     if (l.kind !== 'rules') continue;
     if (!current) {
-      current = { key: -1, title: null, notes: [], items: [] };
+      // 先頭のまとまりは -1。`[[romaji]]` のすぐ下にも、見出しのないまとまりができる
+      current = { key: groups.length === 0 ? -1 : -(l.key + 10), title: null, notes: [], items: [] };
       groups.push(current);
     }
     current.items.push(l);
   }
   return groups;
+}
+
+/** 末尾の規則（`[[final]]` の下）。1 つのまとまりで見せ、コメントは説明にする */
+export function endOf(lines: readonly Line[]): Group {
+  const group: Group = { key: END_GROUP, title: null, notes: [], items: [] };
+  let end = false;
+  for (const l of lines) {
+    if (l.kind === 'section') end = startsEnd(l);
+    else if (end && l.kind === 'comment') group.notes.push(l);
+    else if (end && l.kind === 'rules') group.items.push(l);
+  }
+  return group;
 }
 
 /** メモ（`[romaji]` より上）の 1 行の文字: `# ` を除く */
@@ -239,6 +267,8 @@ class RomajiStore {
 
   /** 見出しのあと（メモがないときは全部）のグループ */
   groups = $derived(groupsOf(this.hasMemo ? this.lines.slice(this.headingAt + 1) : this.lines));
+  /** 末尾の規則 */
+  end = $derived(endOf(this.lines));
 
   ruleCount = $derived(this.lines.reduce((n, l) => n + (l.kind === 'rules' ? l.keys.length : 0), 0));
 
@@ -309,7 +339,10 @@ class RomajiStore {
    * since the edits were made is asked about before saving */
   async restoreEdits(edits: RomajiEdits): Promise<void> {
     await this.load();
-    this.lines = edits.lines.map(line);
+    // Edits an earlier version kept have no [[final]]: the part added for the table stays
+    const added = this.lines.findIndex((l) => l.inherited !== undefined);
+    const rest = added >= 0 && !edits.lines.some(startsEnd) ? this.lines.slice(added) : [];
+    this.lines = [...edits.lines.map(line), ...rest];
     this.external = edits.stamp !== this.stamp;
     this.stamp = edits.stamp;
     this.keepOnOpen();
@@ -388,22 +421,33 @@ class RomajiStore {
     this.checkpoint();
     this.filter = '';
     const last = group.items.at(-1) ?? group.notes.at(-1) ?? group.title;
-    const at = last ? this.lines.indexOf(last) + 1 : this.lines.length;
+    let at = last ? this.lines.indexOf(last) + 1 : this.lines.length;
+    if (!last && group.key === END_GROUP) {
+      const heading = this.lines.findIndex(startsEnd);
+      if (heading >= 0) at = heading + 1;
+      else {
+        this.lines.push(line({ ...textLine('section', END_HEADING), inherited: [] }));
+        at = this.lines.length;
+      }
+    }
     const added = line({ ...textLine('blank'), kind: 'rules', keys: [''], outputs: [''], pendings: [''], edited: true });
     this.lines.splice(at, 0, added);
     this.schedule();
     return added;
   }
 
-  /** ファイルの終わりに、新しいまとまり（見出しだけ）を足す。見出しの行を返す */
+  /** 末尾の規則の前（なければファイルの終わり）に、新しいまとまり（見出しだけ）を足す。見出しの行を返す */
   addGroup(): Line {
     this.checkpoint();
     this.filter = '';
-    if (this.lines.length > 0 && this.lines[this.lines.length - 1].kind !== 'blank') {
-      this.lines.push(line(textLine('blank')));
-    }
+    const heading = this.lines.findIndex(startsEnd);
+    const at = heading < 0 ? this.lines.length : heading;
     const title = line(textLine('comment', '# 新しいグループ'));
-    this.lines.push(title);
+    const added = [title];
+    if (at > 0 && this.lines[at - 1].kind !== 'blank') added.unshift(line(textLine('blank')));
+    // ファイルにある [[final]] の前には、空行を置く（足して見せている行は、書くときに置かれる）
+    if (heading >= 0 && !this.lines[heading].inherited) added.push(line(textLine('blank')));
+    this.lines.splice(at, 0, ...added);
     this.schedule();
     return title;
   }
@@ -429,14 +473,24 @@ class RomajiStore {
     if (from < first || to < first || to >= groups.length || from === to) return false;
     const starts = groups.map((g) => this.lines.indexOf((g.title ?? g.items[0]) as Line));
     if (starts.some((at) => at < 0)) return false;
-    const spans = groups.map((_, i) => this.lines.slice(starts[i], i + 1 < groups.length ? starts[i + 1] : this.lines.length));
+    // まとまりは、次のまとまりか `[[…]]` の行の手前まで（その行と末尾の規則は動かさない）
+    const ends = starts.map((start, i) => {
+      const next = starts[i + 1] ?? this.lines.length;
+      const section = this.lines.findIndex((l, at) => at > start && l.kind === 'section');
+      return section < 0 ? next : Math.min(next, section);
+    });
+    const spans = starts.map((start, i) => this.lines.slice(start, ends[i]));
     const [moved] = spans.splice(from, 1);
     spans.splice(to, 0, moved);
     this.checkpoint();
-    const joined = spans.flatMap((span, i) =>
-      i < spans.length - 1 && span.at(-1)?.kind !== 'blank' ? [...span, line(textLine('blank'))] : span,
-    );
-    this.lines = [...this.lines.slice(0, starts[0]), ...joined];
+    const lines: Line[] = [];
+    let done = 0;
+    spans.forEach((span, i) => {
+      lines.push(...this.lines.slice(done, starts[i]), ...span);
+      if (i < spans.length - 1 && span.at(-1)?.kind !== 'blank') lines.push(line(textLine('blank')));
+      done = ends[i];
+    });
+    this.lines = [...lines, ...this.lines.slice(done)];
     this.schedule();
     return true;
   }

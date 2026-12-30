@@ -1868,9 +1868,6 @@ fn as_written(path: &str, base: &Path) -> Result<PathBuf, String> {
 #[cfg(test)]
 const DEFAULT_ROMAJI: &str = include_str!("../../examples/romaji.tsv");
 
-#[cfg(test)]
-const DEFAULT_FINAL: &str = include_str!("../../examples/final.tsv");
-
 const DEFAULT_SYMBOLS: &str = include_str!("../../examples/symbols.tsv");
 
 const DEFAULT_BINDINGS: &str = include_str!("../../examples/bindings.tsv");
@@ -1878,12 +1875,6 @@ const DEFAULT_BINDINGS: &str = include_str!("../../examples/bindings.tsv");
 #[cfg(test)]
 fn default_romaji_lua() -> String {
     crate::romaji_tsv::to_lua(DEFAULT_ROMAJI, "examples/romaji.tsv").unwrap()
-}
-
-// The same, with the shipped final.tsv in the table (the tests that only need the character table).
-#[cfg(test)]
-fn default_final_lua() -> String {
-    crate::romaji_tsv::final_to_lua(DEFAULT_FINAL, "examples/final.tsv").unwrap()
 }
 
 pub(crate) fn reset_instruction_limit(lua: &Lua) -> Result<(), String> {
@@ -3362,6 +3353,8 @@ pub(crate) fn test_romaji_tsv(extra: &str) -> String {
         }
         lines.push(rebuilt.join("\t"));
     }
+    // The shipped table ends under [[final]]: these are ordinary rules.
+    lines.push("[[romaji]]".to_owned());
     lines.push(extra.to_owned());
     lines.join("\n")
 }
@@ -3371,8 +3364,6 @@ pub(crate) fn test_settings() -> Result<Settings, String> {
     let mut settings = defaults()?;
     let lua = execute_source(default_romaji_lua().as_bytes(), "test romaji.tsv")?;
     apply_romaji(&mut settings, &returned_table(&lua)?, "test romaji.tsv")?;
-    let lua = execute_source(default_final_lua().as_bytes(), "test final.tsv")?;
-    apply_final(&mut settings, &returned_table(&lua)?, "test final.tsv")?;
     let source = crate::romaji_tsv::symbols_to_lua(DEFAULT_SYMBOLS, "examples/symbols.tsv")?;
     let lua = execute_source(source.as_bytes(), "test symbols.tsv")?;
     (settings.symbols, settings.autocursor, settings.symbol_pairs) =
@@ -3414,6 +3405,8 @@ fn load_with_options(
     let lua = execute(path)?;
     let settings = returned_table(&lua)?;
     let base = path.parent().unwrap_or_else(|| Path::new("."));
+    // A table with [[final]] says itself what applies at the end of the input.
+    let final_in_table;
     match settings.get::<Value>("romaji").map_err(|e| e.to_string())? {
         Value::String(file) => {
             let path = resolve(&file.to_str().map_err(|e| e.to_string())?, base)?;
@@ -3421,17 +3414,21 @@ fn load_with_options(
             let root = returned_table(&romaji_lua)?;
             apply_romaji(&mut result, &root, &path.display().to_string())?;
             reject_macros(&root)?;
+            final_in_table = !matches!(root.get::<Value>("final").map_err(|e| e.to_string())?, Value::Nil);
         }
         Value::Table(_) => {
             return Err("romaji = {...} is no longer supported: write the rules in a romaji.tsv and set romaji = \"romaji.tsv\" (docs/romaji.md)".into())
         }
         _ => return Err("romaji must be the path of a romaji.tsv".into()),
     }
+    // The earlier way, a file of its own, for the tables without [[final]].
     match settings.get::<Value>("final").map_err(|e| e.to_string())? {
         Value::Nil => (),
         Value::String(file) => {
-            let path = resolve(&file.to_str().map_err(|e| e.to_string())?, base)?;
-            load_final(&path, &mut result)?;
+            if !final_in_table {
+                let path = resolve(&file.to_str().map_err(|e| e.to_string())?, base)?;
+                load_final(&path, &mut result)?;
+            }
         }
         _ => return Err("final must be the path of a final.tsv".into()),
     }
@@ -3859,6 +3856,30 @@ mod tests {
             load(&path, false).unwrap().romaji_rule("n"),
             Some(&RomajiRule::Final("ん".into()))
         );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_table_with_final_takes_the_place_of_the_final_file() {
+        let dir = env::temp_dir().join(format!("kakiume-final-section-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.jsonc");
+        fs::write(dir.join("final.tsv"), "n\tん\nm\tむ\n").unwrap();
+        fs::write(&path, "{\"romaji\": \"romaji.tsv\", \"final\": \"final.tsv\"}").unwrap();
+        let rules = |table: &str| {
+            fs::write(dir.join("romaji.tsv"), table).unwrap();
+            let settings = load(&path, false).unwrap();
+            ["n", "m"].map(|key| settings.romaji_rule(key).cloned())
+        };
+        let end = |text: &str| Some(RomajiRule::Final(text.into()));
+        assert_eq!(rules("ka\tか\n"), [end("ん"), end("む")]);
+        // The table's own rules only: the same key is no duplicate, and the other one is gone.
+        assert_eq!(rules("ka\tか\n[[final]]\nn\tン\n"), [end("ン"), None]);
+        assert_eq!(rules("ka\tか\n[[final]]\n"), [None, None]);
+        // The file is then not read, so a key it repeats is free for the table.
+        assert_eq!(rules("n\tの\n[[final]]\n"), [Some(RomajiRule::Output("の".into())), None]);
+        fs::remove_file(dir.join("final.tsv")).unwrap();
+        assert_eq!(rules("ka\tか\n[[final]]\nn\tん\n"), [end("ん"), None]);
         fs::remove_dir_all(dir).unwrap();
     }
 

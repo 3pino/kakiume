@@ -4,8 +4,10 @@
 //! writes for all the keys is copied to each); a line it edited is written from its cells, and the items
 //! that are all the same are written as a single one again. A line the page did not touch is written
 //! back as it was. A comment line is the title of the rules after it; the page groups the lines that way.
+//! The rules under `[[final]]` (the end of the input) are a part of their own. A table without that
+//! section is shown with the rules of the `final` file there, which the table gets once they are changed.
 use crate::commands::{list_tables, open_text_file, table_choice, Files, TableChoice};
-use kakiume_core::romaji_tsv::{self, Cells, Document, Line};
+use kakiume_core::romaji_tsv::{self, Cells, Document, Line, RomajiSection};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tauri::State;
@@ -14,7 +16,8 @@ use tauri::State;
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LineText {
-    /// `blank`, `comment`, `heading` (the `[romaji]` line) or `rules`.
+    /// `blank`, `comment`, `heading` (the `[romaji]` line), `section` (`[[romaji]]` or `[[final]]`),
+    /// `setting` or `rules`.
     kind: String,
     /// The line as written.
     text: String,
@@ -34,6 +37,10 @@ pub struct LineText {
     options: Vec<String>,
     /// A trailing comment (`# note`), or empty.
     comment: String,
+    /// Only on the `[[final]]` line added for a table without one: the rule lines it was filled with,
+    /// those of the `final` file. While the rules after it are still these, none of it is written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    inherited: Option<Vec<String>>,
     /// Set by the page when it changed a `rules` line: it is then written from its cells.
     edited: bool,
 }
@@ -50,7 +57,23 @@ impl LineText {
             pendings: vec![],
             options: vec![],
             comment: String::new(),
+            inherited: None,
             edited: false,
+        }
+    }
+
+    /// A rule line: its cells, with one item of each column for each key.
+    fn rules(text: &str, cells: &Cells) -> Self {
+        let count = cells.keys.len();
+        Self {
+            keys: cells.keys.clone(),
+            confirmed: each_key(&cells.confirmed, count),
+            readings: each_key(&cells.readings, count),
+            outputs: each_key(&cells.outputs, count),
+            pendings: each_key(&cells.pendings, count),
+            options: cells.options.clone(),
+            comment: cells.comment.clone(),
+            ..Self::plain("rules", text)
         }
     }
 
@@ -198,18 +221,39 @@ fn lines_of(document: &Document) -> Vec<LineText> {
             Line::Comment(text) => LineText::plain("comment", text),
             Line::Heading => LineText::plain("heading", "[romaji]"),
             Line::Setting { text, .. } => LineText::plain("setting", text),
-            Line::Rules { text, cells, .. } => LineText {
-                keys: cells.keys.clone(),
-                confirmed: each_key(&cells.confirmed, cells.keys.len()),
-                readings: each_key(&cells.readings, cells.keys.len()),
-                outputs: each_key(&cells.outputs, cells.keys.len()),
-                pendings: each_key(&cells.pendings, cells.keys.len()),
-                options: cells.options.clone(),
-                comment: cells.comment.clone(),
-                ..LineText::plain("rules", text)
-            },
+            Line::Section(section) => LineText::plain("section", section.heading()),
+            Line::Rules { text, cells, .. } => LineText::rules(text, cells),
         })
         .collect()
+}
+
+/// The `[[final]]` section shown for a table without one: the rules of the `final` file (none when the
+/// settings name no such file, or it cannot be read).
+fn final_section(file: Option<&Path>) -> Vec<LineText> {
+    let rules: Vec<LineText> = file
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| romaji_tsv::parse_final(&text, "final.tsv").ok())
+        .map_or_else(Vec::new, |document| {
+            lines_of(&document).into_iter().filter(|line| line.kind == "rules").collect()
+        });
+    let mut heading = LineText::plain("section", RomajiSection::Final.heading());
+    heading.inherited = Some(rules.iter().map(|line| line.text.clone()).collect());
+    std::iter::once(heading).chain(rules).collect()
+}
+
+/// The lines that go into the file: all of them, but the `[[final]]` section that was added for the page
+/// while its rules are those it was given.
+fn kept(lines: &[LineText]) -> &[LineText] {
+    let Some((at, given)) = lines.iter().enumerate().find_map(|(at, line)| Some((at, line.inherited.as_ref()?))) else {
+        return lines;
+    };
+    let now = lines[at + 1..].iter().filter(|line| line.kind == "rules").map(LineText::cells);
+    let then = given.iter().map(|text| LineText::rules(text, &romaji_tsv::cells_of(text)).cells());
+    if now.eq(then) {
+        &lines[..at]
+    } else {
+        lines
+    }
 }
 
 /// The file text for these lines.
@@ -223,7 +267,13 @@ fn text_of(lines: &[LineText]) -> String {
                 }
                 out.push_str(&line.cells().to_text());
             }
-            _ => out.push_str(&line.text),
+            _ => {
+                // The section the table gets now starts after an empty line.
+                if line.inherited.is_some() && !out.is_empty() && !out.ends_with("\n\n") {
+                    out.push('\n');
+                }
+                out.push_str(&line.text);
+            }
         }
         out.push('\n');
     }
@@ -258,7 +308,12 @@ pub fn romaji_load(files: State<Files>) -> Result<Option<RomajiFile>, String> {
         return Ok(None);
     };
     let stamp = stamp(&path);
-    Ok(Some(RomajiFile { path: path.display().to_string(), stamp, lines: lines_of(&read(&path)?) }))
+    let document = read(&path)?;
+    let mut lines = lines_of(&document);
+    if !document.has_final_section() {
+        lines.extend(final_section(files.final_rules().as_deref()));
+    }
+    Ok(Some(RomajiFile { path: path.display().to_string(), stamp, lines }))
 }
 
 /// Why this table cannot be saved (`None` when it can), as loading it would say.
@@ -274,7 +329,7 @@ pub fn romaji_save(files: State<Files>, lines: Vec<LineText>) -> Result<(), Stri
 }
 
 fn save(path: &Path, lines: &[LineText]) -> Result<(), String> {
-    let text = text_of(lines);
+    let text = text_of(kept(lines));
     kakiume_core::check_romaji(&text, &path.display().to_string())?;
     // Write beside it and rename, so the IME never reads half a file.
     let temporary = path.with_extension("tsv.tmp");
@@ -358,6 +413,38 @@ mod tests {
         lines[2].confirmed[0].clear();
         lines[2].readings[0].clear();
         assert_eq!(text_of(&lines[2..3]), "CS\tえん\ts\n");
+    }
+
+    #[test]
+    fn a_table_without_final_gets_the_section_once_its_rules_are_changed() {
+        let dir = std::env::temp_dir().join(format!("kakiume-tool-final-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("final.tsv");
+        std::fs::write(&file, "# memo\nN ん\n").unwrap();
+        let document = romaji_tsv::parse("ka\tか\n", "t.tsv").unwrap();
+        let mut lines = lines_of(&document);
+        lines.extend(final_section(Some(&file)));
+        let kinds: Vec<&str> = lines.iter().map(|l| l.kind.as_str()).collect();
+        assert_eq!(kinds, ["rules", "section", "rules"]);
+        // Unchanged, or changed back: the table stays as it was.
+        assert_eq!(text_of(kept(&lines)), "ka\tか\n");
+        lines[2].edited = true;
+        assert_eq!(text_of(kept(&lines)), "ka\tか\n");
+        lines[2].outputs[0] = "ン".into();
+        assert_eq!(text_of(kept(&lines)), "ka\tか\n\n[[final]]\nN\tン\n");
+        assert!(romaji_check(lines.clone()).is_none());
+        // All removed: the section says so, or the rules of the file would apply again.
+        lines.truncate(2);
+        assert_eq!(text_of(kept(&lines)), "ka\tか\n\n[[final]]\n");
+        // Without such a file an empty section is not written.
+        let mut lines = lines_of(&document);
+        lines.extend(final_section(None));
+        assert_eq!(text_of(kept(&lines)), "ka\tか\n");
+        // A rule the file repeats is refused, as loading would.
+        let mut lines = lines_of(&romaji_tsv::parse("N\tの\n", "t.tsv").unwrap());
+        lines.extend(final_section(Some(&file)));
+        assert!(romaji_check(lines).is_some());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -5,8 +5,6 @@
 {
   // 文字変換表（必須）。~/.3pino-works/kakiume に置いておけば、kakiume ツールから選択することも可能。
   "romaji": "romaji.tsv",
-  // 入力の末尾だけで使う規則
-  "final": "final.tsv",
   // 記号・括弧の変換候補（省略すると候補は出ない）
   "symbols": "symbols.tsv",
   // キーの割り当て（省略すると標準の割り当て）

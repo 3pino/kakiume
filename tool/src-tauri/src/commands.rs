@@ -86,6 +86,11 @@ impl Files {
         Ok(())
     }
 
+    /// The file of the rules of the end of the input (`final`), for the tables without `[[final]]`.
+    pub fn final_rules(&self) -> Option<PathBuf> {
+        Some(self.now(self.files.as_ref().ok()?.final_rules.clone()?))
+    }
+
     /// The symbols table now in use, or `None` when disabled.
     pub fn symbols(&self) -> Option<PathBuf> {
         let path = match self.symbols_choice.lock().ok()?.clone() {

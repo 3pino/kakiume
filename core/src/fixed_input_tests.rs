@@ -9,10 +9,9 @@ fn settings() -> Arc<Settings> {
                 std::env::temp_dir().join(format!("kakiume-fixed-input-{}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("symbols.tsv"), crate::default_symbols()).unwrap();
-            std::fs::copy("../examples/final.tsv", dir.join("final.tsv")).unwrap();
             std::fs::write(
                 dir.join("settings.jsonc"),
-                "{\"romaji\": \"romaji.tsv\", \"final\": \"final.tsv\", \"symbols\": \"symbols.tsv\"}",
+                "{\"romaji\": \"romaji.tsv\", \"symbols\": \"symbols.tsv\"}",
             )
             .unwrap();
             std::fs::write(

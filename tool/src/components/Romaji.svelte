@@ -25,7 +25,7 @@
   import TextInput from '@3pino/ui-kit-web/TextInput.svelte';
   import { finalPositions } from '@3pino/ui-kit-web/sortable';
   import { parseKeys, showToken } from '../lib/keys';
-  import { romaji, titleOf, type Group, type Line, type ShiftMode } from '../lib/romaji.svelte';
+  import { END_GROUP, romaji, titleOf, type Group, type Line, type ShiftMode } from '../lib/romaji.svelte';
   import { api, errorText } from '../lib/api';
   import {
     ADD_GROUP,
@@ -78,6 +78,8 @@
 
   const filtering = $derived(romaji.filter.trim() !== '');
   const isClosed = (key: number) => !filtering && romaji.closed.has(key);
+  const endLines = $derived(romaji.visible(romaji.end));
+  const endShown = $derived(!filtering || endLines.length > 0);
   const reducedMotion = () =>
     typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const canSlide = () => !drag && !reducedMotion();
@@ -174,12 +176,13 @@
     const closedBefore = romaji.closed;
     const at = romaji.groups.findIndex((g) => g.key === p.group.key);
     drag = { group: p.group, grab, layout: null, y: e.clientY, dy: 0, to: at, closedBefore };
-    romaji.closed = new Set(romaji.groups.map((g) => g.key));
+    const end = closedBefore.has(END_GROUP) ? [END_GROUP] : [];
+    romaji.closed = new Set([...romaji.groups.map((g) => g.key), ...end]);
     await tick();
     if (!drag || !scroller) return;
     const box = scroller.getBoundingClientRect();
     const scroll = scroller.scrollTop;
-    const blocks = [...scroller.querySelectorAll<HTMLElement>(':scope > .tree-block')].map((el) => {
+    const blocks = [...scroller.querySelectorAll<HTMLElement>(':scope > .tree-block:not(.tree-block-end)')].map((el) => {
       const r = el.getBoundingClientRect();
       return { top: r.top - box.top + scroll, bottom: r.bottom - box.top + scroll };
     });
@@ -303,7 +306,9 @@
     const groups: OpenGroupLayout[] = [];
     for (const el of scroller.querySelectorAll<HTMLElement>(':scope > .tree-block[data-group-open="true"]')) {
       const groupKey = Number(el.dataset.groupKey);
-      const group = romaji.groups.find((g) => g.key === groupKey);
+      // 末尾の規則と他のまとまりのあいだでは、行を動かさない
+      if ((groupKey === END_GROUP) !== (p.group.key === END_GROUP)) continue;
+      const group = groupKey === END_GROUP ? romaji.end : romaji.groups.find((g) => g.key === groupKey);
       if (!group) continue;
       const r = el.getBoundingClientRect();
       const cards = [...el.querySelectorAll<HTMLElement>('.line-card[data-line-key]')].map((c) => {
@@ -446,6 +451,16 @@
       ];
     }),
     ...(filtering ? [] : [[ADD_GROUP]]),
+    ...(!endShown || isClosed(END_GROUP)
+      ? []
+      : [
+          // 末尾の規則はキーと出力だけ
+          ...endLines.flatMap((l) => {
+            const [keys, outputs] = rowsOf(l, false);
+            return [[...keys, addItemRef(l.key)], outputs];
+          }),
+          ...(filtering ? [] : [[addRuleRef(END_GROUP)]]),
+        ]),
   ]);
   const lineOf = (key: number) => romaji.lines.find((l) => l.key === key);
 
@@ -873,8 +888,9 @@
 {/snippet}
 
 {#snippet lineView(l: Line, group: Group, lineIndex: number)}
-  {@const withPendings = pendingShown(l)}
-  {@const withConfirmed = confirmedShown(l)}
+  {@const atEnd = group.key === END_GROUP}
+  {@const withPendings = !atEnd && pendingShown(l)}
+  {@const withConfirmed = !atEnd && confirmedShown(l)}
   {@const dropLine = lineDropMark(group, lineIndex)}
   {@const addItemId = cellId(addItemRef(l.key))}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -916,7 +932,7 @@
             data-index="0"
             onclick={() => addItem(l)}
           />
-          {#if !withConfirmed}
+          {#if !atEnd && !withConfirmed}
             {@const addConfirmedId = cellId(addConfirmedRef(l.key))}
             <IconButton
               label="確定文字を足す"
@@ -932,7 +948,7 @@
             />
           {/if}
         </div>
-        {#if !withPendings}
+        {#if !atEnd && !withPendings}
           {@const addPendingId = cellId(addPendingRef(l.key))}
           <IconButton
             label="次の入力を足す"
@@ -1001,28 +1017,54 @@
           {#each visibleLines as l, lineIndex (l.key)}
             {@render lineView(l, group, lineIndex)}
           {/each}
-          {#if !filtering}
-            {@const addRuleId = cellId(addRuleRef(group.key))}
-            <button
-              type="button"
-              class="tree-add-row"
-              class:cell-active={active === addRuleId}
-              class:drop-empty={rowDrag && rowDrag.targetGroup.key === group.key && group.items.length === 0}
-              tabindex={tabbable(addRuleId)}
-              data-cell={addRuleId}
-              data-line={group.key}
-              data-field="addRule"
-              data-index="0"
-              onclick={() => addRule(group)}
-            >
-              <Plus size={15} />
-              <span>行を追加</span>
-            </button>
-          {/if}
+          {#if !filtering}{@render addRow(group)}{/if}
         </div>
       {/if}
     </div>
   {/if}
+{/snippet}
+
+{#snippet addRow(group: Group)}
+  {@const addRuleId = cellId(addRuleRef(group.key))}
+  <button
+    type="button"
+    class="tree-add-row"
+    class:cell-active={active === addRuleId}
+    class:drop-empty={rowDrag && rowDrag.targetGroup.key === group.key && group.items.length === 0}
+    tabindex={tabbable(addRuleId)}
+    data-cell={addRuleId}
+    data-line={group.key}
+    data-field="addRule"
+    data-index="0"
+    onclick={() => addRule(group)}
+  >
+    <Plus size={15} />
+    <span>行を追加</span>
+  </button>
+{/snippet}
+
+{#snippet endView()}
+  {@const closed = isClosed(END_GROUP)}
+  <div class="tree-block tree-block-end" data-group-key={END_GROUP} data-group-open={!closed}>
+    <div class="tree-heading tree-heading-end">
+      <button class="tree-toggle" onclick={() => romaji.toggle(END_GROUP)} aria-expanded={!closed} aria-label={closed ? '開く' : '閉じる'}>
+        {#if closed}<ChevronRight size={15} />{:else}<ChevronDown size={15} />{/if}
+      </button>
+      <span class="tree-title tree-title-fixed">末尾の規則</span>
+      <span class="tree-count">{romaji.end.items.reduce((n, l) => n + l.keys.length, 0)} 規則</span>
+    </div>
+    {#if !closed}
+      <div class="tree-body" transition:visibleSlide={{ enabled: canSlide() }}>
+        {#each romaji.end.notes as note (note.key)}
+          <div class="tree-comment selectable">{titleOf(note)}</div>
+        {/each}
+        {#each endLines as l, lineIndex (l.key)}
+          {@render lineView(l, romaji.end, lineIndex)}
+        {/each}
+        {#if !filtering}{@render addRow(romaji.end)}{/if}
+      </div>
+    {/if}
+  </div>
 {/snippet}
 
 <svelte:window
@@ -1150,6 +1192,7 @@
               <span>グループを追加</span>
             </button>
           {/if}
+          {#if romaji.loaded && endShown}{@render endView()}{/if}
         </div>
       </div>
     </div>
@@ -1191,6 +1234,10 @@
   .tree-heading {
     cursor: grab;
     touch-action: pan-x;
+  }
+  /* 末尾の規則は動かせない */
+  .tree-heading-end {
+    cursor: default;
   }
   .tree-block {
     transition: transform 180ms ease;
