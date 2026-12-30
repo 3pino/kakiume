@@ -1,5 +1,6 @@
-//! `romaji.tsv` (the character table), `final.tsv` (the rules for the end of the input) and
-//! `symbols.tsv` (the symbol and bracket groups) as text; see docs/romaji.md.
+//! `romaji.tsv` (the character table, with the rules for the end of the input under `[[final]]`),
+//! `final.tsv` (those rules in a file of their own, the earlier way) and `symbols.tsv` (the symbol
+//! and bracket groups) as text; see docs/romaji.md.
 //!
 //! A `romaji.tsv` is read into a [`Document`]: its lines as written (blank, comment, heading, rule
 //! line) with the rules each line stands for. A line may stand for several rules (`KA,KI,KU  か,き,く`:
@@ -105,6 +106,23 @@ impl Cells {
     }
 }
 
+/// Which section of a `romaji.tsv` follows: the rules, or those of the end of the input.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RomajiSection {
+    #[default]
+    Romaji,
+    Final,
+}
+
+impl RomajiSection {
+    pub fn heading(self) -> &'static str {
+        match self {
+            Self::Romaji => "[[romaji]]",
+            Self::Final => "[[final]]",
+        }
+    }
+}
+
 /// Which file a document is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Kind {
@@ -123,6 +141,8 @@ pub enum Line {
     Comment(String),
     /// The `[romaji]` heading (a romaji.tsv may have one; the rules do not depend on it).
     Heading,
+    /// `[[romaji]]` or `[[final]]` in a romaji.tsv: the rules after it are of that section.
+    Section(RomajiSection),
     /// A setting of the table (`shiftMode=fallback`), as written, under the `[romaji]` heading.
     Setting { text: String, name: String, value: String },
     /// A rule line as written (with any trailing comment), its cells and the rules it stands for.
@@ -146,27 +166,39 @@ impl Document {
                     out.push_str(text)
                 }
                 Line::Heading => out.push_str("[romaji]"),
+                Line::Section(section) => out.push_str(section.heading()),
             }
             out.push('\n');
         }
         out
     }
 
+    /// Whether a romaji.tsv says what applies at the end of the input (it has `[[final]]`, with rules
+    /// or without).
+    pub fn has_final_section(&self) -> bool {
+        self.lines.contains(&Line::Section(RomajiSection::Final))
+    }
+
     /// The Lua source of the table `config::apply_romaji` reads (a `final.tsv` gives only `final`).
+    /// `final` is there, empty if need be, for a romaji.tsv with `[[final]]`.
     pub(crate) fn to_lua(&self) -> Result<String, String> {
         let mut romaji = Vec::new();
         let mut finals = Vec::new();
         let mut settings = Vec::new();
+        let mut section = RomajiSection::Romaji;
         for line in &self.lines {
             if let Line::Setting { name, value, .. } = line {
                 settings.push(format!("  {name} = {},\n", lua_string(value)));
             }
+            if let Line::Section(next) = line {
+                section = *next;
+            }
             let Line::Rules { rules, .. } = line else { continue };
             for rule in rules {
                 let key = normalize_key(&rule.key);
-                match self.kind {
-                    Kind::Romaji => romaji.push((key, rule_value(rule)?)),
-                    Kind::Final => finals.push((key, lua_string(&rule.output[0]))),
+                match (self.kind, section) {
+                    (Kind::Romaji, RomajiSection::Romaji) => romaji.push((key, rule_value(rule)?)),
+                    _ => finals.push((key, lua_string(&rule.output[0]))),
                 }
             }
         }
@@ -180,7 +212,7 @@ impl Document {
             out.push_str("  },\n");
         };
         write_rules("romaji", &romaji);
-        if !finals.is_empty() {
+        if !finals.is_empty() || self.has_final_section() {
             write_rules("final", &finals);
         }
         out.push_str("}\n");
@@ -194,6 +226,7 @@ pub fn parse(source: &str, name: &str) -> Result<Document, String> {
 }
 
 /// Reads a `final.tsv`: every line is a rule of the end of the input; there are no headings.
+/// (In a `romaji.tsv` the same lines go under `[[final]]`.)
 pub fn parse_final(source: &str, name: &str) -> Result<Document, String> {
     parse_as(source, name, Kind::Final)
 }
@@ -204,6 +237,7 @@ fn parse_as(source: &str, name: &str, kind: Kind) -> Result<Document, String> {
     }
     let mut document = Document { kind, lines: Vec::new() };
     let mut keys = HashSet::new();
+    let mut section = RomajiSection::Romaji;
     for (index, raw) in source.trim_start_matches('\u{feff}').lines().enumerate() {
         let text = raw.trim();
         let at = |message: String| format!("{name}:{}: {message}", index + 1);
@@ -211,6 +245,17 @@ fn parse_as(source: &str, name: &str, kind: Kind) -> Result<Document, String> {
             document.lines.push(Line::Blank);
         } else if text.starts_with('#') {
             document.lines.push(Line::Comment(text.to_owned()));
+        } else if let Some(title) = text
+            .strip_prefix("[[")
+            .and_then(|rest| rest.strip_suffix("]]"))
+            .filter(|_| kind == Kind::Romaji)
+        {
+            section = match title.trim().to_ascii_lowercase().as_str() {
+                "romaji" => RomajiSection::Romaji,
+                "final" => RomajiSection::Final,
+                other => return Err(at(format!("unknown section [[{other}]]; use [[romaji]] or [[final]]"))),
+            };
+            document.lines.push(Line::Section(section));
         } else if let Some(title) = text.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
             let title = title.trim().to_ascii_lowercase();
             if kind == Kind::Romaji && title == "romaji" {
@@ -222,7 +267,7 @@ fn parse_as(source: &str, name: &str, kind: Kind) -> Result<Document, String> {
             }
             return Err(at(match (kind, title.as_str()) {
                 (Kind::Final, _) => "a final.tsv has no headings: write one rule on each line".into(),
-                (_, "final") => "[final] is in final.tsv (settings.jsonc: \"final\": \"final.tsv\")".into(),
+                (_, "final") => "unknown section [final]; write [[final]]".into(),
                 (_, "symbols" | "brackets") => {
                     "[symbols] and [brackets] are in symbols.tsv (settings.jsonc: \"symbols\": \"symbols.tsv\")".into()
                 }
@@ -246,9 +291,15 @@ fn parse_as(source: &str, name: &str, kind: Kind) -> Result<Document, String> {
             document.lines.push(Line::Setting { text: text.to_owned(), name, value });
         } else {
             let tabs = raw[raw.trim_end().len()..].matches('\t').count();
-            let (cells, rules) = rules_of_line(text, kind, tabs).map_err(&at)?;
+            // The rules under [[final]] are written like those of a final.tsv.
+            let end = match (kind, section) {
+                (Kind::Final, _) => Some("a final.tsv"),
+                (Kind::Romaji, RomajiSection::Final) => Some("a [[final]]"),
+                (Kind::Romaji, RomajiSection::Romaji) => None,
+            };
+            let (cells, rules) = rules_of_line(text, end, tabs).map_err(&at)?;
             for rule in &rules {
-                if kind == Kind::Romaji {
+                if end.is_none() {
                     rule_value(rule).map_err(&at)?;
                 }
                 let normalized = normalize_key(&rule.key);
@@ -281,15 +332,16 @@ pub(crate) fn final_to_lua(source: &str, name: &str) -> Result<String, String> {
 }
 
 /// The cells of a rule line, and the rules they stand for: item *n* of each column make rule *n*.
-/// `tabs` counts the TABs the line ends with.
-fn rules_of_line(line: &str, kind: Kind, tabs: usize) -> Result<(Cells, Vec<Rule>), String> {
+/// `tabs` counts the TABs the line ends with; `end` names where a rule of the end of the input is
+/// (`None`: any other rule).
+fn rules_of_line(line: &str, end: Option<&str>, tabs: usize) -> Result<(Cells, Vec<Rule>), String> {
     let (fields, comment, gap) = split_fields(line);
-    let is_final = kind == Kind::Final;
+    let is_final = end.is_some();
     if fields.len() < 2 {
         return Err("write a key and its output on a line, separated by a TAB or spaces".into());
     }
-    if is_final && fields.len() > 2 {
-        return Err("a final.tsv rule takes only a key and its output".into());
+    if let Some(end) = end.filter(|_| fields.len() > 2) {
+        return Err(format!("{end} rule takes only a key and its output"));
     }
     let columns = columns_of(&fields);
     // An empty column made with TABs alone would be skipped, and the line would mean something
@@ -970,7 +1022,11 @@ mod tests {
             ("ka\n", "t.tsv:1: write a key"),
             ("[kana]\n", "t.tsv:1: a romaji.tsv has only the [romaji] heading"),
             ("[romaji]\nka\tか\n[romaji]\n", "t.tsv:3: [romaji] is written once"),
-            ("[final]\n", "t.tsv:1: [final] is in final.tsv"),
+            ("[final]\n", "t.tsv:1: unknown section [final]; write [[final]]"),
+            ("[[kana]]\n", "t.tsv:1: unknown section [[kana]]; use [[romaji]] or [[final]]"),
+            ("[[final]]\nn\tん\tk\n", "t.tsv:2: a [[final]] rule takes only a key and its output"),
+            ("[[final]]\nn\ta|b\n", "t.tsv:2: | is only for alternatives"),
+            ("n\tん\n[[final]]\nN\tん\n", "t.tsv:3: duplicate key: N"),
             ("k\\1\tっ\tk\n", "t.tsv:1: unknown escape \\1"),
             ("[symbols]\n", "t.tsv:1: [symbols] and [brackets] are in symbols.tsv"),
             ("ka\tか\t@color=red\n", "t.tsv:1: unknown option @color"),
@@ -978,7 +1034,7 @@ mod tests {
             ("ka\tか\tk\tx\ty\tz\n", "t.tsv:1: a line has at most five columns"),
             ("ka\tか\t@fixed k\n", "t.tsv:1: unexpected k"),
             ("a|b\tあ\n", "t.tsv:1: | is only for alternatives"),
-            ("[final]\nn\tん\n", "t.tsv:1: [final] is in final.tsv"),
+            ("[final]\nn\tん\n", "t.tsv:1: unknown section [final]"),
         ] {
             let error = to_lua(source, "t.tsv").unwrap_err();
             assert!(error.starts_with(expected), "{source:?}: {error}");
@@ -1092,12 +1148,30 @@ mod tests {
     }
 
     #[test]
+    fn the_table_has_the_rules_of_the_end_of_the_input_under_final() {
+        // Sections may repeat; the lines before the first one are rules as [[romaji]] has them.
+        let source = "[romaji]\nka\tか\n[[final]]\n# end\nn  ん  # trailing\n[[romaji]]\nki\tき\n[[ Final ]]\nNMinus\tー\n";
+        let settings = load(source).unwrap();
+        assert_eq!(settings.romaji_rule("ka"), Some(&RomajiRule::Output("か".into())));
+        assert_eq!(settings.romaji_rule("ki"), Some(&RomajiRule::Output("き".into())));
+        assert_eq!(settings.romaji_rule("n"), Some(&RomajiRule::Final("ん".into())));
+        assert_eq!(settings.romaji_rule("n-"), Some(&RomajiRule::Final("ー".into())));
+        let document = parse(source, "t.tsv").unwrap();
+        assert!(document.has_final_section());
+        assert_eq!(document.to_text(), source.replace("[[ Final ]]", "[[final]]"));
+        // A section without rules says there are none; a table without the section says nothing.
+        assert!(to_lua("ka\tか\n[[final]]\n", "t.tsv").unwrap().contains("final = {"));
+        assert!(!to_lua("ka\tか\n", "t.tsv").unwrap().contains("final = {"));
+        assert!(parse_final("[[final]]\nn\tん\n", "f.tsv").unwrap_err().starts_with("f.tsv:1: a final.tsv has no headings"));
+    }
+
+    #[test]
     fn the_shipped_table_loads() {
         let settings = load(include_str!("../../examples/romaji.tsv")).unwrap();
         assert!(settings.romaji.len() > 250, "{}", settings.romaji.len());
         assert_eq!(settings.romaji_rule("shi"), Some(&RomajiRule::Output("し".into())));
         assert_eq!(settings.romaji_rule("xtsu"), Some(&RomajiRule::Output("っ".into())));
-        assert!(settings.romaji_rule("N").is_none());
+        assert_eq!(settings.romaji_rule("N"), Some(&RomajiRule::Final("ん".into())));
         assert_eq!(
             settings.romaji_rule("kk"),
             Some(&RomajiRule::Carry { output: "っ".into(), pending: Chord::tokens_from_str("k") })

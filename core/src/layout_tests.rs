@@ -43,7 +43,7 @@ impl Folder {
         for (file, text) in [
             ("settings.jsonc", SETTINGS),
             ("romaji.tsv", include_str!("../../examples/romaji.tsv")),
-            ("final.tsv", include_str!("../../examples/final.tsv")),
+            ("final.tsv", "N\tん\n"),
             ("symbols.tsv", include_str!("../../examples/symbols.tsv")),
             ("bindings.tsv", include_str!("../../examples/bindings.tsv")),
             ("keyevent.lua", include_str!("../../examples/keyevent.lua")),

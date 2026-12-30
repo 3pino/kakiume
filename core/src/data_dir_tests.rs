@@ -35,7 +35,7 @@ impl Home {
         }
         for (name, text) in [
             ("romaji.tsv", include_str!("../../examples/romaji.tsv")),
-            ("final.tsv", include_str!("../../examples/final.tsv")),
+            ("final.tsv", "N\tん\n"),
             ("symbols.tsv", include_str!("../../examples/symbols.tsv")),
             ("bindings.tsv", include_str!("../../examples/bindings.tsv")),
             ("keyevent.lua", include_str!("../../examples/keyevent.lua")),
@@ -440,7 +440,7 @@ fn different_files_in_the_new_folder_are_set_aside() {
     let new = home.new_folder();
     fs::create_dir_all(new.join("logs")).unwrap();
     fs::write(new.join("romaji.tsv"), "other").unwrap();
-    fs::write(new.join("final.tsv"), include_str!("../../examples/final.tsv")).unwrap();
+    fs::write(new.join("final.tsv"), "N\tん\n").unwrap();
     learn(&new, "新しい場所");
     assert_eq!(home.places().migrate(), Outcome::Moved);
     home.assert_moved();

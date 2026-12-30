@@ -50,7 +50,8 @@ export type UserDictionary = { words: Word[]; skipped: number; complete: boolean
  * 各項目はファイルに書かれたとおり（エスケープを含む）。`edited` の行は、この項目から書き直す
  */
 export type LineText = {
-  kind: 'blank' | 'comment' | 'heading' | 'setting' | 'rules';
+  /** `section` は `[[romaji]]`・`[[final]]`（末尾の規則）の行 */
+  kind: 'blank' | 'comment' | 'heading' | 'section' | 'setting' | 'rules';
   text: string;
   keys: string[];
   /** 確定文字（4・5 列の行）。キーごとに 1 つ（空はなし）。以前の版が残した編集には無い */
@@ -65,6 +66,8 @@ export type LineText = {
   options: string[];
   /** 行末のコメント（`# メモ`）。なければ空 */
   comment: string;
+  /** `[[final]]` のない表に足して見せる見出しの行だけ: 入れた規則の行（`final` のファイルのもの） */
+  inherited?: string[];
   edited: boolean;
 };
 /** `stamp`: ファイルの更新の印（外で変わったかを見分ける） */

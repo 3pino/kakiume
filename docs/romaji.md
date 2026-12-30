@@ -1,18 +1,17 @@
-# 文字変換表（romaji.tsv）・末尾の規則（final.tsv）・記号（symbols.tsv）
+# 文字変換表（romaji.tsv）・記号（symbols.tsv）
 
-最終更新: v0.11.21-beta.1
+最終更新: v0.11.24-beta.1
 
-`settings.jsonc` の `romaji` に、文字変換表のファイル `romaji.tsv` を指定する。`~/.3pino-works/kakiume/user/` に表を何枚か置いておき、[Kakiume ツール](tool.md#ローマ字表)のローマ字表のページで使う表を選べる（ローマ字の表、かな配列の表、…）。書いた規則だけを使う（表全体を置き換える）。通常の日本語配列には、全規則を含む [`examples/romaji.tsv`](../examples/romaji.tsv) をコピーして編集する。入力の末尾でだけ使う規則は別ファイル `final.tsv`（[下](#finaltsv)）、記号・括弧の変換候補は別ファイル `symbols.tsv`（[symbols.md](symbols.md)）。設定ファイル全体の構成は [configuration.md](configuration.md)、キー名は [key-names.md](key-names.md)、キー制御（`insert` など）は [keyevent.md](keyevent.md)。
+`settings.jsonc` の `romaji` に、文字変換表のファイル `romaji.tsv` を指定する。`~/.3pino-works/kakiume/user/` に表を何枚か置いておき、[Kakiume ツール](tool.md#ローマ字表)のローマ字表のページで使う表を選べる（ローマ字の表、かな配列の表、…）。書いた規則だけを使う（表全体を置き換える）。通常の日本語配列には、全規則を含む [`examples/romaji.tsv`](../examples/romaji.tsv) をコピーして編集する。入力の末尾でだけ使う規則は、表の [`[[final]]`](#末尾の規則final) の下に書く。記号・括弧の変換候補は別ファイル `symbols.tsv`（[symbols.md](symbols.md)）。設定ファイル全体の構成は [configuration.md](configuration.md)、キー名は [key-names.md](key-names.md)、キー制御（`insert` など）は [keyevent.md](keyevent.md)。
 
 ```json
 {
   "romaji": "romaji.tsv",
-  "final": "final.tsv",
   "symbols": "symbols.tsv"
 }
 ```
 
-（`~/.3pino-works/kakiume/settings.jsonc`。パスはこのファイルからの相対パス。`final` を省略すると、末尾の n を「ん」にするような規則はない。`symbols` を省略すると、記号・括弧の変換候補は出ない。）
+（`~/.3pino-works/kakiume/settings.jsonc`。パスはこのファイルからの相対パス。`symbols` を省略すると、記号・括弧の変換候補は出ない。）
 
 Lua の表（`romaji = {...}`、`.lua` ファイル）は使えない。以前のファイルは `romaji.tsv` に書き直す。
 
@@ -32,7 +31,7 @@ Exclam	！
 - **キー列**は[キー名](key-names.md)。標準の書き方は大文字（`KA` は K→A、`Exclam`、`Lbracket`、`F12`、`EnterA`、数字キーは `N1`）。英小文字は1キーずつ大文字として読み（`ka` は `KA`）、名前の外の数字は数字キー（`1` は `N1`）として読むので、小文字で書いてもよい。`NMinus` のように両方を続けてよい。同じキーを二度書くとエラー（行番号つき）。
 - **出力**はそのままの文字列。
 - **残す入力**は、出力を出したあと次の入力に残す文字列。`BB っ B` は、`BB` を消費して「っ」を出力し、`B` を次の入力に残す（`BBA` → っ＋ば）。キーより短いローマ字列（`-` と `'` も可。大文字で書いても小文字として読む）。
-- 入力の末尾でだけ使う規則は `romaji.tsv` ではなく `final.tsv` に書く（`[final]` 見出しはエラー）。見出しは `[romaji]` だけ（ファイルに 1 つだけ、規則の前に書く。省略してもよい）。表の設定（`shiftMode=fallback`）は、この見出しの下に 1 行ずつ書く（[下](#shift-の扱いshiftmode)）。規則をまとめるには、下の「コメントとグループ」。
+- 見出し `[romaji]` はファイルに 1 つだけ、規則の前に書く（省略してもよい）。表の設定（`shiftMode=fallback`）は、この見出しの下に 1 行ずつ書く（[下](#shift-の扱いshiftmode)）。規則をまとめるには、下の「コメントとグループ」。
 - 文字として書きたい `\ , | #` と空白は、`\\`・`\,`・`\|`・`\#`・`\s`（空白）・`\t`（TAB）。`#` と `@` は、フィールドの先頭でだけ特別。
 
 ### まとめて書く（カンマ区切り）
@@ -135,14 +134,21 @@ kya	きゃ
 
 文字変換は、その位置から適用できる最長の規則を選ぶ。`Comma` と `CommaA` の両方を定義すると、`,a` には `CommaA` を適用する。`A+B` と `B+A` 等、正規化後の重複は設定エラー。
 
-## final.tsv
+## 末尾の規則（`[[final]]`）
 
-入力の**末尾にあるときだけ**、確定・変換開始時に適用する規則（`n ん` は末尾の `n` を「ん」にする）を書くファイル。`settings.jsonc` の `final` で指定する。標準は [`examples/final.tsv`](../examples/final.tsv)。書き方は `romaji.tsv` と同じ1行1規則だが、**キー列と出力だけ**（残す入力・オプション・`|` は使えない）で、見出しはない。`romaji.tsv` のキーと重なるとエラー（行番号つき）。
+`[[final]]` の行の下の規則は、入力の**末尾にあるときだけ**、確定・変換開始時に適用する（`N ん` は末尾の `n` を「ん」にする）。書けるのは**キー列と出力だけ**（残す入力・オプション・`|` は使えない）。表の他の規則とキーが重なるとエラー（行番号つき）。
 
-```final
-# キー列  出力
-n	ん
+```tsv
+[romaji]
+NA	な
+
+[[final]]
+N	ん
 ```
+
+`[[romaji]]` の行の下は、ふつうの規則。最初のセクション見出しより前の行は `[[romaji]]` として扱い、同じセクション見出しを複数回書いてもよい。
+
+`[[final]]` のない表では、`settings.jsonc` の `final` に指定したファイル（`final.tsv`）の規則を使う。ファイルには見出しを書かず、キー列と出力の行を並べる。
 
 ## symbols.tsv
 

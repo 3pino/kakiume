@@ -129,7 +129,7 @@ fn json_fences_in_docs_are_settings_the_loader_accepts() {
 #[test]
 fn the_example_settings_json_loads() {
     let fixture = Fixture::new();
-    for file in ["romaji.tsv", "final.tsv", "symbols.tsv", "bindings.tsv"] {
+    for file in ["romaji.tsv", "symbols.tsv", "bindings.tsv"] {
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples").join(file);
         fs::copy(source, fixture.0.join(file)).unwrap();
     }
@@ -138,6 +138,7 @@ fn the_example_settings_json_loads() {
     fs::copy(source, &path).unwrap();
     let settings = config::load(&path, true).unwrap();
     assert!(settings.romaji_rule("ka").is_some() && settings.dictionary.is_some());
+    assert!(settings.romaji_rule("n").is_some());
 }
 
 #[test]
@@ -203,26 +204,6 @@ fn tsv_fences_in_docs_load_as_character_tables() {
         }
     }
     assert!(count >= 4);
-}
-
-// The ```final fences are final.tsv files.
-#[test]
-fn final_fences_in_docs_load_as_end_of_input_tables() {
-    let fixture = Fixture::new();
-    let mut count = 0;
-    for (name, document) in DOCS {
-        for rest in document.split("```final\n").skip(1) {
-            let source = rest.split("```").next().unwrap();
-            fs::write(fixture.0.join("doc.tsv"), source).unwrap();
-            fs::write(fixture.0.join("romaji.tsv"), "ka\tか\n").unwrap();
-            fs::write(fixture.0.join("settings.jsonc"), "{\"romaji\": \"romaji.tsv\", \"final\": \"doc.tsv\"}").unwrap();
-            let settings = config::load(&fixture.0.join("settings.jsonc"), false)
-                .unwrap_or_else(|error| panic!("{name}: {error}\n{source}"));
-            assert!(settings.romaji_rule("n").is_some());
-            count += 1;
-        }
-    }
-    assert!(count >= 1);
 }
 
 // The ```mode fences are mode tables: every line is a row or a comment.

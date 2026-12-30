@@ -1,6 +1,6 @@
 # 設定ファイル
 
-最終更新: v0.11.20
+最終更新: v0.11.24-beta.1
 
 Windows・Linux ともに、ユーザーのホームディレクトリにある `~/.3pino-works/kakiume/settings.jsonc` を読み込む。Windows の `~` は `%USERPROFILE%`、Linux では `$HOME`。同じ設定ファイル一式を両環境へコピーして利用できる。変更の反映方法は OS で異なる（下記「Windows と Linux の違い」）。
 
@@ -60,7 +60,7 @@ Linux で fcitx5 を再起動する方法は環境による。
 }
 ```
 
-`romaji` は文字変換表のファイル（`romaji.tsv` など）のパスを指定する。表全体を置き換え、書いた規則だけを使う。`~/.3pino-works/kakiume/user/` に何枚か置いて、[Kakiume ツール](tool.md#ローマ字表)で使う表を選べる（選ぶと `romaji` が書き換わる）。`final` は入力の末尾だけで使う規則（`final.tsv`）、`symbols` は記号・括弧の変換候補（`symbols.tsv`、省略すると候補は出ない）。文字変換表の書き方（連続入力・組み合わせ、固定表記、OR入力、Shift の扱い）は **[romaji.md](romaji.md)**、記号入力（変換候補・自動カーソル移動・ペア制約）は **[symbols.md](symbols.md)** を参照。`bindings` はキーの割り当て（`bindings.tsv`、省略すると標準の割り当て。書き方は [keyevent.md](keyevent.md#bindings-の書き方)）。キー制御は任意の `keyevent` スクリプトへ定義する（省略時は同梱版）。
+`romaji` は文字変換表のファイル（`romaji.tsv` など）のパスを指定する。表全体を置き換え、書いた規則だけを使う。`~/.3pino-works/kakiume/user/` に何枚か置いて、[Kakiume ツール](tool.md#ローマ字表)で使う表を選べる（選ぶと `romaji` が書き換わる）。`final` は、[`[[final]]`](romaji.md#末尾の規則final) のない文字変換表で使う末尾の規則のファイル、`symbols` は記号・括弧の変換候補（`symbols.tsv`、省略すると候補は出ない）。文字変換表の書き方（連続入力・組み合わせ、固定表記、OR入力、Shift の扱い）は **[romaji.md](romaji.md)**、記号入力（変換候補・自動カーソル移動・ペア制約）は **[symbols.md](symbols.md)** を参照。`bindings` はキーの割り当て（`bindings.tsv`、省略すると標準の割り当て。書き方は [keyevent.md](keyevent.md#bindings-の書き方)）。キー制御は任意の `keyevent` スクリプトへ定義する（省略時は同梱版）。
 
 パスは絶対パス、`~/...`、または `settings.jsonc` のあるフォルダからの相対パスを指定できる。`romaji.tsv`・`symbols.tsv`・`bindings.tsv` は Lua を使わない表。キー制御スクリプトだけが Lua で、グローバル関数を定義し、入力コンテキストごとのVMを保持する。ファイル操作・モジュール読み込み機能を公開せず、命令数・メモリ・ファイルサイズを制限する。
 

@@ -35,7 +35,7 @@ impl Folder {
         for (name, text) in [
             (SETTINGS, WRITTEN),
             ("romaji.tsv", include_str!("../../examples/romaji.tsv")),
-            ("final.tsv", include_str!("../../examples/final.tsv")),
+            ("final.tsv", "N\tん\n"),
             ("symbols.tsv", include_str!("../../examples/symbols.tsv")),
             ("bindings.tsv", include_str!("../../examples/bindings.tsv")),
             ("keyevent.lua", include_str!("../../examples/keyevent.lua")),
@@ -206,7 +206,7 @@ fn files_of_one_name_lose_nothing() {
     folder.learn("app/learning.tsv", "あと");
     folder.word("user/user_dictionary.tsv", "あたらしい");
     folder.write("user/romaji.tsv", "[romaji]\nka\tか\n");
-    folder.write("user/final.tsv", include_str!("../../examples/final.tsv"));
+    folder.write("user/final.tsv", "N\tん\n");
     folder.write("app/dictionaries/newer.kdict", "newer");
     folder.write("app/local/migration-state.json", "{\"schemaVersion\":1,\"migratedIds\":[\"other\"]}");
     let romaji = folder.read("romaji.tsv");

@@ -49,11 +49,10 @@ int main() {
     stdfs::create_directories(tmp);
     // Isolated user environment: dictionary-only conversion so results are deterministic.
     write(tmp / "home/.3pino-works/kakiume/settings.jsonc",
-          "{\"romaji\": \"romaji.tsv\", \"final\": \"final.tsv\", \"bindings\": \"bindings.tsv\", "
+          "{\"romaji\": \"romaji.tsv\", \"bindings\": \"bindings.tsv\", "
           "\"dictionaries\": [{\"format\": \"mecab-ipadic\", \"path\": \"" + (root / "examples/ipadic-mini").string() +
           "\"}], \"conversion\": {\"backend\": \"dictionary\"}}");
     stdfs::copy_file(root / "examples/romaji.tsv", tmp / "home/.3pino-works/kakiume/romaji.tsv");
-    stdfs::copy_file(root / "examples/final.tsv", tmp / "home/.3pino-works/kakiume/final.tsv");
     // The standard assignments plus the dictionary mode with the bundled table, under its name and its old one.
     stdfs::copy_file(root / "examples/bindings.tsv", tmp / "home/.3pino-works/kakiume/bindings.tsv");
     std::ofstream(tmp / "home/.3pino-works/kakiume/bindings.tsv", std::ios::app)

@@ -353,4 +353,44 @@ describe('ローマ字表の編集', () => {
     expect(api.romajiSave).not.toHaveBeenCalled();
     expect(romaji.error).toContain('write a key');
   });
+
+  describe('末尾の規則', () => {
+    const section: LineText = { kind: 'section', text: '[[final]]', ...none, inherited: ['N ん'] };
+    const withEnd = () => [...file(), section, rules('N ん', ['N'], ['ん'])];
+    beforeEach(async () => {
+      api.romajiLoad.mockResolvedValue({ path: '/x/romaji.tsv', stamp: 'a', lines: withEnd() });
+      await romaji.load();
+    });
+
+    it('グループに入れず、別に見せる。行とグループは末尾の規則の前に足す', () => {
+      expect(romaji.groups.flatMap((g) => g.items.map((l) => l.text))).toEqual(['SA,SI さ,し', 'BB っ B', 'KYA きゃ']);
+      expect(romaji.end.items.map((l) => l.text)).toEqual(['N ん']);
+      romaji.addGroup();
+      romaji.addRule(romaji.groups[2]);
+      expect(romaji.lines.slice(-5).map((l) => l.kind)).toEqual(['blank', 'comment', 'rules', 'section', 'rules']);
+      expect(romaji.moveGroup(romaji.groups[2], 0)).toBe(true);
+      expect(romaji.lines.slice(-2).map((l) => l.kind)).toEqual(['section', 'rules']);
+      expect(romaji.end.items.map((l) => l.text)).toEqual(['N ん']);
+      romaji.addRule(romaji.end);
+      expect(romaji.lines.at(-1)?.keys).toEqual(['']);
+      expect(romaji.end.items).toHaveLength(2);
+    });
+
+    it('末尾の規則がないときは、見出しの下に足す。保存には inherited も渡す', async () => {
+      api.romajiLoad.mockResolvedValue({ path: '/x/romaji.tsv', stamp: 'a', lines: [...file(), { ...section, inherited: [] }] });
+      await romaji.load();
+      expect(romaji.end.items).toEqual([]);
+      romaji.addRule(romaji.end);
+      expect(romaji.lines.slice(-2).map((l) => l.kind)).toEqual(['section', 'rules']);
+      await romaji.save();
+      const sent = api.romajiSave.mock.calls[0][0] as LineText[];
+      expect(sent.find((l) => l.kind === 'section')?.inherited).toEqual([]);
+    });
+
+    it('以前の版が残した編集を戻しても、末尾の規則は残る', async () => {
+      await romaji.restoreEdits({ lines: file(), stamp: 'a' });
+      expect(romaji.end.items.map((l) => l.text)).toEqual(['N ん']);
+      expect(romaji.ruleCount).toBe(5);
+    });
+  });
 });
