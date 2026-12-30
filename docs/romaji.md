@@ -1,6 +1,6 @@
 # 文字変換表（romaji.tsv）・記号（symbols.tsv）
 
-最終更新: v0.11.24-beta.1
+最終更新: v0.11.24-beta.2
 
 `settings.jsonc` の `romaji` に、文字変換表のファイル `romaji.tsv` を指定する。`~/.3pino-works/kakiume/user/` に表を何枚か置いておき、[Kakiume ツール](tool.md#ローマ字表)のローマ字表のページで使う表を選べる（ローマ字の表、かな配列の表、…）。書いた規則だけを使う（表全体を置き換える）。通常の日本語配列には、全規則を含む [`examples/romaji.tsv`](../examples/romaji.tsv) をコピーして編集する。入力の末尾でだけ使う規則は、表の [`[[final]]`](#末尾の規則final) の下に書く。記号・括弧の変換候補は別ファイル `symbols.tsv`（[symbols.md](symbols.md)）。設定ファイル全体の構成は [configuration.md](configuration.md)、キー名は [key-names.md](key-names.md)、キー制御（`insert` など）は [keyevent.md](keyevent.md)。
 

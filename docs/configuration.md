@@ -1,6 +1,6 @@
 # 設定ファイル
 
-最終更新: v0.11.24-beta.1
+最終更新: v0.11.24-beta.2
 
 Windows・Linux ともに、ユーザーのホームディレクトリにある `~/.3pino-works/kakiume/settings.jsonc` を読み込む。Windows の `~` は `%USERPROFILE%`、Linux では `$HOME`。同じ設定ファイル一式を両環境へコピーして利用できる。変更の反映方法は OS で異なる（下記「Windows と Linux の違い」）。
 
