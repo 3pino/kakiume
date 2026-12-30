@@ -124,6 +124,13 @@ KakiumeContext *kakiume_context_create_with_settings(const char *path);
  */
 const char *kakiume_last_error(void);
 void kakiume_context_destroy(KakiumeContext *context);
+/* A context of kakiume_context_create takes changed settings, tables and
+ * dictionaries at the input which starts next. The generation counts how often
+ * other settings took the place of those read before: when it has changed, call
+ * kakiume_context_follow for the other contexts, so that none keeps a replaced
+ * dictionary or model. It leaves a context in which something is typed. */
+uint64_t kakiume_settings_generation(void);
+void kakiume_context_follow(KakiumeContext *context);
 /* Pure delivery preflight; does not run Lua. Pass-through events must ALSO be
  * delivered to handle_key for ownership tracking. TSF should request actual
  * callbacks for all supported events, not execute Lua in its test callbacks. */

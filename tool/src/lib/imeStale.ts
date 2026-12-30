@@ -1,7 +1,7 @@
-// An fcitx5 that still runs Kakiume as it was before a change (a .deb installed from a terminal, a restart that failed,
-// settings.jsonc edited) is restarted by the tool itself, once for each change; only when that does not do it is there a
-// notice with a button. By itself it does so only while the tool's window has the focus, so that no other application
-// has text being typed that the restart would drop.
+// An fcitx5 that still runs Kakiume as it was before an update (a .deb installed from a terminal, a restart that failed)
+// is restarted by the tool itself, once for each update; only when that does not do it is there a notice with a button.
+// By itself it does so only while the tool's window has the focus, so that no other application has text being typed
+// that the restart would drop.
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { api, errorText } from './api';
 import { ui } from './ui.svelte';

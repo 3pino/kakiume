@@ -1,16 +1,18 @@
-//! The settings of the IME are read again when their files change, for the input which starts next: what arrives
-//! from another device (Pinohub Sync) or is edited by hand takes effect without restarting the IME. The dictionaries
-//! which are loaded stay until then (`Settings::keep_loaded`).
+//! The settings of the IME are read again when their files change, for the input which starts next: what is saved
+//! here, arrives from another device (Pinohub Sync) or is edited by hand takes effect without restarting the IME or
+//! the applications it types into. Nothing watches the files or counts time: they are looked at when an input starts.
+//! Other dictionaries are loaded beside the ones in use and take their place once ready (`Settings::keep_loaded`).
 
-use crate::config::{self, Settings};
+use crate::config::{self, LazyDictionary, Settings};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-/// The files the settings are read from, as they were: path, length and time.
-type Stamp = Vec<(PathBuf, u64, Option<SystemTime>)>;
+/// Files as they were: the path, then its length and time, or `None` when it was not there.
+pub(crate) type Stamp = Vec<(PathBuf, Option<(u64, Option<SystemTime>)>)>;
 
 /// The folders of the settings folder whose files the settings name, in both layouts.
 const FOLDERS: [&str; 8] = [
@@ -26,9 +28,41 @@ const FOLDERS: [&str; 8] = [
 /// Files there which are read while the IME runs anyway.
 const FOLLOWED: [&str; 3] = ["learning.tsv", "mode_learning.tsv", "user_dictionary.tsv"];
 
+/// How often other settings took the place of those read before: the adapters then let the contexts in which
+/// nothing is typed follow too, so that none of them keeps a dictionary or a model which was replaced.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn generation() -> u64 {
+    GENERATION.load(Ordering::Acquire)
+}
+
+pub(crate) fn add_stamp(stamp: &mut Stamp, path: &Path) {
+    let seen = fs::metadata(path)
+        .ok()
+        .map(|meta| (meta.len(), meta.modified().ok()));
+    stamp.push((path.to_owned(), seen));
+}
+
 struct Read {
-    stamp: Stamp,
+    /// The files of the settings folder.
+    folder: Stamp,
+    /// The files the settings name, wherever they are.
+    named: Stamp,
     settings: Result<Arc<Settings>, String>,
+    /// Other dictionaries, being loaded to take the place of the ones in use.
+    next: Option<Arc<LazyDictionary>>,
+}
+
+impl Read {
+    fn current(&self, folder: &Stamp) -> bool {
+        let mut named = Stamp::new();
+        for (path, _) in &self.named {
+            add_stamp(&mut named, path);
+        }
+        self.folder == *folder
+            && self.named == named
+            && !self.next.as_ref().is_some_and(|next| next.ready())
+    }
 }
 
 pub(crate) struct Reloading {
@@ -48,22 +82,32 @@ impl Reloading {
     /// The settings as the files say now. Files which cannot be read (being written, or one they name still on its
     /// way) leave the settings as they were, until the files change again.
     pub(crate) fn settings(&self) -> Result<Arc<Settings>, String> {
-        let stamp = stamp(&self.path);
+        let folder = stamp(&self.path);
         let mut read = self.read.lock().unwrap_or_else(|error| error.into_inner());
-        if let Some(read) = read.as_ref().filter(|read| read.stamp == stamp) {
+        if let Some(read) = read.as_ref().filter(|read| read.current(&folder)) {
             return read.settings.clone();
         }
-        let before = read.as_ref().map(|read| read.settings.clone());
-        let settings = match (config::load_light(&self.path, true), before) {
+        let (before, mut next) = match read.take() {
+            Some(read) => (Some(read.settings), read.next),
+            None => (None, None),
+        };
+        // Each is stamped before it is read, so that a change while reading is seen at the next look.
+        let mut named = Stamp::new();
+        let settings = match (config::load_naming(&self.path, &mut named), before) {
             (Ok(mut new), before) => {
                 if let Some(Ok(old)) = &before {
-                    new.keep_loaded(old);
+                    new.keep_loaded(old, &mut next);
+                }
+                if before.is_some() {
+                    crate::neural::follow_model(&new);
+                    GENERATION.fetch_add(1, Ordering::AcqRel);
                 }
                 log_loaded(&new, before.is_some());
                 Ok(Arc::new(new))
             }
             (Err(_), Some(Ok(old))) => {
                 crate::diag::warn("settings_reload_failed");
+                next = None;
                 Ok(old)
             }
             (Err(error), _) => {
@@ -72,8 +116,10 @@ impl Reloading {
             }
         };
         *read = Some(Read {
-            stamp,
+            folder,
+            named,
             settings: settings.clone(),
+            next,
         });
         settings
     }
@@ -98,12 +144,12 @@ fn log_loaded(settings: &Settings, again: bool) {
 }
 
 fn stamp(settings: &Path) -> Stamp {
-    let mut stamp: Stamp = Vec::new();
+    let mut stamp = Stamp::new();
     let mut add = |path: PathBuf| {
         // through a link, as the settings are read
         if let Ok(meta) = fs::metadata(&path) {
             if meta.is_file() {
-                stamp.push((path, meta.len(), meta.modified().ok()));
+                stamp.push((path, Some((meta.len(), meta.modified().ok()))));
             }
         }
     };

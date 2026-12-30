@@ -13,7 +13,6 @@
   import DiagnosticsRow from '@3pino/app-kit-web/diag/DiagnosticsRow.svelte';
   import SettingsField from '@3pino/app-kit-web/settings/SettingsField.svelte';
   import UpdateSettings from '@3pino/app-kit-web/updater/UpdateSettings.svelte';
-  import { osName } from '@3pino/app-kit-web/core/platform';
   import type { SettingBinding, SettingControl } from '@3pino/app-kit-web/settings';
   import { api, errorText, type Paths } from '../lib/api';
   import { keyScript, scriptProblem } from '../lib/keyScript.svelte';
@@ -28,11 +27,7 @@
   const found = $derived(paths());
   const script = $derived(keyScript());
   const none = '（無効）';
-  // Linux: the tool restarts fcitx5 by itself when it sees the file changed (lib/imeStale.ts)
-  const settingsHelp =
-    osName() === 'windows'
-      ? '設定の変更は settings.jsonc を編集してください。変更は入力中のアプリを再起動すると反映されます。'
-      : '設定の変更は settings.jsonc を編集してください。';
+  const settingsHelp = '設定の変更は settings.jsonc を編集してください。';
 
   const themeBinding: SettingBinding = {
     get: () => theme.pref,

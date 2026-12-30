@@ -174,6 +174,7 @@ public:
 
     void keyEvent(const fcitx::InputMethodEntry&, fcitx::KeyEvent& event) override {
         auto* ic = event.inputContext();
+        follow_settings();
         auto* state = ic->propertyFor(&factory_);
         if (!ensure_core(state)) return; // Host handles keys while the IME is unusable.
         KakiumePhysicalKeyEvent input{};
@@ -262,6 +263,20 @@ private:
                 "Kakiume", 0, "fcitx_kakiume_direct", "Kakiume の設定を読み込めません", reason,
                 std::vector<std::string>{}, -1, fcitx::NotificationActionCallback{},
                 fcitx::NotificationClosedCallback{});
+    }
+
+    // Changed settings were read: the cores in which nothing is typed take them too, so that none keeps a
+    // replaced dictionary or model. The others do at their next input.
+    void follow_settings() {
+        const uint64_t generation = kakiume_settings_generation();
+        if (generation == settings_generation_) return;
+        settings_generation_ = generation;
+        if (!keepalive_) keepalive_ = kakiume_context_create(); // Started while the settings could not be read.
+        kakiume_context_follow(keepalive_);
+        instance_->inputContextManager().foreach([this](fcitx::InputContext* ic) {
+            kakiume_context_follow(ic->propertyFor(&factory_)->core);
+            return true;
+        });
     }
 
     bool ensure_core(KakiumeState* state) {
@@ -431,6 +446,7 @@ private:
     fcitx::LambdaInputContextPropertyFactory<KakiumeState> factory_;
     fcitx::SimpleAction mode_action_;
     KakiumeContext* keepalive_ = nullptr;
+    uint64_t settings_generation_ = 0; // Of the settings the idle cores were last brought to.
     std::unique_ptr<fcitx::EventSourceTime> timer_;
     fcitx::ICUUID pending_{};
 };

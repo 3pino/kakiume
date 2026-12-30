@@ -89,12 +89,12 @@ describe('ローマ字表の編集', () => {
     expect(romaji.groups.map((g) => g.title && titleOf(g.title))).toEqual(['基本']);
   });
 
-  it('使う表を選ぶと、settings.jsonc を書き換えて読み直し、IME に反映させる', async () => {
+  it('使う表を選ぶと、settings.jsonc を書き換えて読み直す（IME は再起動しない）', async () => {
     expect(romaji.tables.map((t) => t.name)).toEqual(['romaji.tsv', 'kana.tsv']);
     expect(await romaji.select('kana.tsv')).toBe(true);
     expect(api.romajiSelect).toHaveBeenCalledWith('kana.tsv');
-    expect(api.reloadIme).toHaveBeenCalled();
-    expect(romaji.notice).toContain('表を切り替えました');
+    expect(api.reloadIme).not.toHaveBeenCalled();
+    expect(romaji.notice).toBe('表を切り替えました');
     api.romajiSelect.mockRejectedValue('読めません');
     expect(await romaji.select('x.tsv')).toBe(false);
     expect(romaji.error).toBe('読めません');
@@ -305,22 +305,12 @@ describe('ローマ字表の編集', () => {
     expect(api.romajiLoad).toHaveBeenCalledTimes(2);
   });
 
-  it('保存したあと、動いている IME に反映させる', async () => {
+  it('保存しても IME は再起動しない（IME が自分で読み直す）', async () => {
     romaji.groups[0].items[0].outputs[0] = 'サ';
     romaji.touch(romaji.groups[0].items[0]);
     await romaji.save();
-    expect(api.reloadIme).toHaveBeenCalledTimes(1);
+    expect(api.reloadIme).not.toHaveBeenCalled();
     expect(romaji.notice).toBe('保存しました');
-    api.reloadIme.mockResolvedValue('manual');
-    romaji.groups[0].items[0].outputs[0] = 'さ';
-    romaji.touch(romaji.groups[0].items[0]);
-    await romaji.save();
-    expect(romaji.notice).toContain('再起動してください');
-    api.reloadIme.mockRejectedValueOnce(new Error('bus failed'));
-    romaji.groups[0].items[0].outputs[0] = 'サ';
-    romaji.touch(romaji.groups[0].items[0]);
-    await romaji.save();
-    expect(romaji.notice).toContain('再起動に失敗しました');
   });
 
   it('直して元の値に戻すと、変更なしと見なす（保存できない）', () => {

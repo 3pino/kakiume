@@ -280,6 +280,43 @@ int main() {
             CHECK(preedit().empty() && aux().empty());
             return true;
         },
+        // A saved table applies to the open input context without a restart. What is being typed stays as it
+        // was; the input which starts next takes the new table.
+        [&] {
+            const auto table = tmp / "home/.3pino-works/kakiume/romaji.tsv";
+            tap("Henkan_Mode");
+            type("k");
+            write(table, "[romaji]\nka\t■\n");
+            type("a");
+            CHECK(!preedit().empty() && preedit() != "■");
+            CHECK(tap("Return"));
+            type("ka");
+            CHECK(preedit() == "■");
+            CHECK(tap("Return"));
+            CHECK(g_commits.back() == "■");
+            stdfs::copy_file(root / "examples/romaji.tsv", table, stdfs::copy_options::overwrite_existing);
+            write(tmp / "home/.3pino-works/kakiume/custom-dictionaries/mine.tsv", "かんじ\t漢字語\n");
+            return true;
+        },
+        // So does a saved dictionary: the loaded ones convert until the new ones are ready.
+        [&] {
+            static bool asked = false;
+            static int tries = 0;
+            if (!asked) {
+                type("kanji");
+                CHECK(tap("space"));
+                asked = true;
+                waited = 0;
+                return false;
+            }
+            auto list = candidates();
+            if (list.empty() && ++waited < 400) return false;
+            const bool added = contains(list, "漢字語");
+            CHECK(added || (contains(list, "漢字") && ++tries < 400));
+            CHECK(tap("Return"));
+            asked = false;
+            return added;
+        },
     };
     if (real) {
         // Live conversion arrives asynchronously via kakiume_poll; the preedit must turn into kanji
