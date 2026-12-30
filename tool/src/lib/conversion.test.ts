@@ -164,14 +164,14 @@ describe('変換ページの状態管理', () => {
     expect(conversion.problem).toBeNull();
   });
 
-  it('保存すると settings.jsonc を更新して IME を再起動する', async () => {
+  it('保存すると settings.jsonc を更新する（IME は再起動しない）', async () => {
     conversion.draft!.backend = 'dictionary';
     conversion.draft!.margin = 2.5;
     expect(await conversion.save()).toBe(true);
     expect(api.conversionSave).toHaveBeenCalledWith(
       expect.objectContaining({ backend: 'dictionary', margin: 2.5 }),
     );
-    expect(api.reloadIme).toHaveBeenCalled();
+    expect(api.reloadIme).not.toHaveBeenCalled();
     expect(conversion.dirty).toBe(false);
     expect(conversion.notice).toBe('変換設定を保存しました');
   });

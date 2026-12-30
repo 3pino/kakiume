@@ -2,12 +2,12 @@
 //! context; replies are revision checked, and no worker touches a UI/core pointer.
 use crate::{config::Settings, diag, input::InputText, kanji, learning, restructure, search};
 mod live;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -132,7 +132,8 @@ struct Mailbox {
     revision: u64,
     queued: bool,
     running: bool,
-    request: Option<Task>,
+    /// With the settings of the context which asks: one worker serves contexts of different settings.
+    request: Option<(Task, Arc<Settings>)>,
     requested_at: Option<Instant>,
     result: Option<(Reply, Option<String>)>,
     /// What live conversion decided last, per input group; dropped with the input.
@@ -201,8 +202,76 @@ pub(crate) struct Client {
 // the model; the last context to close joins only idle or finishing workers.
 #[derive(Default)]
 struct Registry {
-    workers: HashMap<usize, Arc<Worker>>,
+    workers: Vec<Entry>,
+    /// Workers of a model the settings no longer name: each ends after what it is doing.
+    retired: Vec<Arc<Worker>>,
     clients: usize,
+}
+struct Entry {
+    model: Model,
+    worker: Arc<Worker>,
+    superseded: bool,
+}
+/// What a worker is made from. Other changes of the settings keep the worker and its loaded model.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Model {
+    backend: Backend,
+    path: PathBuf,
+    /// The file as it was, so that another model put in its place is loaded.
+    stamp: Option<(u64, Option<SystemTime>)>,
+    gpu_layers: u32,
+    threads: i32,
+}
+impl Model {
+    fn of(settings: &Settings) -> Self {
+        let options = &settings.conversion;
+        let path = match options.backend {
+            Backend::Zenz => crate::layout::current_model(&options.model),
+            Backend::Dictionary => PathBuf::new(),
+        };
+        let stamp = std::fs::metadata(&path).ok().map(|meta| (meta.len(), meta.modified().ok()));
+        Self {
+            backend: options.backend,
+            path,
+            stamp,
+            gpu_layers: options.gpu_layers,
+            threads: options.threads,
+        }
+    }
+}
+impl Registry {
+    fn keep_only(&mut self, model: &Model) {
+        for entry in &mut self.workers {
+            // Only a loaded model is worth ending: conversion modes use the dictionary's worker.
+            entry.superseded = entry.model.backend == Backend::Zenz && entry.model != *model;
+        }
+        self.retire();
+    }
+
+    // A worker no context holds any more is let go without waiting for it.
+    fn retire(&mut self) {
+        let mut index = 0;
+        while index < self.workers.len() {
+            let entry = &mut self.workers[index];
+            match Arc::get_mut(&mut entry.worker).filter(|_| entry.superseded) {
+                Some(worker) => {
+                    worker.sender.take();
+                    self.retired.push(self.workers.remove(index).worker);
+                }
+                None => index += 1,
+            }
+        }
+        // Joining one which has ended takes no time.
+        self.retired.retain(|worker| !worker.stopped());
+    }
+}
+/// The default settings are now these: workers of another model end once no context uses them.
+pub(crate) fn follow_model(settings: &Settings) {
+    // The workers of this process are shared by its tests.
+    if !cfg!(test) {
+        let model = Model::of(settings);
+        registry().keep_only(&model);
+    }
 }
 fn registry() -> std::sync::MutexGuard<'static, Registry> {
     static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
@@ -232,16 +301,18 @@ impl Drop for Client {
             mailbox.request = None;
             mailbox.result = None;
         }
-        let retired = {
+        self.worker = None;
+        let ended = {
             let mut registry = registry();
             registry.clients -= 1;
             if registry.clients == 0 {
-                std::mem::take(&mut registry.workers)
+                Some((std::mem::take(&mut registry.workers), std::mem::take(&mut registry.retired)))
             } else {
-                HashMap::new()
+                registry.retire();
+                None
             }
         };
-        drop(retired); // Join outside the registry lock.
+        drop(ended); // Join outside the registry lock.
     }
 }
 impl Client {
@@ -276,7 +347,7 @@ impl Client {
             mailbox.counts.requests += 1;
             mailbox.requested_at = Some(Instant::now());
         }
-        mailbox.request = task;
+        mailbox.request = task.map(|task| (task, settings.clone()));
         if mailbox.request.is_some() && !mailbox.queued {
             let worker = self.worker.get_or_insert_with(|| shared_worker(settings));
             mailbox.queued = true;
@@ -419,7 +490,8 @@ impl Client {
         let (sender, receiver) = mpsc::channel();
         let status = Arc::<Mutex<Status>>::default();
         let shared = status.clone();
-        let thread = std::thread::spawn(move || run_queue(&settings, receiver, evaluator, &shared));
+        drop(settings); // Each request brings its own.
+        let thread = std::thread::spawn(move || run_queue(receiver, evaluator, &shared));
         let mut client = Self::default();
         client.worker = Some(Arc::new(Worker {
             sender: Some(sender),
@@ -450,29 +522,30 @@ impl Drop for Worker {
     }
 }
 fn shared_worker(settings: &Arc<Settings>) -> Arc<Worker> {
+    let model = Model::of(settings);
     let mut registry = registry();
-    // The worker owns a settings clone, so this address cannot be reused while registered.
-    let key = Arc::as_ptr(settings) as usize;
-    if let Some(worker) = registry
+    if let Some(entry) = registry
         .workers
-        .get(&key)
-        .filter(|worker| !worker.stopped())
+        .iter_mut()
+        .find(|entry| entry.model == model && !entry.worker.stopped())
     {
-        return worker.clone();
+        entry.superseded = false;
+        return entry.worker.clone();
     }
+    registry.workers.retain(|entry| !entry.worker.stopped());
     let (sender, receiver) = mpsc::channel();
-    let settings = settings.clone();
+    let made = model.clone();
     let status = Arc::<Mutex<Status>>::default();
     let shared = status.clone();
     diag::conversion(diag::Level::Info, &format!("worker starting v={VERSION}"));
     let thread = std::thread::spawn(move || {
         #[cfg(feature = "zenz")]
-        native::run(settings, receiver, &shared);
+        native::run(made, receiver, &shared);
         #[cfg(not(feature = "zenz"))]
         {
+            drop(made);
             lock(&shared).model = "off";
             run_queue(
-                &settings,
                 receiver,
                 Box::new(Unavailable("built without the zenz feature".into())),
                 &shared,
@@ -484,7 +557,11 @@ fn shared_worker(settings: &Arc<Settings>) -> Arc<Worker> {
         thread: Some(thread),
         status,
     });
-    registry.workers.insert(key, worker.clone());
+    registry.workers.push(Entry {
+        model,
+        worker: worker.clone(),
+        superseded: false,
+    });
     worker
 }
 
@@ -580,7 +657,6 @@ fn japanese(reading: &str) -> bool {
 }
 
 fn run_queue(
-    settings: &Settings,
     receiver: mpsc::Receiver<Weak<Mutex<Mailbox>>>,
     mut evaluator: Box<dyn Evaluator + '_>,
     status: &Mutex<Status>,
@@ -589,10 +665,10 @@ fn run_queue(
         let Some(mailbox) = mailbox.upgrade() else {
             continue;
         };
-        let (revision, task, mut memos, epoch) = {
+        let (revision, task, settings, mut memos, epoch) = {
             let mut state = lock(&mailbox);
             state.queued = false;
-            let Some(task) = state.request.take() else {
+            let Some((task, settings)) = state.request.take() else {
                 continue;
             };
             state.running = true;
@@ -600,13 +676,13 @@ fn run_queue(
             state.counts.started += 1;
             state.counts.max_queued = state.counts.max_queued.max(queued);
             let memos = std::mem::take(&mut state.memos);
-            (state.revision, task, memos, state.epoch)
+            (state.revision, task, settings, memos, state.epoch)
         };
         let current = || lock(&mailbox).revision == revision;
         let started = Instant::now();
         lock(status).busy = Some(started);
         let (reply, warning, panicked) = guarded(task, |task| {
-            answer(settings, &mut *evaluator, task, &mut memos, &current)
+            answer(&settings, &mut *evaluator, task, &mut memos, &current)
         });
         lock(status).busy = None;
         let mut state = lock(&mailbox);
@@ -981,6 +1057,42 @@ mod tests {
         drop(keepalive);
         // Other tests may still own contexts concurrently; the worker is joined
         // only when the process-wide context count reaches zero.
+    }
+    #[test]
+    fn a_worker_of_another_model_ends_once_no_context_uses_it() {
+        let mut settings = crate::config::defaults().unwrap();
+        settings.conversion.model = std::path::PathBuf::from("/nonexistent/one.gguf");
+        let one = Model::of(&settings);
+        // Other settings of the same model keep the worker.
+        settings.conversion.candidates = 3;
+        assert_eq!(Model::of(&settings), one);
+        settings.conversion.threads += 1;
+        let two = Model::of(&settings);
+        assert_ne!(one, two);
+        let (sender, receiver) = mpsc::channel::<Weak<Mutex<Mailbox>>>();
+        let worker = Arc::new(Worker {
+            sender: Some(sender),
+            thread: Some(std::thread::spawn(move || for _ in receiver {})),
+            status: Arc::default(),
+        });
+        let mut registry = Registry::default();
+        registry.workers.push(Entry {
+            model: one,
+            worker: worker.clone(),
+            superseded: false,
+        });
+        // A context still uses it.
+        registry.keep_only(&two);
+        assert_eq!(registry.workers.len(), 1);
+        drop(worker);
+        registry.retire();
+        assert!(registry.workers.is_empty());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !registry.retired.is_empty() {
+            assert!(std::time::Instant::now() < deadline, "still running");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            registry.retire();
+        }
     }
     #[test]
     fn a_task_that_panics_answers_with_the_text_as_typed() {

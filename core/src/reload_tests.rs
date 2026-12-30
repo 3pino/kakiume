@@ -93,6 +93,66 @@ fn a_dictionary_still_on_its_way_does_not_stop_input() {
 }
 
 #[test]
+fn a_file_the_settings_name_elsewhere_is_followed() {
+    let folder = Folder::new("named");
+    fs::create_dir_all(folder.0.join("tables")).unwrap();
+    fs::write(
+        folder.0.join("settings.jsonc"),
+        "{\"romaji\": \"tables/mine.tsv\", \"keyevent\": \"user/keyevent.lua\"}\n",
+    )
+    .unwrap();
+    let reading = folder.reading();
+    // one which is not there yet
+    assert!(reading.settings().is_err());
+    fs::write(folder.0.join("tables/mine.tsv"), "[romaji]\nka\tか\n").unwrap();
+    let before = generation();
+    let first = reading.settings().unwrap();
+    assert!(generation() > before);
+    assert!(Arc::ptr_eq(&first, &reading.settings().unwrap()));
+    fs::write(folder.0.join("tables/mine.tsv"), "[romaji]\nka\tか\nki\tき\n").unwrap();
+    assert!(!Arc::ptr_eq(&first, &reading.settings().unwrap()));
+}
+
+#[test]
+fn other_dictionaries_take_the_place_of_the_loaded_ones_once_ready() {
+    let folder = Folder::new("swap");
+    let ipadic = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/ipadic-mini");
+    folder.settings(&format!(
+        ", \"dictionaries\": [{{\"format\": \"mecab-ipadic\", \"path\": {}}}]",
+        serde_json::to_string(&ipadic).unwrap()
+    ));
+    let reading = folder.reading();
+    let first = reading.settings().unwrap();
+    assert!(first.wait_dictionary().is_some());
+    let old = first.dictionary_loader.clone().unwrap();
+
+    // other settings with the same dictionaries share the loaded ones
+    fs::write(folder.0.join("user/romaji.tsv"), "[romaji]\nka\tか\n").unwrap();
+    let second = reading.settings().unwrap();
+    assert!(Arc::ptr_eq(&old, second.dictionary_loader.as_ref().unwrap()));
+
+    fs::create_dir_all(folder.0.join("user/custom-dictionaries")).unwrap();
+    fs::write(
+        folder.0.join("user/custom-dictionaries/mine.tsv"),
+        "かんじ\t漢字語\n",
+    )
+    .unwrap();
+    // the loaded ones stay while the others load
+    let third = reading.settings().unwrap();
+    assert!(Arc::ptr_eq(&old, third.dictionary_loader.as_ref().unwrap()));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let settings = reading.settings().unwrap();
+        if !Arc::ptr_eq(&old, settings.dictionary_loader.as_ref().unwrap()) {
+            assert!(settings.dictionary_ready());
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "still the old ones");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+#[test]
 fn a_context_takes_new_settings_between_inputs() {
     let folder = Folder::new("context");
     let reading = folder.reading();

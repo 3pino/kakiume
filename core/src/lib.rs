@@ -160,20 +160,7 @@ impl KakiumeContext {
         {
             return Err("keyevent trigger must be deterministic across input contexts".into());
         }
-        if settings.dictionary_ready() {
-            if let Some(store) = &settings.learning {
-                // A new session picks up history committed in other processes.
-                if let Err(error) = store.refresh() {
-                    last_error(&error);
-                }
-            }
-            if let Some(store) = &settings.user_dictionary {
-                // ... and words registered with the tool since the last session.
-                if let Err(error) = store.refresh(settings.dictionary()) {
-                    last_error(&error);
-                }
-            }
-        }
+        Self::refresh_stores(&settings);
         let mut keyboard = keyboard::Keyboard::default();
         // `"modifiers_policy": "pass"` in settings.jsonc: the policy modifiers_pass starts in effect.
         keyboard.hold_modifiers = !settings.modifiers_pass;
@@ -207,14 +194,31 @@ impl KakiumeContext {
     fn with_settings(settings: Arc<Settings>) -> Self {
         Self::try_with_settings(settings).unwrap()
     }
-    /// Before an input starts: takes the settings as they are now. Nothing is being typed or
-    /// held, so nothing of the old ones is left.
+    /// Picks up history committed in other processes and words registered with the tool.
+    fn refresh_stores(settings: &Settings) {
+        if !settings.dictionary_ready() {
+            return;
+        }
+        if let Some(store) = &settings.learning {
+            if let Err(error) = store.refresh() {
+                last_error(&error);
+            }
+        }
+        if let Some(store) = &settings.user_dictionary {
+            if let Err(error) = store.refresh(settings.dictionary()) {
+                last_error(&error);
+            }
+        }
+    }
+    /// Before an input starts: takes the settings and the words as they are now. Nothing is being
+    /// typed or held, so nothing of the old ones is left.
     fn follow_settings(&mut self) {
         if !self.follows_default || !self.idle() {
             return;
         }
         if let Ok(settings) = default_settings() {
             self.take_settings(settings);
+            Self::refresh_stores(&self.settings);
         }
     }
     fn idle(&self) -> bool {
@@ -237,6 +241,10 @@ impl KakiumeContext {
                 next.sensitive = self.sensitive;
                 next.recent_commit = self.recent_commit.take();
                 next.keyboard.keep_ids(&self.keyboard);
+                // Another model is loaded ahead of the first conversion, as at the start.
+                if next.ime_enabled {
+                    next.neural.warm_up(&next.settings);
+                }
                 *self = next;
             }
             Err(error) => last_error(&error),
@@ -473,7 +481,11 @@ fn create(settings: Result<Arc<Settings>, String>) -> *mut KakiumeContext {
             Box::into_raw(Box::new(ctx))
         }
         Err(error) => {
-            last_error(&error);
+            // Files which cannot be read fail the same way at every key until they are mended:
+            // the log takes it once.
+            if LAST_ERROR.with(|last| last.borrow().to_bytes() != error.as_bytes()) {
+                last_error(&error);
+            }
             std::ptr::null_mut()
         }
     }
@@ -520,6 +532,22 @@ pub unsafe extern "C" fn kakiume_context_create_with_settings(
 pub unsafe extern "C" fn kakiume_context_destroy(context: *mut KakiumeContext) {
     if !context.is_null() {
         let _ = catch_unwind(AssertUnwindSafe(|| drop(Box::from_raw(context))));
+    }
+}
+/// How often other settings took the place of those read before. When it has changed, the adapter lets its
+/// other contexts follow (`kakiume_context_follow`).
+#[no_mangle]
+pub extern "C" fn kakiume_settings_generation() -> u64 {
+    reload::generation()
+}
+/// Takes the settings as they are now, if nothing is being typed in `context`: else at its next input.
+///
+/// # Safety
+/// `context` is null or valid and exclusively accessed.
+#[no_mangle]
+pub unsafe extern "C" fn kakiume_context_follow(context: *mut KakiumeContext) {
+    if let Some(context) = context.as_mut() {
+        let _ = catch_unwind(AssertUnwindSafe(|| context.follow_settings()));
     }
 }
 /// # Safety

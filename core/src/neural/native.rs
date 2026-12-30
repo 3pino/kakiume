@@ -17,7 +17,6 @@ static BACKEND: OnceLock<Result<LlamaBackend, String>> = OnceLock::new();
 
 // The model could not be used: `class` is for the log, which takes no error messages.
 fn give_up(
-    settings: &Settings,
     receiver: mpsc::Receiver<Weak<Mutex<Mailbox>>>,
     status: &Mutex<Status>,
     class: &'static str,
@@ -25,29 +24,24 @@ fn give_up(
 ) {
     lock(status).model = class;
     diag::conversion(diag::Level::Error, &format!("model {class} v={VERSION}"));
-    run_queue(settings, receiver, Box::new(Unavailable(error)), status);
+    run_queue(receiver, Box::new(Unavailable(error)), status);
 }
 
 pub(super) fn run(
-    settings: Arc<Settings>,
+    made: Model,
     receiver: mpsc::Receiver<Weak<Mutex<Mailbox>>>,
     status: &Mutex<Status>,
 ) {
-    if settings.conversion.backend == Backend::Dictionary {
+    if made.backend == Backend::Dictionary {
         lock(status).model = "off";
-        run_queue(
-            &settings,
-            receiver,
-            Box::new(Unavailable(String::new())),
-            status,
-        );
+        run_queue(receiver, Box::new(Unavailable(String::new())), status);
         return;
     }
     lock(status).model = "loading";
     diag::conversion(diag::Level::Info, &format!("model loading v={VERSION}"));
     let started = Instant::now();
     let load = || -> Result<_, (&'static str, String)> {
-        let path = &crate::layout::current_model(&settings.conversion.model);
+        let path = &made.path;
         if !path.is_file() {
             return Err((
                 "unavailable:not_found",
@@ -66,7 +60,7 @@ pub(super) fn run(
             })
             .as_ref()
             .map_err(|error| failed(error.clone()))?;
-        let params = LlamaModelParams::default().with_n_gpu_layers(settings.conversion.gpu_layers);
+        let params = LlamaModelParams::default().with_n_gpu_layers(made.gpu_layers);
         let mut params = Box::pin(params);
         let metadata = GgufContext::from_file(path)
             .ok_or_else(|| failed("invalid zenz GGUF metadata".into()))?;
@@ -99,7 +93,7 @@ pub(super) fn run(
     let (backend, model) = match loaded {
         Ok(loaded) => loaded,
         Err((class, error)) => {
-            give_up(&settings, receiver, status, class, error);
+            give_up(receiver, status, class, error);
             return;
         }
     };
@@ -107,8 +101,8 @@ pub(super) fn run(
         .with_n_ctx(NonZeroU32::new(CONTEXT as u32))
         .with_n_batch(CONTEXT as u32)
         .with_n_ubatch(CONTEXT as u32)
-        .with_n_threads(settings.conversion.threads)
-        .with_n_threads_batch(settings.conversion.threads);
+        .with_n_threads(made.threads)
+        .with_n_threads_batch(made.threads);
     match model.new_context(backend, params) {
         Ok(context) => {
             lock(status).model = "ready";
@@ -118,7 +112,6 @@ pub(super) fn run(
                 &format!("model ready ms={ms} v={VERSION}"),
             );
             run_queue(
-                &settings,
                 receiver,
                 Box::new(Native {
                     model: &model,
@@ -128,7 +121,6 @@ pub(super) fn run(
             )
         }
         Err(error) => give_up(
-            &settings,
             receiver,
             status,
             "unavailable:context_failed",

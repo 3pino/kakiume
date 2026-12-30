@@ -254,6 +254,7 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
     HHOOK input_message_hook_ = nullptr;
     KakiumeModeButton* mode_button_ = nullptr; // あ/A in the taskbar indicator.
     KakiumeContext* keepalive_ = nullptr; // Keeps the shared inference worker loaded across sessions.
+    uint64_t settings_generation_ = 0;    // Of the settings the idle cores were last brought to.
     bool updates_timer_ = false;
     HWND updates_window_ = nullptr;
     std::wstring updates_class_;
@@ -308,6 +309,20 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
         current->update_queued = false;
         current->captured_codes.clear();
         current->shown.clear();
+    }
+
+    // Changed settings were read: the cores in which nothing is typed take them too, so that none keeps a
+    // replaced dictionary or model. The others do at their next input.
+    void follow_settings() {
+        uint64_t generation = kakiume_settings_generation();
+        if (generation == settings_generation_ || key_dispatch_depth_) return;
+        settings_generation_ = generation;
+        if (!keepalive_) keepalive_ = kakiume_context_create(); // Activated while the settings could not be read.
+        kakiume_context_follow(keepalive_);
+        for (auto& item : sessions_) if (!item.retired) kakiume_context_follow(item.core);
+        ComPtr<ITfDisplayAttributeMgr> attributes; // `appearance` may differ now.
+        if (SUCCEEDED(CoCreateInstance(CLSID_TF_DisplayAttributeMgr, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&attributes))))
+            attributes->OnUpdateInfo();
     }
 
     // Gives a fresh or idle core the thread's mode: Japanese input on or off, and
@@ -840,8 +855,10 @@ public:
     STDMETHODIMP Activate(ITfThreadMgr* manager, TfClientId client) override {
         if (!manager) return E_INVALIDARG;
         // Validate before taking a TSF edit lock; never display a dialog inside DoEditSession.
+        // Activation goes on without the settings: they are read again once their files are mended,
+        // and until then keys reach the application.
         keepalive_ = kakiume_context_create();
-        if (!keepalive_) { report_config_error(); return E_FAIL; }
+        if (!keepalive_) report_config_error();
         manager_ = manager;
         client_ = client;
         foreground_ = true;
@@ -1007,6 +1024,7 @@ public:
         if (!eaten) return E_POINTER;
         *eaten = FALSE;
         if (!context) return S_OK;
+        follow_settings();
         Session* current = session(context);
         KakiumePhysicalKeyEvent event{};
         if (!current) return S_OK;

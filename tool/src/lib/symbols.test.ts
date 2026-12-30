@@ -79,7 +79,7 @@ describe('記号入力の編集', () => {
     expect(symbols.rowsOf('candidates')).toHaveLength(2);
   });
 
-  it('保存するとチェックと IME の再起動が走り、dirty が戻る', async () => {
+  it('保存するとチェックが走り、dirty が戻る（IME は再起動しない）', async () => {
     const line = symbols.rowsOf('candidates')[0];
     symbols.addItem(line);
     symbols.setItem(line, 3, '❗');
@@ -87,7 +87,7 @@ describe('記号入力の編集', () => {
     expect(await symbols.save()).toBe(true);
     expect(api.symbolsCheck).toHaveBeenCalled();
     expect(api.symbolsSave).toHaveBeenCalled();
-    expect(api.reloadIme).toHaveBeenCalled();
+    expect(api.reloadIme).not.toHaveBeenCalled();
     expect(symbols.dirty).toBe(false);
     expect(symbols.notice).toBe('保存しました');
   });
@@ -103,7 +103,7 @@ describe('記号入力の編集', () => {
     expect(symbols.notice).toContain('記号入力を有効にしました');
   });
 
-  it('記号表を切り替えると選択・再読み込み・IME 再起動が走る', async () => {
+  it('記号表を切り替えると選択と再読み込みが走る', async () => {
     expect(symbols.tables).toEqual([
       { name: 'symbols.tsv', current: true },
       { name: 'symbols-alt.tsv', current: false },
@@ -115,7 +115,7 @@ describe('記号入力の編集', () => {
     expect(await symbols.select('symbols-alt.tsv')).toBe(true);
     expect(api.symbolsSelect).toHaveBeenCalledWith('symbols-alt.tsv');
     expect(api.symbolsLoad).toHaveBeenCalledTimes(2);
-    expect(api.reloadIme).toHaveBeenCalled();
-    expect(symbols.notice).toContain('表を切り替えました');
+    expect(api.reloadIme).not.toHaveBeenCalled();
+    expect(symbols.notice).toBe('表を切り替えました');
   });
 });

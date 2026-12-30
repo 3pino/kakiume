@@ -1,6 +1,5 @@
 import { api, errorText, type SymbolLineText, type SymbolSection, type SymbolTable } from './api';
 import { matches } from './filter';
-import { reloadImeNotice } from './reloadIme';
 
 export type SymbolLine = SymbolLineText & { key: number };
 /** The unsaved edits kept across an update, and the stamp of the file they were made on. A new version reads what an
@@ -166,7 +165,7 @@ class SymbolsStore {
     try {
       await api.symbolsSelect(name);
       await this.load();
-      this.notice = await reloadImeNotice('表を切り替えました');
+      this.notice = '表を切り替えました';
       return true;
     } catch (e) {
       this.error = errorText(e);
@@ -353,7 +352,7 @@ class SymbolsStore {
     try {
       await api.symbolsEnable();
       await this.load();
-      this.notice = await reloadImeNotice('記号入力を有効にしました');
+      this.notice = '記号入力を有効にしました';
       return true;
     } catch (e) {
       this.error = errorText(e);
@@ -376,7 +375,7 @@ class SymbolsStore {
       this.redoStack = [];
       this.lastTag = null;
       this.syncHistory();
-      this.notice = await reloadImeNotice('保存しました');
+      this.notice = '保存しました';
       return true;
     } catch (e) {
       this.error = errorText(e);

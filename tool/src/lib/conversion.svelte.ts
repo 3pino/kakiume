@@ -8,7 +8,6 @@ import {
   type CustomTsvInput,
   type ExtraDictionary,
 } from './api';
-import { reloadImeNotice } from './reloadIme';
 
 export type PendingExtraAction = 'install' | 'remove';
 
@@ -415,7 +414,7 @@ class ConversionStore {
       if (latest) {
         this.applyState(latest, false);
       }
-      this.notice = await reloadImeNotice('変換設定を保存しました');
+      this.notice = '変換設定を保存しました';
       return true;
     } catch (e) {
       this.error = errorText(e);
@@ -439,7 +438,7 @@ class ConversionStore {
     try {
       const next = await api.conversionInstallMozc();
       this.applyState(next, true);
-      this.notice = await reloadImeNotice('最新の Mozc 辞書をインストールしました');
+      this.notice = '最新の Mozc 辞書をインストールしました';
       return true;
     } catch (e) {
       this.error = errorText(e);
@@ -459,7 +458,7 @@ class ConversionStore {
     try {
       const next = await api.conversionInstallZenz(variant);
       this.applyState(next, true);
-      this.notice = await reloadImeNotice(`zenz (${variant}) をインストールしました`);
+      this.notice = `zenz (${variant}) をインストールしました`;
       return true;
     } catch (e) {
       this.error = errorText(e);

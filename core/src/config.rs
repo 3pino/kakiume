@@ -770,13 +770,15 @@ enum DictFormat {
     CustomTsv,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct DictPlan {
     sources: Vec<(DictFormat, PathBuf)>,
     /// The settings folder: a file of it may move before the dictionary is first needed.
     folder: PathBuf,
     english: bool,
     numbers: bool,
+    /// The files of the sources as they were when the settings were read.
+    files: crate::reload::Stamp,
 }
 
 impl DictPlan {
@@ -851,6 +853,32 @@ pub(crate) struct LazyDictionary {
 }
 
 impl LazyDictionary {
+    /// Loaded without an error.
+    pub(crate) fn ready(&self) -> bool {
+        matches!(self.loaded.get(), Some(Ok(_)))
+    }
+
+    /// Whether `other` loads the same dictionaries and words.
+    fn same_as(&self, other: &Self) -> bool {
+        let words = match (&self.user_dictionary, &other.user_dictionary) {
+            (Some(one), Some(other)) => one.same_as(other),
+            (one, other) => one.is_none() == other.is_none(),
+        };
+        self.plan == other.plan && words
+    }
+
+    fn preload(self: &Arc<Self>) {
+        if self.loaded.get().is_some() || self.started.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let loader = Arc::clone(self);
+        let _ = std::thread::Builder::new()
+            .name("kakiume-dict-load".into())
+            .spawn(move || {
+                let _ = loader.load_now();
+            });
+    }
+
     fn load_now(&self) -> &Result<Option<Dictionary>, String> {
         self.started.store(true, Ordering::Release);
         self.loaded.get_or_init(|| {
@@ -935,25 +963,46 @@ impl Settings {
     }
 
     /// Keeps of `old`, which these settings take the place of, what would only be read anew: the
-    /// history and the words when the same files hold them, and the dictionaries, whose changes
-    /// take effect at the next start of the IME (loading them again beside the ones in use would
-    /// double their memory).
-    pub(crate) fn keep_loaded(&mut self, old: &Settings) {
+    /// history, the words and the dictionaries whose files are the same.
+    ///
+    /// Other dictionaries than the ones in use are loaded beside them, so that no conversion waits:
+    /// until they are ready the old ones stay, and the loading ones are left in `next`.
+    pub(crate) fn keep_loaded(&mut self, old: &Settings, next: &mut Option<Arc<LazyDictionary>>) {
         if let (Some(new), Some(had)) = (&self.learning, &old.learning) {
             if new.same_as(had) {
                 self.learning = Some(had.clone());
             }
         }
+        let loading = next.take();
+        let (Some(had), Some(new)) = (&old.dictionary_loader, self.dictionary_loader.clone()) else {
+            self.keep_words(old);
+            return;
+        };
+        if had.plan == new.plan && !matches!(had.loaded.get(), Some(Err(_))) {
+            self.dictionary_loader = Some(had.clone());
+            self.keep_words(old);
+        } else if matches!(had.loaded.get(), Some(Ok(Some(_)))) {
+            let new = loading.filter(|loading| loading.same_as(&new)).unwrap_or(new);
+            if new.ready() {
+                // Its words are those of the new dictionaries.
+                self.user_dictionary.clone_from(&new.user_dictionary);
+                self.dictionary_loader = Some(new);
+            } else {
+                new.preload();
+                self.dictionary_loader = Some(had.clone());
+                self.keep_words(old);
+                *next = Some(new);
+            }
+        }
+        // Otherwise none is in use: the new ones are loaded, and their words with them.
+    }
+
+    // The store which holds the words of the same file already.
+    fn keep_words(&mut self, old: &Settings) {
         if let (Some(new), Some(had)) = (&self.user_dictionary, &old.user_dictionary) {
             if new.same_as(had) {
                 self.user_dictionary = Some(had.clone());
             }
-        }
-        // None loaded, or a failed load: there is nothing to double, and the new ones are read.
-        if let Some(had) = old.dictionary_loader.as_ref().filter(|had| {
-            !had.plan.sources.is_empty() && !matches!(had.loaded.get(), Some(Err(_)))
-        }) {
-            self.dictionary_loader = Some(had.clone());
         }
     }
 
@@ -961,18 +1010,9 @@ impl Settings {
         if self.dictionary.is_some() {
             return;
         }
-        let Some(loader) = self.dictionary_loader.as_ref() else {
-            return;
-        };
-        if loader.loaded.get().is_some() || loader.started.swap(true, Ordering::AcqRel) {
-            return;
+        if let Some(loader) = &self.dictionary_loader {
+            loader.preload();
         }
-        let loader = Arc::clone(loader);
-        let _ = std::thread::Builder::new()
-            .name("kakiume-dict-load".into())
-            .spawn(move || {
-                let _ = loader.load_now();
-            });
     }
 
     // Accept a token if it starts/completes a romaji rule following any raw suffix.
@@ -3372,11 +3412,17 @@ pub(crate) fn test_settings() -> Result<Settings, String> {
 }
 
 pub fn load(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
-    load_with_options(path, missing_is_default, false)
+    load_with_options(path, missing_is_default, false, &mut Vec::new())
 }
 
 pub(crate) fn load_light(path: &Path, missing_is_default: bool) -> Result<Settings, String> {
-    load_with_options(path, missing_is_default, true)
+    load_with_options(path, missing_is_default, true, &mut Vec::new())
+}
+
+/// [`load_light`] which adds to `named` the files the settings name, as far as they are read, each as it was
+/// just before.
+pub(crate) fn load_naming(path: &Path, named: &mut crate::reload::Stamp) -> Result<Settings, String> {
+    load_with_options(path, true, true, named)
 }
 
 /// Whether `path` is in the dictionary folder of the settings folder `base`, which
@@ -3391,6 +3437,7 @@ fn load_with_options(
     path: &Path,
     missing_is_default: bool,
     lazy: bool,
+    named: &mut crate::reload::Stamp,
 ) -> Result<Settings, String> {
     let mut result = defaults()?;
     if missing_is_default {
@@ -3410,6 +3457,7 @@ fn load_with_options(
     match settings.get::<Value>("romaji").map_err(|e| e.to_string())? {
         Value::String(file) => {
             let path = resolve(&file.to_str().map_err(|e| e.to_string())?, base)?;
+            crate::reload::add_stamp(named, &path);
             let romaji_lua = execute_romaji(&path)?;
             let root = returned_table(&romaji_lua)?;
             apply_romaji(&mut result, &root, &path.display().to_string())?;
@@ -3427,6 +3475,7 @@ fn load_with_options(
         Value::String(file) => {
             if !final_in_table {
                 let path = resolve(&file.to_str().map_err(|e| e.to_string())?, base)?;
+                crate::reload::add_stamp(named, &path);
                 load_final(&path, &mut result)?;
             }
         }
@@ -3436,6 +3485,7 @@ fn load_with_options(
         Value::Nil => (),
         Value::String(file) => {
             let path = resolve(&file.to_str().map_err(|e| e.to_string())?, base)?;
+            crate::reload::add_stamp(named, &path);
             load_symbols(&path, &mut result)?;
         }
         _ => return Err("symbols must be the path of a symbols.tsv".into()),
@@ -3444,6 +3494,7 @@ fn load_with_options(
         Value::Nil => (),
         Value::String(file) => {
             let path = resolve(&file.to_str().map_err(|e| e.to_string())?, base)?;
+            crate::reload::add_stamp(named, &path);
             (result.bindings, result.binding_sequences) = load_bindings(&path)?;
         }
         _ => return Err("bindings must be the path of a bindings.tsv".into()),
@@ -3460,6 +3511,9 @@ fn load_with_options(
         _ => return Err("appearance must be a table".into()),
     }
     parse_conversion(&mut result.conversion, &settings, base)?;
+    if result.conversion.backend == crate::neural::Backend::Zenz {
+        crate::reload::add_stamp(named, &crate::layout::current_model(&result.conversion.model));
+    }
     let disabled = parse_disabled_dictionaries(&settings)?;
     let mut sources: Vec<(DictFormat, PathBuf)> = Vec::new();
     let mut loaded_paths: HashSet<PathBuf> = HashSet::new();
@@ -3485,6 +3539,7 @@ fn load_with_options(
                 if dictionary_is_disabled(&path, base, &disabled) {
                     continue;
                 }
+                crate::reload::add_stamp(named, &path);
                 let key = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
                 if !loaded_paths.insert(key) {
                     continue;
@@ -3546,11 +3601,16 @@ fn load_with_options(
         }
         sources.push((DictFormat::CustomTsv, custom_path));
     }
+    let mut files = Vec::new();
+    for (_, source) in &sources {
+        crate::reload::add_stamp(&mut files, &crate::layout::current(source, base));
+    }
     let plan = DictPlan {
         sources,
         folder: base.to_owned(),
         english: result.conversion.english,
         numbers: result.conversion.numbers,
+        files,
     };
     result.learning = parse_learning(&settings, base, lazy)?;
     result.user_dictionary = user_dictionary_options(&settings, base)?.map(|(path, margin)| {
@@ -3585,6 +3645,7 @@ fn load_with_options(
     };
     if let Some(file) = field_string(&settings, "keyevent")? {
         let file = resolve(&file, base)?;
+        crate::reload::add_stamp(named, &file);
         let script = KeyScript {
             source: Arc::from(fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?),
             source_name: file.display().to_string(),

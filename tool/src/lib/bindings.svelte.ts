@@ -1,7 +1,6 @@
 import { api, errorText, type BindingContext, type BindingLineText, type BindingTable, type KeyName } from './api';
 import { bindingTexts } from './bindings';
 import { matches } from './filter';
-import { reloadImeNotice } from './reloadIme';
 
 export type BindingLine = BindingLineText & { key: number };
 /** The unsaved edits kept across an update, and the stamp of the file they were made on. A new version reads what an
@@ -107,7 +106,7 @@ class BindingsStore {
     try {
       await api.bindingsSelect(name);
       await this.load();
-      this.notice = await reloadImeNotice('ファイルを切り替えました');
+      this.notice = 'ファイルを切り替えました';
       return true;
     } catch (e) {
       this.error = errorText(e);
@@ -274,7 +273,7 @@ class BindingsStore {
     try {
       await api.bindingsEnable();
       await this.load();
-      this.notice = await reloadImeNotice('bindings.tsv を使うようにしました');
+      this.notice = 'bindings.tsv を使うようにしました';
       return true;
     } catch (e) {
       this.error = errorText(e);
@@ -297,7 +296,7 @@ class BindingsStore {
       this.redoStack = [];
       this.lastTag = null;
       this.syncHistory();
-      this.notice = await reloadImeNotice('保存しました');
+      this.notice = '保存しました';
       return true;
     } catch (e) {
       this.error = errorText(e);

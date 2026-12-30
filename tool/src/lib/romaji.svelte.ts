@@ -1,7 +1,6 @@
 import { api, errorText, type KeyName, type LineText, type RomajiTable } from './api';
 import { matches } from './filter';
 import { parseKeys, showToken } from './keys';
-import { reloadImeNotice } from './reloadIme';
 import { addItem, removeItem, setValue, type Field } from './romajiGrid';
 
 /** 表の設定 shiftMode（Shift の扱い。`''` は書いていない） */
@@ -142,7 +141,7 @@ class RomajiStore {
   private stamp = '';
   /** 編集中に、ファイルが外で変わった（読み直すと編集中の変更が消えるので、表示のみ） */
   external = $state(false);
-  /** 保存している間（IME の再起動を含む） */
+  /** 保存している間 */
   saving = $state(false);
   /** settings.jsonc に romaji の指定がない */
   disabled = $state(false);
@@ -307,7 +306,7 @@ class RomajiStore {
     try {
       await api.romajiSelect(name);
       await this.load();
-      this.notice = await reloadImeNotice('表を切り替えました');
+      this.notice = '表を切り替えました';
       return true;
     } catch (e) {
       this.error = errorText(e);
@@ -589,7 +588,7 @@ class RomajiStore {
       await api.romajiSave(plain(this.lines));
       // 書き直した行を読み込み直す（グループは展開されている）
       await this.load();
-      this.notice = await reloadImeNotice('保存しました');
+      this.notice = '保存しました';
       return true;
     } catch (e) {
       this.error = errorText(e);

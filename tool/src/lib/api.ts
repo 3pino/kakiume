@@ -268,11 +268,11 @@ export const api = {
   conversionInstallZenz: (variant: ConversionModelVersion) =>
     invoke<ConversionPageState>('conversion_install_zenz', { variant }),
   /**
-   * 動いている IME に設定を読み直させる（Linux: fcitx5 の再起動）。`manual`: できなかった（Windows は入力先のアプリを
-   * 再起動するしかない）
+   * 更新した IME を読み込ませる（Linux: fcitx5 の再起動）。`manual`: できなかった。保存した内容は IME が自分で読み直すので、
+   * 保存の後には呼ばない
    */
   reloadIme: () => invoke<'done' | 'manual'>('reload_ime'),
-  /** Names the change (an update, settings.jsonc) a running fcitx5 has not taken yet; null when none, and on Windows */
+  /** Names the update a running fcitx5 has not taken yet; null when none, and on Windows */
   imeStale: () => invoke<string | null>('ime_stale'),
   openSettings: (target: 'folder' | 'file') => invoke<void>('open_settings', { target }),
   quit: () => invoke<void>('quit'),
