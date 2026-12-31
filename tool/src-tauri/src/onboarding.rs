@@ -16,7 +16,9 @@ const MARK: &str = "local/onboarding";
 const ROMAJI: &str = include_str!("../../../examples/romaji.tsv");
 const KANA: &str = include_str!("../../../examples/kana.tsv");
 /// The first line of the key assignments written here: only such a file is written again.
-const TOGGLE_HEADER: &str = "# 初期設定で指定した日本語入力の切り替えキー: ";
+const WRITTEN: &str = "# 初期設定で作ったキー割り当て";
+/// The line of the switching key chosen here.
+const TOGGLE: &str = "# 日本語入力の切り替えキー: ";
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
@@ -129,9 +131,15 @@ pub struct OnboardingState {
     toggle: Option<String>,
 }
 
-fn toggle_of(folder: &Path) -> Option<String> {
+/// Whether `bindings.tsv` was written here.
+fn written(folder: &Path) -> Option<String> {
     let text = fs::read_to_string(layout::user_path(folder, "bindings.tsv")).ok()?;
-    Some(text.lines().next()?.strip_prefix(TOGGLE_HEADER)?.trim().to_owned())
+    text.starts_with(WRITTEN).then_some(text)
+}
+
+fn toggle_of(folder: &Path) -> Option<String> {
+    let text = written(folder)?;
+    text.lines().find_map(|line| line.strip_prefix(TOGGLE)).map(|key| key.trim().to_owned())
 }
 
 fn state(files: &Files) -> OnboardingState {
@@ -153,7 +161,14 @@ fn choose_layout(files: &Files, chosen: Layout) -> Result<(), String> {
     let folder = pending(files).ok_or("初期設定は完了しています")?;
     let path = layout::user_path(&folder, chosen.file());
     write_if_missing(&path, chosen.table())?;
-    files.choose_romaji(path.clone(), &layout::setting_name(&path, &folder))
+    files.choose_romaji(path.clone(), &layout::setting_name(&path, &folder))?;
+    // Romaji with the standard keys needs no file of its own, and a user's own file stays
+    let bindings = layout::user_path(&folder, "bindings.tsv");
+    let ours = written(&folder).is_some();
+    if ours || (!bindings.exists() && chosen == Layout::Kana) {
+        write_bindings(files, &folder, chosen, toggle_of(&folder).as_deref())?;
+    }
+    Ok(())
 }
 
 /// Whether `key` can switch Japanese input without taking a key that types.
@@ -169,45 +184,68 @@ fn can_toggle(key: &str) -> bool {
         || (tokens.iter().any(|token| token.ends_with("Shift")) && tokens.last() == Some(&"Space"))
 }
 
-/// The standard key assignments with `key` switching Japanese input on and off.
-fn toggle_table(key: &str) -> Result<String, String> {
-    if !can_toggle(key) {
-        return Err("このキーは使えません".into());
-    }
+/// The standard key assignments as the layout needs them, with `toggle` switching Japanese input on and off.
+fn bindings_table(chosen: Layout, toggle: Option<&str>) -> Result<String, String> {
     let standard = kakiume_core::default_bindings();
-    let taken = standard.lines().filter(|line| !line.starts_with('#')).any(|line| {
-        let mut fields = line.split_whitespace();
-        let (_, bound, command) = (fields.next(), fields.next(), fields.next());
-        bound == Some(key) && !matches!(command, Some("ime_on" | "ime_off"))
-    });
-    if taken {
-        return Err("このキーは使われています".into());
+    let rows = || standard.lines().filter(|line| !line.starts_with('#'));
+    if let Some(key) = toggle {
+        if !can_toggle(key) {
+            return Err("このキーは使えません".into());
+        }
+        let taken = rows().any(|line| {
+            let mut fields = line.split_whitespace();
+            let (_, bound, command) = (fields.next(), fields.next(), fields.next());
+            bound == Some(key) && !matches!(command, Some("ime_on" | "ime_off"))
+        });
+        if taken {
+            return Err("このキーは使われています".into());
+        }
     }
+    // With the kana layout the number keys type kana: they do not take a candidate by its number
+    let number = |key: &str| key.strip_prefix('N').is_some_and(|digit| digit.parse::<u8>().is_ok());
     let kept: String = standard
         .lines()
-        .filter(|line| line.starts_with('#') || line.split_whitespace().nth(1) != Some(key))
+        .filter(|line| {
+            let mut fields = line.split_whitespace().skip(1);
+            let (bound, command) = (fields.next(), fields.next());
+            line.starts_with('#')
+                || !(toggle.is_some() && bound == toggle
+                    || chosen == Layout::Kana
+                        && bound.is_some_and(number)
+                        && command.is_some_and(|command| command.starts_with("candidate_")))
+        })
         .map(|line| format!("{line}\n"))
         .collect();
-    let table = format!(
-        "{TOGGLE_HEADER}{key}\n{kept}\ninput\t{key}\time_off\nconversion\t{key}\time_off\nimeoff\t{key}\time_on\n"
-    );
+    let mut table = format!("{WRITTEN}\n");
+    if let Some(key) = toggle {
+        table += &format!("{TOGGLE}{key}\n");
+    }
+    table += &kept;
+    if let Some(key) = toggle {
+        table += &format!("\ninput\t{key}\time_off\nconversion\t{key}\time_off\nimeoff\t{key}\time_on\n");
+    }
     kakiume_core::check_bindings(&table, "bindings.tsv")?;
     Ok(table)
 }
 
-fn choose_toggle(files: &Files, key: &str) -> Result<(), String> {
-    let folder = pending(files).ok_or("初期設定は完了しています")?;
-    let table = toggle_table(key)?;
-    let path = layout::user_path(&folder, "bindings.tsv");
-    // A bindings.tsv that was not written here is the user's
-    if path.exists() && toggle_of(&folder).is_none() {
-        return Err("bindings.tsv があるため、キー割り当てで変更してください".into());
-    }
+fn write_bindings(files: &Files, folder: &Path, chosen: Layout, toggle: Option<&str>) -> Result<(), String> {
+    let table = bindings_table(chosen, toggle)?;
+    let path = layout::user_path(folder, "bindings.tsv");
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
     fs::write(&path, table).map_err(|e| format!("{}: {e}", path.display()))?;
-    files.choose_bindings(path.clone(), &layout::setting_name(&path, &folder))
+    files.choose_bindings(path.clone(), &layout::setting_name(&path, folder))
+}
+
+fn choose_toggle(files: &Files, key: &str) -> Result<(), String> {
+    let folder = pending(files).ok_or("初期設定は完了しています")?;
+    // A bindings.tsv that was not written here is the user's
+    if layout::user_path(&folder, "bindings.tsv").exists() && written(&folder).is_none() {
+        return Err("bindings.tsv があるため、キー割り当てで変更してください".into());
+    }
+    let chosen = files.settings_path.as_deref().and_then(layout_of).unwrap_or(Layout::Romaji);
+    write_bindings(files, &folder, chosen, Some(key))
 }
 
 fn finish(files: &Files) -> Result<(), String> {
@@ -338,11 +376,40 @@ mod tests {
             assert!(choose_toggle(&files, key).is_err(), "{key}");
         }
         for key in ["Alt>Backquote", "Ctrl>Space", "RAlt", "F13", "Zenhan"] {
-            assert!(toggle_table(key).is_ok(), "{key}");
+            assert!(bindings_table(Layout::Romaji, Some(key)).is_ok(), "{key}");
         }
         // The user's own file is left alone
         fs::write(folder.join("user/bindings.tsv"), "input\tSpace\tconvert\n").unwrap();
         assert!(choose_toggle(&files, "Shift>Space").is_err());
+        choose_layout(&files, Layout::Kana).unwrap();
+        assert_eq!(fs::read_to_string(folder.join("user/bindings.tsv")).unwrap(), "input\tSpace\tconvert\n");
+        let _ = fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn the_number_keys_type_kana_with_the_kana_layout() {
+        let folder = temporary("numbers");
+        prepare(&folder).unwrap();
+        let files = files(&folder);
+        let path = folder.join("user/bindings.tsv");
+        let numbered = |text: &str| text.lines().any(|line| line == "conversion\tN1\tcandidate_1");
+        // Romaji with the standard keys needs no file
+        choose_layout(&files, Layout::Romaji).unwrap();
+        assert!(!path.exists());
+
+        choose_layout(&files, Layout::Kana).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("\tcandidate_1") && !text.contains("\tcandidate_10"));
+        assert!(text.contains("conversion\tSpace\tcandidate_next"));
+        assert!(kakiume_core::check_settings(&folder.join(SETTINGS)).is_ok());
+
+        // The switching key stays with the layout, and the layout with the key
+        choose_toggle(&files, "Shift>Space").unwrap();
+        assert!(!numbered(&fs::read_to_string(&path).unwrap()));
+        choose_layout(&files, Layout::Romaji).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(numbered(&text) && text.contains("imeoff\tShift>Space\time_on"));
+        assert_eq!(toggle_of(&folder), Some("Shift>Space".into()));
         let _ = fs::remove_dir_all(folder);
     }
 }

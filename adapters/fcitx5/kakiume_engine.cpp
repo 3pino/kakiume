@@ -67,7 +67,7 @@ const char* diag_code(uint32_t code, char (&buf)[24]) {
 }
 
 constexpr uint64_t kPollIntervalUs = 16000; // Same cadence as the Windows adapter.
-constexpr int kPageSize = 10;
+constexpr int kPageSize = KAKIUME_CANDIDATE_PAGE;
 #ifndef KAKIUME_TOOL_PATH
 #define KAKIUME_TOOL_PATH "kakiume-tool"
 #endif
@@ -98,7 +98,10 @@ using ResultPtr = std::unique_ptr<KakiumeResult, ResultDeleter>;
 // Selection is driven by the core (Space / arrow keys); the candidate window is display only.
 class Candidate : public fcitx::CandidateWord {
 public:
-    explicit Candidate(std::string text) : fcitx::CandidateWord(fcitx::Text(std::move(text))) {}
+    // `note` is shown after the text: 半/全, or a dictionary mode's reading.
+    Candidate(std::string text, std::string note) : fcitx::CandidateWord(fcitx::Text(std::move(text))) {
+        if (!note.empty()) setComment(fcitx::Text(std::move(note)));
+    }
     void select(fcitx::InputContext*) const override {}
 };
 
@@ -363,9 +366,13 @@ private:
                 auto list = std::make_unique<fcitx::CommonCandidateList>();
                 list->setPageSize(kPageSize);
                 list->setLayoutHint(fcitx::CandidateLayoutHint::Vertical); // One candidate per line.
-                list->setLabels({""}); // Numbers are typed into the core, never used to pick candidates.
+                // The keys the core picks candidates with (candidate_1..), by place on the page.
+                std::vector<std::string> labels;
+                for (uintptr_t i = 0; i < std::min<uintptr_t>(result.candidate_count, kPageSize); ++i)
+                    labels.push_back(*result.keys[i] ? std::string(result.keys[i]) + " " : std::string());
+                list->setLabels(labels);
                 for (uintptr_t i = 0; i < result.candidate_count; ++i)
-                    list->append<Candidate>(result.candidates[i]);
+                    list->append<Candidate>(result.candidates[i], result.notes[i]);
                 // `setCursorIndex` is an index within the current page and throws (fcitx5 then aborts) for
                 // kPageSize or more, which F6-F10 reach by choosing a script far down the list: show the
                 // page that holds the selection first.

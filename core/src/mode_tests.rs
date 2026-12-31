@@ -92,9 +92,20 @@ impl Typed {
         self.consumed |= out.consumed;
         self.commit.push_str(&out.commit);
         self.preedit = out.preedit;
-        self.candidates = out.candidates;
+        self.candidates = listed(out.candidates, &out.notes);
         self.selected = out.selected;
     }
+}
+// A dictionary mode's candidates with the reading shown beside each ("α  alpha").
+fn listed(candidates: Vec<String>, notes: &[String]) -> Vec<String> {
+    candidates
+        .into_iter()
+        .zip(notes)
+        .map(|(text, note)| match note.as_str() {
+            "" | "半" | "全" => text,
+            reading => format!("{text}  {reading}"),
+        })
+        .collect()
 }
 
 fn event(c: &mut KakiumeContext, kind: u32, key: u32, modifiers: u32) -> Output {
@@ -337,7 +348,7 @@ fn the_case_setting_narrows_the_candidates() {
                 .unwrap()
                 .0
                 .iter()
-                .map(|entry| entry.split("  ").next().unwrap().to_owned())
+                .map(|(surface, _)| surface.clone())
                 .collect();
             assert_eq!(listed, expected, "{case} {reading}");
         }

@@ -1,6 +1,6 @@
 # Lua によるキー制御
 
-最終更新: v0.11.20
+最終更新: v0.11.26
 
 通常の文字変換表は `romaji.tsv`、キーの割り当て（bindings）は `bindings.tsv`、キー制御は `keyevent` スクリプトに分離する。
 
@@ -17,6 +17,8 @@
 `keyevent` 未指定時は [`examples/keyevent.lua`](../examples/keyevent.lua) の同梱版を使う。独自制御は `keyevent` に任意のファイル名を指定する。制御スクリプトにはグローバルな `keyevent()` と、必要に応じてフックを定義する。[`examples/macros2.lua`](../examples/macros2.lua) は独自制御のサンプル。
 
 ## 標準の bindings
+
+候補窓の番号は、`candidate_1`〜`candidate_10` に割り当てたキーを出す（割り当てがなければ出さない）。標準は数字キー。自分の `bindings.tsv` を使っている場合は、下の表の `N1`〜`N0` の行を足すと数字キーで選べる（ツールの「キー割り当て」でも足せる）。辞書のモードで打っている間は、数字は読みに入る。
 
 以下は同梱の [`examples/bindings.tsv`](../examples/bindings.tsv) の割り当て。`settings.jsonc` の `bindings` に自分のファイルを指定すれば、表全体が置き換わる。
 
@@ -40,6 +42,16 @@
 | `conversion` | `Space` | `candidate_next` |
 | `conversion` | `Down` | `candidate_next` |
 | `conversion` | `Up` | `candidate_prev` |
+| `conversion` | `N1` | `candidate_1` |
+| `conversion` | `N2` | `candidate_2` |
+| `conversion` | `N3` | `candidate_3` |
+| `conversion` | `N4` | `candidate_4` |
+| `conversion` | `N5` | `candidate_5` |
+| `conversion` | `N6` | `candidate_6` |
+| `conversion` | `N7` | `candidate_7` |
+| `conversion` | `N8` | `candidate_8` |
+| `conversion` | `N9` | `candidate_9` |
+| `conversion` | `N0` | `candidate_10` |
 | `conversion` | `Henkan` | `katakana` |
 | `conversion` | `Zenhan` | `ime_off` |
 | `conversion` | `Left` | `focus_prev` |
@@ -82,7 +94,7 @@ conversion	Shift>Right	segment_longer
 - 同時押しは `+` で順不同、`>` で段階順を指定する。キー数に上限はない（同じキーは重複できない）。解放時に主キーと修飾キーを正確に照合する。A↓B↓A↑B↑は単押し2回、A↓B↓B↑A↑はA修飾のB。修飾付き入力に単独バインドを無条件適用しない。記号は現在の配列に従い、キー名は [key-names.md](key-names.md) を参照。
 - 続けて押すキーも書ける（`GG`、`Ctrl>KCtrl>S`、[書き方](key-names.md#連続入力と組み合わせ)）。途中のキーは通常どおり入り、並びがそろうと取り消してコマンドが動く。アプリに届くキーは、次のキーまで保留する。合わないキーが来たら、そのキーから照合する。時間では切れない。IME のオン・オフと入力欄の移動では、途中の並びを捨てる。
 - 並びの先頭と同じ割り当てが同じ context にあると、そちらが毎回動く（`G` があると `GG` は動かない。ツールは警告を出す）。
-- `context` は `input`（入力中）、`conversion`（文節編集中）、`imeoff`（IMEオフ）。`command` は `convert`、`candidate_next`、`candidate_prev`、`segment_shorter`、`segment_longer`、`focus_prev`、`focus_next`、`delete_char`、`delete_all`、`ime_off`、`ime_on`、`katakana`、`hiragana`、`half_katakana`、`alphabet`、`half_alphabet`、`commit`、`cancel`、`forget_candidate`、`forget_last`、`register_word`、`mode_off`、`mode:名前`、`mode_once:名前`（[modes.md](modes.md)）。キー名は [key-names.md](key-names.md) の名前に加え、`Enter`、`Backspace`、`Escape`、`Up`、`Down`、`Left`、`Right`、`Henkan`、`Muhenkan`、`Zenhan` を指定できる。異なるキー表記が同一コンテキストの同じ組み合わせへ正規化されるとエラー。bindings はローマ字表・`keyevent()` より常に優先する。入力が空等でコマンドを適用できない場合は `default()` へ戻す。配送切り替えの `modifiers_pass` / `modifiers_hold` も利用できる。
+- `context` は `input`（入力中）、`conversion`（文節編集中）、`imeoff`（IMEオフ）。`command` は `convert`、`candidate_next`、`candidate_prev`、`candidate_1`、`candidate_2`、`candidate_3`、`candidate_4`、`candidate_5`、`candidate_6`、`candidate_7`、`candidate_8`、`candidate_9`、`candidate_10`、`segment_shorter`、`segment_longer`、`focus_prev`、`focus_next`、`delete_char`、`delete_all`、`ime_off`、`ime_on`、`katakana`、`hiragana`、`half_katakana`、`alphabet`、`half_alphabet`、`commit`、`cancel`、`forget_candidate`、`forget_last`、`register_word`、`mode_off`、`mode:名前`、`mode_once:名前`（[modes.md](modes.md)）。キー名は [key-names.md](key-names.md) の名前に加え、`Enter`、`Backspace`、`Escape`、`Up`、`Down`、`Left`、`Right`、`Henkan`、`Muhenkan`、`Zenhan` を指定できる。異なるキー表記が同一コンテキストの同じ組み合わせへ正規化されるとエラー。bindings はローマ字表・`keyevent()` より常に優先する。入力が空等でコマンドを適用できない場合は `default()` へ戻す。配送切り替えの `modifiers_pass` / `modifiers_hold` も利用できる。
 - 入力中の `passthrough` 指定キー（既定は矢印・Backspace・Delete・Home・End・Pageup・Pagedown）は、bindings に一致しなければフックを呼ばずアプリへそのまま渡す。長押しもできる。詳細は [keyevent.md](keyevent.md#入力中にアプリへそのまま渡すキー)。
 - 既定では入力中の Backspace (`delete_char`) は元の入力の末尾1文字を消し（OR範囲は丸ごと）、Escape (`delete_all`) は未確定文字列を破棄する。いずれも確定しない。`ime_off` は未確定入力・変換中をすべて破棄して英語モードへ切り替え、`Henkan` や `Zenhan` (`ime_on`) で再開できる（入力がない状態でも受け付ける）。変換中の `katakana` は読みを全角カタカナの候補にして選択する。Enter 等で確定するまで入力欄に確定しない。IMEオフ状態は入力コンテキストごとに保持する。
 - Space も他の保持キーと同じ。複合規則の先頭になる場合、単独コマンドは解放時まで保留され、`Space+E` 等が成立した場合は実行しない。単独バインドを使わず押したSpaceは通常の半角スペースとして扱う。Enter・Backspace の動作も `bindings` の設定のみで決まり、コアには専用の削除・確定イベントはない。
@@ -292,6 +304,7 @@ press("Enter") -- そのキーが押されたものとして default() と同じ
 
 `candidate_next`:  次の候補を選ぶ
 `candidate_prev`:  前の候補を選ぶ 
+`candidate_1`〜`candidate_10`: 候補窓の表示中のページ（10 件ずつ）の n 番目を選ぶ（確定は `commit`）。その番目の候補がないときは適用不可で `default()` へ戻る
 `segment_shorter`: 文節を1文字短くする。
 `segment_longer`:  文節を1文字長くする。
 `focus_prev`:      前の文節に移動

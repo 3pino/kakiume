@@ -305,6 +305,17 @@ fn what_a_link_needs_stays() {
 
 #[cfg(windows)]
 #[test]
+fn the_editor_in_a_superseded_folder_sees_an_old_version() {
+    let local = Folder::empty("superseded");
+    local.write("kakiume/releases/one/kakiume_core.dll", "an older version");
+    let beside = local.0.join("kakiume/releases/one");
+    assert!(!loaded_beside(&beside, &local.0), "the folder of the installed version");
+    local.write("kakiume/releases/one/superseded", "");
+    assert!(loaded_beside(&beside, &local.0), "an application loaded it and started this editor");
+}
+
+#[cfg(windows)]
+#[test]
 fn a_loaded_library_counts_as_in_use() {
     #[link(name = "kernel32")]
     extern "system" {

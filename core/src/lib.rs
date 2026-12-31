@@ -1,5 +1,6 @@
 mod bindings_tsv;
 mod bundled_tables;
+mod candidates;
 mod composition;
 mod config;
 pub mod data_dir;
@@ -319,18 +320,37 @@ impl KakiumeContext {
     fn output(&self, consumed: bool, commit: String) -> Output {
         let (mut focus_start, mut focus_len) = self.focused_span();
         let preedit = self.preedit();
-        let (candidates, selected) = self
-            .table_view()
-            .unwrap_or_else(|| (self.candidates().to_vec(), self.selected()));
+        let (candidates, notes, selected) = match self.table_view() {
+            Some((list, selected)) => {
+                let (candidates, readings) = list.into_iter().unzip();
+                (candidates, readings, selected)
+            }
+            None => {
+                let candidates = self.candidates().to_vec();
+                let marks = candidates
+                    .iter()
+                    .map(|text| candidates::width_mark(text).to_owned())
+                    .collect();
+                (candidates, marks, self.selected())
+            }
+        };
         if self.table_converting() {
             (focus_start, focus_len) = (0, preedit.len());
         }
+        let keys = if candidates.is_empty() {
+            Default::default()
+        } else {
+            self.candidate_keys()
+        };
         Output {
             status: 0,
             consumed,
             preedit,
             commit,
             candidates,
+            notes,
+            keys,
+            reading: self.focused_reading(),
             selected,
             segment: self.segment_label(),
             focus_start,
@@ -390,6 +410,9 @@ pub struct KakiumeResult {
     pub segment: *mut c_char,
     pub focus_start: usize,
     pub focus_len: usize,
+    pub reading: *mut c_char,
+    pub notes: *mut *mut c_char,
+    pub keys: *mut *mut c_char,
 }
 #[repr(C)]
 pub struct KakiumeStyle {
@@ -444,34 +467,54 @@ struct Output {
     preedit: String,
     commit: String,
     candidates: Vec<String>,
+    /// One for each candidate: what is shown beside it.
+    notes: Vec<String>,
+    /// The key of each place of a page.
+    keys: [String; candidates::PAGE],
+    reading: String,
     selected: usize,
     segment: String,
     focus_start: usize,
     focus_len: usize,
 }
-fn ffi_result(out: Output) -> *mut KakiumeResult {
-    let candidates: Vec<*mut c_char> = out
-        .candidates
-        .into_iter()
+// The strings as an array owned by the result; NULL when there are none.
+fn ffi_strings(strings: impl Iterator<Item = String>) -> *mut *mut c_char {
+    let pointers: Vec<*mut c_char> = strings
         .map(|s| CString::new(s).expect("no NUL").into_raw())
         .collect();
-    let count = candidates.len();
-    let ptr = if count == 0 {
+    if pointers.is_empty() {
         std::ptr::null_mut()
     } else {
-        Box::into_raw(candidates.into_boxed_slice()) as *mut *mut c_char
-    };
+        Box::into_raw(pointers.into_boxed_slice()) as *mut *mut c_char
+    }
+}
+// # Safety: `array` is null or came from `ffi_strings` with `count` strings.
+unsafe fn drop_ffi_strings(array: *mut *mut c_char, count: usize) {
+    if array.is_null() {
+        return;
+    }
+    let entries = Box::from_raw(std::ptr::slice_from_raw_parts_mut(array, count));
+    for p in entries.iter() {
+        drop(CString::from_raw(*p));
+    }
+}
+fn ffi_result(out: Output) -> *mut KakiumeResult {
+    let count = out.candidates.len();
+    let keys = ffi_strings((0..count).map(|i| out.keys[i % candidates::PAGE].clone()));
     Box::into_raw(Box::new(KakiumeResult {
         status: out.status,
         consumed: u8::from(out.consumed),
         preedit: CString::new(out.preedit).expect("no NUL").into_raw(),
         commit: CString::new(out.commit).expect("no NUL").into_raw(),
-        candidates: ptr,
+        candidates: ffi_strings(out.candidates.into_iter()),
         candidate_count: count,
         selected: out.selected,
         segment: CString::new(out.segment).expect("no NUL").into_raw(),
         focus_start: out.focus_start,
         focus_len: out.focus_len,
+        reading: CString::new(out.reading).expect("no NUL").into_raw(),
+        notes: ffi_strings(out.notes.into_iter()),
+        keys,
     }))
 }
 fn create(settings: Result<Arc<Settings>, String>) -> *mut KakiumeContext {
@@ -775,6 +818,28 @@ pub unsafe extern "C" fn kakiume_notice(context: *const KakiumeContext) -> *cons
         .as_ref()
         .map_or(c"".as_ptr(), |confirm| confirm.message.as_ptr())
 }
+/// The question of `kakiume_notice` without how to answer it, for a window which
+/// draws the keys itself; empty when there is none. Valid until the next call.
+/// # Safety
+/// Context is null or a live context, without concurrent mutation.
+#[no_mangle]
+pub unsafe extern "C" fn kakiume_notice_question(context: *const KakiumeContext) -> *const c_char {
+    if context.is_null() {
+        return c"".as_ptr();
+    }
+    (*context)
+        .confirm
+        .as_ref()
+        .map_or(c"".as_ptr(), |confirm| confirm.question.as_ptr())
+}
+/// 1 while `kakiume_mode_label` says why a mode could not be entered rather than a
+/// mode's name.
+/// # Safety
+/// Context is null or a live context, without concurrent mutation.
+#[no_mangle]
+pub unsafe extern "C" fn kakiume_mode_failed(context: *const KakiumeContext) -> u8 {
+    u8::from(!context.is_null() && (*context).mode_error.is_some())
+}
 /// A word the user asked to register (`register_word`): the reading and the
 /// surface to fill in, either of them possibly empty. Returns 1 once per
 /// request, 0 when there is none; the texts stay valid until the next call on
@@ -881,15 +946,10 @@ pub unsafe extern "C" fn kakiume_result_destroy(result: *mut KakiumeResult) {
             drop(CString::from_raw(r.preedit));
             drop(CString::from_raw(r.commit));
             drop(CString::from_raw(r.segment));
-            if r.candidate_count != 0 {
-                let entries = Box::from_raw(std::ptr::slice_from_raw_parts_mut(
-                    r.candidates,
-                    r.candidate_count,
-                ));
-                for p in entries.iter() {
-                    drop(CString::from_raw(*p));
-                }
-            }
+            drop(CString::from_raw(r.reading));
+            drop_ffi_strings(r.candidates, r.candidate_count);
+            drop_ffi_strings(r.notes, r.candidate_count);
+            drop_ffi_strings(r.keys, r.candidate_count);
         }));
     }
 }

@@ -363,7 +363,9 @@ impl KakiumeContext {
             return None;
         }
         self.binding_in(s, Context::Conversion)
-            .filter(|c| matches!(c, Command::CandidateNext | Command::CandidatePrev))
+            .filter(|c| {
+                matches!(c, Command::CandidateNext | Command::CandidatePrev | Command::Candidate(_))
+            })
             .filter(|_| self.table_listing())
     }
     // The context a key held since `pressed` repeats in: moving through the candidates of a
