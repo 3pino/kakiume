@@ -7,7 +7,6 @@
   import X from '@lucide/svelte/icons/x';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import IconButton from '@3pino/ui-kit-web/IconButton.svelte';
-  import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
   import { api, errorText, type Layout } from '../lib/api';
@@ -197,27 +196,27 @@
           <p class="ob-lead">Kakiume へようこそ</p>
         </div>
       {:else if current.id === 'layout'}
-        <div class="ob-choices" role="radiogroup" aria-label="配列">
+        <div class="ob-layouts" role="radiogroup" aria-label="配列">
           {#each LAYOUTS as layout (layout.value)}
-            <button
-              type="button"
-              class="ob-choice"
-              class:ob-choice-on={selected === layout.value}
-              role="radio"
-              aria-checked={selected === layout.value}
-              aria-label={layout.label}
-              disabled={!first}
-              onclick={() => chooseLayout(layout.value)}
-            >
-              <span class="ob-choice-check">{#if selected === layout.value}<CircleCheck size={20} />{/if}</span>
-              <span class="ob-choice-name">{layout.label}</span>
-              <span class="ob-choice-example">{layout.example}</span>
-            </button>
+            <label class="ob-layout">
+              <input
+                type="radio"
+                class="radio"
+                name="layout"
+                value={layout.value}
+                aria-label={layout.label}
+                checked={selected === layout.value}
+                disabled={!first}
+                onchange={() => chooseLayout(layout.value)}
+              />
+              <span>{layout.label}</span>
+              <span class="ob-layout-example">{layout.example}</span>
+            </label>
           {/each}
         </div>
-        {#if layoutError}<StatusLine kind="error">{layoutError}</StatusLine>{/if}
+        {#if layoutError}<StatusLine kind="error" class="ob-indent">{layoutError}</StatusLine>{/if}
       {:else if current.id === 'fcitx'}
-        <Section title="KDE の入力方式">
+        <div class="ob-rows">
           <SettingRow
             name="Fcitx 5"
             description={ime.fcitxDisabled ? '無効' : '有効'}
@@ -231,10 +230,10 @@
               {/if}
             {/snippet}
           </SettingRow>
-          {#if onboarding.enableError}<StatusLine kind="error">{onboarding.enableError}</StatusLine>{/if}
-        </Section>
+          {#if onboarding.enableError}<StatusLine kind="error" class="ob-indent">{onboarding.enableError}</StatusLine>{/if}
+        </div>
       {:else if current.id === 'dictionary'}
-        <Section title="変換">
+        <div class="ob-rows">
           {#each DOWNLOADS as { task, name } (task)}
             {@const installed = onboarding.installed(task)}
             {@const at = percent(task)}
@@ -251,41 +250,43 @@
                 {/if}
               {/snippet}
             </SettingRow>
-            {#if at !== null}<progress class="ob-bar" max="100" value={at}></progress>{/if}
-            {#if onboarding.errors[task]}<StatusLine kind="error">{onboarding.errors[task]}</StatusLine>{/if}
+            {#if at !== null}<progress class="ob-bar ob-indent" max="100" value={at}></progress>{/if}
+            {#if onboarding.errors[task]}<StatusLine kind="error" class="ob-indent">{onboarding.errors[task]}</StatusLine>{/if}
           {/each}
-        </Section>
+        </div>
       {:else if current.id === 'toggle'}
-        <Section title="キー">
+        <div class="ob-rows">
           <SettingRow name="日本語入力の切り替え" icon={Keyboard}>
             {#snippet control()}
               <kbd class="kbd">{keyText(toggle)}</kbd>
               <Button onclick={() => (recording = true)}>変更</Button>
             {/snippet}
           </SettingRow>
-          {#if toggleError}<StatusLine kind="error">{toggleError}</StatusLine>{/if}
-        </Section>
+          {#if toggleError}<StatusLine kind="error" class="ob-indent">{toggleError}</StatusLine>{/if}
+        </div>
       {:else if current.id === 'try'}
-        {#if !ime.added || onboarding.adding}
-          <Section title="入力方式">
-            <SettingRow name="Kakiume の追加" icon={Keyboard} busy={onboarding.adding}>
-              {#snippet control()}
-                {#if !onboarding.adding}
-                  {#if onboarding.addError}<Button onclick={openImeSettings}>設定を開く</Button>{/if}
-                  <Button variant="primary" onclick={() => onboarding.addIme()}>
-                    {onboarding.addError ? '再試行' : '追加する'}
-                  </Button>
-                {/if}
-              {/snippet}
-            </SettingRow>
-            {#if onboarding.addError}<StatusLine kind="error">{onboarding.addError}</StatusLine>{/if}
-          </Section>
-        {/if}
-        <textarea class="ob-try selectable" bind:this={field} aria-label="試し打ち" placeholder="きょうはいいてんき" rows="5" spellcheck="false"></textarea>
-        <div class="ob-guide">
-          {#if toggleText}<span><kbd class="kbd">{toggleText}</kbd>日本語入力</span>{/if}
-          <span><kbd class="kbd">Space</kbd>変換</span>
-          <span><kbd class="kbd">Enter</kbd>確定</span>
+        <div>
+          {#if !ime.added || onboarding.adding}
+            <div class="ob-rows ob-before-try">
+              <SettingRow name="Kakiume の追加" icon={Keyboard} busy={onboarding.adding}>
+                {#snippet control()}
+                  {#if !onboarding.adding}
+                    {#if onboarding.addError}<Button onclick={openImeSettings}>設定を開く</Button>{/if}
+                    <Button variant="primary" onclick={() => onboarding.addIme()}>
+                      {onboarding.addError ? '再試行' : '追加する'}
+                    </Button>
+                  {/if}
+                {/snippet}
+              </SettingRow>
+              {#if onboarding.addError}<StatusLine kind="error" class="ob-indent">{onboarding.addError}</StatusLine>{/if}
+            </div>
+          {/if}
+          <textarea class="ob-try selectable" bind:this={field} aria-label="試し打ち" placeholder="きょうはいいてんき" rows="5" spellcheck="false"></textarea>
+          <div class="ob-guide">
+            {#if toggleText}<span><kbd class="kbd">{toggleText}</kbd>日本語入力</span>{/if}
+            <span><kbd class="kbd">Space</kbd>変換</span>
+            <span><kbd class="kbd">Enter</kbd>確定</span>
+          </div>
         </div>
       {/if}
       {#if finishError}<StatusLine kind="error">{finishError}</StatusLine>{/if}
@@ -362,44 +363,49 @@
     color: var(--text-muted);
     font-size: var(--fs-sm);
   }
-  .ob-choices {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-    gap: var(--space-6);
+  /* 配列: 設定の行と同じように、印は他の画面のアイコンの位置、名前は行の文字の位置 */
+  .ob-layouts {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
   }
-  .ob-choice {
+  .ob-layout {
     display: grid;
-    justify-items: center;
-    gap: var(--space-3);
-    padding: var(--space-4) var(--space-4) var(--space-7);
-    background: var(--surface);
-    color: var(--text);
-    border: 2px solid var(--border);
-    border-radius: var(--radius-md, 10px);
-    font: inherit;
+    grid-template-columns: var(--icon-lg) 6em minmax(0, 1fr);
+    align-items: center;
+    justify-items: start;
+    column-gap: var(--space-6);
+    min-height: 44px;
+    margin: 0 calc(var(--space-5) * -1);
+    padding: 0 var(--space-5);
+    border-radius: var(--radius-sm);
+    font-size: var(--fs-base);
     cursor: pointer;
   }
-  .ob-choice:hover:not(:disabled) {
+  .ob-layout:hover:not(:has(:disabled)) {
     background: var(--hover);
   }
-  .ob-choice:disabled {
+  .ob-layout:has(:disabled) {
     cursor: default;
   }
-  .ob-choice-on {
-    border-color: var(--accent);
+  .ob-layout .radio {
+    justify-self: center;
   }
-  .ob-choice-check {
-    justify-self: end;
-    height: 20px;
-    color: var(--accent);
-  }
-  .ob-choice-name {
-    font-size: var(--fs-lg);
-    font-weight: var(--fw-bold);
-  }
-  .ob-choice-example {
+  .ob-layout-example {
     color: var(--text-muted);
-    font-size: var(--fs-sm);
+  }
+  /* 画面の題が名前になるので小見出し（Section）は置かず、全部の画面で左右の端と始まる高さをそろえる */
+  .ob-rows {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
+  }
+  .ob-before-try {
+    margin-bottom: var(--space-7);
+  }
+  /* 行の下の棒とエラーは、行の文字の位置から */
+  .onboarding :global(.ob-indent) {
+    margin-left: calc(var(--icon-lg) + var(--space-6));
   }
   .ob-body {
     flex: 1;
@@ -426,8 +432,10 @@
     font-weight: var(--fw-bold);
   }
   .ob-bar {
-    width: 100%;
+    /* progress の標準の幅（10em）を外して、行の幅いっぱいに */
+    width: auto;
     height: 6px;
+    margin: calc(var(--space-2) * -1) 0 0;
     accent-color: var(--accent);
   }
   .ob-try {
