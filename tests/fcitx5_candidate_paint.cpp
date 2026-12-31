@@ -158,6 +158,9 @@ int main(int argc, char** argv) {
     const CandidateLayout wide(list("よ", rows({{std::string(2000, 'w'), ""}}), 0), 400);
     assert(wide.width() == 400);
     assert(CandidateView{}.empty());
+    // A short message stays on one line.
+    assert(CandidateLayout(views[5], 960).height() == 2 + 16 + 22 + 26);
+    assert(CandidateLayout(views[6], 960).height() == 2 + 16 + 22);
 
     if (argc > 1) {
         const std::string folder = argv[1];

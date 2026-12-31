@@ -72,9 +72,18 @@ constexpr Font kBody{14}, kLabel{12}, kLabelBold{12, true}, kNote{11}, kMessage{
 // One Pango layout in the desktop's standard font; Japanese glyph shapes whatever the locale.
 class Text {
 public:
-    Text(cairo_t* cr, const Font& font, const std::string& text) : layout_(pango_cairo_create_layout(cr)) {
+    Text(cairo_t* cr, const Font& font, const std::string& text)
+        : layout_(pango_cairo_create_layout(cr)), size_(font.size) {
         PangoContext* context = pango_layout_get_context(layout_);
         pango_context_set_language(context, pango_language_from_string("ja"));
+        // Grey antialiasing (the window has transparency), and widths which do not change with the
+        // scale: the window is measured once and painted at any scale.
+        cairo_font_options_t* options = cairo_font_options_create();
+        cairo_font_options_set_antialias(options, CAIRO_ANTIALIAS_GRAY);
+        cairo_font_options_set_hint_metrics(options, CAIRO_HINT_METRICS_OFF);
+        pango_cairo_context_set_font_options(context, options);
+        cairo_font_options_destroy(options);
+        pango_context_set_round_glyph_positions(context, FALSE);
         pango_layout_context_changed(layout_);
         PangoFontDescription* description = pango_font_description_new();
         pango_font_description_set_family(description, font.monospace ? "monospace" : "sans-serif");
@@ -102,8 +111,16 @@ public:
         pango_layout_get_pixel_size(layout_, &width, &height);
         return {width, height};
     }
-    // Draws with the middle of the text at the middle of the box's height.
+    // Draws one line in the middle of the box's height. Every line of a size sits on the same
+    // baseline, whichever fonts its characters come from: the middle of a kanji is 0.37 em above it.
     void draw(cairo_t* cr, uint32_t color, double x, double top, double height) const {
+        source(cr, color);
+        const double baseline = std::round(top + height / 2 + 0.37 * size_);
+        cairo_move_to(cr, x, baseline - static_cast<double>(pango_layout_get_baseline(layout_)) / PANGO_SCALE);
+        pango_cairo_show_layout(cr, layout_);
+    }
+    // Draws wrapped lines, the whole of them in the middle of the box's height.
+    void draw_lines(cairo_t* cr, uint32_t color, double x, double top, double height) const {
         source(cr, color);
         cairo_move_to(cr, x, top + std::floor((height - size().second) / 2));
         pango_cairo_show_layout(cr, layout_);
@@ -111,6 +128,7 @@ public:
 
 private:
     PangoLayout* layout_;
+    int size_;
 };
 
 } // namespace paint_detail
@@ -152,7 +170,7 @@ public:
                 content = (std::max)(content, key_box("Enter") + 4 + key_box("Y") + 4 + width_of(kLabel, " ")
                     + width_of(kLabelBold, "削除") + width_of(kLabel, "　他のキー やめる"));
             }
-            width_ = content + 24 + 2 * kBorder;
+            width_ = content + 1 + 24 + 2 * kBorder; // 1: what a rounded width may miss
             if (view_.question) width_ = (std::max)(width_, 190);
             height_ = 2 * kBorder + 16 + block_ + (view_.question ? 26 : 0);
         }
@@ -235,7 +253,7 @@ private:
         using namespace paint_detail;
         Text message(cr, message_font(), view_.message);
         message.wrap(width_ - 24 - 2 * kBorder);
-        message.draw(cr, view_.failed ? colors.danger : colors.text, kBorder + 12, kBorder + 8, block_);
+        message.draw_lines(cr, view_.failed ? colors.danger : colors.text, kBorder + 12, kBorder + 8, block_);
         if (!view_.question) return;
         const int top = kBorder + 8 + block_ + 4;
         double left = kBorder + 12;
