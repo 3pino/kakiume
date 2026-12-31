@@ -82,7 +82,7 @@ inline bool kakiume_present_candidates_near(const KakiumeCandidateWindow& window
     monitor.cbSize = sizeof(monitor);
     if (HMONITOR handle = MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST); handle && GetMonitorInfoW(handle, &monitor))
         work = monitor.rcWork;
-    const KakiumeCandidateColors colors = kakiume_candidate_colors(kakiume_candidate_theme());
+    const KakiumeCandidateColors colors = kakiume_candidate_colors(kakiume_candidate_theme(), view.style);
     const int gap = MulDiv(4, static_cast<int>(fonts.dpi), 96);
     KakiumeImage list;
     if (!kakiume_paint_candidates(view, fonts, colors, work.right - work.left - 2 * gap, list)) return false;
@@ -92,6 +92,11 @@ inline bool kakiume_present_candidates_near(const KakiumeCandidateWindow& window
     signature += view.mode ? L'm' : L'-';
     signature += view.failed ? L'f' : L'-';
     signature += view.question ? L'q' : L'-';
+    // A theme: the colours it gives, the corners and the font.
+    for (const COLORREF color : {colors.band, colors.border, colors.muted, colors.accent, colors.soft, colors.danger, colors.key})
+        signature += L' ' + std::to_wstring(color);
+    signature += L' ' + std::to_wstring(view.style.radius) + L' ' + std::to_wstring(view.style.row_radius) + L' '
+        + view.style.face;
     if (IsWindowVisible(window.list) && frame.signature == signature && frame.dpi == fonts.dpi
         && frame.position.x == at.x && frame.position.y == at.y && frame.background == colors.back
         && frame.foreground == colors.text)
@@ -99,7 +104,7 @@ inline bool kakiume_present_candidates_near(const KakiumeCandidateWindow& window
     KakiumeImage shadow;
     if (colors.shadow) {
         const RECT margins = kakiume_shadow_margins(fonts.dpi);
-        if (!kakiume_paint_shadow(list.size, fonts.dpi, shadow)
+        if (!kakiume_paint_shadow(list.size, fonts.dpi, shadow, view.style.radius)
             || !kakiume_upload_image(window.shadow, shadow, POINT{at.x - margins.left, at.y - margins.top}))
             return false;
     }

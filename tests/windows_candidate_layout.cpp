@@ -1,6 +1,6 @@
 // Sizes, pixels and the window lifecycle of the candidate window. With a folder as its argument it
 // also writes what the window looks like there (candidates-light.bmp, candidates-dark.bmp), to
-// compare with the design's sample.
+// compare with the design's sample, and with a shared theme (candidates-sakura-*.bmp).
 #include "../adapters/windows/candidate_window.h"
 #include <cassert>
 #include <cstdio>
@@ -51,14 +51,28 @@ static std::vector<KakiumeCandidateView> scenes() {
     };
 }
 
+// What the core computes of disnans' example theme さくら (core/src/theme_tests.rs).
+static KakiumeSharedTheme sakura() {
+    auto given = [](uint32_t color) { return KAKIUME_SHARED_COLOR | color; };
+    KakiumeSharedTheme theme{};
+    theme.light = {given(0xfef4f8), given(0xf4eaee), given(0xd7cacf), given(0x241d20), given(0x645b5f),
+        given(0xa73b6d), given(0xf2dae4), 0, given(0xe7dce1)};
+    theme.dark = {given(0x21181c), given(0x2e2328), given(0x3e3137), given(0xf1e9ec), given(0xaca1a6),
+        given(0xf2a3c1), given(0x463139), 0, given(0x3e3137)};
+    theme.radius = 14;
+    theme.radius_small = 8;
+    theme.font = "";
+    return theme;
+}
+
 struct Painted {
     KakiumeImage box, shadow;
 };
 
 static void paint(const KakiumeCandidateView& view, const KakiumeCandidateFonts& fonts, KakiumeTheme theme, Painted& out) {
-    const KakiumeCandidateColors colors = kakiume_candidate_colors(theme);
+    const KakiumeCandidateColors colors = kakiume_candidate_colors(theme, view.style);
     assert(kakiume_paint_candidates(view, fonts, colors, 4000, out.box));
-    assert(kakiume_paint_shadow(out.box.size, fonts.dpi, out.shadow));
+    assert(kakiume_paint_shadow(out.box.size, fonts.dpi, out.shadow, view.style.radius));
 }
 
 static std::vector<DWORD> pixels(const KakiumeImage& image) {
@@ -105,8 +119,10 @@ static void write_bmp(const std::wstring& path, const std::vector<DWORD>& canvas
 }
 
 // The scenes side by side, four in a row, on the sample's page.
-static void sheet(const std::wstring& path, const KakiumeCandidateFonts& fonts, KakiumeTheme theme) {
-    const std::vector<KakiumeCandidateView> views = scenes();
+static void sheet(const std::wstring& path, const KakiumeCandidateFonts& fonts, KakiumeTheme theme,
+                  const KakiumeSharedTheme* shared = nullptr) {
+    std::vector<KakiumeCandidateView> views = scenes();
+    for (KakiumeCandidateView& view : views) view.style = kakiume_candidate_style(shared);
     const LONG cell_width = MulDiv(340, static_cast<int>(fonts.dpi), 96), cell_height = MulDiv(390, static_cast<int>(fonts.dpi), 96);
     const LONG columns = 4, width = cell_width * columns;
     const LONG height = cell_height * static_cast<LONG>((views.size() + columns - 1) / columns);
@@ -166,6 +182,24 @@ int wmain(int argc, wchar_t** argv) {
         paint(views[1], fonts, KakiumeTheme::light, other);
         assert(pixels(first.box) == pixels(again.box));
         assert(pixels(first.box) != pixels(other.box));
+        // A theme changes what it gives: colours, corners, the font.
+        {
+            KakiumeSharedTheme shared = sakura();
+            KakiumeCandidateView view = list(L"はし", rows({{L"橋", L""}, {L"箸", L""}}), 1);
+            view.style = kakiume_candidate_style(&shared);
+            Painted themed;
+            paint(view, fonts, KakiumeTheme::light, themed);
+            const LONG row = border + px(28) + px(4) + px(28) + px(14);
+            assert(themed.box.at(themed.box.size.cx - border - px(6), row) == argb(RGB(0xf2, 0xda, 0xe4)));
+            assert(themed.box.at(border + px(4) + 1, row) == argb(RGB(0xa7, 0x3b, 0x6d)));
+            // Rounder corners: the design's corner pixel is now outside.
+            assert(themed.box.at(px(3), px(3)) >> 24 < 255);
+            shared.font = "No Such Family,serif";
+            assert(kakiume_candidate_style(&shared).face == L"Yu Mincho");
+            shared.font = "No Such Family";
+            assert(kakiume_candidate_style(&shared).face.empty());
+            assert(kakiume_candidate_colors(KakiumeTheme::light, view.style).danger == colors.danger);
+        }
         // A mode's name alone is one frame around it.
         Painted alone;
         paint(views[4], fonts, KakiumeTheme::light, alone);
@@ -237,6 +271,9 @@ int wmain(int argc, wchar_t** argv) {
         const std::wstring folder = argv[1];
         sheet(folder + L"\\candidates-light.bmp", drawn, KakiumeTheme::light);
         sheet(folder + L"\\candidates-dark.bmp", drawn, KakiumeTheme::dark);
+        const KakiumeSharedTheme shared = sakura();
+        sheet(folder + L"\\candidates-sakura-light.bmp", drawn, KakiumeTheme::light, &shared);
+        sheet(folder + L"\\candidates-sakura-dark.bmp", drawn, KakiumeTheme::dark, &shared);
         kakiume_destroy_candidate_fonts(drawn);
     }
     kakiume_destroy_candidate_fonts(fonts);

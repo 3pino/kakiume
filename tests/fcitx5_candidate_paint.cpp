@@ -1,6 +1,6 @@
 // Sizes and pixels of Kakiume's own candidate window. With a folder as its argument it also writes
 // what the window looks like there (candidates-light.png, candidates-dark.png), to compare with the
-// design's sample.
+// design's sample, and with a shared theme (candidates-sakura-*.png).
 #include "candidate_paint.h"
 
 #undef NDEBUG
@@ -66,15 +66,30 @@ static cairo_surface_t* paint(const CandidateLayout& layout, bool dark, double s
         static_cast<int>(layout.width() * scale), static_cast<int>(layout.height() * scale));
     cairo_t* cr = cairo_create(image);
     cairo_scale(cr, scale, scale);
-    layout.paint(cr, candidate_colors(dark));
+    layout.paint(cr, dark ? layout.style().dark : layout.style().light);
     cairo_destroy(cr);
     cairo_surface_flush(image);
     return image;
 }
 
+// What the core computes of disnans' example theme さくら (core/src/theme_tests.rs).
+static KakiumeSharedTheme sakura() {
+    auto given = [](uint32_t color) { return KAKIUME_SHARED_COLOR | color; };
+    KakiumeSharedTheme theme{};
+    theme.light = {given(0xfef4f8), given(0xf4eaee), given(0xd7cacf), given(0x241d20), given(0x645b5f),
+        given(0xa73b6d), given(0xf2dae4), 0, given(0xe7dce1)};
+    theme.dark = {given(0x21181c), given(0x2e2328), given(0x3e3137), given(0xf1e9ec), given(0xaca1a6),
+        given(0xf2a3c1), given(0x463139), 0, given(0x3e3137)};
+    theme.radius = 14;
+    theme.radius_small = 8;
+    theme.font = "";
+    return theme;
+}
+
 // The scenes with their shadows, four in a row, on the sample's page at 1.5.
-static void sheet(const std::string& path, bool dark) {
-    const std::vector<CandidateView> views = scenes();
+static void sheet(const std::string& path, bool dark, const KakiumeSharedTheme* shared = nullptr) {
+    std::vector<CandidateView> views = scenes();
+    for (CandidateView& view : views) view.style = candidate_style(shared);
     constexpr int kCellWidth = 340, kCellHeight = 390, kColumns = 4;
     constexpr double kScale = 1.5;
     const int height = kCellHeight * static_cast<int>((views.size() + kColumns - 1) / kColumns);
@@ -87,7 +102,7 @@ static void sheet(const std::string& path, bool dark) {
     cairo_scale(cr, kScale, kScale);
     for (size_t i = 0; i < views.size(); ++i) {
         const CandidateLayout layout(views[i], 960);
-        const CandidateShadow shadow = candidate_shadow(layout.width(), layout.height());
+        const CandidateShadow shadow = candidate_shadow(layout.width(), layout.height(), layout.style().radius);
         assert(shadow.width <= kCellWidth && shadow.height <= kCellHeight);
         const double left = static_cast<double>(i % kColumns) * kCellWidth;
         const double top = static_cast<double>(i / kColumns) * kCellHeight;
@@ -99,7 +114,7 @@ static void sheet(const std::string& path, bool dark) {
         cairo_surface_destroy(image);
         cairo_save(cr);
         cairo_translate(cr, left + kShadowLeft, top + kShadowTop);
-        layout.paint(cr, candidate_colors(dark));
+        layout.paint(cr, dark ? layout.style().dark : layout.style().light);
         cairo_restore(cr);
     }
     cairo_destroy(cr);
@@ -154,6 +169,20 @@ int main(int argc, char** argv) {
     cairo_surface_t* image = paint(alone, false);
     assert(pixel(image, alone.width() - 5, alone.height() / 2) == (0xff000000u | colors.back));
     cairo_surface_destroy(image);
+    // A theme changes what it gives: colours, corners, the font.
+    {
+        const KakiumeSharedTheme shared = sakura();
+        CandidateView view = list("はし", rows({{"橋", ""}, {"箸", ""}}), 1);
+        view.style = candidate_style(&shared);
+        assert(view.style.light.danger == colors.danger);
+        const CandidateLayout themed(view, 960);
+        cairo_surface_t* painted = paint(themed, false);
+        const int row = themed.row_top(1) + 14;
+        assert(pixel(painted, themed.width() - 7, row) == (0xff000000u | 0xf2dae4));
+        assert(pixel(painted, 6, row) == (0xff000000u | 0xa73b6d));
+        assert(pixel(painted, 2, 2) >> 24 < 255); // Rounder corners.
+        cairo_surface_destroy(painted);
+    }
     // A text wider than the window may be is cut short.
     const CandidateLayout wide(list("よ", rows({{std::string(2000, 'w'), ""}}), 0), 400);
     assert(wide.width() == 400);
@@ -166,6 +195,9 @@ int main(int argc, char** argv) {
         const std::string folder = argv[1];
         sheet(folder + "/candidates-light.png", false);
         sheet(folder + "/candidates-dark.png", true);
+        const KakiumeSharedTheme shared = sakura();
+        sheet(folder + "/candidates-sakura-light.png", false, &shared);
+        sheet(folder + "/candidates-sakura-dark.png", true, &shared);
     }
     std::puts("PASS: candidate window layout, painting and shadow");
 }

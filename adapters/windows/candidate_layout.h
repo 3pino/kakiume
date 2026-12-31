@@ -7,9 +7,66 @@
 #include <utility>
 #include <vector>
 
+#include "../../include/kakiume.h"
+
 // What the candidate window shows and how it is painted: a header (the focused clause's reading,
 // or a mode's name), one page of candidates with the key that picks each and a note (半/全 or a
-// reading) beside it, or a message. Lengths given to `px` are pixels at 96 dpi.
+// reading) beside it, or a message. A shared theme changes colours, the font and corners.
+// Lengths given to `px` are pixels at 96 dpi.
+
+// The first family of a theme's list which is installed; "" when none is.
+inline std::wstring kakiume_installed_face(const std::wstring& list) {
+    HDC dc = CreateCompatibleDC(nullptr);
+    if (!dc) return {};
+    std::wstring found;
+    for (size_t start = 0, end = 0; found.empty() && start < list.size(); start = end + 1) {
+        end = (std::min)(list.find(L',', start), list.size());
+        std::wstring name = list.substr(start, end - start);
+        // CSS's generic families, as Japanese Windows has them.
+        if (name == L"serif" || name == L"ui-serif") name = L"Yu Mincho";
+        else if (name == L"sans-serif" || name == L"system-ui" || name == L"ui-sans-serif") name = L"Yu Gothic UI";
+        else if (name == L"monospace" || name == L"ui-monospace") name = L"Consolas";
+        if (name.empty() || name.size() >= LF_FACESIZE) continue;
+        LOGFONTW wanted{};
+        wanted.lfCharSet = DEFAULT_CHARSET;
+        lstrcpyW(wanted.lfFaceName, name.c_str());
+        bool installed = false;
+        const FONTENUMPROCW seen = [](const LOGFONTW*, const TEXTMETRICW*, DWORD, LPARAM out) -> int {
+            *reinterpret_cast<bool*>(out) = true;
+            return 0;
+        };
+        EnumFontFamiliesExW(dc, &wanted, seen, reinterpret_cast<LPARAM>(&installed), 0);
+        if (installed) found = name;
+    }
+    DeleteDC(dc);
+    return found;
+}
+
+// What a shared theme changes of the design.
+struct KakiumeCandidateStyle {
+    KakiumeSharedColors light{}, dark{}; // 0: as designed
+    std::wstring face;                   // "": Yu Gothic UI
+    int radius = 8, row_radius = 4, key_radius = 6;
+};
+// `theme` (kakiume_shared_theme) over the design; null: the design.
+inline KakiumeCandidateStyle kakiume_candidate_style(const KakiumeSharedTheme* theme) {
+    KakiumeCandidateStyle style;
+    if (!theme) return style;
+    style.light = theme->light;
+    style.dark = theme->dark;
+    if (theme->radius >= 0) style.radius = theme->radius;
+    if (theme->radius_small >= 0) style.row_radius = style.key_radius = theme->radius_small;
+    if (theme->font && *theme->font) {
+        const int length = MultiByteToWideChar(CP_UTF8, 0, theme->font, -1, nullptr, 0);
+        if (length > 1) {
+            std::wstring list(static_cast<size_t>(length), L'\0');
+            MultiByteToWideChar(CP_UTF8, 0, theme->font, -1, &list[0], length);
+            list.resize(static_cast<size_t>(length) - 1);
+            style.face = kakiume_installed_face(list);
+        }
+    }
+    return style;
+}
 
 struct KakiumeCandidateRow {
     std::wstring key, text, note;
@@ -23,6 +80,7 @@ struct KakiumeCandidateView {
     bool mode = false;     // the title is a mode's name
     bool failed = false;   // the title or the message says that a mode could not be entered
     bool question = false; // the message is answered with Enter / Y (delete) or another key
+    KakiumeCandidateStyle style;
 };
 
 // The window as one text, for screen readers; `> ` marks the selected candidate.
@@ -60,20 +118,36 @@ struct KakiumeCandidateColors {
     COLORREF back, band, border, text, muted, accent, soft, selected_text, selected_muted, danger, key;
     bool shadow;
 };
-inline KakiumeCandidateColors kakiume_candidate_colors(KakiumeTheme theme) {
+inline KakiumeCandidateColors kakiume_candidate_colors(KakiumeTheme theme, const KakiumeCandidateStyle& style = {}) {
     if (theme == KakiumeTheme::contrast) {
         const COLORREF back = GetSysColor(COLOR_WINDOW), text = GetSysColor(COLOR_WINDOWTEXT);
         const COLORREF chosen = GetSysColor(COLOR_HIGHLIGHT), on_chosen = GetSysColor(COLOR_HIGHLIGHTTEXT);
         return {back, back, text, text, text, text, chosen, on_chosen, on_chosen, text, back, false};
     }
     // Kakiume's colours: design-system's tokens at its hue.
-    if (theme == KakiumeTheme::dark)
-        return {RGB(0x1f, 0x16, 0x17), RGB(0x2b, 0x21, 0x22), RGB(0x3a, 0x30, 0x31), RGB(0xf2, 0xe4, 0xe5),
-            RGB(0xa7, 0x9b, 0x9c), RGB(0xef, 0x86, 0x9a), RGB(0x44, 0x2a, 0x2f), RGB(0xf2, 0xe4, 0xe5),
-            RGB(0xa7, 0x9b, 0x9c), RGB(0xfb, 0x81, 0x79), RGB(0x3a, 0x30, 0x31), true};
-    return {RGB(0xff, 0xf1, 0xf2), RGB(0xf5, 0xe7, 0xe8), RGB(0xd4, 0xc7, 0xc8), RGB(0x21, 0x18, 0x19),
-        RGB(0x66, 0x5a, 0x5b), RGB(0x86, 0x37, 0x49), RGB(0xee, 0xd7, 0xda), RGB(0x21, 0x18, 0x19),
-        RGB(0x66, 0x5a, 0x5b), RGB(0x97, 0x25, 0x26), RGB(0xe8, 0xda, 0xdb), true};
+    KakiumeCandidateColors colors = theme == KakiumeTheme::dark
+        ? KakiumeCandidateColors{RGB(0x1f, 0x16, 0x17), RGB(0x2b, 0x21, 0x22), RGB(0x3a, 0x30, 0x31),
+              RGB(0xf2, 0xe4, 0xe5), RGB(0xa7, 0x9b, 0x9c), RGB(0xef, 0x86, 0x9a), RGB(0x44, 0x2a, 0x2f),
+              RGB(0xf2, 0xe4, 0xe5), RGB(0xa7, 0x9b, 0x9c), RGB(0xfb, 0x81, 0x79), RGB(0x3a, 0x30, 0x31), true}
+        : KakiumeCandidateColors{RGB(0xff, 0xf1, 0xf2), RGB(0xf5, 0xe7, 0xe8), RGB(0xd4, 0xc7, 0xc8),
+              RGB(0x21, 0x18, 0x19), RGB(0x66, 0x5a, 0x5b), RGB(0x86, 0x37, 0x49), RGB(0xee, 0xd7, 0xda),
+              RGB(0x21, 0x18, 0x19), RGB(0x66, 0x5a, 0x5b), RGB(0x97, 0x25, 0x26), RGB(0xe8, 0xda, 0xdb), true};
+    const KakiumeSharedColors& given = theme == KakiumeTheme::dark ? style.dark : style.light;
+    auto take = [](COLORREF& color, uint32_t value) {
+        if (value & KAKIUME_SHARED_COLOR) color = RGB((value >> 16) & 0xff, (value >> 8) & 0xff, value & 0xff);
+    };
+    take(colors.back, given.back);
+    take(colors.band, given.band);
+    take(colors.border, given.border);
+    take(colors.text, given.text);
+    take(colors.selected_text, given.text);
+    take(colors.muted, given.muted);
+    take(colors.selected_muted, given.muted);
+    take(colors.accent, given.accent);
+    take(colors.soft, given.soft);
+    take(colors.danger, given.danger);
+    take(colors.key, given.key);
+    return colors;
 }
 
 struct KakiumeCandidateFonts {
@@ -85,15 +159,16 @@ struct KakiumeCandidateFonts {
     HFONT message = nullptr;      // a question
     HFONT message_bold = nullptr; // why a mode could not be entered
     HFONT key = nullptr;          // a key drawn in a frame
+    std::wstring face;            // a theme's; "": Yu Gothic UI
 };
 inline void kakiume_destroy_candidate_fonts(KakiumeCandidateFonts& fonts) {
     for (HFONT font : {fonts.body, fonts.label, fonts.label_bold, fonts.note, fonts.message, fonts.message_bold, fonts.key})
         if (font) DeleteObject(font);
     fonts = {};
 }
-// Makes the fonts for `dpi`, unless they are there already.
-inline bool kakiume_candidate_fonts(KakiumeCandidateFonts& fonts, UINT dpi) {
-    if (fonts.dpi == dpi) return true;
+// Makes the fonts for `dpi` and a theme's `family`, unless they are there already.
+inline bool kakiume_candidate_fonts(KakiumeCandidateFonts& fonts, UINT dpi, const std::wstring& family = {}) {
+    if (fonts.dpi == dpi && fonts.face == family) return true;
     kakiume_destroy_candidate_fonts(fonts);
     auto make = [dpi](int height, int weight, const wchar_t* face) {
         LOGFONTW font{};
@@ -104,9 +179,10 @@ inline bool kakiume_candidate_fonts(KakiumeCandidateFonts& fonts, UINT dpi) {
         lstrcpyW(font.lfFaceName, face);
         return CreateFontIndirectW(&font);
     };
-    const wchar_t* face = L"Yu Gothic UI";
+    const wchar_t* face = family.empty() || family.size() >= LF_FACESIZE ? L"Yu Gothic UI" : family.c_str();
     fonts = {dpi, make(14, FW_NORMAL, face), make(12, FW_NORMAL, face), make(12, FW_BOLD, face),
-        make(11, FW_NORMAL, face), make(13, FW_NORMAL, face), make(13, FW_BOLD, face), make(11, FW_NORMAL, L"Consolas")};
+        make(11, FW_NORMAL, face), make(13, FW_NORMAL, face), make(13, FW_BOLD, face), make(11, FW_NORMAL, L"Consolas"),
+        family};
     if (fonts.body && fonts.label && fonts.label_bold && fonts.note && fonts.message && fonts.message_bold && fonts.key)
         return true;
     kakiume_destroy_candidate_fonts(fonts);
@@ -189,7 +265,7 @@ inline bool kakiume_paint_candidates(const KakiumeCandidateView& view, const Kak
     if (!dc) return false;
     const HGDIOBJ old_font = GetCurrentObject(dc, OBJ_FONT);
     auto px = [&fonts](int length) { return MulDiv(length, static_cast<int>(fonts.dpi), 96); };
-    const int border = (std::max)(1, px(1)), radius = px(8);
+    const int border = (std::max)(1, px(1));
     auto width_of = [dc](HFONT font, const std::wstring& text) {
         SelectObject(dc, font);
         RECT rect{};
@@ -242,6 +318,7 @@ inline bool kakiume_paint_candidates(const KakiumeCandidateView& view, const Kak
     }
     const RECT whole{0, 0, width, height};
     const RECT inner{border, border, width - border, height - border};
+    const int radius = (std::min)(px(view.style.radius), (std::min)(width, height) / 2);
     // The border's colour everywhere, then the inside: the corners get their shape at the end.
     kakiume_fill(image, whole, 0, colors.border);
     kakiume_fill(image, inner, radius - border, colors.back);
@@ -256,7 +333,7 @@ inline bool kakiume_paint_candidates(const KakiumeCandidateView& view, const Kak
     };
     if (view.selected < view.rows.size()) {
         const RECT row = row_at(view.selected);
-        kakiume_fill(image, row, px(4), colors.soft);
+        kakiume_fill(image, row, px(view.style.row_radius), colors.soft);
         kakiume_fill(image, RECT{row.left, row.top + px(4), row.left + px(3), row.bottom - px(4)}, px(2), colors.accent);
     }
     // The frames of Enter and Y under a question.
@@ -267,9 +344,9 @@ inline bool kakiume_paint_candidates(const KakiumeCandidateView& view, const Kak
         for (const std::wstring* name : {&key_enter, &key_yes}) {
             const LONG top = hint_top + (px(22) - px(19)) / 2;
             const RECT frame{hint_left, top, hint_left + width_of(fonts.key, *name) + 2 * px(5) + 2 * border, top + px(19)};
-            kakiume_fill(image, frame, px(6), colors.border);
+            kakiume_fill(image, frame, px(view.style.key_radius), colors.border);
             const RECT face{frame.left + border, frame.top + border, frame.right - border, frame.bottom - 2 * border};
-            kakiume_fill(image, face, px(6) - border, colors.key);
+            kakiume_fill(image, face, px(view.style.key_radius) - border, colors.key);
             frames.emplace_back(face, name);
             hint_left = frame.right + px(4);
         }
@@ -352,12 +429,13 @@ inline RECT kakiume_shadow_margins(UINT dpi) {
     auto px = [dpi](int length) { return MulDiv(length, static_cast<int>(dpi), 96); };
     return RECT{px(24), px(16), px(24), px(32)};
 }
-// The shadow of a window of `box`, as CSS `0 8px 24px rgba(0,0,0,.18), 0 1px 3px rgba(0,0,0,.12)`
-// draws it, only outside the window itself.
-inline bool kakiume_paint_shadow(SIZE box, UINT dpi, KakiumeImage& image) {
+// The shadow of a window of `box` with corners of `corner`, as CSS `0 8px 24px rgba(0,0,0,.18),
+// 0 1px 3px rgba(0,0,0,.12)` draws it, only outside the window itself.
+inline bool kakiume_paint_shadow(SIZE box, UINT dpi, KakiumeImage& image, int corner = KakiumeCandidateStyle{}.radius) {
     const RECT margins = kakiume_shadow_margins(dpi);
     if (!image.create(SIZE{box.cx + margins.left + margins.right, box.cy + margins.top + margins.bottom})) return false;
-    const double scale = dpi / 96.0, radius = 8 * scale;
+    const double scale = dpi / 96.0;
+    const double radius = (std::max)(0.0, (std::min)(corner * scale, (std::min)(box.cx, box.cy) / 2.0));
     const RECT window{margins.left, margins.top, margins.left + box.cx, margins.top + box.cy};
     // The wide shadow: a blurred rectangle is the product of its two blurred sides (its corners'
     // rounding is lost in a blur this wide).

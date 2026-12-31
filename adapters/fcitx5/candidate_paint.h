@@ -1,10 +1,13 @@
 // What Kakiume's own candidate window shows, and how it is painted with cairo and Pango: a header
 // (the focused clause's reading, or a mode's name), one page of candidates with the key that picks
 // each and a note (半/全 or a reading) beside it, or a message. The same shapes and colours as the
-// Windows window (adapters/windows/candidate_layout.h). Lengths are logical pixels.
+// Windows window (adapters/windows/candidate_layout.h); a shared theme changes colours, the font and
+// corners. Lengths are logical pixels.
 #pragma once
 
 #include <pango/pangocairo.h>
+
+#include "kakiume.h"
 
 #include <algorithm>
 #include <cmath>
@@ -14,6 +17,48 @@
 #include <vector>
 
 namespace kakiume {
+
+struct CandidateColors { // 0xRRGGBB
+    uint32_t back, band, border, text, muted, accent, soft, danger, key;
+};
+// Kakiume's colours: design-system's tokens at its hue.
+inline CandidateColors candidate_colors(bool dark) {
+    if (dark)
+        return {0x1f1617, 0x2b2122, 0x3a3031, 0xf2e4e5, 0xa79b9c, 0xef869a, 0x442a2f, 0xfb8179, 0x3a3031};
+    return {0xfff1f2, 0xf5e7e8, 0xd4c7c8, 0x211819, 0x665a5b, 0x863749, 0xeed7da, 0x972526, 0xe8dadb};
+}
+
+// How the window looks: as designed, unless a theme says otherwise.
+struct CandidateStyle {
+    CandidateColors light = candidate_colors(false), dark = candidate_colors(true);
+    std::string font; // family names, comma-separated; "": the desktop's standard
+    int radius = 8, row_radius = 4, key_radius = 6;
+};
+// `theme` (kakiume_shared_theme) over the design; null: the design.
+inline CandidateStyle candidate_style(const KakiumeSharedTheme* theme) {
+    CandidateStyle style;
+    if (!theme) return style;
+    auto take = [](uint32_t& color, uint32_t given) {
+        if (given & KAKIUME_SHARED_COLOR) color = given & 0xffffff;
+    };
+    auto colors = [&take](CandidateColors& out, const KakiumeSharedColors& in) {
+        take(out.back, in.back);
+        take(out.band, in.band);
+        take(out.border, in.border);
+        take(out.text, in.text);
+        take(out.muted, in.muted);
+        take(out.accent, in.accent);
+        take(out.soft, in.soft);
+        take(out.danger, in.danger);
+        take(out.key, in.key);
+    };
+    colors(style.light, theme->light);
+    colors(style.dark, theme->dark);
+    if (theme->font) style.font = theme->font;
+    if (theme->radius >= 0) style.radius = theme->radius;
+    if (theme->radius_small >= 0) style.row_radius = style.key_radius = theme->radius_small;
+    return style;
+}
 
 struct CandidateRow {
     std::string key, text, note;
@@ -27,18 +72,9 @@ struct CandidateView {
     bool mode = false;     // the title is a mode's name
     bool failed = false;   // the title or the message says that a mode could not be entered
     bool question = false; // the message is answered with Enter / Y (delete) or another key
+    CandidateStyle style;
     bool empty() const { return title.empty() && rows.empty() && message.empty(); }
 };
-
-struct CandidateColors { // 0xRRGGBB
-    uint32_t back, band, border, text, muted, accent, soft, danger, key;
-};
-// Kakiume's colours: design-system's tokens at its hue.
-inline CandidateColors candidate_colors(bool dark) {
-    if (dark)
-        return {0x1f1617, 0x2b2122, 0x3a3031, 0xf2e4e5, 0xa79b9c, 0xef869a, 0x442a2f, 0xfb8179, 0x3a3031};
-    return {0xfff1f2, 0xf5e7e8, 0xd4c7c8, 0x211819, 0x665a5b, 0x863749, 0xeed7da, 0x972526, 0xe8dadb};
-}
 
 namespace paint_detail {
 
@@ -69,10 +105,11 @@ struct Font {
 constexpr Font kBody{14}, kLabel{12}, kLabelBold{12, true}, kNote{11}, kMessage{13}, kMessageBold{13, true},
     kKey{11, false, true};
 
-// One Pango layout in the desktop's standard font; Japanese glyph shapes whatever the locale.
+// One Pango layout in the theme's font (`family`) or the desktop's standard one; Japanese glyph shapes
+// whatever the locale.
 class Text {
 public:
-    Text(cairo_t* cr, const Font& font, const std::string& text)
+    Text(cairo_t* cr, const Font& font, const std::string& text, const std::string& family = {})
         : layout_(pango_cairo_create_layout(cr)), size_(font.size) {
         PangoContext* context = pango_layout_get_context(layout_);
         pango_context_set_language(context, pango_language_from_string("ja"));
@@ -86,7 +123,8 @@ public:
         pango_context_set_round_glyph_positions(context, FALSE);
         pango_layout_context_changed(layout_);
         PangoFontDescription* description = pango_font_description_new();
-        pango_font_description_set_family(description, font.monospace ? "monospace" : "sans-serif");
+        pango_font_description_set_family(description,
+            font.monospace ? "monospace" : family.empty() ? "sans-serif" : family.c_str());
         pango_font_description_set_absolute_size(description, font.size * PANGO_SCALE);
         pango_font_description_set_weight(description, font.bold ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL);
         pango_layout_set_font_description(layout_, description);
@@ -136,14 +174,16 @@ private:
 // The window's size for a view, and its painting. A window wider than `max_width` cuts its texts short.
 class CandidateLayout {
 public:
-    static constexpr int kBorder = 1, kRadius = 8, kHeader = 28, kRow = 28;
+    static constexpr int kBorder = 1, kHeader = 28, kRow = 28;
 
     CandidateLayout(const CandidateView& view, int max_width) : view_(view) {
         using namespace paint_detail;
         // A scratch surface to measure text with.
         cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
         cairo_t* cr = cairo_create(surface);
-        auto width_of = [cr](const Font& font, const std::string& text) { return Text(cr, font, text).size().first; };
+        auto width_of = [this, cr](const Font& font, const std::string& text) {
+            return Text(cr, font, text, view_.style.font).size().first;
+        };
         if (listing()) {
             header_ = view_.title.empty() && view_.count.empty() ? 0 : kHeader;
             count_width_ = view_.count.empty() ? 0 : width_of(kLabel, view_.count);
@@ -160,7 +200,7 @@ public:
             if (banded()) width_ = (std::max)(width_, 190);
             height_ = 2 * kBorder + header_ + (view_.rows.empty() ? 0 : 8 + static_cast<int>(view_.rows.size()) * kRow);
         } else {
-            Text message(cr, message_font(), view_.message);
+            Text message(cr, message_font(), view_.message, view_.style.font);
             message.wrap((std::min)(480, max_width) - 24 - 2 * kBorder);
             const auto [width, height] = message.size();
             block_ = (std::max)(22, height); // one line takes 22, the sample's line height
@@ -181,6 +221,7 @@ public:
 
     int width() const { return width_; }
     int height() const { return height_; }
+    const CandidateStyle& style() const { return view_.style; }
     // The top of the row of the candidate at `index` of the page.
     int row_top(size_t index) const { return kBorder + header_ + 4 + static_cast<int>(index) * kRow; }
 
@@ -188,8 +229,8 @@ public:
     void paint(cairo_t* cr, const CandidateColors& colors) const {
         using namespace paint_detail;
         const double inner_width = width_ - 2 * kBorder, inner_height = height_ - 2 * kBorder;
-        fill_rounded(cr, 0, 0, width_, height_, kRadius, colors.border);
-        fill_rounded(cr, kBorder, kBorder, inner_width, inner_height, kRadius - kBorder, colors.back);
+        fill_rounded(cr, 0, 0, width_, height_, view_.style.radius, colors.border);
+        fill_rounded(cr, kBorder, kBorder, inner_width, inner_height, view_.style.radius - kBorder, colors.back);
         if (listing()) paint_list(cr, colors);
         else paint_message(cr, colors);
     }
@@ -211,7 +252,7 @@ private:
             const int bottom = kBorder + header_ - (banded() ? kBorder : 0);
             if (banded()) {
                 cairo_save(cr);
-                rounded(cr, kBorder, kBorder, inner_width, inner_height, kRadius - kBorder);
+                rounded(cr, kBorder, kBorder, inner_width, inner_height, view_.style.radius - kBorder);
                 cairo_clip(cr);
                 source(cr, colors.band);
                 cairo_rectangle(cr, kBorder, kBorder, inner_width, bottom - kBorder);
@@ -221,37 +262,38 @@ private:
                 cairo_fill(cr);
                 cairo_restore(cr);
             }
-            Text title(cr, title_font(), view_.title);
+            Text title(cr, title_font(), view_.title, view_.style.font);
             title.cut(width_ - 2 * (kBorder + 10) - (count_width_ ? count_width_ + 16 : 0));
             title.draw(cr, view_.failed ? colors.danger : view_.mode ? colors.accent : colors.muted,
                 kBorder + 10, kBorder, bottom - kBorder);
             if (count_width_)
-                Text(cr, kLabel, view_.count).draw(cr, colors.muted, width_ - kBorder - 10 - count_width_,
-                    kBorder, bottom - kBorder);
+                Text(cr, kLabel, view_.count, view_.style.font).draw(cr, colors.muted,
+                    width_ - kBorder - 10 - count_width_, kBorder, bottom - kBorder);
         }
         for (size_t i = 0; i < view_.rows.size(); ++i) {
             const CandidateRow& row = view_.rows[i];
             const int top = row_top(i), left = kBorder + 4, right = width_ - kBorder - 4;
             if (i == view_.selected) {
-                fill_rounded(cr, left, top, right - left, kRow, 4, colors.soft);
+                fill_rounded(cr, left, top, right - left, kRow, view_.style.row_radius, colors.soft);
                 fill_rounded(cr, left, top + 4, 3, kRow - 8, 1.5, colors.accent);
             }
             if (!row.key.empty()) {
-                Text key(cr, kNote, row.key);
+                Text key(cr, kNote, row.key, view_.style.font);
                 key.draw(cr, colors.muted, left + 8 + std::floor((key_width_ - key.size().first) / 2.0), top, kRow);
             }
             const int text_left = left + 8 + key_width_ + 8;
-            Text text(cr, kBody, row.text);
+            Text text(cr, kBody, row.text, view_.style.font);
             text.cut(right - 10 - (note_widths_[i] ? note_widths_[i] + 18 : 0) - text_left);
             text.draw(cr, colors.text, text_left, top, kRow);
             if (note_widths_[i])
-                Text(cr, kNote, row.note).draw(cr, colors.muted, right - 10 - note_widths_[i], top, kRow);
+                Text(cr, kNote, row.note, view_.style.font)
+                    .draw(cr, colors.muted, right - 10 - note_widths_[i], top, kRow);
         }
     }
 
     void paint_message(cairo_t* cr, const CandidateColors& colors) const {
         using namespace paint_detail;
-        Text message(cr, message_font(), view_.message);
+        Text message(cr, message_font(), view_.message, view_.style.font);
         message.wrap(width_ - 24 - 2 * kBorder);
         message.draw_lines(cr, view_.failed ? colors.danger : colors.text, kBorder + 12, kBorder + 8, block_);
         if (!view_.question) return;
@@ -260,13 +302,14 @@ private:
         for (const char* name : {"Enter", "Y"}) {
             Text key(cr, kKey, name);
             const double width = key.size().first + 2 * 5 + 2 * kBorder, key_top = top + 1;
-            fill_rounded(cr, left, key_top, width, 19, 6, colors.border);
-            fill_rounded(cr, left + kBorder, key_top + kBorder, width - 2 * kBorder, 19 - 3 * kBorder, 5, colors.key);
+            fill_rounded(cr, left, key_top, width, 19, view_.style.key_radius, colors.border);
+            fill_rounded(cr, left + kBorder, key_top + kBorder, width - 2 * kBorder, 19 - 3 * kBorder,
+                view_.style.key_radius - kBorder, colors.key);
             key.draw(cr, colors.text, left + 5 + kBorder, key_top + kBorder, 19 - 3 * kBorder);
             left += width + 4;
         }
         auto run = [&](const Font& font, uint32_t color, const std::string& text) {
-            Text part(cr, font, text);
+            Text part(cr, font, text, view_.style.font);
             part.draw(cr, color, left, top, 22);
             left += part.size().first;
         };
@@ -283,19 +326,19 @@ private:
 // The room the shadow takes around the window.
 constexpr int kShadowLeft = 24, kShadowTop = 16, kShadowRight = 24, kShadowBottom = 32;
 
-// The shadow of a window of `width` x `height`, as CSS `0 8px 24px rgba(0,0,0,.18),
+// The shadow of a window of `width` x `height` with corners of `corner`, as CSS `0 8px 24px rgba(0,0,0,.18),
 // 0 1px 3px rgba(0,0,0,.12)` draws it, only outside the window: premultiplied ARGB, the window at
 // (kShadowLeft, kShadowTop).
 struct CandidateShadow {
     int width = 0, height = 0;
     std::vector<uint32_t> pixels;
 };
-inline CandidateShadow candidate_shadow(int width, int height) {
+inline CandidateShadow candidate_shadow(int width, int height, int corner = CandidateStyle{}.radius) {
     CandidateShadow shadow;
     shadow.width = width + kShadowLeft + kShadowRight;
     shadow.height = height + kShadowTop + kShadowBottom;
     shadow.pixels.assign(static_cast<size_t>(shadow.width) * shadow.height, 0);
-    const double radius = CandidateLayout::kRadius;
+    const double radius = (std::max)(0, (std::min)(corner, (std::min)(width, height) / 2));
     const double left = kShadowLeft, top = kShadowTop, right = left + width, bottom = top + height;
     // The wide shadow: a blurred rectangle is the product of its two blurred sides (its corners'
     // rounding is lost in a blur this wide).

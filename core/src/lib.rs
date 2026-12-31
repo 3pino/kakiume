@@ -20,6 +20,7 @@ pub mod romaji_tsv;
 mod restructure;
 mod search;
 mod segmenter;
+mod theme;
 pub mod userdict;
 pub use config::{
     add_binary_dictionary, check_bindings, check_key_script, check_romaji, check_settings, check_symbols, clear_setting, settings_value,
@@ -35,6 +36,7 @@ pub use bundled_tables::{math_is_greek_math, update_bundled_tables};
 pub use dictionary::Dictionary;
 pub use keyboard::ForwardEvent;
 pub use keyscript::ScriptError;
+pub use theme::{KakiumeSharedColors, KakiumeSharedTheme};
 pub use modes::{
     default_mode_tables, mode_name_problem, modes_config, parse_mode_table, CaseRule, ModeEntry,
     ModeOptions, ModesConfig, MODE_TABLE_DIR,
@@ -138,6 +140,8 @@ pub struct KakiumeContext {
     swallow: Option<modes::Swallow>,
     /// Why the last mode could not be entered, shown until the next key.
     mode_error: Option<CString>,
+    /// The shared theme for the candidate window, as it was when the latest input started.
+    theme: Arc<theme::Look>,
 }
 impl KakiumeContext {
     fn try_with_settings(settings: Arc<Settings>) -> Result<Self, String> {
@@ -182,6 +186,7 @@ impl KakiumeContext {
             mode: None,
             swallow: None,
             mode_error: None,
+            theme: theme::Look::none(),
             keyboard,
             key_runtime: Some(runtime),
             sensitive: false,
@@ -221,6 +226,7 @@ impl KakiumeContext {
             self.take_settings(settings);
             Self::refresh_stores(&self.settings);
         }
+        self.theme = theme::current();
     }
     fn idle(&self) -> bool {
         !self.composing()
@@ -540,6 +546,7 @@ pub extern "C" fn kakiume_context_create() -> *mut KakiumeContext {
         // SAFETY: just made, and not handed out yet.
         if let Some(context) = unsafe { context.as_mut() } {
             context.follows_default = true;
+            context.theme = theme::current();
         }
         context
     })
@@ -831,6 +838,17 @@ pub unsafe extern "C" fn kakiume_notice_question(context: *const KakiumeContext)
         .confirm
         .as_ref()
         .map_or(c"".as_ptr(), |confirm| confirm.question.as_ptr())
+}
+/// The shared theme for the candidate window: what it changes, everything else as designed.
+/// Valid until the next call on this context; NULL for a NULL context.
+/// # Safety
+/// Context is null or a live context, without concurrent mutation.
+#[no_mangle]
+pub unsafe extern "C" fn kakiume_shared_theme(context: *const KakiumeContext) -> *const KakiumeSharedTheme {
+    if context.is_null() {
+        return std::ptr::null();
+    }
+    (*context).theme.theme()
 }
 /// 1 while `kakiume_mode_label` says why a mode could not be entered rather than a
 /// mode's name.

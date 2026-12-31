@@ -768,6 +768,7 @@ public:
     void update_notice(ITfContext* context, TfEditCookie cookie, KakiumeContext* core, ITfComposition* composition,
                        bool listed) {
         KakiumeCandidateView shown;
+        shown.style = kakiume_candidate_style(kakiume_shared_theme(core));
         if (const char* question = kakiume_notice_question(core); question && *question) {
             shown.message = wide(question);
             shown.question = true;
@@ -799,7 +800,7 @@ public:
         if (!kakiume_candidate_window(candidates_window_, g_module)) return false;
         UINT dpi = GetDpiForWindow(GetForegroundWindow());
         if (!dpi) dpi = 96;
-        if (!kakiume_candidate_fonts(candidates_fonts_, dpi)
+        if (!kakiume_candidate_fonts(candidates_fonts_, dpi, view.style.face)
             || !kakiume_present_candidates_near(candidates_window_, candidates_fonts_, rect, view, candidates_frame_)) {
             hide_candidates();
             return false;
@@ -841,6 +842,7 @@ public:
         const uintptr_t first = output->selected / KAKIUME_CANDIDATE_PAGE * KAKIUME_CANDIDATE_PAGE;
         const uintptr_t last = std::min<uintptr_t>(total, first + KAKIUME_CANDIDATE_PAGE);
         KakiumeCandidateView shown;
+        shown.style = kakiume_candidate_style(kakiume_shared_theme(core));
         const char* label = kakiume_mode_label(core);
         shown.mode = label && *label && !kakiume_mode_failed(core);
         shown.failed = label && *label && !shown.mode;
