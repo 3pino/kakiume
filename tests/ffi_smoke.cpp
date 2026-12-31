@@ -107,8 +107,10 @@ int main() {
     { Result r(tap(c,' '));
       assert(r.p->candidate_count==1 && std::strcmp(r.p->reading,"か")==0);
       assert(std::strcmp(r.p->keys[0],"1")==0 && !*r.p->notes[0]); }
-    { Result r(tap(c,'1')); assert(r.p->selected==0 && r.p->candidate_count==1 && !*r.p->commit); }
-    { Result r(tap(c,KAKIUME_KEY_ENTER)); assert(*r.p->commit && !r.p->candidate_count && !*r.p->reading && !r.p->keys); }
+    { Result r(key(c,KAKIUME_KEY_DOWN,'1')); assert(r.p->consumed && r.p->selected==0 && r.p->candidate_count==1 && !*r.p->commit); }
+    { Result r(key(c,KAKIUME_KEY_UP,'1')); assert(!*r.p->commit); }
+    { Result r(key(c,KAKIUME_KEY_DOWN,KAKIUME_KEY_ENTER)); assert(*r.p->commit && !r.p->candidate_count && !*r.p->reading && !r.p->keys); }
+    { Result r(key(c,KAKIUME_KEY_UP,KAKIUME_KEY_ENTER)); assert(!*r.p->commit); }
     kakiume_context_destroy(c);
 
     std::ofstream(dir/"keys.tsv") << "input Space convert\ninput Enter commit\ninput Backspace delete_char\ninput F2 modifiers_pass\n"
