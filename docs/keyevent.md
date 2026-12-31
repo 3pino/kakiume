@@ -18,9 +18,9 @@
 
 ## 標準の bindings
 
-候補窓の番号は、`candidate_1`〜`candidate_10` に割り当てたキーを出す（割り当てがなければ出さない）。標準は数字キー。自分の `bindings.tsv` を使っている場合は、下の表の `N1`〜`N0` の行を足すと数字キーで選べる（ツールの「キー割り当て」でも足せる）。辞書のモードで打っている間は、数字は読みに入る。
+候補窓の番号は、`candidate_1`〜`candidate_10` に割り当てたキーを出す（キーがなければ出さない）。標準は数字キーで、[番号キー](#番号キー)のとおり `bindings.tsv` に書かなくても効く。辞書のモードで打っている間は、数字は読みに入る。
 
-以下は同梱の [`examples/bindings.tsv`](../examples/bindings.tsv) の割り当て。`settings.jsonc` の `bindings` に自分のファイルを指定すれば、表全体が置き換わる。
+以下は標準の割り当て（同梱の [`examples/bindings.tsv`](../examples/bindings.tsv) と [`examples/candidate-bindings.tsv`](../examples/candidate-bindings.tsv)）。`settings.jsonc` の `bindings` に自分のファイルを指定すれば、番号キーを除く表全体が置き換わる。
 
 | context | キー | コマンド |
 |---|---|---|
@@ -69,6 +69,22 @@
 | `conversion` | `F9` | `alphabet` |
 | `conversion` | `F10` | `half_alphabet` |
 
+## 番号キー
+
+`conversion` の `N1`〜`N9`・`N0` は、表示中のページの 1〜10 番目の候補を選ぶ。この標準のキーは `bindings.tsv` に書かなくても効く。変えるときは `#+` で始まる行に書く（ツールの「キー割り当て」はこの形で書く）。
+
+```bindings
+conversion	Space	candidate_next
+# 1 番目は A、2 番目はキーなし。3〜10 番目は標準のまま。
+#+	conversion	A	candidate_1
+#+	conversion	-	candidate_2
+```
+
+- `conversion` に `candidate_n` の行がある番目は、その行だけを使う。標準のキーも残す場合は、その行も書く。
+- 標準のキーに別のコマンドを割り当てた場合は、そちらが動く。
+- キーの列の `-` は、その番目にキーがないことを表す（`#+` の行でだけ書ける）。
+- `#+` の行は、0.11.27-beta.2 より前の版ではコメントになる。`#+` を付けない `candidate_n` の行も読めるが、0.11.26 以前の版はその行があるファイルを読み込めず、文字を打てなくなる。古い版の PC と同期するファイルでは `#+` を付ける。
+
 ## bindings の書き方
 
 `bindings.tsv` は 1 行が 1 つの割り当てで、`context`・キー・コマンドを TAB（または空白）で区切る。`#` で始まる行はコメント、空行は無視する。3 つ目の後ろに `#` で始まる項目を付けてコメントにもできる。ファイルを指定すると表全体を置き換える（標準の割り当てに足すのではない）。ローマ字表（[romaji.md](romaji.md)）や記号入力（[symbols.md](symbols.md)）と同じ扱いで、ファイルの場所は `settings.jsonc` の `bindings` で指定する。以下はカスタム例。
@@ -88,7 +104,7 @@ conversion	Shift>Left	segment_shorter
 conversion	Shift>Right	segment_longer
 ```
 
-- 読み込みで、context の不明・列の過不足・コマンド名やキー名の誤り・重複はエラーになる（行番号を付けて通知する）。
+- 読み込みで、context の不明・列の過不足・キー名の誤り・重複はエラーになる（行番号を付けて通知する）。この版にないコマンド名の行は、その行だけを無視して警告をログに出す（ツールの「キー割り当て」にも出る）。
 - Lua のスクリプトには `bindings = {...}` を書けない。グローバルの `bindings` があるスクリプトは、「`bindings.tsv` へ移してほしい」というエラーになる。`bindings.tsv` の例: [mejiro-bindings.tsv](../examples/mejiro-bindings.tsv)。
 
 - 同時押しは `+` で順不同、`>` で段階順を指定する。キー数に上限はない（同じキーは重複できない）。解放時に主キーと修飾キーを正確に照合する。A↓B↓A↑B↑は単押し2回、A↓B↓B↑A↑はA修飾のB。修飾付き入力に単独バインドを無条件適用しない。記号は現在の配列に従い、キー名は [key-names.md](key-names.md) を参照。

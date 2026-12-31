@@ -1,0 +1,12 @@
+# 候補窓の表示中のページの n 番目を選ぶ、標準の番号キー（N1 は数字の 1）。
+# bindings.tsv に書かなくても効く。その番目の candidate_n を bindings.tsv に書くと、書いたキーになる。
+conversion	N1	candidate_1
+conversion	N2	candidate_2
+conversion	N3	candidate_3
+conversion	N4	candidate_4
+conversion	N5	candidate_5
+conversion	N6	candidate_6
+conversion	N7	candidate_7
+conversion	N8	candidate_8
+conversion	N9	candidate_9
+conversion	N0	candidate_10

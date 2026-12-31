@@ -1,6 +1,8 @@
 //! The key assignments page: `bindings.tsv` as lines of `context<TAB>keys<TAB>command`.
 //! Untouched lines stay verbatim (comments, blank lines, spacing); an edited assignment is
-//! written back tab-separated.
+//! written back tab-separated. The page also shows the standard candidate keys, which are not in the
+//! file (`standard` lines), and an edited `candidate_n` is written behind `#+`, which versions before
+//! 0.11.27 skip as a comment.
 use crate::commands::{list_tables, open_text_file, table_choice, Files, TableChoice};
 use crate::symbols::stamp;
 use serde::{Deserialize, Serialize};
@@ -10,7 +12,7 @@ use tauri::State;
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct BindingLineText {
-    /// `blank`, `comment`, or `binding`.
+    /// `blank`, `comment`, `binding`, or `standard` (a candidate key the file does not have).
     kind: String,
     /// The line as written.
     text: String,
@@ -34,15 +36,28 @@ pub struct CommandName {
     name: String,
 }
 
+/// Starts an assignment which versions before 0.11.27 skip as a comment (docs/keyevent.md).
+const LATER: &str = "#+";
+
+fn candidate_place(command: &str) -> bool {
+    command.strip_prefix("candidate_").is_some_and(|place| place.parse::<u8>().is_ok())
+}
+
 fn lines_of(source: &str) -> Vec<BindingLineText> {
     source
         .lines()
         .map(|line| {
             let trimmed = line.strip_prefix('\u{feff}').unwrap_or(line).trim();
-            let fields: Vec<&str> = trimmed.split_whitespace().collect();
+            let later = trimmed.strip_prefix(LATER);
+            let fields: Vec<&str> = later.unwrap_or(trimmed).split_whitespace().collect();
+            // `#+` starts an assignment only when one follows; otherwise it is a comment.
+            let comment = match later {
+                Some(_) => !matches!(fields.first(), Some(&("input" | "conversion" | "imeoff"))),
+                None => trimmed.starts_with('#'),
+            };
             let (kind, context, keys, command) = if trimmed.is_empty() {
                 ("blank", "", "", "")
-            } else if trimmed.starts_with('#') || fields.len() < 3 {
+            } else if comment || fields.len() < 3 {
                 ("comment", "", "", "")
             } else {
                 ("binding", fields[0], fields[1], fields[2])
@@ -62,6 +77,10 @@ fn lines_of(source: &str) -> Vec<BindingLineText> {
 fn text_of(lines: &[BindingLineText]) -> Result<String, String> {
     let mut out = String::new();
     for (index, line) in lines.iter().enumerate() {
+        // The standard keys work without being written.
+        if line.kind == "standard" {
+            continue;
+        }
         if line.kind == "binding" && line.edited {
             let fields = [&line.context, &line.keys, &line.command];
             if fields.iter().any(|field| field.is_empty()) {
@@ -69,6 +88,10 @@ fn text_of(lines: &[BindingLineText]) -> Result<String, String> {
             }
             if fields.iter().any(|field| field.contains(char::is_whitespace)) {
                 return Err(format!("{} 行目: 空白は入れられません。", index + 1));
+            }
+            if candidate_place(&line.command) {
+                out.push_str(LATER);
+                out.push('\t');
             }
             out.push_str(&format!("{}\t{}\t{}", line.context, line.keys, line.command));
         } else {
@@ -82,8 +105,10 @@ fn text_of(lines: &[BindingLineText]) -> Result<String, String> {
 const NO_BINDINGS: &str = "settings.jsonc に \"bindings\" の指定がありません（標準の割り当てを使っています）。";
 
 fn is_bindings_table(text: &str, name: &str) -> bool {
-    lines_of(text).iter().any(|line| line.kind == "binding")
-        && kakiume_core::check_bindings(text, name).is_ok()
+    let names = kakiume_core::command_names();
+    lines_of(text).iter().any(|line| {
+        line.kind == "binding" && (names.contains(&line.command.as_str()) || line.command.starts_with("mode"))
+    }) && kakiume_core::readable_bindings(text, name).is_ok()
 }
 
 fn tables(files: &Files) -> Vec<TableChoice> {
@@ -105,7 +130,7 @@ fn tables(files: &Files) -> Vec<TableChoice> {
 fn read(path: &Path) -> Result<String, String> {
     let name = path.display().to_string();
     let text = std::fs::read_to_string(path).map_err(|error| format!("{name}: {error}"))?;
-    kakiume_core::check_bindings(&text, &name)?;
+    kakiume_core::readable_bindings(&text, &name)?;
     Ok(text)
 }
 
@@ -141,6 +166,16 @@ pub fn bindings_load(files: State<Files>) -> Result<Option<BindingsFile>, String
 #[tauri::command]
 pub fn bindings_default() -> Vec<BindingLineText> {
     lines_of(kakiume_core::default_bindings())
+}
+
+/// The candidate keys which work without being in the file, as `standard` lines.
+#[tauri::command]
+pub fn bindings_standard() -> Vec<BindingLineText> {
+    lines_of(kakiume_core::standard_candidate_bindings())
+        .into_iter()
+        .filter(|line| line.kind == "binding")
+        .map(|line| BindingLineText { kind: "standard".into(), text: String::new(), ..line })
+        .collect()
 }
 
 #[tauri::command]
@@ -229,8 +264,9 @@ mod tests {
         assert!(bindings_check(lines.clone()).unwrap().contains("duplicate"));
         lines[2].keys = "Tab".into();
         assert!(bindings_check(lines.clone()).is_none());
+        // A command of a later version: its line does nothing here.
         lines[2].command = "fly".into();
-        assert!(bindings_check(lines).is_some());
+        assert!(bindings_check(lines).is_none());
     }
 
     #[test]
@@ -248,6 +284,43 @@ mod tests {
             assert!(names.iter().any(|n| n == name), "{name}");
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_standard_candidate_keys_are_shown_but_not_written() {
+        let standard = bindings_standard();
+        assert_eq!(standard.len(), 10);
+        assert!(standard.iter().all(|line| line.kind == "standard" && line.context == "conversion"));
+        let mut lines = lines_of(SOURCE);
+        lines.extend(standard.clone());
+        assert_eq!(text_of(&lines).unwrap(), SOURCE);
+        assert!(!kakiume_core::default_bindings().lines().any(|line| !line.starts_with('#') && line.contains("candidate_1")));
+    }
+
+    #[test]
+    fn a_changed_candidate_key_is_a_comment_to_earlier_versions() {
+        let mut lines = lines_of(SOURCE);
+        let mut changed = bindings_standard().remove(1);
+        changed.kind = "binding".into();
+        changed.keys = "S".into();
+        changed.edited = true;
+        lines.push(changed.clone());
+        changed.keys = "-".into();
+        changed.command = "candidate_3".into();
+        lines.push(changed);
+        let out = text_of(&lines).unwrap();
+        assert!(out.ends_with("#+\tconversion\tS\tcandidate_2\n#+\tconversion\t-\tcandidate_3\n"), "{out}");
+        assert!(bindings_check(lines).is_none());
+        // Read back as assignments, and kept as written.
+        let again = lines_of(&out);
+        assert_eq!(again.iter().filter(|line| line.kind == "binding").count(), 5);
+        assert_eq!(text_of(&again).unwrap(), out);
+        assert_eq!(lines_of("#+ a note\n#+\n").iter().filter(|line| line.kind == "comment").count(), 2);
+        // `candidate_next` is in every version.
+        let mut lines = lines_of(SOURCE);
+        lines[5].keys = "Tab".into();
+        lines[5].edited = true;
+        assert!(text_of(&lines).unwrap().contains("\nconversion\tTab\tcandidate_next\n"));
     }
 
     #[test]

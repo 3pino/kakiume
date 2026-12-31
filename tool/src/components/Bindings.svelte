@@ -22,7 +22,7 @@
   import TextInput from '@3pino/ui-kit-web/TextInput.svelte';
   import { api, errorText, type BindingContext } from '../lib/api';
   import { bindings, type BindingLine } from '../lib/bindings.svelte';
-  import { commandLabel, CONTEXTS } from '../lib/bindings';
+  import { commandLabel, CONTEXTS, isRow, knownCommand } from '../lib/bindings';
   import { formatKeys, parseKeys, shadowedBy, showToken } from '../lib/keys';
   import { loadStart } from '../lib/start.svelte';
   import { ui } from '../lib/ui.svelte';
@@ -31,9 +31,12 @@
   let tableMenu = $state(false);
   const currentTable = $derived(bindings.tables.find((t) => t.current)?.name ?? '');
 
-  /** 動かない割り当ての警告（並びの先頭と同じ割り当てが、同じ context にある） */
+  /** 動かない割り当ての警告（この版にないコマンド、または並びの先頭と同じ割り当てが同じ context にある） */
   function warningOf(line: BindingLine): string | null {
-    const all = bindings.lines.filter((l) => l.kind === 'binding' && l.context === line.context).map((l) => l.keys);
+    if (bindings.commands.length > 0 && !knownCommand(line.command, bindings.commands)) {
+      return `${formatKeys(line.keys, bindings.names)} は、コマンド ${line.command} がないため動きません`;
+    }
+    const all = bindings.lines.filter((l) => isRow(l) && l.context === line.context).map((l) => l.keys);
     const short = shadowedBy(all, line.keys);
     if (short === null) return null;
     return `${formatKeys(line.keys, bindings.names)} は、${formatKeys(short, bindings.names)} があるため動きません`;
@@ -116,7 +119,7 @@
     }
     if (!(await bindings.save())) return;
     for (const line of bindings.lines) {
-      const warning = line.kind === 'binding' ? warningOf(line) : null;
+      const warning = isRow(line) ? warningOf(line) : null;
       if (warning !== null) ui.toast(warning);
     }
   }
