@@ -120,8 +120,17 @@ int main() {
     auto candidates = [&] {
         std::vector<std::string> out;
         auto list = ic->inputPanel().candidateList();
-        if (list) for (int i = 0; i < list->size(); ++i) out.push_back(list->candidate(i).text().toString());
+        if (list) for (int i = 0; i < list->size(); ++i) {
+            const auto& word = list->candidate(i);
+            const auto note = word.comment().toString();
+            out.push_back(word.text().toString() + (note.empty() ? "" : "  " + note));
+        }
         return out;
+    };
+    // What is shown before the nth candidate of the page: the key that picks it.
+    auto label = [&](int i) {
+        auto list = ic->inputPanel().candidateList();
+        return list && i < list->size() ? list->label(i).toString() : std::string("?");
     };
     auto contains = [](const std::vector<std::string>& v, const std::string& s) { for (auto& x : v) if (x == s) return true; return false; };
     // Ctrl and a key, with the Ctrl key's own press and release.
@@ -167,6 +176,12 @@ int main() {
             bool highlighted = false;
             for (size_t i = 0; i < text.size(); ++i) highlighted |= text.formatAt(i).test(TextFormatFlag::HighLight);
             CHECK(highlighted);
+            // The digit keys pick a candidate (candidate_1..), and are shown beside them.
+            CHECK(label(0) == "1 " && label(1) == "2 ");
+            CHECK(tap("2"));
+            CHECK(cursor() == 1 && preedit() == list[1]);
+            CHECK(tap("1"));
+            CHECK(cursor() == 0 && preedit() == list[0]);
             return true;
         },
         [&] { CHECK(tap("Return")); CHECK(g_commits.size() == 1); g_log += "committed: " + g_commits[0] + "\n";
@@ -230,7 +245,13 @@ int main() {
             CHECK(contains(candidates(), "∑  sum"));
             // The first candidate is highlighted (`commit` writes it), and the arrows move on from it.
             CHECK(cursor() == 0);
+            CHECK(label(0).empty()); // Digits are typed into the reading here.
             CHECK(tap("Down"));
+            CHECK(preedit() == "⊂" && cursor() == 1);
+            CHECK(label(0) == "1 "); // In the list they pick.
+            CHECK(tap("1"));
+            CHECK(preedit() == "∑" && cursor() == 0);
+            CHECK(tap("2"));
             CHECK(preedit() == "⊂" && cursor() == 1);
             CHECK(tap("Up"));
             CHECK(preedit() == "∑" && cursor() == 0);

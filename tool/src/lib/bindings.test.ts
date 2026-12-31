@@ -8,6 +8,7 @@ describe('bindings', () => {
     expect(commandLabel('mode:math')).toBe('モード「math」 (mode:math)');
     expect(commandLabel('mode_once:greek_math')).toBe('1 回のモード「greek_math」 (mode_once:greek_math)');
     expect(commandLabel('mode_off')).toBe('モードの終了 (mode_off)');
+    expect(commandLabel('candidate_10')).toBe('10 番目の候補 (candidate_10)');
   });
 
   it('lists the three contexts the core knows', () => {

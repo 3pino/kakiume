@@ -34,6 +34,12 @@ const LABELS: Record<string, string> = {
   mode_off: 'モードの終了',
 };
 
+// `candidate_1`〜`candidate_10`
+function placeLabel(name: string): string | undefined {
+  const found = /^candidate_([1-9]|10)$/.exec(name);
+  return found ? `${found[1]} 番目の候補` : undefined;
+}
+
 // `mode:名前`・`mode_once:名前`
 function modeLabel(name: string): string | undefined {
   const found = /^(mode|mode_once):(.+)$/.exec(name);
@@ -41,7 +47,7 @@ function modeLabel(name: string): string | undefined {
   return found[1] === 'mode' ? `モード「${found[2]}」` : `1 回のモード「${found[2]}」`;
 }
 
-const japanese = (name: string): string | undefined => LABELS[name] ?? modeLabel(name);
+const japanese = (name: string): string | undefined => LABELS[name] ?? placeLabel(name) ?? modeLabel(name);
 
 /** コマンドの、画面に出す名前（`変換を開始 (convert)`）。知らないコマンドは名前のまま */
 export function commandLabel(name: string): string {

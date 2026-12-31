@@ -51,6 +51,46 @@ jobs:
           workspaces: core
       - run: cargo test --manifest-path core/Cargo.toml --no-default-features --locked -- data_dir layout --nocapture
 
+  # Windows の DLL のビルドと C++ の試験（zenz は外す）。候補窓を描いた画像を残す
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - run: ./adapters/windows/build.ps1 -NoZenz -NoTool
+        shell: pwsh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: candidate-window
+          path: build/windows-x64/candidates-*.bmp
+          if-no-files-found: error
+          retention-days: 14
+
+  # fcitx5 のアドオンのビルドと、画面を使わない試験（zenz は外す）
+  fcitx5:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - name: 依存パッケージ
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake extra-cmake-modules fcitx5 libfcitx5core-dev libfcitx5utils-dev libfcitx5config-dev fcitx5-modules-dev
+      - run: cargo build --release --locked --no-default-features --manifest-path core/Cargo.toml
+      - run: |
+          cmake -S adapters/fcitx5 -B build/fcitx5
+          cmake --build build/fcitx5
+          ctest --test-dir build/fcitx5 --output-on-failure
+
   # 編集ツール（Tauri + Svelte）
   tool:
     runs-on: ubuntu-26.04

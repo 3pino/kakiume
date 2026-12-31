@@ -748,18 +748,20 @@ impl KakiumeContext {
     }
 
     /// The candidate list of a table mode and the highlighted entry (past the end: none).
-    pub(crate) fn table_view(&self) -> Option<(Vec<String>, usize)> {
+    /// Each entry is the character and its reading.
+    pub(crate) fn table_view(&self) -> Option<(Vec<(String, String)>, usize)> {
         let table = self.table_input().filter(|table| !table.typed.is_empty())?;
         let choices = self.table_choices();
-        let mut list: Vec<String> = choices
-            .iter()
-            .map(|choice| format!("{}  {}", choice.surface, choice.reading))
+        let only_shown = choices.len() == 1 && choices[0].exact;
+        let mut list: Vec<(String, String)> = choices
+            .into_iter()
+            .map(|choice| (choice.surface, choice.reading))
             .collect();
         if let Some(selected) = table.selected {
             return Some((list, selected));
         }
         // Nothing to choose when the only candidate is what is shown.
-        if list.len() == 1 && choices[0].exact {
+        if only_shown {
             list.clear();
         }
         list.truncate(TYPING_CANDIDATES);
@@ -923,6 +925,15 @@ impl KakiumeContext {
                         _ => (at + 1) % count,
                     });
                 }
+            }
+            Command::Candidate(place) => {
+                let count = self.table_choices().len();
+                let table = self.table_input_mut()?;
+                let at = crate::candidates::place_on_page(table.selected.unwrap_or(0), place);
+                if at >= count {
+                    return Some(false);
+                }
+                table.selected = Some(at);
             }
             Command::Commit => commit.push_str(&self.finish()),
             Command::DeleteChar => {

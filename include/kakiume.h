@@ -80,6 +80,9 @@ typedef struct KakiumePhysicalKeyEvent {
 } KakiumePhysicalKeyEvent;
 typedef KakiumePhysicalKeyEvent KakiumeForwardEvent;
 
+/* The candidates one page of the window shows; candidate_1.. count in that page. */
+#define KAKIUME_CANDIDATE_PAGE 10
+
 typedef struct KakiumeResult {
     uint32_t status;    /* 0: success, 1: invalid event */
     uint8_t consumed;   /* 0: host should handle key, 1: handled */
@@ -91,6 +94,11 @@ typedef struct KakiumeResult {
     char *segment;      /* Reading boundary metadata; not shown by Windows candidate UI. */
     uintptr_t focus_start; /* UTF-8 byte offset of focused conversion text in preedit; 0 otherwise. */
     uintptr_t focus_len;   /* UTF-8 byte length; 0 outside conversion. */
+    char *reading;         /* reading of the focused clause; empty outside conversion */
+    char **notes;          /* candidate_count entries to show beside them: "半", "全", a dictionary
+                              mode's reading, or empty */
+    char **keys;           /* candidate_count entries: the key that selects each, as assigned in
+                              bindings.tsv (candidate_1..); empty when none is */
 } KakiumeResult;
 
 typedef enum KakiumeUnderline {
@@ -173,12 +181,17 @@ void kakiume_learn_external_commit(KakiumeContext *context);
  * accept, anything else declines) and does not return it to the host. The pointer
  * is valid until the next call on this context; do not free it. */
 const char *kakiume_notice(const KakiumeContext *context);
+/* The question of kakiume_notice without how to answer it, for a window which draws
+ * the keys (Enter, Y) itself. */
+const char *kakiume_notice_question(const KakiumeContext *context);
 /* What to show beside the caret about dictionary modes (UTF-8): the name of the
  * mode that is on, or why one could not be entered (until the next key); "" when
  * there is nothing to show. Adapters show it after every result, above the
  * candidates; a kakiume_notice question takes its place. The pointer is valid
  * until the next call on this context; do not free it. */
 const char *kakiume_mode_label(const KakiumeContext *context);
+/* 1 while kakiume_mode_label says why a mode could not be entered, not a mode's name. */
+uint8_t kakiume_mode_failed(const KakiumeContext *context);
 /* The mode that stays on until it is left ("" for none, a one-commit mode or a
  * held-key mode), and giving it to a context that replaces this one.
  * kakiume_set_mode takes an idle context; "" leaves the mode. 1 on success. */
