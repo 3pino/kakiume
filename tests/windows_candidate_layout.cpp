@@ -194,8 +194,9 @@ int wmain(int argc, wchar_t** argv) {
             assert(themed.box.at(border + px(4) + 1, row) == argb(RGB(0xa7, 0x3b, 0x6d)));
             // Rounder corners: the design's corner pixel is now outside.
             assert(themed.box.at(px(3), px(3)) >> 24 < 255);
-            shared.font = "No Such Family,serif";
-            assert(kakiume_candidate_style(&shared).face == L"Yu Mincho");
+            // The first installed family of the list; a runner may be without the Japanese serif.
+            shared.font = "No Such Family,monospace";
+            assert(kakiume_candidate_style(&shared).face == L"Consolas");
             shared.font = "No Such Family";
             assert(kakiume_candidate_style(&shared).face.empty());
             assert(kakiume_candidate_colors(KakiumeTheme::light, view.style).danger == colors.danger);
