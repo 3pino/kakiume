@@ -259,7 +259,9 @@ jobs:
           Start-Process -FilePath (Resolve-Path $setup) -ArgumentList '/S' -Wait
           $dll2 = (Get-ItemProperty $x64Key).'(default)'
           if (-not (Test-Path $dll2)) { throw "再インストール後に登録先がありません: $dll2" }
-          if (-not (Test-Path (Join-Path (Split-Path $old) 'kakiume-tool.exe'))) { throw "読み込み中の版にツールがありません: $old" }
+          foreach ($f in 'kakiume-tool.exe', 'superseded') {
+            if (-not (Test-Path (Join-Path (Split-Path $old) $f))) { throw "読み込み中の版に $f がありません: $old" }
+          }
           [System.Runtime.InteropServices.NativeLibrary]::Free($held)
           # 外す
           Start-Process -FilePath (Join-Path $dir 'uninstall.exe') -ArgumentList '/S' -Wait

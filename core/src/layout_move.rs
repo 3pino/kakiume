@@ -488,6 +488,21 @@ pub fn old_version_loaded() -> bool {
     let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
         return true;
     };
+    loaded_beside(beside, &local)
+}
+
+/// `register.ps1` puts this file beside the DLLs of an older version which an application has loaded, with the new
+/// version's editor, which those DLLs start.
+#[cfg(windows)]
+const SUPERSEDED: &str = "superseded";
+
+/// [`old_version_loaded`] for the program in the folder `beside`.
+#[cfg(windows)]
+fn loaded_beside(beside: &Path, local: &Path) -> bool {
+    // The library beside such an editor is the old one, not the installed one.
+    if beside.join(SUPERSEDED).is_file() {
+        return true;
+    }
     let installed = |arch: &str| -> Option<PathBuf> {
         let mut places = vec![beside.join(arch), beside.join("..").join(arch)];
         if arch == "x64" {

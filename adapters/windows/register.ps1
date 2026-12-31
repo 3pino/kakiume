@@ -116,7 +116,12 @@ if (-not $Unregister) {
             $loaded = Join-Path $old 'kakiume_tsf.dll'
             Remove-Item $loaded -Force -ErrorAction SilentlyContinue # A loaded DLL cannot be deleted.
             if (Test-Path $loaded) {
-                try { Copy-Tool $old }
+                try {
+                    # Tells the editor started from here that an older Kakiume is loaded (core/src/layout_move.rs):
+                    # it then leaves the files where that one reads them.
+                    New-Item -ItemType File -Force (Join-Path $old 'superseded') | Out-Null
+                    Copy-Tool $old
+                }
                 catch { Write-Host "kakiume-tool.exe was not renewed in ${old}: $_" } # It is running.
             } else {
                 Remove-Item $old -Recurse -Force -ErrorAction SilentlyContinue
