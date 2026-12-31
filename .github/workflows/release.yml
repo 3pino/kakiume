@@ -73,6 +73,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential cmake clang libclang-dev extra-cmake-modules \
             fcitx5 libfcitx5core-dev libfcitx5utils-dev libfcitx5config-dev fcitx5-modules-dev \
+            libcairo2-dev libpango1.0-dev libwayland-dev wayland-protocols plasma-wayland-protocols fonts-noto-cjk \
             libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
       - name: コア（zenz つき）
         run: cargo build --release --locked --manifest-path core/Cargo.toml

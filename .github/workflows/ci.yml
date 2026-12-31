@@ -84,12 +84,23 @@ jobs:
       - name: 依存パッケージ
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake extra-cmake-modules fcitx5 libfcitx5core-dev libfcitx5utils-dev libfcitx5config-dev fcitx5-modules-dev
+          sudo apt-get install -y build-essential cmake extra-cmake-modules fcitx5 libfcitx5core-dev libfcitx5utils-dev libfcitx5config-dev fcitx5-modules-dev \
+            libcairo2-dev libpango1.0-dev libwayland-dev wayland-protocols plasma-wayland-protocols fonts-noto-cjk
       - run: cargo build --release --locked --no-default-features --manifest-path core/Cargo.toml
       - run: |
           cmake -S adapters/fcitx5 -B build/fcitx5
           cmake --build build/fcitx5
           ctest --test-dir build/fcitx5 --output-on-failure
+      # 候補窓を描いた画像と、隔離した KWin で試すためのアドオン
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fcitx5-addon
+          path: |
+            build/fcitx5/candidates-*.png
+            build/fcitx5/kakiume.so
+            core/target/release/libkakiume_core.so
+          if-no-files-found: error
+          retention-days: 14
 
   # 編集ツール（Tauri + Svelte）
   tool:
