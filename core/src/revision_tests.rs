@@ -56,6 +56,25 @@ fn romaji_is_required_and_replaces_the_entire_table() {
     assert!(config::defaults().unwrap().romaji.is_empty());
 }
 #[test]
+fn a_longer_rule_never_replaces_a_rule_whose_keys_are_typed() {
+    let mut c = configured(
+        "TH\tちょう\nTHI\tてぃ\nI\tい\nKK\tっ\tK\nKA\tか\nKU\tく\nCM\t動\tうご\t\\0\tk\n[[final]]\nN\tん\nTHN\tの\n",
+        "function keyevent() default() end",
+    );
+    let mut typed = |keys: &str, preedits: &[&str], commit: &str| {
+        for (key, preedit) in keys.bytes().zip(preedits) {
+            assert_eq!(tap(&mut c, u32::from(key)).preedit, *preedit, "{keys}");
+        }
+        assert_eq!(tap(&mut c, config::ENTER_KEY).commit, commit, "{keys}");
+    };
+    typed("THI", &["t", "ちょう", "ちょうい"], "ちょうい");
+    // The same for a rule of the end of the input: it does not take TH back.
+    typed("THN", &["t", "ちょう", "ちょうn"], "ちょうん");
+    // Input to keep and confirmed text work as before.
+    typed("KKA", &["k", "っk", "っか"], "っか");
+    typed("CMU", &["c", "動k", "動く"], "動く");
+}
+#[test]
 fn named_sequential_keys_and_digits_are_unambiguous() {
     let mut c = configured_keys(
         "EnterA\tあ\nF12\t十二\nF1N2\t一と二\n",

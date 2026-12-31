@@ -122,6 +122,30 @@ export function shadowedBy(all: readonly string[], key: string): string | null {
   );
 }
 
+/**
+ * 文字変換表の打っても使われないキー列と、先に決まるキー列の組。`rules`（末尾の規則ではない規則のキー列）の
+ * どれかが並びの先頭にあると、そのキー列がそろった時点で決まる（`TH` があると `THI` は使われない）
+ */
+export function unusedKeys(rules: readonly string[], keys: readonly string[]): Map<string, string> {
+  const ids = (text: string): string[] => strokeIds(parseKeys(text) ?? { tokens: [], seps: [] });
+  const decided = new Map<string, string>();
+  for (const rule of rules) {
+    const own = ids(rule);
+    if (own.length > 0) decided.set(own.join(' '), rule);
+  }
+  const unused = new Map<string, string>();
+  for (const key of keys) {
+    const own = ids(key);
+    for (let length = 1; length < own.length; length++) {
+      const by = decided.get(own.slice(0, length).join(' '));
+      if (by === undefined) continue;
+      unused.set(key, by);
+      break;
+    }
+  }
+  return unused;
+}
+
 const SHOWN: Record<string, string> = { Up: '↑', Down: '↓', Left: '←', Right: '→', Pageup: 'PageUp', Pagedown: 'PageDown' };
 
 /** 画面に出すキーの形（`At` は `@`、`N1` は `1`、`Up` は `↑`） */
@@ -130,6 +154,13 @@ export function showToken(token: string, names: readonly KeyName[]): string {
   if (glyph) return glyph;
   if (/^N\d$/.test(token)) return token[1];
   return SHOWN[token] ?? token;
+}
+
+/** 文にするときの文字変換表のキー列。1 キーずつ続けて押すものは、まとめて書く（`THI`） */
+export function formatRuleKeys(text: string, names: readonly KeyName[]): string {
+  const keys = parseKeys(text);
+  if (!keys || keys.seps.some((sep) => sep !== '')) return formatKeys(text, names);
+  return keys.tokens.map((token) => showToken(token, names)).join('');
 }
 
 /** 文にするときのキー列（`Ctrl>K → Ctrl>S`）。打つ順の区切りは、Fixplor と同じ `→` */

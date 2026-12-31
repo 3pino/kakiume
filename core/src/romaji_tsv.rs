@@ -1010,6 +1010,13 @@ mod tests {
     }
 
     #[test]
+    fn a_key_string_that_starts_with_the_keys_of_a_rule_is_left_out() {
+        let settings = load("Space>F\tあ\nSpace>FS\t☆\nSpace>JS\t★\n").unwrap();
+        assert_eq!(settings.romaji_sequences.len(), 1);
+        assert!(settings.romaji_sequences.contains_key(&config::parse_rule_key("Space>JS").unwrap()));
+    }
+
+    #[test]
     fn mistakes_name_the_line() {
         for (source, expected) in [
             ("ka\tか\nka\tこ\n", "t.tsv:2: duplicate key: ka"),

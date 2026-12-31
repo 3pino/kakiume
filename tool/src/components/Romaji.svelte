@@ -4,6 +4,7 @@
   import Check from '@lucide/svelte/icons/check';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import Table2 from '@lucide/svelte/icons/table-2';
+  import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import FilePen from '@lucide/svelte/icons/file-pen';
   import FolderPlus from '@lucide/svelte/icons/folder-plus';
@@ -24,8 +25,8 @@
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
   import TextInput from '@3pino/ui-kit-web/TextInput.svelte';
   import { finalPositions } from '@3pino/ui-kit-web/sortable';
-  import { parseKeys, showToken } from '../lib/keys';
-  import { END_GROUP, romaji, titleOf, type Group, type Line, type ShiftMode } from '../lib/romaji.svelte';
+  import { formatRuleKeys, parseKeys, showToken } from '../lib/keys';
+  import { END_GROUP, romaji, titleOf, type Group, type Line, type ShiftMode, type Unused } from '../lib/romaji.svelte';
   import { api, errorText } from '../lib/api';
   import {
     ADD_GROUP,
@@ -74,6 +75,12 @@
       if (!ok) return;
     }
     await romaji.select(name);
+  }
+
+  /** 打っても使われない規則の警告 */
+  function unusedWarning({ by, keys }: Unused): string {
+    const shown = (key: string) => formatRuleKeys(key, romaji.names);
+    return `${keys.map(shown).join('・')} は、${shown(by)} があるため使われません`;
   }
 
   const filtering = $derived(romaji.filter.trim() !== '');
@@ -567,7 +574,7 @@
       });
       if (!ok) return;
     }
-    await romaji.save();
+    if ((await romaji.save()) && romaji.unusedCount > 0) ui.toast(`使われない規則が ${romaji.unusedCount} 件あります`);
   }
 
   async function openFile() {
@@ -965,6 +972,9 @@
         {/if}
       </div>
     </div>
+    {#each romaji.unused.get(l.key) ?? [] as found (found.by)}
+      <StatusLine kind="warn" icon={TriangleAlert}>{unusedWarning(found)}</StatusLine>
+    {/each}
   </div>
 {/snippet}
 

@@ -1,6 +1,6 @@
 import { api, errorText, type KeyName, type LineText, type RomajiTable } from './api';
 import { matches } from './filter';
-import { parseKeys, showToken } from './keys';
+import { parseKeys, showToken, unusedKeys } from './keys';
 import { addItem, removeItem, setValue, type Field } from './romajiGrid';
 
 /** 表の設定 shiftMode（Shift の扱い。`''` は書いていない） */
@@ -123,6 +123,37 @@ export function endOf(lines: readonly Line[]): Group {
     else if (end && l.kind === 'rules') group.items.push(l);
   }
   return group;
+}
+
+/** 1 行の中の、打っても使われないキー列（`by` が先に決まる） */
+export type Unused = { by: string; keys: string[] };
+
+/** 打っても使われないキー列がある行（行の `key` ごと） */
+export function unusedOf(lines: readonly Line[]): Map<number, Unused[]> {
+  const rules: string[] = [];
+  const keys: string[] = [];
+  let end = false;
+  for (const l of lines) {
+    if (l.kind === 'section') end = startsEnd(l);
+    if (l.kind !== 'rules') continue;
+    keys.push(...l.keys);
+    if (!end) rules.push(...l.keys);
+  }
+  const unused = unusedKeys(rules, keys);
+  const out = new Map<number, Unused[]>();
+  for (const l of lines) {
+    if (l.kind !== 'rules') continue;
+    const found: Unused[] = [];
+    for (const key of l.keys) {
+      const by = unused.get(key);
+      if (by === undefined) continue;
+      const same = found.find((other) => other.by === by);
+      if (same) same.keys.push(key);
+      else found.push({ by, keys: [key] });
+    }
+    if (found.length > 0) out.set(l.key, found);
+  }
+  return out;
 }
 
 /** メモ（`[romaji]` より上）の 1 行の文字: `# ` を除く */
@@ -270,6 +301,9 @@ class RomajiStore {
   end = $derived(endOf(this.lines));
 
   ruleCount = $derived(this.lines.reduce((n, l) => n + (l.kind === 'rules' ? l.keys.length : 0), 0));
+
+  unused = $derived(unusedOf(this.lines));
+  unusedCount = $derived([...this.unused.values()].flat().reduce((n, found) => n + found.keys.length, 0));
 
   private keySearchTexts(text: string): string[] {
     const out = [text];

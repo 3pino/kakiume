@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   appendKeys,
   formatKeys,
+  formatRuleKeys,
+  unusedKeys,
   includesShift,
   KeyRecorder,
   normalizeKey,
@@ -94,6 +96,19 @@ describe('キー列の書き方', () => {
     expect(shadowedBy(['Ctrl>K'], 'Ctrl>KCtrl>S')).toBe('Ctrl>K');
     expect(shadowedBy(['A+B'], 'B+AC')).toBe('A+B');
     expect(shadowedBy(['GG'], 'GGS')).toBe('GG');
+  });
+
+  it('文字変換表では、並びの先頭が別の規則だと使われない', () => {
+    const rules = ['th', 'THI', 'THIN', 'ka', 'Space>F'];
+    expect(unusedKeys(rules, ['TH', 'thi', 'THIN', 'KA', 'SA', 'Space>FS', 'T'])).toEqual(
+      new Map([
+        ['thi', 'th'],
+        ['THIN', 'th'],
+        ['Space>FS', 'Space>F'],
+      ]),
+    );
+    expect(formatRuleKeys('thi', names)).toBe('THI');
+    expect(formatRuleKeys('Ctrl>KCtrl>S', names)).toBe('Ctrl>K → Ctrl>S');
   });
 });
 
