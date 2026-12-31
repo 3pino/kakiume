@@ -29,7 +29,7 @@ pub enum Failure {
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 impl Failure {
     /// What the screen says.
-    fn japanese(&self) -> &'static str {
+    pub(crate) fn japanese(&self) -> &'static str {
         match self {
             Self::KeyboardOff(_) => "仮想キーボードがオフのままです",
             Self::NotStarted => "fcitx5 が起動しません",
@@ -117,7 +117,7 @@ pub fn reload_from_command_line() -> i32 {
 }
 
 #[cfg(target_os = "linux")]
-mod linux {
+pub(crate) mod linux {
     use super::{Failure, Reloaded, EXIT_DONE, EXIT_KEYBOARD_OFF, EXIT_MANUAL, EXIT_NOT_STARTED};
     use std::fs::File;
     use std::os::unix::fs::MetadataExt;
@@ -136,7 +136,7 @@ mod linux {
     const COMEBACK: u32 = 50;
     const GONE: u32 = 25;
 
-    fn busctl(args: &[&str]) -> Result<String, String> {
+    pub(crate) fn busctl(args: &[&str]) -> Result<String, String> {
         let output = Command::new("busctl")
             .arg("--user")
             .args(args)
@@ -219,6 +219,27 @@ mod linux {
                 Some(Fcitx { pid, bound: started_by_compositor(&read(dir.join("environ")), &parent) })
             })
             .collect()
+    }
+
+    pub(crate) fn is_running() -> bool {
+        !running().is_empty()
+    }
+
+    /// Whether KWin's virtual keyboard is switched on.
+    pub(crate) fn keyboard_on() -> bool {
+        kwin_property("enabled") == Ok(true)
+    }
+
+    /// Makes `entry` KDE's virtual keyboard (the .desktop file of fcitx5) and waits until KWin has connected it.
+    pub(crate) fn connect_through_kwin(entry: &str) -> Result<(), Failure> {
+        let _lock = lock();
+        connect_with(&mut System, || {
+            let status = Command::new("kwriteconfig6")
+                .args(["--notify", "--file", "kwinrc", "--group", "Wayland", "--key", "InputMethod", entry])
+                .status()
+                .map_err(|error| format!("kwriteconfig6: {error}"))?;
+            status.success().then_some(()).ok_or_else(|| format!("kwriteconfig6: {status}"))
+        })
     }
 
     /// What a reload asks of the desktop ([`System`]; a script in the tests).
@@ -420,6 +441,22 @@ mod linux {
             }
         }
         Err(Failure::NotStarted)
+    }
+
+    /// [`connect_through_kwin`]: `choose` writes KDE's setting, which KWin reads at once.
+    fn connect_with(desktop: &mut impl Desktop, choose: impl FnOnce() -> Result<(), String>) -> Result<(), Failure> {
+        // A fcitx5 that runs on its own would keep KWin's from starting
+        exit_running(desktop);
+        choose().map_err(Failure::Other)?;
+        switch_on(desktop)?;
+        match wait_for_connected(desktop, &[]) {
+            Up::Connected => Ok(()),
+            // Switched off and on, KWin starts it
+            _ => {
+                switch_off(desktop)?;
+                start_through_kwin(desktop, &[])
+            }
+        }
     }
 
     /// Waits until the processes of `old` are gone and a new fcitx5 is there (`Restart` starts it).
@@ -825,6 +862,24 @@ mod linux {
             let mut fake = Fake { races: 2, ..Fake::kde() };
             assert_eq!(fake.reload().1, Err(Failure::NotStarted));
             assert!(fake.enabled && !fake.marked);
+        }
+
+        #[test]
+        fn fcitx5_is_connected_once_it_is_chosen_as_the_virtual_keyboard() {
+            // Nothing was chosen: KWin's switch is on and no fcitx5 runs until it is switched off and on
+            let chosen = || Fake { running: Vec::new(), ..Fake::kde() };
+            let mut fake = chosen();
+            assert_eq!(connect_with(&mut fake, || Ok(())), Ok(()));
+            assert_eq!(fake.done, ["off", "on"]);
+            assert!(fake.connected());
+            // A fcitx5 that runs on its own is ended first
+            let mut fake = Fake { running: Fake::x11().running, ..Fake::kde() };
+            assert_eq!(connect_with(&mut fake, || Ok(())), Ok(()));
+            assert_eq!(fake.done, ["exit", "off", "on"]);
+            assert!(fake.connected() && fake.pids() == [2]);
+            let mut fake = chosen();
+            assert_eq!(connect_with(&mut fake, || Err("read-only".into())), Err(Failure::Other("read-only".into())));
+            assert!(fake.done.is_empty() && fake.enabled);
         }
 
         #[test]

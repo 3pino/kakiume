@@ -16,6 +16,16 @@ custom-protocol = ["tauri/custom-protocol"]
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+[target.'cfg(windows)'.dependencies]
+# Already under tauri: adding Kakiume to Windows' input methods (初期設定)
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_TextServices",
+] }
+
 [dependencies]
 kakiume_core = { path = "../../core", default-features = false }
 tauri = { version = "2", features = ["image-png"] }

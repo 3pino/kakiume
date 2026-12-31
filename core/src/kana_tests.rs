@@ -160,6 +160,49 @@ fn voiced_marks_join_the_kana_before_them() {
     assert_eq!(c.preedit(), "だちばぱち゜");
 }
 
+// Types the key that gives `typed` on a JIS keyboard.
+fn press(c: &mut KakiumeContext, typed: char) {
+    let code = match typed {
+        '¥' => config::YEN_KEY,
+        other => u32::from(other.to_ascii_uppercase()),
+    };
+    tap(c, code, 0, false);
+}
+
+#[test]
+fn the_shipped_kana_table_is_the_jis_layout() {
+    let mut c = context(include_str!("../../examples/kana.tsv"), "");
+    // Every key but the two voiced marks, row by row.
+    for typed in "1234567890-^¥qwertyuiopasdfghjkl;:]zxcvbnm,./\\".chars() {
+        press(&mut c, typed);
+    }
+    assert_eq!(c.preedit(), "ぬふあうえおやゆよわほへーたていすかんなにらせちとしはきくまのりれけむつさそひこみもねるめろ");
+}
+
+#[test]
+fn the_shipped_kana_table_types_the_small_kana_and_the_marks_with_shift() {
+    let mut c = context(include_str!("../../examples/kana.tsv"), "");
+    // What the JIS layout types with Shift, and the key without it.
+    for (typed, base) in "#$%&'()0EZ{}<>?".chars().zip("34567890EZ[],./".chars()) {
+        shifted(&mut c, typed, base);
+    }
+    assert_eq!(c.preedit(), "ぁぅぇぉゃゅょをぃっ「」、。・");
+}
+
+#[test]
+fn every_voiced_kana_comes_from_the_shipped_kana_table() {
+    let mut c = context(include_str!("../../examples/kana.tsv"), "");
+    for typed in "tgh:bxdrpcqazwsfv2^-4".chars() {
+        press(&mut c, typed);
+        press(&mut c, '@');
+    }
+    for typed in "fv2^-".chars() {
+        press(&mut c, typed);
+        press(&mut c, '[');
+    }
+    assert_eq!(c.preedit(), "がぎぐげござじずぜぞだぢづでどばびぶべぼゔぱぴぷぺぽ");
+}
+
 #[test]
 fn marks_in_the_unit() {
     use crate::input::with_mark;

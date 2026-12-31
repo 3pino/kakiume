@@ -621,6 +621,19 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
         return nullptr;
     }
 
+    // Japanese input on or off, from the language bar or the system's key.
+    void set_input_mode(ITfContext* context, bool on) {
+        Session* current = session(context);
+        if (!current) return;
+        Edit* edit = new (std::nothrow) Edit(this, context, {}, false, current->serial);
+        if (!edit) return;
+        edit->toggle = on ? 1 : 0;
+        HRESULT edit_hr = E_FAIL;
+        // Outside key handling TSF may only grant an asynchronous edit session.
+        context->RequestEditSession(client_, edit, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, &edit_hr);
+        edit->Release();
+    }
+
     void mode_command(UINT command, POINT point) {
         trace("langbar_command %u", command);
         switch (command) {
@@ -638,15 +651,7 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
             ComPtr<ITfDocumentMgr> document;
             ComPtr<ITfContext> context;
             if (FAILED(manager_->GetFocus(&document)) || !document || FAILED(document->GetTop(&context)) || !context) return;
-            Session* current = session(context.Get());
-            if (!current) return;
-            Edit* edit = new (std::nothrow) Edit(this, context.Get(), {}, false, current->serial);
-            if (!edit) return;
-            edit->toggle = command == kKakiumeMenuHiragana ? 1 : 0;
-            HRESULT edit_hr = E_FAIL;
-            // Outside key handling TSF may only grant an asynchronous edit session.
-            context->RequestEditSession(client_, edit, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, &edit_hr);
-            edit->Release();
+            set_input_mode(context.Get(), command == kKakiumeMenuHiragana);
             break;
         }
         case kKakiumeMenuPauseLearning: {
@@ -1029,6 +1034,17 @@ public:
         Session* current = session(context);
         KakiumePhysicalKeyEvent event{};
         if (!current) return S_OK;
+        // Alt+` on an English keyboard and Alt+半角/全角 are Windows' key for Japanese input. It reaches the
+        // application too. The core holds the Alt which came with it and does not see this key: left held, the
+        // Alt would be replayed alone, and the application would open its menu and take the next key.
+        if (vk == VK_KANJI) {
+            if (!up) {
+                for (const auto& held : current->captured_codes) kakiume_cancel_physical_key(current->core, held.first);
+                current->captured_codes.clear();
+                set_input_mode(context, !ime_on_);
+            }
+            return S_OK;
+        }
         // A composition the host ended just before this key: Enter commits it, so
         // the conversion is learned; any other key (Esc) cancelled it. Releases
         // of earlier keys may arrive in between and leave it alone.

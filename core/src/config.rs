@@ -1828,6 +1828,10 @@ pub fn set_setting_json(path: &Path, field: &str, value: &serde_json::Value) -> 
 }
 
 fn set_setting_raw(path: &Path, field: &str, raw_value: &str) -> Result<(), String> {
+    // One change at a time: the tool changes settings while a download it runs finishes, and each change reads the
+    // file and writes it whole.
+    static CHANGING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _changing = CHANGING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if !is_jsonc(path) {
         return Err(format!("{}: only a settings.jsonc can be changed here", path.display()));
     }

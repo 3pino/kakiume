@@ -107,6 +107,9 @@ static inline uint32_t kakiume_base_code(const fcitx::Key& key, uint32_t code) {
 static inline bool kakiume_event_for_key(const fcitx::Key& key, bool release, KakiumePhysicalKeyEvent* event) {
     uint32_t code = kakiume_key_code(key.sym());
     if (!code) return false;
+    // The common Japanese layout (106 keys) gives a backslash on the yen key: it is still the yen
+    // key, told from the ro key by its keycode.
+    if (code == '\\' && key.code() == 132) code = KAKIUME_KEY_YEN;
     uint32_t mods = 0;
     if (key.states().test(fcitx::KeyState::Shift)) mods |= KAKIUME_MOD_SHIFT;
     if (key.states().test(fcitx::KeyState::Ctrl)) mods |= KAKIUME_MOD_CTRL;

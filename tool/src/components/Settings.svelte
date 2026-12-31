@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import FileText from '@lucide/svelte/icons/file-text';
   import FolderOpen from '@lucide/svelte/icons/folder-open';
+  import ListChecks from '@lucide/svelte/icons/list-checks';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Icon from '@3pino/ui-kit-web/Icon.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
@@ -19,6 +20,7 @@
   import type { SettingBinding, SettingControl } from '@3pino/app-kit-web/settings';
   import { api, errorText, type Paths } from '../lib/api';
   import { keyScript, scriptProblem } from '../lib/keyScript.svelte';
+  import { onboarding } from '../lib/onboarding.svelte';
   import { paths } from '../lib/start.svelte';
   import { theme, parseTheme } from '../lib/theme.svelte';
   import { ui } from '../lib/ui.svelte';
@@ -132,6 +134,11 @@
       <Icon icon="kakiume-logo" size={40} class="about-logo" />
       <div class="setting-row-name">Kakiume ツール</div>
     </div>
+    <SettingRow name="初期設定" icon={ListChecks}>
+      {#snippet control()}
+        <Button onclick={() => onboarding.open('again').catch((e) => ui.toast(errorText(e), 'error'))}>開く</Button>
+      {/snippet}
+    </SettingRow>
     <UpdateSettings {updater} appName="Kakiume" notify={(text) => ui.toast(text)} />
     <DiagnosticsRow onclick={() => (subpage = 'diag')} />
   </Section>

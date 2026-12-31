@@ -1,6 +1,6 @@
 # Kakiume（書埋）
 
-最終更新: v0.11.20
+最終更新: v0.11.27-beta.1
 
 日本語の入力メソッド（IME）。Windows（TSF）と Linux（fcitx5）で、同じ設定ファイル・同じ変換で動きます。
 変換は、辞書と、ローカルで動く言語モデル（[zenz](docs/zenz.md)）。変換のために入力をネットワークへ送ることはありません。
@@ -20,12 +20,12 @@
 
 | デバイス | ファイル | 入れ方 |
 |---|---|---|
-| Windows 10/11 | `kakiume_*_x64-setup.exe` | 実行してインストールする（管理者権限の確認が出る）。「Windows によって PC が保護されました」と出たら「詳細情報」→「実行」。Windows の設定で、日本語キーボードに Kakiume を追加する |
-| Ubuntu 26.04 以降（fcitx5） | `kakiume_*_amd64.deb` | `sudo apt install ./kakiume_*_amd64.deb`。[fcitx5 を再起動](docs/configuration.md#windows-と-linux-の違い)し、fcitx5-configtool で「Kakiume」を追加する |
+| Windows 10/11 | `kakiume_*_x64-setup.exe` | 実行してインストールする（管理者権限の確認が出る）。「Windows によって PC が保護されました」と出たら「詳細情報」→「実行」。続けて Kakiume ツールを開く |
+| Ubuntu 26.04 以降（fcitx5） | `kakiume_*_amd64.deb` | `sudo apt install ./kakiume_*_amd64.deb` を実行し、Kakiume ツールを開く |
 
 - 手で入れる版（`kakiume_*_windows.zip`・`kakiume_*_linux-x64.tar.gz`）もあります。入れ方は [Windows](docs/windows.md)・[fcitx5](docs/fcitx5.md)
-- 初めて使う場合は [`settings.jsonc`](examples/settings.jsonc) を `~/.3pino-works/kakiume` に、そこから参照する設定例をその中の `user/` に配置します。最小構成は [設定ファイル](docs/configuration.md) を参照してください。
-- 辞書とモデルは配布物に入っていません。ツールの「変換」ページから、Mozc の辞書と zenz のモデルを入れられます（手で置くときは [設定ファイル](docs/configuration.md)・[zenz とライブ変換](docs/zenz.md)）
+- 初めて Kakiume ツールを開くと、[初期設定](docs/tool.md#初期設定)が始まります。
+- 辞書とモデルは配布物に入っていません。初期設定か、ツールの「変換」ページから入れます（手で置くときは [設定ファイル](docs/configuration.md)・[zenz とライブ変換](docs/zenz.md)）
 - アンインストール: Windows は「設定」→「アプリ」から kakiume-tool を。Ubuntu は `sudo apt remove kakiume-tool`。どちらも `~/.3pino-works/kakiume`（設定・辞書・学習）は残ります
 
 ## 更新
