@@ -201,19 +201,9 @@ fn bindings_table(chosen: Layout, toggle: Option<&str>) -> Result<String, String
             return Err("このキーは使われています".into());
         }
     }
-    // With the kana layout the number keys type kana: they do not take a candidate by its number
-    let number = |key: &str| key.strip_prefix('N').is_some_and(|digit| digit.parse::<u8>().is_ok());
     let kept: String = standard
         .lines()
-        .filter(|line| {
-            let mut fields = line.split_whitespace().skip(1);
-            let (bound, command) = (fields.next(), fields.next());
-            line.starts_with('#')
-                || !(toggle.is_some() && bound == toggle
-                    || chosen == Layout::Kana
-                        && bound.is_some_and(number)
-                        && command.is_some_and(|command| command.starts_with("candidate_")))
-        })
+        .filter(|line| line.starts_with('#') || toggle.is_none() || line.split_whitespace().nth(1) != toggle)
         .map(|line| format!("{line}\n"))
         .collect();
     let mut table = format!("{WRITTEN}\n");
@@ -221,6 +211,13 @@ fn bindings_table(chosen: Layout, toggle: Option<&str>) -> Result<String, String
         table += &format!("{TOGGLE}{key}\n");
     }
     table += &kept;
+    if chosen == Layout::Kana {
+        // The number keys type kana: no candidate has a number
+        table += "\n";
+        for place in 1..=10 {
+            table += &format!("#+\tconversion\t-\tcandidate_{place}\n");
+        }
+    }
     if let Some(key) = toggle {
         table += &format!("\ninput\t{key}\time_off\nconversion\t{key}\time_off\nimeoff\t{key}\time_on\n");
     }
@@ -392,23 +389,25 @@ mod tests {
         prepare(&folder).unwrap();
         let files = files(&folder);
         let path = folder.join("user/bindings.tsv");
-        let numbered = |text: &str| text.lines().any(|line| line == "conversion\tN1\tcandidate_1");
+        let unnumbered = |text: &str| {
+            (1..=10).all(|place| text.contains(&format!("#+\tconversion\t-\tcandidate_{place}\n")))
+        };
         // Romaji with the standard keys needs no file
         choose_layout(&files, Layout::Romaji).unwrap();
         assert!(!path.exists());
 
         choose_layout(&files, Layout::Kana).unwrap();
         let text = fs::read_to_string(&path).unwrap();
-        assert!(!text.contains("\tcandidate_1") && !text.contains("\tcandidate_10"));
+        assert!(unnumbered(&text));
         assert!(text.contains("conversion\tSpace\tcandidate_next"));
         assert!(kakiume_core::check_settings(&folder.join(SETTINGS)).is_ok());
 
         // The switching key stays with the layout, and the layout with the key
         choose_toggle(&files, "Shift>Space").unwrap();
-        assert!(!numbered(&fs::read_to_string(&path).unwrap()));
+        assert!(unnumbered(&fs::read_to_string(&path).unwrap()));
         choose_layout(&files, Layout::Romaji).unwrap();
         let text = fs::read_to_string(&path).unwrap();
-        assert!(numbered(&text) && text.contains("imeoff\tShift>Space\time_on"));
+        assert!(!text.contains("candidate_1\n") && text.contains("imeoff\tShift>Space\time_on"));
         assert_eq!(toggle_of(&folder), Some("Shift>Space".into()));
         let _ = fs::remove_dir_all(folder);
     }
