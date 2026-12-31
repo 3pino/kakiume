@@ -77,8 +77,8 @@
     vertical: () => true,
   });
 
-  // 画面の枠の起動（app-kit-web の startAppShell）: 右クリックのメニューと拡大を止める、Ctrl+Shift+I（Web インスペクター）、Alt+← と戻る操作でサブページから戻る、更新の確認。
-  // 更新の確認は、単語登録の小さなウィンドウでは行わない（起動の情報を読んだあとで決める）。起動時・6 時間おき・フォーカスが戻ったときに確認し、同じ版の通知は 1 回のみ
+  // The window frame (app-kit-web's startAppShell): no context menu or zoom, Ctrl+Shift+I (web inspector), and Alt+←
+  // and the back action leave a subpage
   const inSubPage = () =>
     (page === 'conversion' && conversionSub !== 'main') || (page === 'settings' && settingsSub !== 'main');
   function leaveSubPage(): boolean {
@@ -103,15 +103,6 @@
     depthKey: 'kakiumeDepth',
     backNav: 'always',
     devtoolsF12: false,
-    update: () =>
-      start && !start.register
-        ? {
-            updater,
-            keyPrefix: 'kakiume-tool',
-            notify: (version) =>
-              ui.toast(`新しいバージョン v${version} があります`, 'info', { label: '設定を開く', run: () => (page = 'settings') }, 15_000),
-          }
-        : null,
   });
 
   // After an update started the tool again, brings back the page and the unsaved edits, before anything is shown.
