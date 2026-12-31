@@ -1,0 +1,28 @@
+# 文字変換表（かな入力）。JIS かな配列（日本語キーボードのキーの印字）。
+# ~/.3pino-works/kakiume/user/kana.tsv にコピーして使う（settings.jsonc に "romaji": "user/kana.tsv" と書く）。
+# 書き方は docs/romaji.md。濁点・半濁点（@ と [ のキー）は、直前のかなにつく。
+# Shift を押す字だけ Shift> の行を書く。ほかのキーは、Shift を押しても同じ字になる（shiftMode=fallback）。
+
+[romaji]
+shiftMode=fallback
+
+# 数字の段
+N1,N2,N3,N4,N5,N6,N7,N8,N9,N0	ぬ,ふ,あ,う,え,お,や,ゆ,よ,わ
+Minus,Caret,Yen	ほ,へ,ー
+# Q の段
+Q,W,E,R,T,Y,U,I,O,P	た,て,い,す,か,ん,な,に,ら,せ
+At,Lbracket	゛,゜
+# A の段
+A,S,D,F,G,H,J,K,L	ち,と,し,は,き,く,ま,の,り
+Semicolon,Colon,Rbracket	れ,け,む
+# Z の段
+Z,X,C,V,B,N,M	つ,さ,そ,ひ,こ,み,も
+Comma,Period,Slash,Backslash	ね,る,め,ろ
+
+# Shift を押して打つ小さい字
+Shift>N3,Shift>N4,Shift>N5,Shift>N6,Shift>E	ぁ,ぅ,ぇ,ぉ,ぃ
+Shift>N7,Shift>N8,Shift>N9,Shift>Z	ゃ,ゅ,ょ,っ
+Shift>N0	を
+# Shift を押して打つ記号
+Shift>Lbracket,Shift>Rbracket	「,」
+Shift>Comma,Shift>Period,Shift>Slash	、,。,・

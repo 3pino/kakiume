@@ -33,6 +33,8 @@ int main() {
     assert(map(Key(FcitxKey_yen, KeyStates(), 132)).codepoint == KAKIUME_KEY_YEN);
     assert(map(Key(FcitxKey_backslash, KeyStates(), 97)).codepoint == '\\');
     assert(map(Key(FcitxKey_backslash, KeyStates(), 51)).codepoint == '\\');
+    // The common Japanese layout types a backslash with the yen key.
+    assert(map(Key(FcitxKey_backslash, KeyStates(), 132)).codepoint == KAKIUME_KEY_YEN);
 
     // The key without Shift: digits by keycode, symbols by the keycode and what Shift typed.
     auto base = [](Key key) { return map(key).base; };
