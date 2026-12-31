@@ -4377,7 +4377,8 @@ mod tests {
         // The key assignments come from bindings.tsv; the standard ones when none is named.
         fs::write(&path, "{\"romaji\": \"empty.tsv\", \"bindings\": \"keys.tsv\"}").unwrap();
         let tsv = load(&path, false).unwrap();
-        assert_eq!(tsv.bindings.len(), 2);
+        // Its two lines, and the candidate keys which need none.
+        assert_eq!(tsv.bindings.len(), 12);
         assert_eq!(tsv.bindings[&(parse_chord("Space").unwrap(), Context::Input)], Command::Commit);
         fs::write(&path, "{\"romaji\": \"empty.tsv\"}").unwrap();
         assert_eq!(load(&path, false).unwrap().bindings, defaults().unwrap().bindings);
