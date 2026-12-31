@@ -562,6 +562,10 @@ impl Command {
         (Self::RegisterWord, "register_word"),
         (Self::ModeOff, "mode_off"),
     ];
+    /// Whether this version has a command of this name (a mode's name is checked by `parse`).
+    pub(crate) fn known(name: &str) -> bool {
+        matches!(name.split_once(':'), Some(("mode" | "mode_once", _))) || Self::ALL.iter().any(|(_, n)| *n == name)
+    }
     pub(crate) fn parse(name: &str) -> Result<Self, String> {
         if let Some((kind @ ("mode" | "mode_once"), mode)) = name.split_once(':') {
             if name.len() > 256 || crate::modes::mode_name_problem(mode).is_some() {
@@ -2048,7 +2052,11 @@ fn load_bindings(
     if !is_tsv(path) {
         return Err(format!("{name}: the key assignments are a .tsv file (docs/keyevent.md)"));
     }
-    crate::bindings_tsv::parse(&read_text(path)?, &name)
+    let table = crate::bindings_tsv::load(&read_text(path)?, &name)?;
+    for line in &table.ignored {
+        crate::diag::warn(&format!("bindings_line_ignored line={line}"));
+    }
+    Ok((table.bindings, table.sequences))
 }
 
 // `symbols.tsv`: candidates, autocursor rules, and pair combinations.
@@ -2831,8 +2839,14 @@ pub fn check_symbols(source: &str, name: &str) -> Result<(), String> {
     parse_symbol_groups(&returned_table(&lua)?, name).map(|_| ())
 }
 
-/// Checks the text of a `bindings.tsv` the way loading it would (the tool checks while it edits).
+/// Checks the text of a `bindings.tsv` the tool is about to save (it checks while it edits, too):
+/// loading it must work, and every assignment in it.
 pub fn check_bindings(source: &str, name: &str) -> Result<(), String> {
+    crate::bindings_tsv::check(source, name)
+}
+
+/// Whether loading the text of a `bindings.tsv` works.
+pub fn readable_bindings(source: &str, name: &str) -> Result<(), String> {
     crate::bindings_tsv::parse(source, name).map(|_| ())
 }
 
@@ -2869,6 +2883,11 @@ pub fn check_key_script(settings: &Path) -> Result<Option<KeyScriptCheck>, Strin
 /// The bundled standard `examples/bindings.tsv` text.
 pub fn default_bindings() -> &'static str {
     DEFAULT_BINDINGS
+}
+
+/// The candidate keys which work without being in a `bindings.tsv` (`examples/candidate-bindings.tsv`).
+pub fn standard_candidate_bindings() -> &'static str {
+    crate::bindings_tsv::STANDARD_CANDIDATES
 }
 
 /// The names a binding's command can take, in the order the documentation lists them.
@@ -3337,8 +3356,8 @@ pub fn defaults() -> Result<Settings, String> {
         source: Arc::from(include_bytes!("../../examples/keyevent.lua").as_slice()),
         source_name: "examples/keyevent.lua".into(),
     };
-    (result.bindings, result.binding_sequences) =
-        crate::bindings_tsv::parse(DEFAULT_BINDINGS, "examples/bindings.tsv")?;
+    let table = crate::bindings_tsv::load(DEFAULT_BINDINGS, "examples/bindings.tsv")?;
+    (result.bindings, result.binding_sequences) = (table.bindings, table.sequences);
     result.passthrough = crate::keyscript::Runtime::load(&script)?
         .passthrough()
         .cloned()

@@ -1,5 +1,6 @@
 // bindings.tsv の context とコマンドの、画面に出す名前。コマンドの意味は docs/keyevent.md。
-import type { BindingContext } from './api';
+import type { BindingContext, BindingLineText } from './api';
+import { parseKeys, serializeKeys, strokesOf } from './keys';
 
 export const CONTEXTS: { id: BindingContext; title: string; hint: string }[] = [
   { id: 'input', title: '入力中（input）', hint: 'ひらがなを入力しているあいだ（まだ変換していないとき）の割り当てです。' },
@@ -58,4 +59,73 @@ export function commandLabel(name: string): string {
 /** 絞り込みに使う文字列（キー・コマンドの名前と日本語の名前） */
 export function bindingTexts(keys: string, command: string): string[] {
   return [keys, command, japanese(command) ?? ''];
+}
+
+/** `#+` の行のキー `-`: その番目の候補にはキーがない（画面には出さない） */
+export const NO_KEY = '-';
+
+/** 画面に出す行（ファイルの割り当てと、ファイルにない標準の番号キー） */
+export const isRow = (line: BindingLineText): boolean =>
+  (line.kind === 'binding' || line.kind === 'standard') && line.keys !== NO_KEY;
+
+/** この版にあるコマンドか（モードの名前は問わない） */
+export const knownCommand = (command: string, commands: readonly string[]): boolean =>
+  commands.includes(command) || /^mode(_once)?:/.test(command);
+
+// キー列の最初の組（正規の名前）
+function firstStroke(text: string): string {
+  const keys = parseKeys(text);
+  if (!keys || keys.tokens.length === 0) return '';
+  const stroke = strokesOf(keys)[0];
+  return serializeKeys({ tokens: stroke.map((i) => keys.tokens[i]), seps: stroke.slice(0, -1).map((i) => keys.seps[i]) });
+}
+
+// その番目についてファイルが決めている行（キーなしを含む）
+const states = (line: BindingLineText, command: string): boolean =>
+  line.kind === 'binding' && line.context === 'conversion' && line.command === command;
+
+/** 本体がこの標準のキーを効かせるか: ファイルがその番目について何も決めておらず、キーが別の割り当てに使われていない */
+export const standardApplies = (
+  lines: readonly BindingLineText[],
+  standard: BindingLineText,
+  commands: readonly string[],
+): boolean =>
+  !lines.some(
+    (l) =>
+      states(l, standard.command) ||
+      (l.kind === 'binding' &&
+        l.context === 'conversion' &&
+        knownCommand(l.command, commands) &&
+        firstStroke(l.keys) === standard.keys),
+  );
+
+/**
+ * 標準の番号キーの行（`standard`。書き出さない）を、本体と同じ規則で合わせる。利用者が標準のキーに戻した行は、
+ * `standard` に戻る。`lines` を書き換える
+ */
+export function settleStandard<T extends BindingLineText>(
+  lines: T[],
+  standard: readonly BindingLineText[],
+  commands: readonly string[],
+  make: (line: BindingLineText) => T,
+): void {
+  for (const row of standard) {
+    const own = lines.filter((l) => states(l, row.command));
+    if (own.length === 1 && own[0].edited && own[0].keys === row.keys) {
+      Object.assign(own[0], { kind: 'standard', text: '', edited: false });
+    }
+    const wanted = standardApplies(lines, row, commands);
+    const at = lines.findIndex((l) => l.kind === 'standard' && l.command === row.command);
+    if (!wanted && at >= 0) lines.splice(at, 1);
+    if (!wanted || at >= 0) continue;
+    // 前の番目か、候補を動かす行の後ろへ。なければ conversion の行の後ろへ
+    const place = (command: string) => Number(/^candidate_(\d+)$/.exec(command)?.[1] ?? NaN);
+    const ownPlace = place(row.command);
+    const conversion = (l: T) => (l.kind === 'binding' || l.kind === 'standard') && l.context === 'conversion';
+    const after = (test: (l: T) => boolean) => lines.reduce((found, l, i) => (conversion(l) && test(l) ? i + 1 : found), -1);
+    let insertAt = after((l) => /^candidate_(next|prev)$/.test(l.command) || place(l.command) < ownPlace);
+    if (insertAt < 0) insertAt = after(() => true);
+    if (insertAt < 0) insertAt = lines.length;
+    lines.splice(insertAt, 0, make({ ...row }));
+  }
 }

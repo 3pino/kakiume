@@ -26,8 +26,8 @@ pub use config::{
     command_names, configured_binary_dictionaries, conversion_settings, default_bindings,
     default_path, default_symbols,
     dictionary_is_disabled, disabled_dictionaries, folder_custom_dictionaries,
-    folder_dictionaries, key_names, personal_files,
-    remove_binary_dictionary, save_conversion_settings, set_dictionary_enabled, set_setting,
+    folder_dictionaries, key_names, personal_files, readable_bindings,
+    remove_binary_dictionary, save_conversion_settings, set_dictionary_enabled, set_setting, standard_candidate_bindings,
     set_setting_json, setting_string, upsert_binary_dictionary, ConversionSettings, KeyScriptCheck,
     PersonalFiles,
 };

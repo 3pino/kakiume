@@ -1,5 +1,5 @@
 import { api, errorText, type BindingContext, type BindingLineText, type BindingTable, type KeyName } from './api';
-import { bindingTexts } from './bindings';
+import { bindingTexts, isRow, NO_KEY, settleStandard, standardApplies } from './bindings';
 import { matches } from './filter';
 
 export type BindingLine = BindingLineText & { key: number };
@@ -14,8 +14,15 @@ const wrap = (text: BindingLineText): BindingLine => ({ ...text, key: nextKey++ 
 const copy = (l: BindingLine): BindingLine => ({ ...l });
 const plain = (lines: BindingLine[]): BindingLineText[] =>
   lines.map(({ kind, text, context, keys, command, edited }) => ({ kind, text, context, keys, command, edited }));
+// The standard keys are not part of the file
+const written = (lines: BindingLine[]) => lines.filter((l) => l.kind !== 'standard');
 const snapshot = (lines: BindingLine[]) =>
-  JSON.stringify(plain(lines).map(({ edited: _edited, ...rest }) => rest));
+  JSON.stringify(plain(written(lines)).map(({ edited: _edited, ...rest }) => rest));
+// The user's line from now on: written back from its items
+const own = (line: BindingLine) => {
+  line.kind = 'binding';
+  line.edited = true;
+};
 
 class BindingsStore {
   lines = $state<BindingLine[]>([]);
@@ -38,6 +45,9 @@ class BindingsStore {
   commands = $state.raw<string[]>([]);
   /** キーの名前（キーを押して入力するダイアログに渡す） */
   names = $state.raw<KeyName[]>([]);
+
+  /** ファイルに書かなくても効く番号キー */
+  private standard: BindingLineText[] = [];
 
   private checking = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -85,14 +95,18 @@ class BindingsStore {
     this.restore(after);
   }
 
+  private settle(): void {
+    settleStandard(this.lines, this.standard, this.commands, wrap);
+  }
+
   rowsOf(context: BindingContext): BindingLine[] {
-    const all = this.lines.filter((l) => l.kind === 'binding' && l.context === context);
+    const all = this.lines.filter((l) => isRow(l) && l.context === context);
     if (this.filter.trim() === '') return all;
     return all.filter((l) => matches(this.filter, bindingTexts(l.keys, l.command)));
   }
 
   countOf(context: BindingContext): number {
-    return this.lines.filter((l) => l.kind === 'binding' && l.context === context).length;
+    return this.lines.filter((l) => isRow(l) && l.context === context).length;
   }
 
   toggle(context: BindingContext): void {
@@ -131,7 +145,7 @@ class BindingsStore {
   }
 
   unsaved(): BindingsEdits | null {
-    return this.dirty ? { lines: plain(this.lines), stamp: this.stamp } : null;
+    return this.dirty ? { lines: plain(written(this.lines)), stamp: this.stamp } : null;
   }
 
   /** After an update: reads the file as it is now and puts the kept edits back, still unsaved. A file that has changed
@@ -139,6 +153,7 @@ class BindingsStore {
   async restoreEdits(edits: BindingsEdits): Promise<void> {
     await this.load();
     this.lines = edits.lines.map(wrap);
+    this.settle();
     this.external = edits.stamp !== this.stamp;
     this.stamp = edits.stamp;
     this.keepOnOpen();
@@ -150,6 +165,7 @@ class BindingsStore {
       // Modes are added on their own page, so the commands are read each time
       this.commands = (await api.bindingsCommands()).map((c) => c.name);
       if (this.names.length === 0) this.names = await api.romajiKeyNames();
+      if (this.standard.length === 0) this.standard = await api.bindingsStandard();
       this.tables = await api.bindingsTables();
       const file = await api.bindingsLoad();
       this.disabled = file === null;
@@ -158,6 +174,7 @@ class BindingsStore {
       this.external = false;
       // ファイルを使っていないあいだは、標準の割り当てを見せる（編集はできない）
       this.lines = (file?.lines ?? (await api.bindingsDefault())).map(wrap);
+      this.settle();
       this.saved = snapshot(this.lines);
       this.undoStack = [];
       this.redoStack = [];
@@ -192,16 +209,23 @@ class BindingsStore {
   }
 
   setKeys(line: BindingLine, value: string): void {
+    const keys = value.replace(/\s+/g, '');
+    if (keys === line.keys) return;
     this.checkpoint(`keys:${line.key}`);
-    line.keys = value.replace(/\s+/g, '');
-    line.edited = true;
+    line.keys = keys;
+    own(line);
+    this.settle();
     this.schedule();
   }
 
   setCommand(line: BindingLine, value: string): void {
     this.checkpoint(`command:${line.key}`);
+    // その番目にキーを足すときは、出ている標準のキーも残す（残すには書く）
+    const standard = this.lines.find((l) => l !== line && l.kind === 'standard' && l.command === value);
+    if (standard && line.context === 'conversion') own(standard);
     line.command = value;
-    line.edited = true;
+    own(line);
+    this.settle();
     this.schedule();
   }
 
@@ -214,7 +238,7 @@ class BindingsStore {
     // 同じ context の最後の割り当ての後ろへ。まだなければ、ファイルの末尾へ（前に空行を 1 つ）
     let insertAt = -1;
     this.lines.forEach((l, i) => {
-      if (l.kind === 'binding' && l.context === context) insertAt = i + 1;
+      if (isRow(l) && l.context === context) insertAt = i + 1;
     });
     if (insertAt < 0) {
       if (this.lines.length > 0 && this.lines[this.lines.length - 1].kind !== 'blank') {
@@ -232,7 +256,16 @@ class BindingsStore {
   removeRow(line: BindingLine): void {
     this.checkpoint();
     const at = this.lines.indexOf(line);
-    if (at >= 0) this.lines.splice(at, 1);
+    if (at < 0) return;
+    const standard = line.context === 'conversion' ? this.standard.find((s) => s.command === line.command) : undefined;
+    const { command, kind } = line;
+    this.lines.splice(at, 1);
+    // その番目にキーがなくなるとき、標準のキーが戻らないように書く
+    if (standard && (kind === 'standard' || standardApplies(this.lines, standard, this.commands))) {
+      const none = { kind: 'binding', text: '', context: 'conversion', keys: NO_KEY, command, edited: true } as const;
+      this.lines.splice(at, 0, wrap(none));
+    }
+    this.settle();
     this.schedule();
   }
 
@@ -242,6 +275,7 @@ class BindingsStore {
       this.checkpoint();
       this.filter = '';
       this.lines = defaults.map((l) => ({ ...wrap(l), edited: l.kind === 'binding' }));
+      this.settle();
       await this.check();
     } catch (e) {
       this.error = errorText(e);
