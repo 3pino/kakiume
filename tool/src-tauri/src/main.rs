@@ -10,8 +10,10 @@ mod conversion;
 mod data_folder;
 mod diag;
 mod ime;
+mod ime_setup;
 mod keyevent;
 mod modes;
+mod onboarding;
 mod options;
 mod romaji;
 mod symbols;
@@ -102,6 +104,10 @@ fn main() {
     // Before the settings are looked for. Not from the window the IME opens while the user types.
     if !register {
         data_folder::migrate();
+    }
+    // The files of a first run, before the settings are read
+    if !register && options.settings.is_none() {
+        onboarding::prepare_at_start();
     }
     ime::restore_at_start();
     // The tool is one window: starting it again (from the menu, or the desktop file) brings the running
@@ -212,6 +218,14 @@ fn main() {
             conversion::conversion_install_zenz,
             ime::reload_ime,
             ime::ime_stale,
+            ime_setup::ime_state,
+            ime_setup::ime_add,
+            ime_setup::ime_enable_fcitx,
+            ime_setup::ime_settings,
+            onboarding::onboarding_state,
+            onboarding::onboarding_layout,
+            onboarding::onboarding_toggle,
+            onboarding::onboarding_finish,
             commands::open_settings,
             // Ctrl+Shift+I: the web inspector (opens only; it closes from its own window)
             tauri_kit::commands::open_devtools,

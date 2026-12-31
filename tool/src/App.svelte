@@ -39,6 +39,8 @@
   import Dictionary from './components/Dictionary.svelte';
   import HistoryPage from './components/History.svelte';
   import ModesPage from './components/Modes.svelte';
+  import Onboarding from './components/Onboarding.svelte';
+  import { onboarding } from './lib/onboarding.svelte';
   import Register from './components/Register.svelte';
   import RomajiPage from './components/Romaji.svelte';
   import SettingsPage from './components/Settings.svelte';
@@ -132,7 +134,11 @@
         async (s) => {
           page = s.page;
           // The word registration window saves and restores nothing (src-tauri/src/main.rs)
-          if (!s.register) await bringBack();
+          if (!s.register) {
+            await bringBack();
+            // 初めての起動なら初期設定を開く。開けなくても、ツールは使える
+            await onboarding.start().catch((e) => ui.toast(errorText(e), 'error'));
+          }
           start = s;
         },
         (e) => (failure = errorText(e)),
@@ -231,6 +237,8 @@
   <p class="page-empty">{failure}</p>
 {:else if start?.register}
   <Register reading={start.register.reading} surface={start.register.surface} />
+{:else if start && onboarding.mode}
+  <Onboarding />
 {:else if start}
   <div class="shell">
     <main class="shell-main" bind:this={mainEl}>

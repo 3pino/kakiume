@@ -1,6 +1,6 @@
 # fcitx5 で使う
 
-最終更新: v0.11.15
+最終更新: v0.11.26-beta.1
 
 Ubuntu 26.04 以降の fcitx5（5.1.19 以降）向け。設定は Windows と共通です（[設定ファイル](configuration.md)）。
 
@@ -11,7 +11,7 @@ Ubuntu 26.04 以降の fcitx5（5.1.19 以降）向け。設定は Windows と�
 - **`kakiume_<版>_amd64.deb`**: `sudo apt install ./kakiume_<版>_amd64.deb` を実行します。アンインストールは `sudo apt remove kakiume-tool`。
 - **`kakiume_<版>_linux-x64.tar.gz`**: 展開したフォルダで `./install.sh` を実行します。既定では管理者権限なしで `~/.local` に入り、`--prefix <フォルダ>` で変更できます。削除は `./install.sh --uninstall`（導入先を変えた場合は同じ `--prefix` を指定）。
 
-導入後は [fcitx5 を再起動](configuration.md#windows-と-linux-の違い)し、`fcitx5-configtool` で「Kakiume」を入力メソッドに追加します。`~/.3pino-works/kakiume` に [設定ファイルと文字変換表](configuration.md) を用意し、必要に応じて [辞書とモデル](zenz.md) を導入します。アンインストールしても `~/.3pino-works/kakiume` は残ります。
+導入後は Kakiume ツールを開き、[初期設定](tool.md#初期設定)に沿って進めます。アンインストールしても `~/.3pino-works/kakiume` は残ります。
 
 `.deb` は [Kakiume ツール](tool.md#設定ページと版)と Pinohub からも更新できます。どちらも、入れたあとに fcitx5 を再起動します。`tar.gz` は新しい配布物を展開して `./install.sh` を実行します。
 

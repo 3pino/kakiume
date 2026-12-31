@@ -23,6 +23,30 @@ export type Start = {
   posLabels: string[];
 };
 
+export type Layout = 'romaji' | 'kana';
+
+/** 初期設定の状態（src-tauri/src/onboarding.rs） */
+export type OnboardingState = {
+  /** 初期設定が終わっていない: 自分で開き、ファイルを書く */
+  first: boolean;
+  windows: boolean;
+  /** 半角/全角キーが無い */
+  englishKeyboard: boolean;
+  /** 別の表を使っているなら null */
+  layout: Layout | null;
+  dictionary: boolean;
+  model: boolean;
+  /** 初期設定で選んだ切り替えキー */
+  toggle: string | null;
+};
+
+/** 入力方式の状態（src-tauri/src/ime_setup.rs） */
+export type Ime = {
+  added: boolean;
+  /** KDE（Wayland）で Fcitx 5 が無効 */
+  fcitxDisabled: boolean;
+};
+
 /** settings.jsonc の `keyevent` のスクリプトと、IME が読み込めない理由（読み込めるなら `error` は null） */
 export type KeyScript = {
   name: string;
@@ -275,6 +299,15 @@ export const api = {
   /** Names the update a running fcitx5 has not taken yet; null when none, and on Windows */
   imeStale: () => invoke<string | null>('ime_stale'),
   openSettings: (target: 'folder' | 'file') => invoke<void>('open_settings', { target }),
+  onboardingState: () => invoke<OnboardingState>('onboarding_state'),
+  onboardingLayout: (layout: Layout) => invoke<OnboardingState>('onboarding_layout', { layout }),
+  onboardingToggle: (key: string) => invoke<OnboardingState>('onboarding_toggle', { key }),
+  onboardingFinish: () => invoke<void>('onboarding_finish'),
+  imeState: () => invoke<Ime>('ime_state'),
+  imeAdd: () => invoke<Ime>('ime_add'),
+  imeEnableFcitx: () => invoke<Ime>('ime_enable_fcitx'),
+  /** 入力方式を手で設定する画面を開く */
+  imeSettings: () => invoke<void>('ime_settings'),
   quit: () => invoke<void>('quit'),
 };
 
