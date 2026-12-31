@@ -65,9 +65,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Key event test build failed' }
 & (Join-Path $out 'windows_key_events.exe')
 if ($LASTEXITCODE -ne 0) { throw 'Key event test failed' }
 & cl.exe /nologo /std:c++17 /EHsc /utf-8 /Fo:"$(Join-Path $out 'windows_candidate_layout.obj')" `
-    /Fe:"$(Join-Path $out 'windows_candidate_layout.exe')" "$(Join-Path $root 'tests/windows_candidate_layout.cpp')" /link user32.lib gdi32.lib
+    /Fe:"$(Join-Path $out 'windows_candidate_layout.exe')" "$(Join-Path $root 'tests/windows_candidate_layout.cpp')" /link user32.lib gdi32.lib advapi32.lib
 if ($LASTEXITCODE -ne 0) { throw 'Candidate layout test build failed' }
-& (Join-Path $out 'windows_candidate_layout.exe')
+# The folder gets candidates-light.bmp and candidates-dark.bmp: the window as it is drawn.
+& (Join-Path $out 'windows_candidate_layout.exe') $out
 if ($LASTEXITCODE -ne 0) { throw 'Candidate layout test failed' }
 & cl.exe /nologo /std:c++17 /EHsc /utf-8 /Fo:"$(Join-Path $out 'windows_composition_text.obj')" `
     /Fe:"$(Join-Path $out 'windows_composition_text.exe')" "$(Join-Path $root 'tests/windows_composition_text.cpp')"

@@ -55,6 +55,8 @@ pub(super) struct ConversionSegment {
 pub(super) struct Confirm {
     id: String,
     pub(super) message: CString,
+    /// The message without how to answer it, for a window which draws the keys itself.
+    pub(super) question: CString,
 }
 
 fn learnable(segment: &ConversionSegment) -> bool {
@@ -640,6 +642,18 @@ impl KakiumeContext {
             [self.segments[self.focused_segment].selected]
             .len();
         (start, len)
+    }
+
+    /// The reading of the focused clause; empty outside conversion.
+    pub(super) fn focused_reading(&self) -> String {
+        if !self.in_conversion() {
+            return String::new();
+        }
+        match self.tail_plan_at(self.focused_segment) {
+            Some((_, plan)) => plan.clauses.first().map(|clause| clause.reading.clone()),
+            None => Some(self.segments[self.focused_segment].reading.clone()),
+        }
+        .unwrap_or_default()
     }
 
     pub(super) fn segment_label(&self) -> String {
@@ -1781,6 +1795,19 @@ impl KakiumeContext {
                 segment.manual = true;
                 self.sync_symbol_pairs(self.focused_segment);
             }
+            Command::Candidate(place)
+                if self.in_conversion() && self.segments[self.focused_segment].focusable() =>
+            {
+                let segment = &mut self.segments[self.focused_segment];
+                let at = crate::candidates::place_on_page(segment.selected, place);
+                // No candidate there: the key does what it does without this command.
+                if at >= segment.candidates.len() {
+                    return false;
+                }
+                segment.selected = at;
+                segment.manual = true;
+                self.sync_symbol_pairs(self.focused_segment);
+            }
             Command::SegmentShorter if self.in_conversion() => self.resize_segment(false),
             Command::SegmentLonger if self.in_conversion() => self.resize_segment(true),
             Command::FocusPrev if self.in_conversion() => self.move_focus(false),
@@ -1940,12 +1967,12 @@ impl KakiumeContext {
                 if commit.surface.chars().count() > 30 {
                     shown.push('…');
                 }
-                let message = format!(
-                    "直前の学習「{shown}」を削除しますか？  Enter / Y: 削除  他のキー: やめる"
-                );
+                let question = format!("直前の学習「{shown}」を削除しますか？").replace('\0', "");
+                let message = format!("{question}  Enter / Y: 削除  他のキー: やめる");
                 self.confirm = Some(Confirm {
                     id: commit.id,
-                    message: CString::new(message.replace('\0', "")).unwrap_or_default(),
+                    message: CString::new(message).unwrap_or_default(),
+                    question: CString::new(question).unwrap_or_default(),
                 });
             }
             Command::ModifiersPass => self.keyboard.hold_modifiers = false,

@@ -247,9 +247,8 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
     TfGuidAtom conversion_atom_ = 0;
     DWORD thread_sink_cookie_ = TF_INVALID_COOKIE;
     unsigned key_dispatch_depth_ = 0;
-    HWND candidates_window_ = nullptr;
-    HFONT candidates_font_ = nullptr;
-    UINT candidates_dpi_ = 0;
+    KakiumeCandidateWindow candidates_window_;
+    KakiumeCandidateFonts candidates_fonts_;
     KakiumeCandidateFrame candidates_frame_;
     HHOOK input_message_hook_ = nullptr;
     KakiumeModeButton* mode_button_ = nullptr; // あ/A in the taskbar indicator.
@@ -443,8 +442,10 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
             std::string shown = output->preedit;
             shown += '\x1f';
             shown += std::to_string(output->focus_start) + ',' + std::to_string(output->focus_len) + ',' +
-                std::to_string(output->selected);
-            for (uintptr_t i = 0; i < output->candidate_count; ++i) { shown += '\x1f'; shown += output->candidates[i]; }
+                std::to_string(output->selected) + ',' + output->reading;
+            for (uintptr_t i = 0; i < output->candidate_count; ++i) {
+                for (const char* part : {output->candidates[i], output->notes[i], output->keys[i]}) { shown += '\x1f'; shown += part; }
+            }
             // A key that does not change the display (e.g. a press recognized at
             // release) must not rewrite the host composition, attributes or caret.
             bool unchanged = SUCCEEDED(hr) && commit.empty() && shown == current->shown &&
@@ -750,7 +751,7 @@ public:
             return S_OK;
         return apply_style(context, cookie, focused_range.Get(), core, true);
     }
-    void hide_candidates() { notice_visible_ = false; if (candidates_window_) ShowWindow(candidates_window_, SW_HIDE); }
+    void hide_candidates() { notice_visible_ = false; kakiume_hide_candidate_window(candidates_window_); }
     bool notice_visible_ = false;
     // The register_word command (Ctrl>F7): the core hands over the reading and
     // surface, and the tool's small window takes it from there.
@@ -766,9 +767,15 @@ public:
     // So is the name of a dictionary mode, unless the candidate list carries it.
     void update_notice(ITfContext* context, TfEditCookie cookie, KakiumeContext* core, ITfComposition* composition,
                        bool listed) {
-        const char* notice = kakiume_notice(core);
-        if ((!notice || !*notice) && !listed) notice = kakiume_mode_label(core);
-        if (!notice || !*notice) {
+        KakiumeCandidateView shown;
+        if (const char* question = kakiume_notice_question(core); question && *question) {
+            shown.message = wide(question);
+            shown.question = true;
+        } else if (const char* label = kakiume_mode_label(core); !listed && label && *label) {
+            shown.failed = kakiume_mode_failed(core) != 0;
+            shown.mode = !shown.failed;
+            (shown.failed ? shown.message : shown.title) = wide(label);
+        } else {
             if (notice_visible_) hide_candidates();
             return;
         }
@@ -785,22 +792,15 @@ public:
         RECT rect{};
         BOOL clipped = FALSE;
         if (FAILED(view->GetTextExt(cookie, range.Get(), &rect, &clipped))) return;
-        if (present_text(rect, wide(notice))) notice_visible_ = true;
+        if (present(rect, shown)) notice_visible_ = true;
     }
-    // Shows `text` in the candidate window below (or above) `rect`.
-    bool present_text(RECT rect, const std::wstring& text) {
-        if (!candidates_window_) candidates_window_ = kakiume_candidate_window(g_module);
-        if (!candidates_window_) return false;
+    // Shows `view` in the candidate window below (or above) `rect`.
+    bool present(RECT rect, const KakiumeCandidateView& view) {
+        if (!kakiume_candidate_window(candidates_window_, g_module)) return false;
         UINT dpi = GetDpiForWindow(GetForegroundWindow());
         if (!dpi) dpi = 96;
-        if (!candidates_font_ || candidates_dpi_ != dpi) {
-            HFONT font = kakiume_candidate_font(dpi);
-            if (!font) { hide_candidates(); return false; }
-            if (candidates_font_) DeleteObject(candidates_font_);
-            candidates_font_ = font;
-            candidates_dpi_ = dpi;
-        }
-        if (!kakiume_present_candidates_near(candidates_window_, candidates_font_, dpi, rect, text, candidates_frame_)) {
+        if (!kakiume_candidate_fonts(candidates_fonts_, dpi)
+            || !kakiume_present_candidates_near(candidates_window_, candidates_fonts_, rect, view, candidates_frame_)) {
             hide_candidates();
             return false;
         }
@@ -836,21 +836,21 @@ public:
             rect = focused_rect;
         }
         if (positioned) { rect.left = focused_rect.left; rect.top = focused_rect.top; rect.bottom = focused_rect.bottom; }
-        // A long list shows one page of kRows around the selection, with its position.
-        constexpr uintptr_t kRows = 10;
+        // A long list shows the page of the selection (the one candidate_1.. count in), with its position.
         const uintptr_t total = output->candidate_count;
-        uintptr_t first = 0;
-        if (total > kRows) first = std::min<uintptr_t>(output->selected / kRows * kRows, total - kRows);
-        const uintptr_t last = std::min<uintptr_t>(total, first + kRows);
-        std::wstring text;
-        if (const char* label = kakiume_mode_label(core); label && *label) text = wide(label) + L"\r\n";
-        for (uintptr_t i = first; i < last; ++i) {
-            if (i > first) text += L"\r\n";
-            text += i == output->selected ? L"> " : L"  ";
-            text += wide(output->candidates[i]);
-        }
-        if (total > kRows) text += L"\r\n  " + std::to_wstring(output->selected + 1) + L"/" + std::to_wstring(total);
-        present_text(rect, text);
+        const uintptr_t first = output->selected / KAKIUME_CANDIDATE_PAGE * KAKIUME_CANDIDATE_PAGE;
+        const uintptr_t last = std::min<uintptr_t>(total, first + KAKIUME_CANDIDATE_PAGE);
+        KakiumeCandidateView shown;
+        const char* label = kakiume_mode_label(core);
+        shown.mode = label && *label && !kakiume_mode_failed(core);
+        shown.failed = label && *label && !shown.mode;
+        shown.title = wide(label && *label ? label : output->reading);
+        if (total > KAKIUME_CANDIDATE_PAGE)
+            shown.count = std::to_wstring(output->selected + 1) + L"/" + std::to_wstring(total);
+        for (uintptr_t i = first; i < last; ++i)
+            shown.rows.push_back({wide(output->keys[i]), wide(output->candidates[i]), wide(output->notes[i])});
+        shown.selected = output->selected - first;
+        present(rect, shown);
     }
     STDMETHODIMP Activate(ITfThreadMgr* manager, TfClientId client) override {
         if (!manager) return E_INVALIDARG;
@@ -943,9 +943,8 @@ public:
         updates_timer_ = false;
         if (!updates_class_.empty()) { UnregisterClassW(updates_class_.c_str(), g_module); updates_class_.clear(); }
         kakiume_destroy_candidate_window(candidates_window_, g_module);
-        candidates_window_ = nullptr;
         candidates_frame_ = {};
-        if (candidates_font_) { DeleteObject(candidates_font_); candidates_font_ = nullptr; candidates_dpi_ = 0; }
+        kakiume_destroy_candidate_fonts(candidates_fonts_);
         if (manager_) {
             if (thread_sink_cookie_ != TF_INVALID_COOKIE) {
                 ComPtr<ITfSource> source;

@@ -1,97 +1,244 @@
+// Sizes, pixels and the window lifecycle of the candidate window. With a folder as its argument it
+// also writes what the window looks like there (candidates-light.bmp, candidates-dark.bmp), to
+// compare with the design's sample.
 #include "../adapters/windows/candidate_window.h"
 #include <cassert>
 #include <cstdio>
 #include <string>
 #include <vector>
 
-static std::vector<DWORD> pixels(HDC dc, HBITMAP bitmap, SIZE size) {
-    BITMAPINFO info{};
-    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    info.bmiHeader.biWidth = size.cx;
-    info.bmiHeader.biHeight = -size.cy;
-    info.bmiHeader.biPlanes = 1;
-    info.bmiHeader.biBitCount = 32;
-    info.bmiHeader.biCompression = BI_RGB;
-    std::vector<DWORD> result(size.cx * size.cy);
-    assert(GetDIBits(dc, bitmap, 0, size.cy, result.data(), &info, DIB_RGB_COLORS) == size.cy);
-    return result;
+static std::vector<KakiumeCandidateRow> rows(const std::vector<std::pair<std::wstring, std::wstring>>& entries, bool numbered = true) {
+    std::vector<KakiumeCandidateRow> out;
+    for (const auto& [text, note] : entries)
+        out.push_back({numbered ? std::to_wstring((out.size() + 1) % 10) : L"", text, note});
+    return out;
 }
 
-int main() {
-    HDC dc = CreateCompatibleDC(nullptr);
-    assert(dc);
-    for (UINT dpi : {96u, 144u, 192u}) {
-        HFONT font = kakiume_candidate_font(dpi);
-        assert(font);
-        HGDIOBJ old = SelectObject(dc, font);
-        TEXTMETRICW metrics{};
-        assert(GetTextMetricsW(dc, &metrics));
-        SelectObject(dc, old);
-        for (int count : {1, 3, 9}) {
-            std::wstring text;
-            for (int i = 0; i < count; ++i) {
-                if (i) text += L"\r\n";
-                text += L"  橋を渡る & 漢字";
-            }
-            SIZE size = kakiume_candidate_extent(dc, font, text.c_str(), dpi);
-            assert(size.cy >= count * metrics.tmHeight);
-            assert(size.cx > 0);
+static KakiumeCandidateView list(const std::wstring& title, std::vector<KakiumeCandidateRow> entries, size_t selected,
+                                 const std::wstring& count = L"") {
+    KakiumeCandidateView view;
+    view.title = title;
+    view.rows = std::move(entries);
+    view.selected = selected;
+    view.count = count;
+    return view;
+}
+
+// The scenes of the design's sample.
+static std::vector<KakiumeCandidateView> scenes() {
+    KakiumeCandidateView typing = list(L"greek_math", rows({{L"σ", L"sigma"}, {L"Σ", L"Sigma"}, {L"∑", L"sum"},
+        {L"√", L"sqrt"}, {L"∼", L"sim"}, {L"≃", L"simeq"}, {L"⊂", L"subset"}, {L"⊆", L"subseteq"}, {L"⊃", L"supset"}}, false), 0);
+    typing.mode = true;
+    KakiumeCandidateView alone;
+    alone.title = L"greek_math";
+    alone.mode = true;
+    KakiumeCandidateView question;
+    question.message = L"直前の学習「天気」を削除しますか？";
+    question.question = true;
+    KakiumeCandidateView error;
+    error.message = L"モード「units」の辞書がありません";
+    error.failed = true;
+    return {
+        list(L"かいた", rows({{L"書いた", L""}, {L"描いた", L""}, {L"欠いた", L""}, {L"掻いた", L""}, {L"買いた", L""},
+            {L"画いた", L""}, {L"舁いた", L""}, {L"改田", L""}, {L"貝田", L""}, {L"海田", L""}}), 2, L"3/14"),
+        list(L"かきうめで", rows({{L"Kakiumeで", L""}, {L"書き梅で", L""}, {L"柿梅で", L""}, {L"夏季梅で", L""},
+            {L"かきうめで", L""}, {L"カキウメで", L""}, {L"ｶｷｳﾒで", L"半"}, {L"kakiumede", L"半"}, {L"ｋａｋｉｕｍｅｄｅ", L"全"}}), 0),
+        list(L"「", rows({{L"「", L""}, {L"｢", L"半"}, {L"『", L""}, {L"［", L"全"}, {L"[", L"半"}, {L"【", L""}}), 1),
+        typing,
+        alone,
+        question,
+        error,
+    };
+}
+
+struct Painted {
+    KakiumeImage box, shadow;
+};
+
+static void paint(const KakiumeCandidateView& view, const KakiumeCandidateFonts& fonts, KakiumeTheme theme, Painted& out) {
+    const KakiumeCandidateColors colors = kakiume_candidate_colors(theme);
+    assert(kakiume_paint_candidates(view, fonts, colors, 4000, out.box));
+    assert(kakiume_paint_shadow(out.box.size, fonts.dpi, out.shadow));
+}
+
+static std::vector<DWORD> pixels(const KakiumeImage& image) {
+    return std::vector<DWORD>(image.pixels, image.pixels + static_cast<size_t>(image.size.cx) * image.size.cy);
+}
+
+static DWORD argb(COLORREF color) {
+    return 0xff000000u | GetRValue(color) << 16 | GetGValue(color) << 8 | GetBValue(color);
+}
+
+// Draws premultiplied `image` over the opaque `canvas`.
+static void over(std::vector<DWORD>& canvas, LONG width, const KakiumeImage& image, LONG left, LONG top) {
+    for (LONG y = 0; y < image.size.cy; ++y) {
+        for (LONG x = 0; x < image.size.cx; ++x) {
+            const DWORD source = image.at(x, y);
+            DWORD& under = canvas[static_cast<size_t>(top + y) * width + left + x];
+            const DWORD keep = 255 - (source >> 24);
+            DWORD out = 0xff000000u;
+            for (int shift : {0, 8, 16})
+                out |= (std::min)(DWORD{255}, ((source >> shift) & 0xff) + ((under >> shift) & 0xff) * keep / 255) << shift;
+            under = out;
         }
-        DeleteObject(font);
     }
-    DeleteDC(dc);
-    HDC screen = GetDC(nullptr); assert(screen);
-    for (UINT dpi : {96u,144u,192u}) {
-        HFONT font = kakiume_candidate_font(dpi); assert(font);
-        SIZE a{},b{},repeat{};
-        HBITMAP first = kakiume_candidate_bitmap(screen,font,L"> 幹事が\r\n  漢字が\r\n  監事が",dpi,a);
-        HBITMAP second = kakiume_candidate_bitmap(screen,font,L"> 漢字が\r\n  幹事が\r\n  感じが",dpi,b);
-        HBITMAP again = kakiume_candidate_bitmap(screen,font,L"> 漢字が\r\n  幹事が\r\n  感じが",dpi,repeat);
-        assert(first && second && again);
-        assert(b.cx == repeat.cx && b.cy == repeat.cy);
-        assert(pixels(screen,second,b) == pixels(screen,again,repeat));
-        assert(a.cx != b.cx || a.cy != b.cy || pixels(screen,first,a) != pixels(screen,second,b));
-        KakiumeCandidateFrame frame{L"漢字が",POINT{10,20},font,dpi,GetSysColor(COLOR_WINDOW),GetSysColor(COLOR_WINDOWTEXT)};
-        assert(frame.matches(L"漢字が",font,dpi,POINT{10,20}));
-        assert(!frame.matches(L"幹事が",font,dpi,POINT{10,20}));
-        assert(!frame.matches(L"漢字が",font,dpi+1,POINT{10,20}));
-        assert(!frame.matches(L"漢字が",font,dpi,POINT{10,21}));
-        DeleteObject(first); DeleteObject(second); DeleteObject(again); DeleteObject(font);
+}
+
+static void write_bmp(const std::wstring& path, const std::vector<DWORD>& canvas, LONG width, LONG height) {
+    BITMAPFILEHEADER file{};
+    BITMAPINFOHEADER info{};
+    file.bfType = 0x4d42;
+    file.bfOffBits = sizeof(file) + sizeof(info);
+    file.bfSize = file.bfOffBits + static_cast<DWORD>(canvas.size() * sizeof(DWORD));
+    info.biSize = sizeof(info);
+    info.biWidth = width;
+    info.biHeight = -height;
+    info.biPlanes = 1;
+    info.biBitCount = 32;
+    info.biCompression = BI_RGB;
+    FILE* out = nullptr;
+    assert(!_wfopen_s(&out, path.c_str(), L"wb") && out);
+    fwrite(&file, sizeof(file), 1, out);
+    fwrite(&info, sizeof(info), 1, out);
+    fwrite(canvas.data(), sizeof(DWORD), canvas.size(), out);
+    fclose(out);
+}
+
+// The scenes side by side, four in a row, on the sample's page.
+static void sheet(const std::wstring& path, const KakiumeCandidateFonts& fonts, KakiumeTheme theme) {
+    const std::vector<KakiumeCandidateView> views = scenes();
+    const LONG cell_width = MulDiv(340, static_cast<int>(fonts.dpi), 96), cell_height = MulDiv(390, static_cast<int>(fonts.dpi), 96);
+    const LONG columns = 4, width = cell_width * columns;
+    const LONG height = cell_height * static_cast<LONG>((views.size() + columns - 1) / columns);
+    std::vector<DWORD> canvas(static_cast<size_t>(width) * height, theme == KakiumeTheme::dark ? 0xff1e1e1eu : 0xffffffffu);
+    const RECT margins = kakiume_shadow_margins(fonts.dpi);
+    for (size_t i = 0; i < views.size(); ++i) {
+        Painted painted;
+        paint(views[i], fonts, theme, painted);
+        const LONG left = static_cast<LONG>(i % columns) * cell_width, top = static_cast<LONG>(i / columns) * cell_height;
+        assert(painted.shadow.size.cx <= cell_width && painted.shadow.size.cy <= cell_height);
+        over(canvas, width, painted.shadow, left, top);
+        over(canvas, width, painted.box, left + margins.left, top + margins.top);
     }
-    HFONT font = kakiume_candidate_font(96); assert(font);
-    SIZE oversized{};
-    assert(!kakiume_candidate_bitmap(screen,font,std::wstring(1000000,L'x').c_str(),96,oversized));
-    DeleteObject(font);
-    ReleaseDC(nullptr,screen);
-    // Test lifecycle only: the popup stays hidden and cannot take focus.
+    write_bmp(path, canvas, width, height);
+}
+
+int wmain(int argc, wchar_t** argv) {
+    for (UINT dpi : {96u, 144u, 192u}) {
+        KakiumeCandidateFonts fonts;
+        assert(kakiume_candidate_fonts(fonts, dpi));
+        const HFONT body = fonts.body;
+        assert(kakiume_candidate_fonts(fonts, dpi) && fonts.body == body); // Made once for a dpi.
+        auto px = [dpi](int length) { return MulDiv(length, static_cast<int>(dpi), 96); };
+        const int border = (std::max)(1, px(1));
+        const KakiumeCandidateColors colors = kakiume_candidate_colors(KakiumeTheme::light);
+        for (int count : {1, 3, 10}) {
+            std::vector<std::pair<std::wstring, std::wstring>> entries;
+            for (int i = 0; i < count; ++i) entries.push_back({L"橋を渡る & 漢字", L""});
+            const size_t selected = count > 1 ? 1 : 0;
+            Painted painted;
+            paint(list(L"はし", rows(entries), selected), fonts, KakiumeTheme::light, painted);
+            const KakiumeImage& box = painted.box;
+            assert(box.size.cy == 2 * border + px(28) + px(8) + count * px(28));
+            assert(box.size.cx >= px(190));
+            // Rounded corners, an opaque inside.
+            assert(box.at(0, 0) >> 24 == 0);
+            assert(box.at(box.size.cx / 2, box.size.cy / 2) >> 24 == 255);
+            // The selected row: its left line and soft fill; another row has neither.
+            const LONG row = border + px(28) + px(4) + static_cast<LONG>(selected) * px(28) + px(14);
+            assert(box.at(border + px(4) + 1, row) == argb(colors.accent));
+            assert(box.at(box.size.cx - border - px(6), row) == argb(colors.soft));
+            if (count > 1) assert(box.at(box.size.cx - border - px(6), row + px(28)) == argb(colors.back));
+            // The shadow lies around the window, not under it.
+            const RECT margins = kakiume_shadow_margins(dpi);
+            const KakiumeImage& shadow = painted.shadow;
+            assert(shadow.size.cx == box.size.cx + margins.left + margins.right);
+            assert(shadow.size.cy == box.size.cy + margins.top + margins.bottom);
+            assert(shadow.at(margins.left + box.size.cx / 2, margins.top + box.size.cy / 2) == 0);
+            assert(shadow.at(margins.left + box.size.cx / 2, margins.top + box.size.cy + px(2)) >> 24 > 16);
+            assert(shadow.at(0, 0) >> 24 == 0);
+        }
+        // What is shown decides the pixels, and nothing else does.
+        const std::vector<KakiumeCandidateView> views = scenes();
+        Painted first, again, other;
+        paint(views[0], fonts, KakiumeTheme::light, first);
+        paint(views[0], fonts, KakiumeTheme::light, again);
+        paint(views[1], fonts, KakiumeTheme::light, other);
+        assert(pixels(first.box) == pixels(again.box));
+        assert(pixels(first.box) != pixels(other.box));
+        // A mode's name alone is one frame around it.
+        Painted alone;
+        paint(views[4], fonts, KakiumeTheme::light, alone);
+        assert(alone.box.size.cy == 2 * border + px(28) && alone.box.size.cx < px(190));
+        assert(alone.box.at(alone.box.size.cx - border - px(4), alone.box.size.cy / 2) == argb(colors.back));
+        // A text wider than the screen is cut short.
+        KakiumeImage wide;
+        assert(kakiume_paint_candidates(list(L"よ", rows({{std::wstring(500, L'長'), L""}}), 0), fonts, colors, px(400), wide));
+        assert(wide.size.cx == px(400));
+        KakiumeImage oversized;
+        assert(!kakiume_paint_candidates(list(L"x", rows({{std::wstring(1000000, L'x'), L""}}), 0), fonts, colors, px(400), oversized));
+        KakiumeImage nothing;
+        assert(!kakiume_paint_candidates(KakiumeCandidateView{}, fonts, colors, px(400), nothing));
+        kakiume_destroy_candidate_fonts(fonts);
+    }
+    assert(kakiume_candidate_caption(scenes()[2]) == L"「\r\n  1 「\r\n> 2 ｢  半\r\n  3 『\r\n  4 ［  全\r\n  5 [  半\r\n  6 【");
+
+    // Test lifecycle only: the popups stay hidden and cannot take focus.
     HINSTANCE module = GetModuleHandleW(nullptr);
-    HWND window = kakiume_candidate_window(module); assert(window);
-    assert(!IsWindowVisible(window));
-    assert((GetWindowLongPtrW(window,GWL_EXSTYLE) & (WS_EX_LAYERED|WS_EX_NOACTIVATE)) == (WS_EX_LAYERED|WS_EX_NOACTIVATE));
-    HFONT face = kakiume_candidate_font(96); assert(face);
+    KakiumeCandidateWindow window;
+    assert(kakiume_candidate_window(window, module));
+    assert(!IsWindowVisible(window.list) && !IsWindowVisible(window.shadow));
+    assert(GetWindow(window.list, GW_OWNER) == window.shadow);
+    const LONG_PTR style = WS_EX_LAYERED | WS_EX_NOACTIVATE;
+    assert((GetWindowLongPtrW(window.list, GWL_EXSTYLE) & style) == style);
+    assert((GetWindowLongPtrW(window.shadow, GWL_EXSTYLE) & (style | WS_EX_TRANSPARENT)) == (style | WS_EX_TRANSPARENT));
+    KakiumeCandidateFonts fonts;
+    assert(kakiume_candidate_fonts(fonts, 96));
     KakiumeCandidateFrame frame;
-    assert(kakiume_present_candidates(window,face,96,POINT{-30000,-30000},L"> 幹事が\r\n  漢字が\r\n  監事が",frame,false));
-    assert(!IsWindowVisible(window));
-    assert(kakiume_present_candidates(window,face,96,POINT{-30000,-30000},L"> 漢字が\r\n  幹事が\r\n  感じが",frame,false));
-    assert(!IsWindowVisible(window));
-    assert(frame.text == L"> 漢字が\r\n  幹事が\r\n  感じが");
-    wchar_t caption[128]{};
-    GetWindowTextW(window,caption,128);
-    assert(frame.text == caption);
-    DeleteObject(face);
-    kakiume_destroy_candidate_window(window,module);
-    assert(!IsWindow(window));
+    const std::vector<KakiumeCandidateView> views = scenes();
+    for (const KakiumeCandidateView& view : {views[0], views[5]}) {
+        assert(kakiume_present_candidates_near(window, fonts, RECT{-30000, -30000, -29990, -29980}, view, frame, false));
+        assert(!IsWindowVisible(window.list) && !IsWindowVisible(window.shadow));
+        assert(frame.signature.rfind(kakiume_candidate_caption(view), 0) == 0);
+        wchar_t caption[512]{};
+        GetWindowTextW(window.list, caption, 512);
+        assert(kakiume_candidate_caption(view) == caption);
+    }
+    const HWND list_window = window.list, shadow_window = window.shadow;
+    kakiume_destroy_candidate_window(window, module);
+    assert(!IsWindow(list_window) && !IsWindow(shadow_window));
+
     // Placement: under the focused clause, above it near the bottom of the
     // work area, and pulled back inside at the right edge.
     RECT work{0, 0, 1000, 800};
-    SIZE list{200, 150};
-    POINT at = kakiume_candidate_position(RECT{300, 100, 340, 120}, list, work, 2);
+    SIZE size{200, 150};
+    POINT at = kakiume_candidate_position(RECT{300, 100, 340, 120}, size, work, 2);
     assert(at.x == 300 && at.y == 122);
-    at = kakiume_candidate_position(RECT{300, 700, 340, 720}, list, work, 2);
+    at = kakiume_candidate_position(RECT{300, 700, 340, 720}, size, work, 2);
     assert(at.x == 300 && at.y == 700 - 2 - 150);
-    at = kakiume_candidate_position(RECT{950, 100, 990, 120}, list, work, 2);
+    at = kakiume_candidate_position(RECT{950, 100, 990, 120}, size, work, 2);
     assert(at.x == 800 && at.y == 122);
-    at = kakiume_candidate_position(RECT{10, 60, 40, 780}, list, work, 2); // Fits neither side.
+    at = kakiume_candidate_position(RECT{10, 60, 40, 780}, size, work, 2); // Fits neither side.
     assert(at.x == 10 && at.y == 800 - 150);
-    std::puts("PASS: candidate DPI layout, placement, complete-frame rendering, unchanged-frame cache and hidden popup lifecycle");
+
+    if (argc > 1) {
+        // Which font this machine draws with.
+        KakiumeCandidateFonts drawn;
+        assert(kakiume_candidate_fonts(drawn, 144));
+        HDC dc = CreateCompatibleDC(nullptr);
+        HGDIOBJ old = SelectObject(dc, drawn.body);
+        wchar_t face[LF_FACESIZE]{};
+        GetTextFaceW(dc, LF_FACESIZE, face);
+        SelectObject(dc, old);
+        DeleteDC(dc);
+        char name[LF_FACESIZE * 3]{};
+        WideCharToMultiByte(CP_UTF8, 0, face, -1, name, sizeof(name), nullptr, nullptr);
+        std::printf("font: %s\n", name);
+        const std::wstring folder = argv[1];
+        sheet(folder + L"\\candidates-light.bmp", drawn, KakiumeTheme::light);
+        sheet(folder + L"\\candidates-dark.bmp", drawn, KakiumeTheme::dark);
+        kakiume_destroy_candidate_fonts(drawn);
+    }
+    kakiume_destroy_candidate_fonts(fonts);
+    std::puts("PASS: candidate window painting, shadow, placement and hidden popup lifecycle");
 }

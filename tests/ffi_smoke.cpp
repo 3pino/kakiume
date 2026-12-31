@@ -99,7 +99,16 @@ int main() {
     { Result r(key(c,KAKIUME_KEY_UP,'A')); assert(std::strcmp(r.p->preedit,"あ")==0); }
     { Result r(key(c,KAKIUME_KEY_DOWN,KAKIUME_KEY_ENTER)); assert(std::strcmp(r.p->commit,"あ")==0); }
     { Result r(key(c,KAKIUME_KEY_UP,KAKIUME_KEY_ENTER)); assert(!*r.p->commit); }
-    assert(drain(c).empty()); kakiume_context_destroy(c);
+    assert(drain(c).empty());
+
+    // The window's parts: the focused reading, the key of each candidate, and picking with it.
+    type(c,"ka");
+    { Result r(tap(c,' '));
+      assert(r.p->candidate_count>=2 && r.p->selected==0 && std::strcmp(r.p->reading,"か")==0);
+      assert(std::strcmp(r.p->keys[0],"1")==0 && std::strcmp(r.p->keys[1],"2")==0 && r.p->notes[0]); }
+    { Result r(tap(c,'2')); assert(r.p->selected==1 && !*r.p->commit); }
+    { Result r(tap(c,KAKIUME_KEY_ENTER)); assert(*r.p->commit && !r.p->candidate_count && !*r.p->reading && !r.p->keys); }
+    kakiume_context_destroy(c);
 
     std::ofstream(dir/"keys.tsv") << "input Space convert\ninput Enter commit\ninput Backspace delete_char\ninput F2 modifiers_pass\n"
         "conversion Space candidate_next\nconversion Enter commit\nconversion F6 hiragana\nconversion F7 katakana\nconversion Left segment_shorter\n";
