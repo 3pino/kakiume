@@ -2,7 +2,7 @@
 # 流れ（3pino Works 共通。3pino/works の docs/release.md）: 版の照合 → 下書きのリリースを作る → OS ごとにビルドして下書きへ載せる
 #   → latest.json を作って添付 → 下書きを外して「最新」にする。公開は最後の 1 回だけ（どれかのビルドが失敗したら、公開しない）。
 # 版を持つファイルは scripts/version-files.txt。揃えて、コミットしてからタグを打つ（手順は CONTRIBUTING.md）:
-#   npx --yes -p github:3pino/works#v0.29.4 release-version bump 0.2.0 && git commit -am "v0.2.0" && git tag -a v0.2.0 -m "..." && git push && git push origin v0.2.0
+#   npx --yes -p github:3pino/works#v0.29.5 release-version bump 0.2.0 && git commit -am "v0.2.0" && git tag -a v0.2.0 -m "..." && git push && git push origin v0.2.0
 # 変更の一覧（リリースノート）は、前のリリースからのコミット・PR から自動で作る。
 #
 # 配布物:
@@ -38,7 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: create
-        uses: 3pino/works/.github/actions/release-create@v0.29.4
+        uses: 3pino/works/.github/actions/release-create@v0.29.5
         with:
           app: kakiume
           body: |-
@@ -254,10 +254,16 @@ jobs:
             Write-Host "registered: $key -> $dll"
           }
           if (-not (Test-Path "$env:LOCALAPPDATA\kakiume\releases")) { throw 'releases がありません' }
-          # もう一度入れる（登録済みの上へ。更新と同じ）
+          # もう一度入れる（登録済みの上へ。更新と同じ）。開いているアプリが読み込んでいる版のフォルダには、ツールが残る
+          $old = (Get-ItemProperty $x64Key).'(default)'
+          $held = [System.Runtime.InteropServices.NativeLibrary]::Load($old)
           Start-Process -FilePath (Resolve-Path $setup) -ArgumentList '/S' -Wait
           $dll2 = (Get-ItemProperty $x64Key).'(default)'
           if (-not (Test-Path $dll2)) { throw "再インストール後に登録先がありません: $dll2" }
+          foreach ($f in 'kakiume-tool.exe', 'superseded') {
+            if (-not (Test-Path (Join-Path (Split-Path $old) $f))) { throw "読み込み中の版に $f がありません: $old" }
+          }
+          [System.Runtime.InteropServices.NativeLibrary]::Free($held)
           # 外す
           Start-Process -FilePath (Join-Path $dir 'uninstall.exe') -ArgumentList '/S' -Wait
           $deadline = (Get-Date).AddSeconds(120)
@@ -359,7 +365,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: 3pino/works/.github/actions/release-publish@v0.29.4
+      - uses: 3pino/works/.github/actions/release-publish@v0.29.5
         with:
           app: kakiume
           version: ${{ needs.create-release.outputs.version }}
