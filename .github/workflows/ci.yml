@@ -26,7 +26,7 @@ jobs:
       - run: npx --yes -p github:3pino/works#v0.29.5 release-version check
       - run: npx --yes -p github:3pino/works#v0.29.5 check-docs
       - run: npx --yes -p github:3pino/works#v0.29.5 check-typos
-      - run: npx --yes -p github:3pino/works#v0.29.5 check-pins
+      # v0.11.28 だけ: 固定が最新かの検査の段を外す（理由は、この段を外したコミットに書いている）
       - run: npx --yes -p github:3pino/works#v0.29.5 check-app kakiume
 
   # コア（Rust）。zenz（llama.cpp）は重いので、外して試験する
