@@ -26,6 +26,8 @@ class Onboarding {
   ime = $state<Ime | null>(null);
   /** 開いたときに Fcitx 5 が無効だった: その手順を出す */
   fcitxStep = $state(false);
+  /** 開いたときのキーボードが英語。途中で変えない（手順の数が変わらないように） */
+  englishKeyboard = $state(false);
   /** この画面で配列を選んだ */
   chosen = $state(false);
   adding = $state(false);
@@ -50,6 +52,7 @@ class Onboarding {
     this.info = info;
     this.ime = ime;
     this.fcitxStep = ime.fcitxDisabled;
+    this.englishKeyboard = info.englishKeyboard;
     this.chosen = false;
     this.addError = null;
     this.enableError = null;

@@ -19,32 +19,15 @@ pub async fn ime_state() -> Result<Ime, String> {
 }
 
 #[tauri::command]
-pub async fn ime_add(app: tauri::AppHandle) -> Result<Ime, String> {
-    #[cfg(windows)]
-    {
-        // The input method manager is used on the thread that shows the window
-        let (done, added) = std::sync::mpsc::channel();
-        app.run_on_main_thread(move || {
-            let _ = done.send(platform::add());
-        })
-        .map_err(|error| error.to_string())?;
-        tauri::async_runtime::spawn_blocking(move || {
-            added.recv().map_err(|error| error.to_string())??;
-            Ok(platform::state())
-        })
-        .await
-        .map_err(|error| error.to_string())?
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = app;
-        tauri::async_runtime::spawn_blocking(|| {
-            platform::add()?;
-            Ok(platform::state())
-        })
-        .await
-        .map_err(|error| error.to_string())?
-    }
+pub async fn ime_add() -> Result<Ime, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        // A thread of its own: switching the input method on Windows reaches every window, this tool's too, and the
+        // thread that shows the window must be free to answer.
+        std::thread::spawn(platform::add).join().map_err(|_| "Kakiume を追加できません".to_owned())??;
+        Ok(platform::state())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -210,13 +193,52 @@ mod platform {
         }
     }
 
+    /// The keyboard's layout for a fcitx5 that has never run for this user. Its first group takes a layout of its
+    /// own (`us` when it cannot tell), and fcitx5 sets KDE and GNOME to the group's layout: a Japanese keyboard
+    /// would turn into an American one.
+    fn layout_to_keep() -> Option<String> {
+        let config = std::env::var_os("XDG_CONFIG_HOME")
+            .map(std::path::PathBuf::from)
+            .or_else(|| Some(Path::new(&std::env::var_os("HOME")?).join(".config")))?;
+        if config.join("fcitx5/profile").exists() || is_running() {
+            return None;
+        }
+        layout()
+    }
+
+    /// The members with the keyboard of `layout` in place of that of `old`.
+    fn with_keyboard(members: &[(String, String)], old: &str, layout: &str) -> Vec<(String, String)> {
+        let before = format!("keyboard-{old}");
+        members
+            .iter()
+            .map(|(name, own)| match *name == before {
+                true => (format!("keyboard-{layout}"), own.clone()),
+                false => (name.clone(), own.clone()),
+            })
+            .collect()
+    }
+
+    fn keep_layout(layout: String) -> Result<(), String> {
+        wait_for_answer()?;
+        let group = group()?;
+        if group.layout == layout {
+            return Ok(());
+        }
+        let members = with_keyboard(&group.members, &group.layout, &layout);
+        set_group(&Group { layout, ..group }, &members)
+    }
+
     pub fn add() -> Result<(), String> {
         // On KDE only KWin's fcitx5 can type; elsewhere it starts on its own
         if !is_running() && !kde_wayland() {
+            let layout = layout_to_keep();
             Command::new("fcitx5")
                 .arg("-d")
                 .status()
                 .map_err(|_| "Fcitx 5 が起動していません".to_owned())?;
+            if let Some(layout) = layout {
+                keep_layout(layout).map_err(|_| "Fcitx 5 の設定を変更できません".to_owned())?;
+            }
         }
         wait_for_answer()?;
         if !known()? {
@@ -239,7 +261,12 @@ mod platform {
         if !Path::new(KWIN_ENTRY).is_file() {
             return Err("Fcitx 5 がインストールされていません".into());
         }
-        connect_through_kwin(KWIN_ENTRY).map_err(|failure| failure.japanese().to_owned())
+        let layout = layout_to_keep();
+        connect_through_kwin(KWIN_ENTRY).map_err(|failure| failure.japanese().to_owned())?;
+        match layout {
+            Some(layout) => keep_layout(layout).map_err(|_| "Fcitx 5 の設定を変更できません".to_owned()),
+            None => Ok(()),
+        }
     }
 
     pub fn open_settings() -> Result<(), String> {
@@ -249,22 +276,32 @@ mod platform {
             .map_err(|error| format!("fcitx5-configtool: {error}"))
     }
 
-    /// The first keyboard layout: what KDE is set to, else the system's.
+    /// The first keyboard layout as fcitx5 names it (`jp`, `us-colemak`): what KDE is set to, else the system's.
     fn layout() -> Option<String> {
         let kde = |key: &str| output("kreadconfig6", &["--file", "kxkbrc", "--group", "Layout", "--key", key]);
-        let layouts = kde("LayoutList")
-            .filter(|list| !list.is_empty() && kde("Use").as_deref() == Some("true"))
-            .or_else(|| {
-                let system = std::fs::read_to_string("/etc/default/keyboard").ok()?;
-                system_layouts(&system)
-            })
-            .or_else(|| group().ok().map(|group| group.layout))?;
-        layouts.split(',').next().map(str::to_owned).filter(|first| !first.is_empty())
+        if let Some(layouts) = kde("LayoutList").filter(|_| kde("Use").as_deref() == Some("true")) {
+            return first_layout(&layouts, &kde("VariantList").unwrap_or_default());
+        }
+        let system = std::fs::read_to_string("/etc/default/keyboard").unwrap_or_default();
+        first_layout(&system_value(&system, "XKBLAYOUT"), &system_value(&system, "XKBVARIANT"))
+            .or_else(|| first_layout(&group().ok()?.layout, ""))
     }
 
-    fn system_layouts(text: &str) -> Option<String> {
-        let value = text.lines().find_map(|line| line.trim().strip_prefix("XKBLAYOUT="))?;
-        Some(value.trim_matches('"').to_owned())
+    fn first_layout(layouts: &str, variants: &str) -> Option<String> {
+        let first = |list: &str| list.split(',').next().unwrap_or_default().trim().to_owned();
+        let (layout, variant) = (first(layouts), first(variants));
+        match (layout.is_empty(), variant.is_empty()) {
+            (true, _) => None,
+            (false, true) => Some(layout),
+            (false, false) => Some(format!("{layout}-{variant}")),
+        }
+    }
+
+    fn system_value(text: &str, name: &str) -> String {
+        text.lines()
+            .find_map(|line| line.trim().strip_prefix(name)?.strip_prefix('='))
+            .map(|value| value.trim_matches('"').to_owned())
+            .unwrap_or_default()
     }
 
     pub fn english_keyboard() -> bool {
@@ -306,9 +343,17 @@ mod platform {
         }
 
         #[test]
-        fn the_system_keyboard_layout_is_read() {
-            let text = "# KEYBOARD\nXKBMODEL=\"pc105\"\nXKBLAYOUT=\"jp,us\"\n";
-            assert_eq!(system_layouts(text).as_deref(), Some("jp,us"));
+        fn the_keyboard_keeps_its_layout() {
+            let text = "# KEYBOARD\nXKBMODEL=\"pc105\"\nXKBLAYOUT=\"jp,us\"\nXKBVARIANT=\"\"\n";
+            assert_eq!(system_value(text, "XKBLAYOUT"), "jp,us");
+            assert_eq!(first_layout("jp,us", "").as_deref(), Some("jp"));
+            assert_eq!(first_layout("us,jp", "colemak,").as_deref(), Some("us-colemak"));
+            assert_eq!(first_layout("", ""), None);
+            // What a new fcitx5 made on a Japanese keyboard when it could not tell
+            assert_eq!(
+                with_keyboard(&named(&["keyboard-us", "mozc"]), "us", "jp"),
+                named(&["keyboard-jp", "mozc"])
+            );
         }
     }
 }

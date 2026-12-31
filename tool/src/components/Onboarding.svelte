@@ -32,7 +32,7 @@
     { id: 'layout', title: '配列' },
     ...(onboarding.fcitxStep ? [{ id: 'fcitx', title: 'Fcitx 5', auto: true } satisfies Step] : []),
     { id: 'dictionary', title: '辞書', auto: true },
-    ...(first && info.englishKeyboard ? [{ id: 'toggle', title: '切り替えキー' } satisfies Step] : []),
+    ...(first && onboarding.englishKeyboard ? [{ id: 'toggle', title: '切り替えキー' } satisfies Step] : []),
     { id: 'try', title: '試し打ち' },
   ]);
 
@@ -96,7 +96,7 @@
     return keys ? keys.tokens.map((token) => showToken(token, names)).join(' + ') : chord;
   }
   const toggleText = $derived.by(() => {
-    if (!info.englishKeyboard) return '半角/全角';
+    if (!onboarding.englishKeyboard) return '半角/全角';
     // もう一度開いたときに、選んだキーが分からなければ出さない（Windows の Alt + ` はいつも使える）
     if (first || info.toggle || info.windows) return keyText(toggle);
     return null;
