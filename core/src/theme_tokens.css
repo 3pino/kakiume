@@ -1,0 +1,69 @@
+/* @3pino/design-system の tokens.css のうち、候補窓に使う色・角の丸み・フォントと、テーマが参照できる変数。
+   末尾は設定ツールの app.css の --hue。テーマはこの後に重ねる（theme.rs） */
+:root {
+  --hue: 248;
+  --chroma: 0.015;
+  --hue-accent: var(--hue);
+  --hue-mention: 75;
+  --hue-danger: 25;
+  --hue-success: 155;
+  --hue-warning: 85;
+
+  --bg: oklch(0.97 var(--chroma) var(--hue));
+  --surface: oklch(0.94 var(--chroma) var(--hue));
+  --surface-2: oklch(0.9 var(--chroma) var(--hue));
+  --border: oklch(0.84 var(--chroma) var(--hue));
+  --text-muted: oklch(0.48 var(--chroma) var(--hue));
+  --text: oklch(0.22 var(--chroma) var(--hue));
+
+  --accent: oklch(0.45 var(--chroma-accent) var(--hue-accent));
+  --mention: oklch(0.45 var(--chroma-mention) var(--hue-mention));
+  --danger: oklch(0.45 var(--chroma-danger) var(--hue-danger));
+  --success: oklch(0.45 var(--chroma-success) var(--hue-success));
+  --warning: oklch(0.45 var(--chroma-warning) var(--hue-warning));
+  --chroma-accent: 0.11;
+  --chroma-mention: 0.09;
+  --chroma-danger: 0.15;
+  --chroma-success: 0.1;
+  --chroma-warning: 0.09;
+
+  --on-accent: var(--bg);
+  --accent-soft: color-mix(in oklch, var(--accent) 14%, transparent);
+  --mention-soft: color-mix(in oklch, var(--mention) 16%, transparent);
+  --danger-soft: color-mix(in oklch, var(--danger) 14%, transparent);
+  --hover: color-mix(in oklch, var(--surface-2) 60%, transparent);
+
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius: 10px;
+  --radius-lg: 14px;
+
+  --font: 'Noto Sans JP', system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN',
+    'Yu Gothic UI', Meiryo, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --bg: oklch(0.17 var(--chroma) var(--hue));
+    --surface: oklch(0.21 var(--chroma) var(--hue));
+    --surface-2: oklch(0.26 var(--chroma) var(--hue));
+    --border: oklch(0.32 var(--chroma) var(--hue));
+    --text-muted: oklch(0.7 var(--chroma) var(--hue));
+    --text: oklch(0.93 var(--chroma) var(--hue));
+
+    --accent: oklch(0.74 var(--chroma-accent) var(--hue-accent));
+    --mention: oklch(0.74 var(--chroma-mention) var(--hue-mention));
+    --danger: oklch(0.74 var(--chroma-danger) var(--hue-danger));
+    --success: oklch(0.74 var(--chroma-success) var(--hue-success));
+    --warning: oklch(0.74 var(--chroma-warning) var(--hue-warning));
+    --chroma-accent: 0.13;
+    --chroma-mention: 0.12;
+    --chroma-danger: 0.15;
+    --chroma-success: 0.12;
+    --chroma-warning: 0.13;
+  }
+}
+
+:root {
+  --hue: 8;
+}

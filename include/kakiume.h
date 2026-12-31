@@ -190,6 +190,22 @@ const char *kakiume_notice_question(const KakiumeContext *context);
  * candidates; a kakiume_notice question takes its place. The pointer is valid
  * until the next call on this context; do not free it. */
 const char *kakiume_mode_label(const KakiumeContext *context);
+/* The shared theme (~/.3pino-works/shared) for the candidate window: only what it changes of
+ * the designed one. A colour is KAKIUME_SHARED_COLOR | 0xRRGGBB, or 0: as designed. */
+#define KAKIUME_SHARED_COLOR 0x01000000u
+typedef struct KakiumeSharedColors {
+    uint32_t back, band, border, text, muted, accent, soft, danger, key;
+} KakiumeSharedColors;
+typedef struct KakiumeSharedTheme {
+    KakiumeSharedColors light, dark;
+    int32_t radius;       /* the window's corners in pixels; -1: as designed */
+    int32_t radius_small; /* those of rows and keys; -1: as designed */
+    const char *font;     /* UTF-8 family names, comma-separated, unquoted; "": as designed */
+} KakiumeSharedTheme;
+/* Read when the context is made and when an input starts; only contexts of
+ * kakiume_context_create have one. The pointer is valid until the next call on this context;
+ * NULL for a NULL context. */
+const KakiumeSharedTheme *kakiume_shared_theme(const KakiumeContext *context);
 /* 1 while kakiume_mode_label says why a mode could not be entered, not a mode's name. */
 uint8_t kakiume_mode_failed(const KakiumeContext *context);
 /* The mode that stays on until it is left ("" for none, a one-commit mode or a

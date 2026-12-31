@@ -97,8 +97,15 @@ struct ResultDeleter {
 using ResultPtr = std::unique_ptr<KakiumeResult, ResultDeleter>;
 
 // What Kakiume's own window shows as a mode's name, or why a mode could not be entered.
-kakiume::CandidateView label_view(const KakiumeContext* core) {
+// The window as the shared theme has it.
+kakiume::CandidateView themed_view(const KakiumeContext* core) {
     kakiume::CandidateView view;
+    if (core) view.style = kakiume::candidate_style(kakiume_shared_theme(core));
+    return view;
+}
+
+kakiume::CandidateView label_view(const KakiumeContext* core) {
+    kakiume::CandidateView view = themed_view(core);
     const char* label = core ? kakiume_mode_label(core) : nullptr;
     if (!label || !*label) return view;
     view.failed = kakiume_mode_failed(core) != 0;
@@ -113,13 +120,13 @@ kakiume::CandidateView label_view(const KakiumeContext* core) {
 kakiume::CandidateView candidate_view(const KakiumeContext* core, const KakiumeResult* result) {
     if (!core) return {};
     if (const char* question = kakiume_notice_question(core); question && *question) {
-        kakiume::CandidateView view;
+        kakiume::CandidateView view = themed_view(core);
         view.message = question;
         view.question = true;
         return view;
     }
     if (!result || !result->candidate_count) return label_view(core);
-    kakiume::CandidateView view;
+    kakiume::CandidateView view = themed_view(core);
     const char* label = kakiume_mode_label(core);
     const bool labelled = label && *label;
     view.failed = labelled && kakiume_mode_failed(core) != 0;

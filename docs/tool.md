@@ -35,7 +35,16 @@ Pinohub の `3pino-works dev kakiume` で、起動中のツールの画面の撮
 ## 明暗・テーマ・アイコン
 
 - 明暗は「設定」ページで 自動（システムに合わせる）・ライト・ダーク から選択する（Disnans と同じ）。選んだ明暗はツールの WebView に保存され、単語登録のウィンドウにも効く。
-- テーマは全アプリ共通の CSS ファイル（[テーマの作り方](https://github.com/3pino/works/blob/main/docs/themes.md)）。変換候補の窓には反映しない。
+- テーマは全アプリ共通の CSS ファイル（[テーマの作り方](https://github.com/3pino/works/blob/main/docs/themes.md)）。[候補窓](#候補窓のテーマ)にも書体・色・角の丸みが反映される。
+
+### 候補窓のテーマ
+
+Kakiume で使うテーマ（このアプリの選択、なければ全アプリの選択）を、候補窓（Windows と、Linux の Kakiume が描く窓）にも反映する。ツールを起動していなくても、次に入力を始めるときから変わる。
+
+- 反映するのは `--font`、`--bg`・`--surface`・`--surface-2`・`--border`・`--text`・`--text-muted`・`--accent`・`--accent-soft`・`--danger`、`--radius`・`--radius-sm`（`--hue` などから計算される色を含む）。テーマが変えない値は、テーマなしの見た目のまま。
+- 読むのは `:root` / `html`（`[data-app]`・`[data-theme]`・`:not()`）の変数と `@media (prefers-color-scheme: …)`。値は `var()`・`calc()`・`light-dark()`・`color-mix()` と、16進・`rgb()`・`hsl()`・`oklab()`・`oklch()`・基本の色名を計算する。計算できない値は、その値だけテーマなしと同じ。
+- 明暗は OS の設定に合わせる（ツールの「明暗」の選択は使わない）。
+- 書体はインストールされているフォントだけを使う（`@font-face` は読まない）。影はテーマで変わらない。
 - Linux で導入後にアイコンが変わらないときは、ツールを再起動する。アイコンの作成方法は [開発用の手順](../development/build.md#ツール)。
 
 ## 設定ページと版
