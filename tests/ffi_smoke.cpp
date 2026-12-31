@@ -103,10 +103,11 @@ int main() {
 
     // The window's parts: the focused reading, the key of each candidate, and picking with it.
     type(c,"ka");
+    // Without a dictionary the clause has its reading alone.
     { Result r(tap(c,' '));
-      assert(r.p->candidate_count>=2 && r.p->selected==0 && std::strcmp(r.p->reading,"か")==0);
-      assert(std::strcmp(r.p->keys[0],"1")==0 && std::strcmp(r.p->keys[1],"2")==0 && r.p->notes[0]); }
-    { Result r(tap(c,'2')); assert(r.p->selected==1 && !*r.p->commit); }
+      assert(r.p->candidate_count==1 && std::strcmp(r.p->reading,"か")==0);
+      assert(std::strcmp(r.p->keys[0],"1")==0 && !*r.p->notes[0]); }
+    { Result r(tap(c,'1')); assert(r.p->selected==0 && r.p->candidate_count==1 && !*r.p->commit); }
     { Result r(tap(c,KAKIUME_KEY_ENTER)); assert(*r.p->commit && !r.p->candidate_count && !*r.p->reading && !r.p->keys); }
     kakiume_context_destroy(c);
 
