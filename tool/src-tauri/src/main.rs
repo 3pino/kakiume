@@ -190,6 +190,7 @@ fn main() {
             bindings::bindings_commands,
             bindings::bindings_load,
             bindings::bindings_default,
+            bindings::bindings_standard,
             bindings::bindings_check,
             bindings::bindings_save,
             bindings::bindings_stamp,

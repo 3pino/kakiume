@@ -140,8 +140,8 @@ mod tests {
     // か, converted, with these assignments besides the basic ones.
     fn converting(assignments: &str) -> (KakiumeContext, Output) {
         let mut settings = config::test_settings().unwrap();
-        (settings.bindings, settings.binding_sequences) =
-            crate::bindings_tsv::parse(&format!("{BASE}{assignments}"), "test bindings").unwrap();
+        let table = crate::bindings_tsv::load(&format!("{BASE}{assignments}"), "test bindings").unwrap();
+        (settings.bindings, settings.binding_sequences) = (table.bindings, table.sequences);
         let mut c = KakiumeContext::with_settings(Arc::new(settings));
         tap(&mut c, b'K');
         tap(&mut c, b'A');
@@ -160,7 +160,8 @@ mod tests {
         );
         assert_eq!(out.reading, "か");
         assert_eq!(out.notes.len(), out.candidates.len());
-        assert_eq!(out.keys[..3], ["A", "S", ""]);
+        // The third place keeps its standard key.
+        assert_eq!(out.keys[..3], ["A", "S", "3"]);
         assert_eq!(out.keys[9], "0");
         let out = tap(&mut c, b'S');
         assert_eq!((out.selected, out.commit.as_str()), (1, ""));
@@ -173,8 +174,9 @@ mod tests {
     }
 
     #[test]
-    fn without_an_assignment_no_key_is_shown_and_digits_are_typed() {
-        let (mut c, out) = converting("");
+    fn places_with_no_key_show_none_and_digits_are_typed() {
+        let none: String = (1..=10).map(|n| format!("#+ conversion - candidate_{n}\n")).collect();
+        let (mut c, out) = converting(&none);
         assert!(out.keys.iter().all(String::is_empty));
         let out = tap(&mut c, b'2');
         assert!(format!("{}{}", out.commit, out.preedit).ends_with('2'));

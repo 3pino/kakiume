@@ -32,6 +32,7 @@
 #include <fcitx/userinterfacemanager.h>
 #include <notifications_public.h>
 
+#include "candidate_window.h"
 #include "key_mapping.h"
 #include "preedit_text.h"
 
@@ -95,6 +96,46 @@ struct ResultDeleter {
 };
 using ResultPtr = std::unique_ptr<KakiumeResult, ResultDeleter>;
 
+// What Kakiume's own window shows as a mode's name, or why a mode could not be entered.
+kakiume::CandidateView label_view(const KakiumeContext* core) {
+    kakiume::CandidateView view;
+    const char* label = core ? kakiume_mode_label(core) : nullptr;
+    if (!label || !*label) return view;
+    view.failed = kakiume_mode_failed(core) != 0;
+    view.mode = !view.failed;
+    (view.failed ? view.message : view.title) = label;
+    return view;
+}
+
+// What it shows for the core's state: a question, else the page of candidates of the selection under
+// the focused reading or the mode's name, else the mode's name. `result` is the output the state comes
+// with while something is typed, else null.
+kakiume::CandidateView candidate_view(const KakiumeContext* core, const KakiumeResult* result) {
+    if (!core) return {};
+    if (const char* question = kakiume_notice_question(core); question && *question) {
+        kakiume::CandidateView view;
+        view.message = question;
+        view.question = true;
+        return view;
+    }
+    if (!result || !result->candidate_count) return label_view(core);
+    kakiume::CandidateView view;
+    const char* label = kakiume_mode_label(core);
+    const bool labelled = label && *label;
+    view.failed = labelled && kakiume_mode_failed(core) != 0;
+    view.mode = labelled && !view.failed;
+    view.title = labelled ? label : result->reading;
+    constexpr uintptr_t page = kPageSize;
+    const uintptr_t total = result->candidate_count;
+    const uintptr_t selected = result->selected < total ? result->selected : 0;
+    const uintptr_t first = selected / page * page;
+    if (total > page) view.count = std::to_string(selected + 1) + "/" + std::to_string(total);
+    for (uintptr_t i = first; i < std::min<uintptr_t>(total, first + page); ++i)
+        view.rows.push_back({result->keys[i], result->candidates[i], result->notes[i]});
+    view.selected = selected - first;
+    return view;
+}
+
 // Selection is driven by the core (Space / arrow keys); the candidate window is display only.
 class Candidate : public fcitx::CandidateWord {
 public:
@@ -130,7 +171,8 @@ class KakiumeEngine : public fcitx::InputMethodEngineV2 {
 public:
     explicit KakiumeEngine(fcitx::Instance* instance)
         : instance_(instance),
-          factory_([](fcitx::InputContext&) { return new KakiumeState(); }) {
+          factory_([](fcitx::InputContext&) { return new KakiumeState(); }),
+          window_(instance) {
         instance_->inputContextManager().registerProperty("kakiumeState", &factory_);
         // One status area item: the mode logo (あ/A); clicking it switches the mode. The panel (kimpanel) has
         // one click per item and opens the menu of an item that has one, so the editor pages are not here:
@@ -155,6 +197,11 @@ public:
     }
     ~KakiumeEngine() override {
         timer_.reset();
+        // The panels' callbacks are this addon's code.
+        instance_->inputContextManager().foreach([](fcitx::InputContext* ic) {
+            ic->inputPanel().setCustomInputPanelCallback(nullptr);
+            return true;
+        });
         if (keepalive_) kakiume_context_destroy(keepalive_); // Last context joins the worker.
     }
 
@@ -301,11 +348,20 @@ private:
         return state->core != nullptr;
     }
 
+    // Shows the panel in Kakiume's own window where there is one; fcitx5's window shows the panel elsewhere.
+    // Set each time the panel is filled: InputPanel::reset() drops it.
+    void use_own_window(fcitx::InputContext* ic, kakiume::CandidateView view) {
+        if (!window_.usable(ic)) return;
+        ic->inputPanel().setCustomInputPanelCallback(
+            [this, view = std::move(view)](fcitx::InputContext* shown) { window_.show(shown, view); });
+    }
+
     // Puts the name of the dictionary mode above the candidates; false when there is none.
-    static bool set_label(fcitx::InputContext* ic, KakiumeState* state) {
+    bool set_label(fcitx::InputContext* ic, KakiumeState* state) {
         const char* label = state->core ? kakiume_mode_label(state->core) : nullptr;
         if (!label || !*label) return false;
         ic->inputPanel().setAuxUp(fcitx::Text(label));
+        use_own_window(ic, label_view(state->core));
         return true;
     }
 
@@ -387,8 +443,10 @@ private:
         // Leave the client's text input alone when there was and is no composition;
         // empty preedit updates on idle keys can make Wayland/IM clients reset.
         if (was_composing || composing) ic->updatePreedit();
-        if (was_composing || composing || was_noticing || noticing || was_labelled || state->has_label)
+        if (was_composing || composing || was_noticing || noticing || was_labelled || state->has_label) {
+            use_own_window(ic, candidate_view(state->core, composing ? &result : nullptr));
             ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
+        }
     }
 
     // Core-requested replays (held modifiers, passthrough shortcuts) go back to the
@@ -451,6 +509,7 @@ private:
 
     fcitx::Instance* instance_;
     fcitx::LambdaInputContextPropertyFactory<KakiumeState> factory_;
+    kakiume::CandidateWindow window_;
     fcitx::SimpleAction mode_action_;
     KakiumeContext* keepalive_ = nullptr;
     uint64_t settings_generation_ = 0; // Of the settings the idle cores were last brought to.

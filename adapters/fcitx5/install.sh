@@ -39,6 +39,10 @@ Library=$prefix/lib/fcitx5/kakiume
 Type=SharedLibrary
 OnDemand=True
 Configurable=False
+
+[Addon/OptionalDependencies]
+0=dbus
+1=wayland
 CONF
 sed "s#@TOOL@#$prefix/bin/kakiume-tool#" "$here/kakiume-tool.desktop.in" > "$prefix/share/applications/kakiume-tool.desktop"
 command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -f -t "$prefix/share/icons/hicolor" >/dev/null 2>&1 || true

@@ -113,9 +113,10 @@ export type SymbolTable = { name: string; current: boolean };
 export type SymbolsFile = { path: string; stamp: string; lines: SymbolLineText[] };
 
 export type BindingContext = 'input' | 'conversion' | 'imeoff';
-/** bindings.tsv の 1 行。`binding` の行が割り当て（context・キー・コマンド）。`edited` の行は、この項目から書き直す */
+/** bindings.tsv の 1 行。`binding` の行が割り当て（context・キー・コマンド）。`edited` の行は、この項目から書き直す。
+ * `standard` はファイルにない標準の番号キーで、書き出さない */
 export type BindingLineText = {
-  kind: 'blank' | 'comment' | 'binding';
+  kind: 'blank' | 'comment' | 'binding' | 'standard';
   text: string;
   context: BindingContext | '';
   keys: string;
@@ -248,6 +249,8 @@ export const api = {
   bindingsLoad: () => invoke<BindingsFile | null>('bindings_load'),
   /** 標準の割り当て（ファイルを使わないとき、見せるもの） */
   bindingsDefault: () => invoke<BindingLineText[]>('bindings_default'),
+  /** ファイルに書かなくても効く番号キー（`standard` の行） */
+  bindingsStandard: () => invoke<BindingLineText[]>('bindings_standard'),
   /** コマンドの名前（ドキュメントの順） */
   bindingsCommands: () => invoke<{ name: string }[]>('bindings_commands'),
   /** 保存できない理由（できるなら null） */

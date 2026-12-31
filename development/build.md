@@ -25,7 +25,8 @@ Ubuntu 26.04 での例。ツールを先に作る。ツールが無い場合、C
 
 ```sh
 sudo apt install build-essential cmake libclang-dev clang \
-  libfcitx5core-dev libfcitx5utils-dev libfcitx5config-dev fcitx5-modules-dev extra-cmake-modules
+  libfcitx5core-dev libfcitx5utils-dev libfcitx5config-dev fcitx5-modules-dev extra-cmake-modules \
+  libcairo2-dev libpango1.0-dev libwayland-dev wayland-protocols plasma-wayland-protocols
 sudo apt install nodejs npm libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
 cargo build --release --manifest-path core/Cargo.toml
 (cd tool && npm ci && npm run build)
@@ -38,7 +39,7 @@ cmake --install build/fcitx5 --prefix ~/.local
 
 `--prefix ~/.local` はユーザーごとの導入。アドオン設定の `Library=` には絶対パスが入り、`FCITX_ADDON_DIRS` は不要。全体へ入れる場合は `sudo cmake --install build/fcitx5 --prefix /usr`。導入後の再起動と有効化は [fcitx5 の利用手順](../docs/fcitx5.md#インストール)。
 
-`ctest` は常駐中の fcitx5 に触れず、キーマッピングと `testfrontend` を使ったキー配送・プリエディット・候補・確定・再送・フォーカス喪失を検証する。`KAKIUME_TEST_REAL=1 ctest --test-dir build/fcitx5 --output-on-failure` で `~/.3pino-works/kakiume` の辞書とモデルを使える。これは実アプリでの GUI 検証とは別。
+`ctest` は常駐中の fcitx5 に触れず、候補窓の描画（`build/fcitx5/candidates-light.png`・`candidates-dark.png` に描いた窓を書く）、キーマッピングと `testfrontend` を使ったキー配送・プリエディット・候補・確定・再送・フォーカス喪失を検証する。`KAKIUME_TEST_REAL=1 ctest --test-dir build/fcitx5 --output-on-failure` で `~/.3pino-works/kakiume` の辞書とモデルを使える。これは実アプリでの GUI 検証とは別。
 
 ## Windows
 

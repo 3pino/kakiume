@@ -5,7 +5,7 @@
 #   cargo build --release --manifest-path tool/src-tauri/Cargo.toml --features custom-protocol
 # then: cmake -S adapters/fcitx5 -B build/fcitx5 && cmake --build build/fcitx5
 cmake_minimum_required(VERSION 3.16)
-project(kakiume_fcitx5 CXX)
+project(kakiume_fcitx5 C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,17 +16,39 @@ endif()
 
 find_package(Fcitx5Core REQUIRED)
 find_package(Fcitx5Utils REQUIRED)
-find_package(Fcitx5Module REQUIRED COMPONENTS Notifications)
+find_package(Fcitx5Module REQUIRED COMPONENTS DBus Notifications Wayland)
+# Kakiume's own candidate window (candidate_window.h).
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(CANDIDATE_WINDOW REQUIRED IMPORTED_TARGET pangocairo wayland-client)
+pkg_get_variable(WAYLAND_PROTOCOLS wayland-protocols pkgdatadir)
+pkg_get_variable(WAYLAND_SCANNER wayland-scanner wayland_scanner)
+find_package(PlasmaWaylandProtocols REQUIRED)
+set(protocol_sources)
+foreach(xml
+    "${WAYLAND_PROTOCOLS}/unstable/input-method/input-method-unstable-v1.xml"
+    "${WAYLAND_PROTOCOLS}/stable/viewporter/viewporter.xml"
+    "${WAYLAND_PROTOCOLS}/staging/fractional-scale/fractional-scale-v1.xml"
+    "${PLASMA_WAYLAND_PROTOCOLS_DIR}/shadow.xml")
+  get_filename_component(protocol "${xml}" NAME_WE)
+  set(header "${CMAKE_CURRENT_BINARY_DIR}/${protocol}-client-protocol.h")
+  set(code "${CMAKE_CURRENT_BINARY_DIR}/${protocol}-protocol.c")
+  add_custom_command(OUTPUT "${header}" "${code}"
+    COMMAND "${WAYLAND_SCANNER}" client-header "${xml}" "${header}"
+    COMMAND "${WAYLAND_SCANNER}" private-code "${xml}" "${code}"
+    DEPENDS "${xml}" VERBATIM)
+  list(APPEND protocol_sources "${header}" "${code}")
+endforeach()
 
 get_filename_component(KAKIUME_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(KAKIUME_CORE_DIR "${KAKIUME_ROOT}/core/target/release" CACHE PATH "Directory containing libkakiume_core.so")
 find_library(KAKIUME_CORE kakiume_core PATHS "${KAKIUME_CORE_DIR}" NO_DEFAULT_PATH REQUIRED)
 
 # Module name is "kakiume" -> kakiume.so, matching Library=kakiume in kakiume.conf.
-add_library(kakiume MODULE kakiume_engine.cpp)
+add_library(kakiume MODULE kakiume_engine.cpp ${protocol_sources})
 set_target_properties(kakiume PROPERTIES PREFIX "" BUILD_RPATH "${KAKIUME_CORE_DIR}" INSTALL_RPATH "\$ORIGIN")
-target_include_directories(kakiume PRIVATE "${KAKIUME_ROOT}/include")
-target_link_libraries(kakiume PRIVATE Fcitx5::Core Fcitx5::Utils Fcitx5::Module::Notifications "${KAKIUME_CORE}")
+target_include_directories(kakiume PRIVATE "${KAKIUME_ROOT}/include" "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(kakiume PRIVATE Fcitx5::Core Fcitx5::Utils Fcitx5::Module::DBus Fcitx5::Module::Notifications
+  Fcitx5::Module::Wayland PkgConfig::CANDIDATE_WINDOW "${KAKIUME_CORE}")
 include(GNUInstallDirs)
 set(KAKIUME_TOOL "${KAKIUME_ROOT}/tool/src-tauri/target/release/kakiume-tool" CACHE FILEPATH "kakiume-tool executable to install")
 # The status area menu starts the installed tool by absolute path (fcitx5 may not see ~/.local/bin):
@@ -39,6 +61,12 @@ add_executable(fcitx5_key_mapping_test "${KAKIUME_ROOT}/tests/fcitx5_key_mapping
 target_include_directories(fcitx5_key_mapping_test PRIVATE "${KAKIUME_ROOT}/include" "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(fcitx5_key_mapping_test PRIVATE Fcitx5::Core Fcitx5::Utils)
 add_test(NAME fcitx5_key_mapping COMMAND fcitx5_key_mapping_test)
+
+# The window's painting; it writes what the window looks like into the build folder.
+add_executable(fcitx5_candidate_paint_test "${KAKIUME_ROOT}/tests/fcitx5_candidate_paint.cpp")
+target_include_directories(fcitx5_candidate_paint_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(fcitx5_candidate_paint_test PRIVATE PkgConfig::CANDIDATE_WINDOW)
+add_test(NAME fcitx5_candidate_paint COMMAND fcitx5_candidate_paint_test "${CMAKE_CURRENT_BINARY_DIR}")
 
 add_executable(fcitx5_headless_test "${KAKIUME_ROOT}/tests/fcitx5_headless.cpp")
 target_include_directories(fcitx5_headless_test PRIVATE "${KAKIUME_ROOT}/include" /usr/include/Fcitx5/Module)
@@ -95,5 +123,6 @@ install(FILES kakiume-im.conf DESTINATION share/fcitx5/inputmethod RENAME kakium
 install(CODE "
   file(MAKE_DIRECTORY \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/share/fcitx5/addon\")
   file(WRITE \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/share/fcitx5/addon/kakiume.conf\"
-    \"[Addon]\\nName=Kakiume\\nCategory=InputMethod\\nLibrary=\${CMAKE_INSTALL_PREFIX}/lib/fcitx5/kakiume\\nType=SharedLibrary\\nOnDemand=True\\nConfigurable=False\\n\")
+    \"[Addon]\\nName=Kakiume\\nCategory=InputMethod\\nLibrary=\${CMAKE_INSTALL_PREFIX}/lib/fcitx5/kakiume\\nType=SharedLibrary\\nOnDemand=True\\nConfigurable=False\\n\"
+    \"[Addon/OptionalDependencies]\\n0=dbus\\n1=wayland\\n\")
 ")
