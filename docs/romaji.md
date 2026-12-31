@@ -1,6 +1,6 @@
 # 文字変換表（romaji.tsv）・記号（symbols.tsv）
 
-最終更新: v0.11.24-beta.2
+最終更新: v0.11.26-beta.1
 
 `settings.jsonc` の `romaji` に、文字変換表のファイル `romaji.tsv` を指定する。`~/.3pino-works/kakiume/user/` に表を何枚か置いておき、[Kakiume ツール](tool.md#ローマ字表)のローマ字表のページで使う表を選べる（ローマ字の表、かな配列の表、…）。書いた規則だけを使う（表全体を置き換える）。通常の日本語配列には、全規則を含む [`examples/romaji.tsv`](../examples/romaji.tsv) をコピーして編集する。入力の末尾でだけ使う規則は、表の [`[[final]]`](#末尾の規則final) の下に書く。記号・括弧の変換候補は別ファイル `symbols.tsv`（[symbols.md](symbols.md)）。設定ファイル全体の構成は [configuration.md](configuration.md)、キー名は [key-names.md](key-names.md)、キー制御（`insert` など）は [keyevent.md](keyevent.md)。
 
@@ -132,7 +132,7 @@ kya	きゃ
 
 `l+a` は順不同、`l>a` は押下順を指定した組み合わせ（`+` と `>` のあいだの1文字の英小文字・数字は、そのキー）。`Shift>Left`、`Ctrl+Alt>V` のように、Shift・Ctrl・Alt・Win にも同じ書き方を使う。[キー名](key-names.md)を参照。
 
-文字変換は、その位置から適用できる最長の規則を選ぶ。`Comma` と `CommaA` の両方を定義すると、`,a` には `CommaA` を適用する。`A+B` と `B+A` 等、正規化後の重複は設定エラー。
+規則は、キー列を打ち終えた時点で決まります。`TH` と `THI` の両方があると、`thi` は `TH` の出力と `I` になり、`THI` は使われません。[ツール](tool.md#ローマ字表)は、使われない規則の行に警告を出します。`A+B` と `B+A` のような、正規化すると同じになるキー列は設定エラーです。
 
 ## 末尾の規則（`[[final]]`）
 

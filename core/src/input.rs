@@ -225,11 +225,11 @@ pub(crate) fn render_with_pending(
     let mut tail = Vec::new();
     let mut pending = raw.to_vec();
     while !pending.is_empty() {
-        // Use the longest applicable rule. A carry rule emits text, then
-        // puts its remainder back in front of the unread input (kk + a -> っ + ka).
+        // A rule is decided as soon as its keys are typed, so the shortest one is used: with
+        // `TH` and `THI`, `thi` is `TH` and then `i`. A carry rule emits text, then puts its
+        // remainder back in front of the unread input (kk + a -> っ + ka).
         let find_rule = || {
             (1..=pending.len().min(settings.max_key_len))
-                .rev()
                 .find_map(|len| {
                     let key = &pending[..len];
                     let rule = settings.romaji.get(key)?;

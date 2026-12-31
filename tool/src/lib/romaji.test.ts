@@ -43,7 +43,7 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('./api', () => ({ api, errorText: (e: unknown) => String(e) }));
 
-import { romaji, titleOf } from './romaji.svelte';
+import { romaji, titleOf, unusedOf } from './romaji.svelte';
 
 describe('ローマ字表の編集', () => {
   beforeEach(async () => {
@@ -60,6 +60,28 @@ describe('ローマ字表の編集', () => {
     api.romajiSelect.mockResolvedValue(undefined);
     romaji.filter = '';
     await romaji.load();
+  });
+
+  it('打っても使われないキー列を、行ごとに先に決まる規則でまとめる。末尾の規則は他の規則を止めない', () => {
+    const lines = [
+      rules('TH,TW ちょう,とい', ['TH', 'TW'], ['ちょう', 'とい']),
+      rules('THI,THU,TWU,NA', ['THI', 'THU', 'TWU', 'NA'], ['てぃ', 'てゅ', 'とぅ', 'な']),
+      { kind: 'section' as const, text: '[[final]]', ...none },
+      rules('N ん', ['N'], ['ん']),
+      rules('THN の', ['THN'], ['の']),
+    ].map((l, key) => ({ ...l, key, confirmed: [], readings: [] }));
+    expect(unusedOf(lines)).toEqual(
+      new Map([
+        [
+          1,
+          [
+            { by: 'TH', keys: ['THI', 'THU'] },
+            { by: 'TW', keys: ['TWU'] },
+          ],
+        ],
+        [4, [{ by: 'TH', keys: ['THN'] }]],
+      ]),
+    );
   });
 
   it('shiftMode は、見出しの下の設定の行。無ければ見出しごと足す。消せる', () => {

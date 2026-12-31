@@ -2354,6 +2354,14 @@ pub(crate) fn apply_romaji(result: &mut Settings, root: &Table, name: &str) -> R
         _ => return Err(format!("{name}: shiftMode must be a string")),
     };
     apply_final(result, root, name)?;
+    // A key string that starts with the keys of a rule is never used: that rule is decided first
+    // (`input::render_with_pending` does the same for the other rules).
+    let rules = &result.romaji;
+    result.romaji_sequences.retain(|keys, _| {
+        !(1..keys.len()).any(|len| {
+            rules.get(&keys[..len]).is_some_and(|rule| !matches!(rule, RomajiRule::Final(_)))
+        })
+    });
     result.symbols = parse_symbols(root, name)?;
     result.autocursor = parse_autocursor(root, name)?;
     result.symbol_pairs = parse_pairs(root, name)?;
