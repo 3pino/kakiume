@@ -39,7 +39,10 @@
     "linux": {
       "deb": {
         "depends": [
-          "fcitx5"
+          "fcitx5",
+          "libcairo2",
+          "libpangocairo-1.0-0",
+          "libwayland-client0"
         ],
         "desktopTemplate": "linux/kakiume-tool.desktop",
         "files": {

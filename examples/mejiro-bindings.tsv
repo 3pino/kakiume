@@ -11,3 +11,14 @@ conversion	Left	focus_prev
 conversion	Right	focus_next
 conversion	Shift>Left	segment_shorter
 conversion	Shift>Right	segment_longer
+# 表示中のページの n 番目の候補を選ぶ。
+conversion	N1	candidate_1
+conversion	N2	candidate_2
+conversion	N3	candidate_3
+conversion	N4	candidate_4
+conversion	N5	candidate_5
+conversion	N6	candidate_6
+conversion	N7	candidate_7
+conversion	N8	candidate_8
+conversion	N9	candidate_9
+conversion	N0	candidate_10
