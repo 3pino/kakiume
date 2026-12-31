@@ -145,8 +145,11 @@ mod tests {
         let mut c = KakiumeContext::with_settings(Arc::new(settings));
         tap(&mut c, b'K');
         tap(&mut c, b'A');
-        let out = tap(&mut c, b' ');
-        assert!(c.in_conversion() && out.candidates.len() > 1 && out.candidates.len() < 10);
+        tap(&mut c, b' ');
+        assert!(c.in_conversion());
+        // Without a dictionary the clause has its reading alone.
+        c.segments[0].candidates = ["か", "蚊", "カ"].map(String::from).to_vec();
+        let out = c.output(true, String::new());
         (c, out)
     }
 
