@@ -4,6 +4,7 @@
 #   キー:    Space や Enter など。同時押しは + （順不同）、段階順は >（例: Ctrl>Delete、Shift>Left）
 #   コマンド: convert・commit・delete_char など（docs/keyevent.md のコマンドの一覧）
 # このファイルを指定すると、ここに書いた割り当てだけを使う（標準の割り当てに足すのではなく、置き換える）。
+# 候補の番号キー（candidate-bindings.tsv）は、ここに書かなくても効く。
 
 input	Space	convert
 input	Muhenkan	ime_off
@@ -28,17 +29,6 @@ imeoff	Zenhan	ime_on
 conversion	Space	candidate_next
 conversion	Down	candidate_next
 conversion	Up	candidate_prev
-# 表示中のページの n 番目の候補を選ぶ。候補の左には、ここで割り当てたキーが出る（N1 は数字の 1）。
-conversion	N1	candidate_1
-conversion	N2	candidate_2
-conversion	N3	candidate_3
-conversion	N4	candidate_4
-conversion	N5	candidate_5
-conversion	N6	candidate_6
-conversion	N7	candidate_7
-conversion	N8	candidate_8
-conversion	N9	candidate_9
-conversion	N0	candidate_10
 conversion	Henkan	katakana
 conversion	Zenhan	ime_off
 conversion	Left	focus_prev

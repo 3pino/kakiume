@@ -20,6 +20,7 @@ const api = vi.hoisted(() => ({
   bindingsLoad: vi.fn(),
   bindingsCheck: vi.fn(),
   bindingsStamp: vi.fn(),
+  bindingsStandard: vi.fn(),
   conversionLoad: vi.fn(),
 }));
 vi.mock('./api', () => ({ api, errorText: (e: unknown) => String(e) }));
@@ -115,6 +116,7 @@ describe('unsaved edits kept across an update', () => {
     api.bindingsLoad.mockReset().mockImplementation(async () => ({ path: '/x/bindings.tsv', stamp: 'a', lines: [] }));
     api.bindingsCheck.mockResolvedValue(null);
     api.bindingsStamp.mockResolvedValue('a');
+    api.bindingsStandard.mockResolvedValue([]);
     api.conversionLoad.mockReset().mockImplementation(async () => page());
   });
 
