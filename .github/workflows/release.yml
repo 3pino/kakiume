@@ -37,16 +37,30 @@ jobs:
       version: ${{ steps.create.outputs.version }}
     steps:
       - uses: actions/checkout@v7
-      - id: create
-        uses: 3pino/works/.github/actions/release-create@v0.29.5
+      # v0.11.28 だけ: 固定が最新かの検査（check-pins --strict）を外す。release-create@v0.29.5 と同じ処理から、その 1 段だけを除いている。
+      # 確認済みの v0.11.28-beta.2 を中身を変えずに出すため。beta.2 の公開後に共通の部品の新しいタグが出た。
+      - uses: actions/checkout@v7
         with:
-          app: kakiume
-          body: |-
+          repository: 3pino/works
+          ref: v0.29.5
+          path: .works
+      - id: create
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          BODY: |-
             配布物:
             - Windows: `kakiume_*_x64-setup.exe`（署名していないので、SmartScreen の警告が出ます）。手で入れるなら `kakiume_*_windows.zip`
             - Ubuntu 26.04 以降（fcitx5）: `kakiume_*_amd64.deb`。手で入れるなら `kakiume_*_linux-x64.tar.gz`
 
             ${{ contains(github.ref_name, '-beta.') && 'ベータ版は、ツールの「アップデートを確認」には出ません。Pinohub の「ベータ版」をオンにして入れるか、上の配布物を使います。' || 'インストーラー・.deb で入れたものは、ツールが新しい版を見つけて入れ替えます。' }}
+        run: |
+          version=$(node .works/scripts/release-version.mjs check "$TAG")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ -n "$TAG" ]; then
+            bash .works/scripts/release-create-draft.sh "$TAG" "kakiume $TAG" "$GITHUB_REPOSITORY" "$BODY"
+          fi
 
   # Ubuntu 26.04 の fcitx5。ビルドした環境の fcitx5・glibc より古い環境では動かない（fcitx5 の API が違う）
   linux:
