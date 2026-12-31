@@ -107,7 +107,19 @@ if ($Unregister) {
     if (-not (Get-ChildItem $destination -Force -ErrorAction SilentlyContinue)) { Remove-Item $destination -ErrorAction SilentlyContinue }
 }
 if (-not $Unregister) {
-    # Older copies (best effort: the ones running apps still hold stay until a later run).
+    # Older copies. An application which is open keeps the DLLs it loaded, and they start the editor which lies
+    # beside them: such a folder stays and gets this version's editor, also where an earlier update removed it.
+    # The other folders go (what cannot go stays until a later run).
     Get-ChildItem (Join-Path $destination 'releases') -Directory -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -ne $release } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+        Where-Object { $_.FullName -ne $release } | ForEach-Object {
+            $old = $_.FullName
+            $loaded = Join-Path $old 'kakiume_tsf.dll'
+            Remove-Item $loaded -Force -ErrorAction SilentlyContinue # A loaded DLL cannot be deleted.
+            if (Test-Path $loaded) {
+                try { Copy-Tool $old }
+                catch { Write-Host "kakiume-tool.exe was not renewed in ${old}: $_" } # It is running.
+            } else {
+                Remove-Item $old -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
 }
