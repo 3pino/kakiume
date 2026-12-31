@@ -88,7 +88,7 @@ zenz とは「学習が下書きを作り、zenz が検証する」分担にす�
 
 - 利用者のファイルは `user/`、Kakiume のファイルは `app/` に置く。`core/src/layout.rs` は、新旧両方の場所を探す。起動し続けるプロセスは、書くたびに場所を確かめる。
 - 移すのはツールだけで、IME は移さない（`core/src/layout_move.rs`）。フォルダ内の改名だけで、コピー、上書き、削除はしない。移せない物は残し、次の起動で試す。
-- 更新前の IME かツールが動いている間は移さない。Linux は削除済みのライブラリとツールを、Windows は使用中の以前の `releases/<id>` を調べる。
+- 更新前の IME かツールが動いている間は移さない。Linux は削除済みのライブラリとツールを、Windows は使用中の以前の `releases/<id>` を調べる。そこに置いた新しいツールは、`register.ps1` が隣に作る `superseded` で、古い版が動いていると判断する。
 - Pinohub の Sync は、`app/local/migration-state.json` に `sync` がある PC の Kakiume のみを同期する。ファイルが `user/`・`app/` にあるとき、IME は起動で、ツールは移した後に記録する（`core/src/data_dir.rs` の `record_sync`）。
 
 ## コアとアダプタの境界
