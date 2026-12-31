@@ -163,7 +163,7 @@ public:
             Text message(cr, message_font(), view_.message);
             message.wrap((std::min)(480, max_width) - 24 - 2 * kBorder);
             const auto [width, height] = message.size();
-            block_ = (std::max)(22, height + 4);
+            block_ = (std::max)(22, height); // one line takes 22, the sample's line height
             int content = width;
             if (view_.question) {
                 auto key_box = [&](const char* name) { return width_of(kKey, name) + 2 * 5 + 2 * kBorder; };
