@@ -232,7 +232,7 @@ private:
             CAIRO_FORMAT_ARGB32, pixel_width, pixel_height, stride);
         cairo_t* cr = cairo_create(image);
         cairo_scale(cr, static_cast<double>(pixel_width) / width, static_cast<double>(pixel_height) / height);
-        layout.paint(cr, candidate_colors(scheme_.dark()));
+        layout.paint(cr, scheme_.dark() ? view_.style.dark : view_.style.light);
         cairo_destroy(cr);
         cairo_surface_destroy(image);
         wl_buffer* buffer = wl_shm_pool_create_buffer(memory.pool, 0, pixel_width, pixel_height, stride,
@@ -265,13 +265,15 @@ private:
         }
         for (wl_buffer* buffer : shadow_buffers_) wl_buffer_destroy(buffer);
         shadow_buffers_.clear();
-        shadow_width_ = shadow_height_ = 0;
+        shadow_width_ = shadow_height_ = shadow_radius_ = 0;
     }
 
     // Gives KWin the shadow of a window of this size; it takes effect with the surface's next commit.
     void update_shadow(int width, int height) {
-        if (!shadows_ || (shadow_ && width == shadow_width_ && height == shadow_height_)) return;
-        const CandidateShadow picture = candidate_shadow(width, height);
+        const int radius = view_.style.radius;
+        if (!shadows_ || (shadow_ && width == shadow_width_ && height == shadow_height_ && radius == shadow_radius_))
+            return;
+        const CandidateShadow picture = candidate_shadow(width, height, radius);
         const std::vector<ShadowTile> tiles = shadow_tiles(width, height);
         size_t bytes = 0;
         for (const ShadowTile& tile : tiles)
@@ -310,6 +312,7 @@ private:
         shadow_buffers_ = std::move(buffers);
         shadow_width_ = width;
         shadow_height_ = height;
+        shadow_radius_ = radius;
     }
 
     wl_display* display_;
@@ -328,7 +331,7 @@ private:
     wp_fractional_scale_v1* fractional_ = nullptr;
     org_kde_kwin_shadow* shadow_ = nullptr;
     std::vector<wl_buffer*> shadow_buffers_;
-    int shadow_width_ = 0, shadow_height_ = 0;
+    int shadow_width_ = 0, shadow_height_ = 0, shadow_radius_ = 0;
     std::set<wl_buffer*> buffers_; // Attached and not yet released.
     double scale_ = 1;             // The last one the compositor named.
     CandidateView view_;

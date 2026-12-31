@@ -64,7 +64,7 @@ add_test(NAME fcitx5_key_mapping COMMAND fcitx5_key_mapping_test)
 
 # The window's painting; it writes what the window looks like into the build folder.
 add_executable(fcitx5_candidate_paint_test "${KAKIUME_ROOT}/tests/fcitx5_candidate_paint.cpp")
-target_include_directories(fcitx5_candidate_paint_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(fcitx5_candidate_paint_test PRIVATE "${KAKIUME_ROOT}/include" "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(fcitx5_candidate_paint_test PRIVATE PkgConfig::CANDIDATE_WINDOW)
 add_test(NAME fcitx5_candidate_paint COMMAND fcitx5_candidate_paint_test "${CMAKE_CURRENT_BINARY_DIR}")
 

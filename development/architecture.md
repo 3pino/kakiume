@@ -153,6 +153,7 @@ C ABI に `kakiume_poll` / `kakiume_has_pending` / `kakiume_suspend` を追加�
 - 確定文字列は `commitString`、未確定文字列は `clientPreedit`（非対応クライアントでは UI 側 preedit）。フォーカス文節は `HighLight`＋`Underline`、他は `Underline`。preedit のカーソルは変換中はフォーカス文節の先頭、入力中は末尾に置く。
 - 候補はフォーカス文節の候補を10件ずつ表示し、選択位置はコアの値に合わせる。
 - 候補窓は fcitx5 の `InputPanel` に入れる。frontend が `wayland` で接続に `zwp_input_panel_v1`（KWin）がある入力欄は、`setCustomInputPanelCallback` で Kakiume の窓（`candidate_window.h`）が描き、ほかは fcitx5 の窓が表示する。窓は fcitx5 の wayland モジュールの接続に置く。その接続では fcitx5 がポインタの入った surface の user data を自分の物として読むため、窓はポインタを受けず、surface に listener を付けない。
+- 候補窓に反映する共通のテーマは、コア（`core/src/theme.rs`）が `~/.3pino-works/shared` を入力の開始時に読み、`kakiume_shared_theme` で渡す（Windows の窓も同じ）。テーマの変数の初期値は `theme_tokens.css`（design-system の `tokens.css` の写し）。
 - `kakiume_has_pending` が真の間、イベントループのタイマーで16msごとに `kakiume_poll` を呼び、フォーカス中のコンテキストのみ更新する。
 - 入力コンテキストごとにコアのコンテキストを持つ。zenz のワーカーとモデルは、常駐コンテキストを1つ保持して共有する。
 - `reset`（フォーカス喪失・入力メソッド切替）は、未確定があればコアのコンテキストを作り直して破棄する。なければ保留中の物理キーを取り消して `kakiume_suspend` する。IME のオン／オフ状態は作り直したコンテキストへ引き継ぐ。新しい入力コンテキストはオフで始まる。

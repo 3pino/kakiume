@@ -1,0 +1,854 @@
+//! The shared theme for the candidate window: its font, colours and corner radius, from
+//! `~/.3pino-works/shared` (`settings.jsonc` and `themes/*.css`). The core reads the files itself, so a theme
+//! applies with the tool closed, from the input which starts next.
+//!
+//! The values are computed as the tool's screen computes them: design-system's tokens and Kakiume's hue, then the
+//! themes in the order of the list. Only those which differ from the screen without a theme are given, so the
+//! window stays as designed otherwise. A value which cannot be computed stays as designed too.
+//!
+//! Of CSS, this reads what sets variables of the root element: `:root` and `html` with `[data-app]`,
+//! `[data-theme]` and `:not(…)` of them, `@media (prefers-color-scheme: …)`, `var()`, `calc()`, `light-dark()`,
+//! `color-mix()` and the usual colour notations.
+
+use crate::config::parse_jsonc;
+use crate::reload::{add_stamp, Stamp};
+use serde_json::Value;
+use std::collections::{BTreeSet, HashMap};
+use std::ffi::{c_char, CString};
+use std::fs;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+const APP: &str = "kakiume";
+const TOKENS: &str = include_str!("theme_tokens.css");
+/// The window's background as designed, under colours which let it show through.
+const DESIGNED_BACK: [u32; 2] = [0xfff1f2, 0x1f1617];
+/// Set in a colour which the theme gives.
+const GIVEN: u32 = 0x0100_0000;
+
+/// The colours of the window in light or dark: 0x01RRGGBB from the theme, 0 as designed.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KakiumeSharedColors {
+    pub back: u32,
+    pub band: u32,
+    pub border: u32,
+    pub text: u32,
+    pub muted: u32,
+    pub accent: u32,
+    pub soft: u32,
+    pub danger: u32,
+    pub key: u32,
+}
+
+#[repr(C)]
+pub struct KakiumeSharedTheme {
+    pub light: KakiumeSharedColors,
+    pub dark: KakiumeSharedColors,
+    /// The window's corners and those of rows and keys, in pixels; -1 as designed.
+    pub radius: i32,
+    pub radius_small: i32,
+    /// Font family names, comma-separated and unquoted; "" as designed.
+    pub font: *const c_char,
+}
+
+/// A theme as the adapters read it.
+pub(crate) struct Look {
+    theme: KakiumeSharedTheme,
+    /// What `theme.font` points to.
+    _font: CString,
+}
+// SAFETY: nothing changes after `Look::new`; the pointer leads into the value itself.
+unsafe impl Send for Look {}
+unsafe impl Sync for Look {}
+
+impl Look {
+    fn new(light: Values, dark: Values) -> Self {
+        let font = CString::new(light.font.unwrap_or_default()).unwrap_or_default();
+        let theme = KakiumeSharedTheme {
+            light: light.colors,
+            dark: dark.colors,
+            radius: light.radius.or(dark.radius).unwrap_or(-1),
+            radius_small: light.radius_small.or(dark.radius_small).unwrap_or(-1),
+            font: font.as_ptr(),
+        };
+        Self { theme, _font: font }
+    }
+
+    pub(crate) fn none() -> Arc<Self> {
+        Arc::new(Self::new(Values::default(), Values::default()))
+    }
+
+    pub(crate) fn theme(&self) -> &KakiumeSharedTheme {
+        &self.theme
+    }
+}
+
+/// The theme as the files say now; computed again only when they have changed.
+pub(crate) fn current() -> Arc<Look> {
+    static READ: Mutex<Option<(Stamp, Arc<Look>)>> = Mutex::new(None);
+    let Ok(works) = app_paths::WorksHome::resolve() else {
+        return Look::none();
+    };
+    let shared = works.shared();
+    let stamp = stamp(&shared);
+    let mut read = READ.lock().unwrap_or_else(|error| error.into_inner());
+    match read.as_ref() {
+        Some((seen, look)) if *seen == stamp => look.clone(),
+        _ => {
+            let look = Arc::new(load(&shared));
+            *read = Some((stamp, look.clone()));
+            look
+        }
+    }
+}
+
+fn stamp(shared: &Path) -> Stamp {
+    let mut stamp = Stamp::new();
+    add_stamp(&mut stamp, &shared.join("settings.jsonc"));
+    for entry in fs::read_dir(shared.join("themes")).into_iter().flatten().flatten() {
+        add_stamp(&mut stamp, &entry.path());
+    }
+    stamp.sort();
+    stamp
+}
+
+fn load(shared: &Path) -> Look {
+    let themes: Vec<String> = applied(shared)
+        .iter()
+        .filter_map(|name| fs::read_to_string(shared.join("themes").join(format!("{name}.css"))).ok())
+        .collect();
+    look(&themes)
+}
+
+/// The look of `themes`' CSS, in the order they apply.
+fn look(themes: &[String]) -> Look {
+    if themes.is_empty() {
+        return Look::new(Values::default(), Values::default());
+    }
+    let mut sheet = Vec::new();
+    rules(&without_comments(TOKENS), None, false, &mut sheet);
+    let designed = [values(&sheet, false), values(&sheet, true)];
+    for css in themes {
+        rules(&without_comments(css), None, true, &mut sheet);
+    }
+    let [light, dark] = [false, true].map(|dark| values(&sheet, dark).without(&designed[usize::from(dark)]));
+    Look::new(light, dark)
+}
+
+/// The names of the themes Kakiume shows, in the order they apply, as the screen's theme store chooses them
+/// (tauri-kit `crates/theme`): Kakiume's own, else those of all apps.
+fn applied(shared: &Path) -> Vec<String> {
+    let Some(settings) = fs::read(shared.join("settings.jsonc"))
+        .ok()
+        .and_then(|bytes| parse_jsonc(&bytes, "settings.jsonc").ok())
+    else {
+        return Vec::new();
+    };
+    let strings = |value: Option<&Value>| -> Vec<String> {
+        let list = value.and_then(Value::as_array).into_iter().flatten();
+        list.filter_map(Value::as_str).map(str::to_owned).collect()
+    };
+    // A version which chooses one theme writes only `theme` / `apps.<id>`: when that no longer matches its
+    // list, it chose since.
+    let chosen = |list: Option<&Value>, last: Option<&str>| -> Vec<String> {
+        let names = list.map(|list| strings(Some(list)));
+        match (names, last) {
+            (Some(names), None) => names,
+            (Some(names), Some(last)) if names.last().map_or("", String::as_str) == last => names,
+            (_, last) => last.map(str::to_owned).into_iter().collect(),
+        }
+    };
+    let own = settings["apps"][APP]
+        .as_str()
+        .map(|last| chosen(settings["appThemes"].get(APP), Some(last)));
+    let names = own.unwrap_or_else(|| chosen(settings.get("themes"), settings["theme"].as_str()));
+    let mut names: BTreeSet<String> = names
+        .into_iter()
+        .filter(|name| !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\']))
+        .collect();
+    let mut ordered: Vec<String> = strings(settings.get("order")).iter().filter_map(|name| names.take(name)).collect();
+    ordered.extend(names);
+    ordered
+}
+
+/* ---- the style sheets ---- */
+
+struct Rule {
+    /// Only in dark (`true`) or light.
+    dark: Option<bool>,
+    selectors: Vec<String>,
+    /// Name, value, `!important`.
+    declarations: Vec<(String, String, bool)>,
+    theme: bool,
+}
+
+/// Where the string or bracket which starts at `at` ends (after it); the end of the text when it does not.
+fn skip(text: &[u8], at: usize) -> usize {
+    let close = match text[at] {
+        b'(' => b')',
+        b'[' => b']',
+        b'{' => b'}',
+        quote => quote,
+    };
+    let string = matches!(text[at], b'"' | b'\'');
+    let mut depth = 0;
+    let mut i = at + 1;
+    while i < text.len() {
+        match text[i] {
+            b'\\' => i += 1,
+            c if c == close && depth == 0 => return i + 1,
+            _ if string => {}
+            b'"' | b'\'' => {
+                i = skip(text, i);
+                continue;
+            }
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    text.len()
+}
+
+/// `text` cut at each byte `at` says, outside strings and brackets.
+fn split_outside(text: &str, at: impl Fn(u8) -> bool) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let (mut parts, mut start, mut i) = (Vec::new(), 0, 0);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'"' | b'\'' | b'(' | b'[' | b'{' => i = skip(bytes, i),
+            c if at(c) => {
+                parts.push(&text[start..i]);
+                i += 1;
+                start = i;
+            }
+            _ => i += 1,
+        }
+    }
+    parts.push(&text[start.min(text.len())..]);
+    parts
+}
+
+fn without_comments(css: &str) -> String {
+    let bytes = css.as_bytes();
+    let (mut out, mut kept, mut i) = (String::with_capacity(css.len()), 0, 0);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' | b'\'' => {
+                // A quote without its end on the line is not a string.
+                let end = skip(bytes, i);
+                i = if bytes[i..end].contains(&b'\n') { i + 1 } else { end };
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                out.push_str(&css[kept..i]);
+                out.push(' ');
+                i = css[i + 2..].find("*/").map_or(css.len(), |end| i + 2 + end + 2);
+                kept = i;
+            }
+            _ => i += 1,
+        }
+    }
+    out.push_str(&css[kept.min(css.len())..]);
+    out
+}
+
+fn rules(css: &str, dark: Option<bool>, theme: bool, out: &mut Vec<Rule>) {
+    let bytes = css.as_bytes();
+    let (mut start, mut i) = (0, 0);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' | b'\'' | b'(' | b'[' => i = skip(bytes, i),
+            b';' => {
+                // `@import` and other statements
+                i += 1;
+                start = i;
+            }
+            b'{' => {
+                let end = skip(bytes, i);
+                let prelude = css[start..i].trim();
+                let closed = bytes[end - 1] == b'}' && end > i + 1;
+                let body = &css[i + 1..if closed { end - 1 } else { end }];
+                if let Some(query) = prelude.strip_prefix("@media") {
+                    if let Some(scheme) = scheme_of(query) {
+                        rules(body, Some(scheme), theme, out);
+                    }
+                } else if !prelude.starts_with('@') {
+                    out.push(Rule {
+                        dark,
+                        selectors: split_outside(prelude, |c| c == b',').iter().map(|s| s.trim().to_owned()).collect(),
+                        declarations: declarations(body),
+                        theme,
+                    });
+                }
+                i = end;
+                start = i;
+            }
+            _ => i += 1,
+        }
+    }
+}
+
+/// `true` for a query of the dark scheme, `false` for the light one; `None` for any other.
+fn scheme_of(query: &str) -> Option<bool> {
+    let query = query.to_ascii_lowercase();
+    let words: String = query
+        .split_whitespace()
+        .filter(|word| !matches!(*word, "only" | "screen" | "all" | "and"))
+        .collect();
+    match words.as_str() {
+        "(prefers-color-scheme:dark)" => Some(true),
+        "(prefers-color-scheme:light)" => Some(false),
+        _ => None,
+    }
+}
+
+/// The declarations of a rule; rules nested in it are left out.
+fn declarations(body: &str) -> Vec<(String, String, bool)> {
+    split_outside(body, |c| c == b';')
+        .into_iter()
+        .filter_map(|text| {
+            // What precedes a nested rule's block is not a declaration's.
+            let text = text.rsplit('}').next().unwrap_or(text);
+            let (name, value) = text.split_once(':')?;
+            let name = name.trim();
+            if !name.starts_with("--") {
+                return None;
+            }
+            let (value, important) = match value.rsplit_once('!') {
+                Some((value, word)) if word.trim().eq_ignore_ascii_case("important") => (value, true),
+                _ => (value, false),
+            };
+            Some((name.to_owned(), value.trim().to_owned(), important))
+        })
+        .collect()
+}
+
+/// How specific `selector` is when it matches the root element of Kakiume's screen in light or dark.
+fn specificity(selector: &str, dark: bool) -> Option<u32> {
+    let (mut rest, mut total) = if let Some(rest) = selector.strip_prefix(":root") {
+        (rest, 100)
+    } else {
+        (selector.strip_prefix("html")?, 1)
+    };
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix(":root") {
+            rest = after;
+        } else if let Some(inner) = rest.strip_prefix(":not(") {
+            let end = inner.find(')')?;
+            let (matches, after) = attribute(inner[..end].trim(), dark)?;
+            if matches || !after.is_empty() {
+                return None;
+            }
+            rest = &inner[end + 1..];
+        } else {
+            let (matches, after) = attribute(rest, dark)?;
+            if !matches {
+                return None;
+            }
+            rest = after;
+        }
+        total += 100;
+    }
+    Some(total)
+}
+
+/// `[name]` or `[name=value]` at the start of `text`: whether the root element has it, and what follows.
+fn attribute(text: &str, dark: bool) -> Option<(bool, &str)> {
+    let (inside, after) = text.strip_prefix('[')?.split_once(']')?;
+    let (name, value) = match inside.split_once('=') {
+        Some((name, value)) => (name.trim(), Some(value.trim().trim_matches(['\'', '"']))),
+        None => (inside.trim(), None),
+    };
+    if name.ends_with(['~', '|', '^', '$', '*']) {
+        return None;
+    }
+    let has = match name {
+        "data-app" => Some(APP),
+        "data-theme" => Some(if dark { "dark" } else { "light" }),
+        _ => None,
+    };
+    Some((has.is_some_and(|has| value.is_none_or(|value| value == has)), after))
+}
+
+/* ---- the values ---- */
+
+/// The variables of the root element in light or dark, after the cascade.
+struct Variables<'a> {
+    /// Value, and whether a theme declares it.
+    of: HashMap<&'a str, (&'a str, bool)>,
+    dark: bool,
+}
+
+impl<'a> Variables<'a> {
+    fn new(sheet: &'a [Rule], dark: bool) -> Self {
+        let mut winners: HashMap<&str, ((bool, u32), &str, bool)> = HashMap::new();
+        for rule in sheet.iter().filter(|rule| rule.dark.is_none_or(|of| of == dark)) {
+            let Some(specificity) = rule.selectors.iter().filter_map(|s| specificity(s, dark)).max() else {
+                continue;
+            };
+            for (name, value, important) in &rule.declarations {
+                let weight = (*important, specificity);
+                // Of equal weight, the later one.
+                if winners.get(name.as_str()).is_none_or(|winner| winner.0 <= weight) {
+                    winners.insert(name, (weight, value, rule.theme));
+                }
+            }
+        }
+        let of = winners.into_iter().map(|(name, winner)| (name, (winner.1, winner.2))).collect();
+        Self { of, dark }
+    }
+
+    /// `value` with its `var()`s replaced.
+    fn substitute(&self, value: &str, depth: u32) -> Option<String> {
+        const LIMIT: usize = 4096;
+        if depth > 16 || value.len() > LIMIT {
+            return None;
+        }
+        let Some(at) = value.find("var(") else {
+            return Some(value.to_owned());
+        };
+        let end = skip(value.as_bytes(), at + 3);
+        let inside = value.get(at + 4..end.checked_sub(1)?)?;
+        let parts = split_outside(inside, |c| c == b',');
+        let replacement = match self.of.get(parts[0].trim()) {
+            Some((value, _)) => self.substitute(value, depth + 1)?,
+            None => {
+                let fallback = inside.get(parts[0].len() + 1..)?;
+                self.substitute(fallback.trim(), depth + 1)?
+            }
+        };
+        let rest = self.substitute(&value[end..], depth)?;
+        let out = format!("{}{replacement}{rest}", &value[..at]);
+        (out.len() <= LIMIT).then_some(out)
+    }
+
+    fn get(&self, name: &str) -> Option<String> {
+        self.substitute(self.of.get(name)?.0, 0)
+    }
+
+    fn color(&self, name: &str) -> Option<Color> {
+        color(&self.get(name)?, self.dark, 0)
+    }
+
+    /// A length in whole pixels.
+    fn length(&self, name: &str) -> Option<i32> {
+        let length = number(&self.get(name)?.to_ascii_lowercase(), &|value, unit| match unit {
+            // Without a unit: a factor of a `calc()`, or 0.
+            "px" | "" => Some(value),
+            "rem" => Some(value * 16.0),
+            "em" => Some(value * 14.0),
+            _ => None,
+        })?;
+        (length >= 0.0).then(|| length.min(32.0).round() as i32)
+    }
+
+    fn font(&self) -> Option<String> {
+        let list = self.get("--font")?;
+        let mut names = String::new();
+        for name in split_outside(&list, |c| c == b',') {
+            let name = name.trim();
+            let name = ['"', '\'']
+                .iter()
+                .find_map(|&quote| name.strip_prefix(quote)?.strip_suffix(quote))
+                .unwrap_or(name)
+                .trim();
+            if name.is_empty() || name.len() > 64 || name.contains(|c: char| c.is_control() || c == ',') {
+                continue;
+            }
+            if names.len() + name.len() > 240 {
+                break;
+            }
+            if !names.is_empty() {
+                names.push(',');
+            }
+            names.push_str(name);
+        }
+        (!names.is_empty()).then_some(names)
+    }
+}
+
+/// What the window takes from the variables.
+#[derive(Default)]
+struct Values {
+    colors: KakiumeSharedColors,
+    font: Option<String>,
+    radius: Option<i32>,
+    radius_small: Option<i32>,
+}
+
+impl Values {
+    /// Only what differs from `designed`.
+    fn without(self, designed: &Self) -> Self {
+        let other = |new: u32, old: u32| if new == old { 0 } else { new };
+        let (new, old) = (self.colors, designed.colors);
+        Self {
+            colors: KakiumeSharedColors {
+                back: other(new.back, old.back),
+                band: other(new.band, old.band),
+                border: other(new.border, old.border),
+                text: other(new.text, old.text),
+                muted: other(new.muted, old.muted),
+                accent: other(new.accent, old.accent),
+                soft: other(new.soft, old.soft),
+                danger: other(new.danger, old.danger),
+                key: other(new.key, old.key),
+            },
+            font: self.font.filter(|font| Some(font) != designed.font.as_ref()),
+            radius: self.radius.filter(|radius| Some(*radius) != designed.radius),
+            radius_small: self.radius_small.filter(|radius| Some(*radius) != designed.radius_small),
+        }
+    }
+}
+
+/// The window's colours are the tokens a menu of the screen uses; in light it lies on `--bg`, one step
+/// below the dark one.
+fn values(sheet: &[Rule], dark: bool) -> Values {
+    let variables = Variables::new(sheet, dark);
+    let pick = |light: &'static str, in_dark: &'static str| variables.color(if dark { in_dark } else { light });
+    let designed_back = Color::hex(DESIGNED_BACK[usize::from(dark)]);
+    let back = pick("--bg", "--surface").map(|color| color.over(designed_back));
+    let under = back.unwrap_or(designed_back);
+    let given = |color: Option<Color>| color.map_or(0, |color| GIVEN | color.over(under).rgb());
+    let accent = variables.color("--accent");
+    let soft = if variables.of.get("--accent-soft").is_some_and(|value| value.1) {
+        variables.color("--accent-soft")
+    } else {
+        accent.map(|color| Color { a: color.a * if dark { 0.18 } else { 0.14 }, ..color })
+    };
+    Values {
+        colors: KakiumeSharedColors {
+            back: given(back),
+            band: given(pick("--surface", "--surface-2")),
+            border: given(variables.color("--border")),
+            text: given(variables.color("--text")),
+            muted: given(variables.color("--text-muted")),
+            accent: given(accent),
+            soft: given(soft),
+            danger: given(variables.color("--danger")),
+            key: given(pick("--surface-2", "--border")),
+        },
+        font: variables.font(),
+        radius: variables.length("--radius"),
+        radius_small: variables.length("--radius-sm"),
+    }
+}
+
+/* ---- numbers and colours ---- */
+
+/// A number with an optional unit, or a `calc()` of them; `unit` gives each its value.
+fn number(text: &str, unit: &dyn Fn(f64, &str) -> Option<f64>) -> Option<f64> {
+    let text = text.trim();
+    let value = if text == "none" {
+        0.0
+    } else {
+        let (value, rest) = sum(text, unit, 0)?;
+        if !rest.trim().is_empty() {
+            return None;
+        }
+        value
+    };
+    value.is_finite().then_some(value)
+}
+
+fn sum<'a>(text: &'a str, unit: &dyn Fn(f64, &str) -> Option<f64>, depth: u32) -> Option<(f64, &'a str)> {
+    let (mut value, mut rest) = product(text, unit, depth)?;
+    loop {
+        let next = rest.trim_start();
+        let sign = match next.as_bytes().first() {
+            Some(b'+') => 1.0,
+            Some(b'-') => -1.0,
+            _ => return Some((value, rest)),
+        };
+        let (term, after) = product(&next[1..], unit, depth)?;
+        value += sign * term;
+        rest = after;
+    }
+}
+
+fn product<'a>(text: &'a str, unit: &dyn Fn(f64, &str) -> Option<f64>, depth: u32) -> Option<(f64, &'a str)> {
+    let (mut value, mut rest) = factor(text, unit, depth)?;
+    loop {
+        let next = rest.trim_start();
+        let times = match next.as_bytes().first() {
+            Some(b'*') => true,
+            Some(b'/') => false,
+            _ => return Some((value, rest)),
+        };
+        let (term, after) = factor(&next[1..], unit, depth)?;
+        value = if times { value * term } else { value / term };
+        rest = after;
+    }
+}
+
+fn factor<'a>(text: &'a str, unit: &dyn Fn(f64, &str) -> Option<f64>, depth: u32) -> Option<(f64, &'a str)> {
+    let text = text.trim_start();
+    if depth > 16 {
+        return None;
+    }
+    if let Some(inside) = text.strip_prefix("calc(").or_else(|| text.strip_prefix('(')) {
+        let (value, rest) = sum(inside, unit, depth + 1)?;
+        return Some((value, rest.trim_start().strip_prefix(')')?));
+    }
+    let digits = text
+        .char_indices()
+        .find(|&(i, c)| !(c.is_ascii_digit() || c == '.' || (i == 0 && matches!(c, '+' | '-'))))
+        .map_or(text.len(), |(i, _)| i);
+    let value: f64 = text[..digits].parse().ok()?;
+    let rest = &text[digits..];
+    let end = rest.find(|c: char| !(c.is_ascii_alphabetic() || c == '%')).unwrap_or(rest.len());
+    Some((unit(value, &rest[..end])?, &rest[end..]))
+}
+
+/// A colour in linear sRGB, with its opacity.
+#[derive(Clone, Copy)]
+struct Color {
+    r: f64,
+    g: f64,
+    b: f64,
+    a: f64,
+}
+
+fn to_linear(value: f64) -> f64 {
+    if value.abs() <= 0.04045 {
+        value / 12.92
+    } else {
+        value.signum() * ((value.abs() + 0.055) / 1.055).powf(2.4)
+    }
+}
+fn to_gamma(value: f64) -> f64 {
+    if value.abs() <= 0.0031308 {
+        value * 12.92
+    } else {
+        value.signum() * (1.055 * value.abs().powf(1.0 / 2.4) - 0.055)
+    }
+}
+
+impl Color {
+    /// From sRGB values of 0 to 1.
+    fn srgb([r, g, b]: [f64; 3], a: f64) -> Self {
+        Self { r: to_linear(r), g: to_linear(g), b: to_linear(b), a: a.clamp(0.0, 1.0) }
+    }
+
+    fn hex(rgb: u32) -> Self {
+        Self::srgb([16, 8, 0].map(|shift| f64::from((rgb >> shift) & 0xff) / 255.0), 1.0)
+    }
+
+    fn oklab([l, a, b]: [f64; 3], alpha: f64) -> Self {
+        let long = (l + 0.396_337_777_4 * a + 0.215_803_757_3 * b).powi(3);
+        let medium = (l - 0.105_561_345_8 * a - 0.063_854_172_8 * b).powi(3);
+        let short = (l - 0.089_484_177_5 * a - 1.291_485_548 * b).powi(3);
+        Self {
+            r: 4.076_741_662_1 * long - 3.307_711_591_3 * medium + 0.230_969_929_2 * short,
+            g: -1.268_438_004_6 * long + 2.609_757_401_1 * medium - 0.341_319_396_5 * short,
+            b: -0.004_196_086_3 * long - 0.703_418_614_7 * medium + 1.707_614_701 * short,
+            a: alpha.clamp(0.0, 1.0),
+        }
+    }
+
+    fn to_oklab(self) -> [f64; 3] {
+        let long = (0.412_221_470_8 * self.r + 0.536_332_536_3 * self.g + 0.051_445_992_9 * self.b).cbrt();
+        let medium = (0.211_903_498_2 * self.r + 0.680_699_545_1 * self.g + 0.107_396_956_6 * self.b).cbrt();
+        let short = (0.088_302_461_9 * self.r + 0.281_718_837_6 * self.g + 0.629_978_700_5 * self.b).cbrt();
+        [
+            0.210_454_255_3 * long + 0.793_617_785 * medium - 0.004_072_046_8 * short,
+            1.977_998_495_1 * long - 2.428_592_205 * medium + 0.450_593_709_9 * short,
+            0.025_904_037_1 * long + 0.782_771_766_2 * medium - 0.808_675_766 * short,
+        ]
+    }
+
+    /// What it looks like on the opaque `under`: mixed in sRGB values, as a screen does.
+    fn over(self, under: Self) -> Self {
+        let mix = |top: f64, bottom: f64| {
+            to_linear(to_gamma(top).clamp(0.0, 1.0) * self.a + to_gamma(bottom).clamp(0.0, 1.0) * (1.0 - self.a))
+        };
+        Self { r: mix(self.r, under.r), g: mix(self.g, under.g), b: mix(self.b, under.b), a: 1.0 }
+    }
+
+    /// 0xRRGGBB
+    fn rgb(self) -> u32 {
+        [self.r, self.g, self.b]
+            .iter()
+            .fold(0, |out, &value| (out << 8) | (to_gamma(value).clamp(0.0, 1.0) * 255.0).round() as u32)
+    }
+}
+
+const NAMED: [(&str, u32); 19] = [
+    ("black", 0x000000), ("silver", 0xc0c0c0), ("gray", 0x808080), ("grey", 0x808080), ("white", 0xffffff),
+    ("maroon", 0x800000), ("red", 0xff0000), ("purple", 0x800080), ("fuchsia", 0xff00ff), ("green", 0x008000),
+    ("lime", 0x00ff00), ("olive", 0x808000), ("yellow", 0xffff00), ("navy", 0x000080), ("blue", 0x0000ff),
+    ("teal", 0x008080), ("aqua", 0x00ffff), ("orange", 0xffa500), ("pink", 0xffc0cb),
+];
+
+fn color(text: &str, dark: bool, depth: u32) -> Option<Color> {
+    let text = text.trim().to_ascii_lowercase();
+    if depth > 16 {
+        return None;
+    }
+    if let Some(hex) = text.strip_prefix('#') {
+        return hex_color(hex);
+    }
+    if text == "transparent" {
+        return Some(Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 });
+    }
+    if let Some((_, rgb)) = NAMED.iter().find(|named| named.0 == text) {
+        return Some(Color::hex(*rgb));
+    }
+    let (function, rest) = text.split_once('(')?;
+    let inside = rest.strip_suffix(')')?;
+    let arguments = split_outside(inside, |c| c == b',');
+    match function {
+        "light-dark" if arguments.len() == 2 => color(arguments[usize::from(dark)], dark, depth + 1),
+        "color-mix" if arguments.len() == 3 => mix(&arguments, dark, depth),
+        "rgb" | "rgba" | "hsl" | "hsla" | "oklab" | "oklch" => notation(function, inside),
+        _ => None,
+    }
+}
+
+fn hex_color(hex: &str) -> Option<Color> {
+    if !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let wide: String = match hex.len() {
+        3 | 4 => hex.chars().flat_map(|c| [c, c]).collect(),
+        6 | 8 => hex.to_owned(),
+        _ => return None,
+    };
+    let part = |at: usize| wide.get(at..at + 2).and_then(|two| u8::from_str_radix(two, 16).ok());
+    let channel = |at: usize| part(at).map(|value| f64::from(value) / 255.0);
+    Some(Color::srgb([channel(0)?, channel(2)?, channel(4)?], channel(6).unwrap_or(1.0)))
+}
+
+/// A number, or a percentage of `whole`, or an angle in degrees.
+fn component(text: &str, whole: f64) -> Option<f64> {
+    number(text, &|value, unit| match unit {
+        "" | "deg" => Some(value),
+        "%" => Some(value / 100.0 * whole),
+        "turn" => Some(value * 360.0),
+        "rad" => Some(value.to_degrees()),
+        "grad" => Some(value * 0.9),
+        _ => None,
+    })
+}
+
+/// `rgb()`, `hsl()`, `oklab()` and `oklch()`.
+fn notation(function: &str, inside: &str) -> Option<Color> {
+    let parts = split_outside(inside, |c| c == b'/');
+    let words: Vec<&str> = split_outside(parts[0], |c| c == b',' || c.is_ascii_whitespace())
+        .into_iter()
+        .filter(|word| !word.is_empty())
+        .collect();
+    let opacity = match (words.len(), parts.len()) {
+        (3, 1) => None,
+        (3, 2) => Some(parts[1]),
+        (4, 1) => Some(words[3]),
+        _ => return None,
+    };
+    let alpha = opacity.map_or(Some(1.0), |text| component(text, 1.0))?;
+    let of = |at: usize, whole: f64| component(words[at], whole);
+    Some(match function {
+        "rgb" | "rgba" => Color::srgb([of(0, 255.0)? / 255.0, of(1, 255.0)? / 255.0, of(2, 255.0)? / 255.0], alpha),
+        "hsl" | "hsla" => {
+            let hue = of(0, 360.0)?.rem_euclid(360.0);
+            let saturation = (of(1, 100.0)? / 100.0).clamp(0.0, 1.0);
+            let lightness = (of(2, 100.0)? / 100.0).clamp(0.0, 1.0);
+            let amount = saturation * lightness.min(1.0 - lightness);
+            let channel = |n: f64| {
+                let k = (n + hue / 30.0) % 12.0;
+                lightness - amount * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)
+            };
+            Color::srgb([channel(0.0), channel(8.0), channel(4.0)], alpha)
+        }
+        "oklab" => Color::oklab([of(0, 1.0)?, of(1, 0.4)?, of(2, 0.4)?], alpha),
+        _ => {
+            let (lightness, chroma, hue) = (of(0, 1.0)?, of(1, 0.4)?.max(0.0), of(2, 360.0)?.to_radians());
+            Color::oklab([lightness, chroma * hue.cos(), chroma * hue.sin()], alpha)
+        }
+    })
+}
+
+/// `color-mix(in <space>, <color> <share>?, <color> <share>?)`.
+fn mix(arguments: &[&str], dark: bool, depth: u32) -> Option<Color> {
+    let mut method = arguments[0].split_whitespace();
+    if method.next() != Some("in") {
+        return None;
+    }
+    let space = method.next()?;
+    // Only the shorter way round the hue, which is the usual one.
+    if method.next().is_some_and(|word| word != "shorter") {
+        return None;
+    }
+    let item = |text: &str| -> Option<(Color, Option<f64>)> {
+        let (mut color_text, mut share) = (None, None);
+        for word in split_outside(text, |c| c.is_ascii_whitespace()).into_iter().filter(|w| !w.is_empty()) {
+            if word.ends_with('%') && !word.contains('(') {
+                share = Some(component(word, 1.0)?);
+            } else if color_text.replace(word).is_some() {
+                return None;
+            }
+        }
+        Some((color(color_text?, dark, depth + 1)?, share))
+    };
+    let (first, second) = (item(arguments[1])?, item(arguments[2])?);
+    let (p, q) = match (first.1, second.1) {
+        (Some(p), Some(q)) => (p, q),
+        (Some(p), None) => (p, 1.0 - p),
+        (None, Some(q)) => (1.0 - q, q),
+        (None, None) => (0.5, 0.5),
+    };
+    let total = p + q;
+    if p < 0.0 || q < 0.0 || total <= 0.0 {
+        return None;
+    }
+    let (p, q, strength) = (p / total, q / total, total.min(1.0));
+    let coordinates = |color: Color| -> Option<[f64; 3]> {
+        Some(match space {
+            "srgb" => [to_gamma(color.r), to_gamma(color.g), to_gamma(color.b)],
+            "srgb-linear" => [color.r, color.g, color.b],
+            "oklab" => color.to_oklab(),
+            "oklch" => {
+                let [l, a, b] = color.to_oklab();
+                [l, a.hypot(b), b.atan2(a).to_degrees()]
+            }
+            _ => return None,
+        })
+    };
+    let (x, y) = (coordinates(first.0)?, coordinates(second.0)?);
+    let alpha = first.0.a * p + second.0.a * q;
+    // Opacity weighs the colours, not their hue.
+    let weigh = |i: usize| {
+        if alpha > 0.0 {
+            (x[i] * first.0.a * p + y[i] * second.0.a * q) / alpha
+        } else {
+            x[i] * p + y[i] * q
+        }
+    };
+    let mut out = [weigh(0), weigh(1), weigh(2)];
+    if space == "oklch" {
+        // A grey has no hue of its own: the other's is taken.
+        let grey = |c: [f64; 3]| c[1] < 1e-4;
+        let (from, to) = match (grey(x), grey(y)) {
+            (true, false) => (y[2], y[2]),
+            (false, true) => (x[2], x[2]),
+            _ => (x[2], y[2]),
+        };
+        let way = (to - from + 180.0).rem_euclid(360.0) - 180.0;
+        out[2] = from + way * q;
+    }
+    let opacity = alpha * strength;
+    Some(match space {
+        "srgb" => Color::srgb(out, opacity),
+        "srgb-linear" => Color { r: out[0], g: out[1], b: out[2], a: opacity },
+        "oklab" => Color::oklab(out, opacity),
+        _ => {
+            let hue = out[2].to_radians();
+            Color::oklab([out[0], out[1] * hue.cos(), out[1] * hue.sin()], opacity)
+        }
+    })
+}
+
+#[cfg(test)]
+#[path = "theme_tests.rs"]
+mod tests;
