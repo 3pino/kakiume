@@ -48,7 +48,7 @@
   let failure = $state<string | null>(null);
   let page = $state<Page>('history');
   let conversionSub = $state<'main' | 'extra' | 'custom'>('main');
-  let settingsSub = $state<'main' | 'diag'>('main');
+  let settingsSub = $state<'main' | 'diag' | 'theme'>('main');
 
   const items: NavBarItem[] = $derived([
     { id: 'history', label: '学習履歴', icon: History },

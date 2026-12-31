@@ -13,7 +13,8 @@
   import DiagnosticsRow from '@3pino/app-kit-web/diag/DiagnosticsRow.svelte';
   import SettingsField from '@3pino/app-kit-web/settings/SettingsField.svelte';
   import UpdateSettings from '@3pino/app-kit-web/updater/UpdateSettings.svelte';
-  import ThemeSettings from '@3pino/app-kit-web/theme/ThemeSettings.svelte';
+  import ThemePage from '@3pino/app-kit-web/theme/ThemePage.svelte';
+  import ThemeRow from '@3pino/app-kit-web/theme/ThemeRow.svelte';
   import { sharedTheme } from '../lib/sharedTheme';
   import type { SettingBinding, SettingControl } from '@3pino/app-kit-web/settings';
   import { api, errorText, type Paths } from '../lib/api';
@@ -23,7 +24,7 @@
   import { ui } from '../lib/ui.svelte';
   import { updater } from '../lib/updater.svelte';
 
-  let { subpage = $bindable<'main' | 'diag'>('main') }: { subpage?: 'main' | 'diag' } = $props();
+  let { subpage = $bindable<'main' | 'diag' | 'theme'>('main') }: { subpage?: 'main' | 'diag' | 'theme' } = $props();
   watchSubSlide(() => subpage, (s) => (s === 'main' ? 0 : 1));
 
   const found = $derived(paths());
@@ -83,13 +84,13 @@
     onback={() => (subpage = 'main')}
     notify={(text, kind, action) => ui.toast(text, kind, action)}
   />
+{:else if subpage === 'theme'}
+  <ThemePage theme={sharedTheme} onback={() => (subpage = 'main')} />
 {:else}
 <Page title="設定">
   <Section title="外観">
     <SettingsField label="明暗" binding={themeBinding} spec={themeSpec} />
-    {#if sharedTheme.state?.available}
-      <ThemeSettings theme={sharedTheme} />
-    {/if}
+    <ThemeRow theme={sharedTheme} onclick={() => (subpage = 'theme')} />
   </Section>
 
   <Section title="ファイル">
