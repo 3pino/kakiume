@@ -10,9 +10,9 @@ prefix="$HOME/.local"
 uninstall=0
 while [[ $# -gt 0 ]]; do
   case $1 in
-    --prefix) prefix=${2:?--prefix にはフォルダを指定してください}; shift 2 ;;
+    --prefix) prefix=${2:?--prefix needs a folder}; shift 2 ;;
     --uninstall) uninstall=1; shift ;;
-    *) echo "使い方: $0 [--prefix <フォルダ>] [--uninstall]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--prefix <folder>] [--uninstall]" >&2; exit 2 ;;
   esac
 done
 
@@ -23,7 +23,7 @@ if [[ $uninstall -eq 1 ]]; then
         "$prefix"/share/applications/kakiume-tool.desktop \
         "$prefix"/share/icons/hicolor/scalable/apps/{kakiume-tool,fcitx_kakiume,fcitx_kakiume_hiragana,fcitx_kakiume_direct}.svg \
         "$prefix"/share/icons/hicolor/*/apps/kakiume-tool.png
-  echo "消しました（$prefix）。fcitx5 を再起動してください。"
+  echo "removed from $prefix. Restart fcitx5."
   exit 0
 fi
 
@@ -45,7 +45,7 @@ command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -f -t "$pre
 # ~/.kakiume を ~/.3pino-works/kakiume へ移す（できないときは元の場所のまま使う）。root では、その人のフォルダを触らない
 [[ $EUID -eq 0 ]] || "$prefix/bin/kakiume-tool" --migrate || true
 
-echo "導入しました（$prefix）。"
-echo "  1. fcitx5 を再起動する（KDE Plasma の Wayland では、仮想キーボードの設定から。docs/configuration.md）"
-echo "  2. fcitx5-configtool で「Kakiume」を入力メソッドに追加する"
-echo "  3. ~/.3pino-works/kakiume/ に設定・辞書・モデルを置く（docs/zenz.md・docs/configuration.md）"
+echo "installed to $prefix. Next:"
+echo "  1. restart fcitx5 (on Wayland of KDE Plasma, from the virtual keyboard settings; docs/configuration.md)"
+echo "  2. add Kakiume as an input method with fcitx5-configtool"
+echo "  3. put settings, dictionaries and models in ~/.3pino-works/kakiume/ (docs/zenz.md, docs/configuration.md)"
