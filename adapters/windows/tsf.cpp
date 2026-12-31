@@ -1033,9 +1033,14 @@ public:
         KakiumePhysicalKeyEvent event{};
         if (!current) return S_OK;
         // Alt+` on an English keyboard and Alt+半角/全角 are Windows' key for Japanese input. It reaches the
-        // application too: eaten, the application would see Alt alone and open its menu.
+        // application too. The core holds the Alt which came with it and does not see this key: left held, the
+        // Alt would be replayed alone, and the application would open its menu and take the next key.
         if (vk == VK_KANJI) {
-            if (!up) set_input_mode(context, !ime_on_);
+            if (!up) {
+                for (const auto& held : current->captured_codes) kakiume_cancel_physical_key(current->core, held.first);
+                current->captured_codes.clear();
+                set_input_mode(context, !ime_on_);
+            }
             return S_OK;
         }
         // A composition the host ended just before this key: Enter commits it, so
