@@ -19,7 +19,7 @@ constexpr const char* kUsage =
     "  --values  print the theme variable and the colour of each part of the window\n"
     "Guide for AI and scripts: kakiume-dict guide\n";
 
-// A list with every part a list has (a count, keys, notes, a selected row), and a question.
+// A list with every part a list has (a count, keys, notes, a selected row), a mode's list and a question.
 std::vector<KakiumeCandidateView> samples() {
     KakiumeCandidateView list;
     list.title = L"かんじ";
@@ -30,10 +30,14 @@ std::vector<KakiumeCandidateView> samples() {
         {L"ｋａｎｊｉ", L"全"}, {L"完治", L""}};
     for (const auto& [text, note] : rows)
         list.rows.push_back({std::to_wstring((list.rows.size() + 1) % 10), text, note});
+    KakiumeCandidateView mode;
+    mode.title = L"数式";
+    mode.mode = true;
+    mode.rows = {{L"1", L"α", L""}, {L"2", L"∝", L""}, {L"3", L"∀", L""}};
     KakiumeCandidateView question;
     question.message = L"直前の学習「天気」を削除しますか？";
     question.question = true;
-    return {list, question};
+    return {list, mode, question};
 }
 
 // Draws premultiplied `image` over the opaque `canvas`.

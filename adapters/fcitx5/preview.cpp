@@ -17,7 +17,7 @@ constexpr const char* kUsage =
     "  --values  print the theme variable and the colour of each part of the window\n"
     "Guide for AI and scripts: kakiume-dict guide\n";
 
-// A list with every part a list has (a count, keys, notes, a selected row), and a question.
+// A list with every part a list has (a count, keys, notes, a selected row), a mode's list and a question.
 std::vector<CandidateView> samples() {
     CandidateView list;
     list.title = "かんじ";
@@ -27,10 +27,14 @@ std::vector<CandidateView> samples() {
         {"かんじ", ""}, {"カンジ", ""}, {"ｶﾝｼﾞ", "半"}, {"kanji", "半"}, {"ｋａｎｊｉ", "全"}, {"完治", ""}};
     for (const auto& [text, note] : rows)
         list.rows.push_back({std::to_string((list.rows.size() + 1) % 10), text, note});
+    CandidateView mode;
+    mode.title = "数式";
+    mode.mode = true;
+    mode.rows = {{"1", "α", ""}, {"2", "∝", ""}, {"3", "∀", ""}};
     CandidateView question;
     question.message = "直前の学習「天気」を削除しますか？";
     question.question = true;
-    return {list, question};
+    return {list, mode, question};
 }
 
 // The windows side by side with their shadows, on a plain page, at twice their size.

@@ -1,4 +1,4 @@
-# キーの割り当て。~/.3pino-works/kakiume/bindings.tsv にコピーして編集できる（settings.jsonc に "bindings": "bindings.tsv" と書く）。
+# キーの割り当て。~/.3pino-works/kakiume/user/bindings.tsv にコピーして編集できる（settings.jsonc に "bindings": "user/bindings.tsv" と書く）。
 # 1行が1つの割り当てで、context・キー・コマンドを TAB（または空白）で区切る。書き方は docs/keyevent.md。
 #   context: input（入力中）・conversion（文節編集中）・imeoff（IMEオフ）
 #   キー:    Space や Enter など。同時押しは + （順不同）、段階順は >（例: Ctrl>Delete、Shift>Left）
