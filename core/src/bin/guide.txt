@@ -26,10 +26,11 @@ The candidate window
      `default` means that the themes do not change it, or that their value cannot be read.
   2. Write the variables in a new theme file, shared/themes/<name>.css. `light-dark()` gives the two
      colour schemes:
-       :root[data-app] { --accent: light-dark(#8a2be2, #c9a0ff); --radius: 4px; }
+       :root[data-app] { --accent: light-dark(#8a2be2, #c9a0ff); --radius: 4px; --radius-sm: 2px; }
   3. Turn it on for Kakiume only, so that the other apps stay as they are: in shared/settings.jsonc, keep
-     what is there and set these, with <name> last in each. Before it come the themes Kakiume uses now
-     (`--values` prints them, in the order they apply) and, in "order", the names already there.
+     what is there ("themes" and "theme" are for all apps) and set these, with <name> last in each. Before
+     it come the themes Kakiume uses now (`--values` prints them, in the order they apply) and, in
+     "order", the names already there.
        "appThemes": {"kakiume": [..., "<name>"]},
        "apps": {"kakiume": "<name>"},
        "order": [..., "<name>"]
