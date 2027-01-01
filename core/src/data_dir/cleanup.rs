@@ -8,7 +8,7 @@ use crate::config::parse_jsonc;
 use app_paths::old::{self, Earlier, Item, Refused, Removed};
 use std::ffi::OsString;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const COPY: &str = "before-move-";
 /// Where the move into the layout puts Kakiume's own files, and under it those which are read no more.
@@ -85,14 +85,11 @@ impl Places {
 /// Whether the folder has a file which stands in for the copy of `name`, in any place the move or the move into the
 /// layout puts it: the same content, or one which can be read and was not emptied.
 fn stands_in(root: &Path, name: &Path, copy: &Path) -> bool {
-    let places: [PathBuf; 4] = [
-        root.join(name),
-        root.join("user").join(name),
-        root.join(APP_FOLDER).join(name),
-        root.join(APP_FOLDER).join("old").join(name),
-    ];
-    // Only the first place which has the file is the one read
-    let Some(file) = places.into_iter().find(|path| path.is_file()) else {
+    // In the order in which it is read (`layout`): the first which is there is the one in use. What was set aside
+    // comes last
+    let old = root.join(APP_FOLDER).join("old").join(name);
+    let places = crate::layout::places(root, name).into_iter().chain([old]);
+    let Some(file) = places.into_iter().find(|path| path.exists()) else {
         return false;
     };
     let Ok(bytes) = fs::read(&file) else {
