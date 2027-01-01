@@ -331,14 +331,6 @@ impl Home {
     }
 }
 
-/// A link to a folder: a junction on Windows, which every user can make.
-fn link_folder(target: &Path, link: &Path) {
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(target, link).unwrap();
-    #[cfg(windows)]
-    junction::create(target, link).unwrap();
-}
-
 #[test]
 fn the_start_after_the_move_removes_the_copies() {
     let home = Home::new("cleanup");
@@ -405,10 +397,10 @@ fn nothing_behind_a_link_goes_with_the_copies() {
     let mine = home.root.join("mine");
     fs::create_dir(&mine).unwrap();
     fs::write(mine.join("romaji.tsv"), "mine").unwrap();
-    link_folder(&mine, &copy.join("linked"));
+    link_folder(&mine, &copy.join("linked")).unwrap();
     // And a whole copy which is a link
     let other = copy.with_file_name("before-move-1");
-    link_folder(&mine, &other);
+    link_folder(&mine, &other).unwrap();
 
     let done = home.remove_copies().unwrap();
     assert!(done.failed.is_empty(), "{done:?}");
