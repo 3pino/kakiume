@@ -70,6 +70,24 @@ if ($LASTEXITCODE -ne 0) { throw 'Candidate layout test build failed' }
 # The folder gets candidates-light.bmp and candidates-dark.bmp: the window as it is drawn.
 & (Join-Path $out 'windows_candidate_layout.exe') $out
 if ($LASTEXITCODE -ne 0) { throw 'Candidate layout test failed' }
+if ($Arch -eq 'x64') {
+    # kakiume-preview: the window with the shared theme, for the tool and for whoever writes a theme.
+    & cl.exe /nologo /std:c++17 /EHsc /utf-8 /I"$(Join-Path $root 'include')" `
+        /Fo:"$(Join-Path $out 'preview.obj')" /Fe:"$(Join-Path $out 'kakiume-preview.exe')" `
+        "$(Join-Path $PSScriptRoot 'preview.cpp')" /link "$(Join-Path $rustOut 'kakiume_core.dll.lib')" user32.lib gdi32.lib gdiplus.lib advapi32.lib
+    if ($LASTEXITCODE -ne 0) { throw 'kakiume-preview build failed' }
+    # It follows the theme of the folder THREEPINO_WORKS_HOME names, and writes a picture (candidates-preview.png).
+    $works = Join-Path $out 'preview-works'
+    New-Item -ItemType Directory -Force (Join-Path $works 'shared/themes') | Out-Null
+    Set-Content -Encoding ascii (Join-Path $works 'shared/themes/test.css') ':root[data-app=kakiume] { --accent: #8a2be2; }'
+    Set-Content -Encoding ascii (Join-Path $works 'shared/settings.jsonc') '{"themes":["test"]}'
+    $savedHome = $env:THREEPINO_WORKS_HOME
+    $env:THREEPINO_WORKS_HOME = $works
+    $report = & (Join-Path $out 'kakiume-preview.exe') --values -o (Join-Path $out 'candidates-preview.png')
+    $previewExit = $LASTEXITCODE
+    $env:THREEPINO_WORKS_HOME = $savedHome
+    if ($previewExit -ne 0 -or ($report -join "`n") -notmatch '#8a2be2') { throw "kakiume-preview failed: $report" }
+}
 & cl.exe /nologo /std:c++17 /EHsc /utf-8 /Fo:"$(Join-Path $out 'windows_composition_text.obj')" `
     /Fe:"$(Join-Path $out 'windows_composition_text.exe')" "$(Join-Path $root 'tests/windows_composition_text.cpp')"
 if ($LASTEXITCODE -ne 0) { throw 'Composition text test build failed' }

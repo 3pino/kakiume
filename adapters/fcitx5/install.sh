@@ -18,7 +18,7 @@ done
 
 if [[ $uninstall -eq 1 ]]; then
   rm -f "$prefix"/lib/fcitx5/kakiume.so "$prefix"/lib/fcitx5/libkakiume_core.so \
-        "$prefix"/bin/kakiume-tool "$prefix"/bin/kakiume-dict \
+        "$prefix"/bin/kakiume-tool "$prefix"/bin/kakiume-dict "$prefix"/bin/kakiume-preview \
         "$prefix"/share/fcitx5/addon/kakiume.conf "$prefix"/share/fcitx5/inputmethod/kakiume.conf \
         "$prefix"/share/applications/kakiume-tool.desktop \
         "$prefix"/share/icons/hicolor/scalable/apps/{kakiume-tool,fcitx_kakiume,fcitx_kakiume_hiragana,fcitx_kakiume_direct}.svg \

@@ -8,6 +8,17 @@ Windows・Linux ともに、ユーザーのホームディレクトリにある 
 
 `settings.jsonc` は JSON にコメント（`//` と `/* */`）と、最後の項目の後ろのカンマを許した形式（JSONC）。キー制御スクリプト（[keyevent.md](keyevent.md)）だけが Lua で、`settings.jsonc` の `keyevent` で指定する。[Kakiume ツール](tool.md#ローマ字表)が書き換える（ローマ字表の選択）ときは、その項目の値だけを変え、コメントも他の項目もそのまま残る。
 
+## 設定の確認
+
+```sh
+kakiume-dict check                                  # ~/.3pino-works/kakiume/settings.jsonc
+kakiume-dict check --settings <settings.jsonc>      # 別のフォルダにコピーした設定
+```
+
+設定、文字変換表、記号、キーの割り当て、キー制御スクリプトを調べ、読み込めない所と動かない行を、ファイルと行番号で表示する。`settings.jsonc` の知らない項目名は警告し、誤りがあると終了コードは 1。
+
+`kakiume-dict commands` はキーに割り当てるコマンド名の一覧、`kakiume-dict default-bindings` は標準の割り当て（`bindings.tsv` の下地）、`kakiume-dict guide` は設定とテーマの手引き（AI 向けにも）。
+
 ## フォルダの中身
 
 `~/.3pino-works/kakiume/` には、`settings.jsonc` と 2 つのフォルダがある。

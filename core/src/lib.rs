@@ -1,6 +1,7 @@
 mod bindings_tsv;
 mod bundled_tables;
 mod candidates;
+mod check;
 mod composition;
 mod config;
 pub mod data_dir;
@@ -33,6 +34,7 @@ pub use config::{
     PersonalFiles,
 };
 pub use bundled_tables::{math_is_greek_math, update_bundled_tables};
+pub use check::{check_all, CheckReport};
 pub use dictionary::Dictionary;
 pub use keyboard::ForwardEvent;
 pub use keyscript::ScriptError;
@@ -846,6 +848,32 @@ pub unsafe extern "C" fn kakiume_shared_theme(context: *const KakiumeContext) ->
         return std::ptr::null();
     }
     (*context).theme.theme()
+}
+thread_local! {
+    static THEME_NOW: RefCell<Option<Arc<theme::Look>>> = const { RefCell::new(None) };
+    static THEME_REPORT: RefCell<CString> = RefCell::new(CString::default());
+}
+/// The shared theme as the files say now, without a context: for `kakiume-preview`, which draws the candidate
+/// window. Valid until the next call on this thread.
+#[no_mangle]
+pub extern "C" fn kakiume_theme_now() -> *const KakiumeSharedTheme {
+    catch_unwind(|| {
+        let look = theme::current();
+        let theme = std::ptr::from_ref(look.theme());
+        THEME_NOW.with(|now| *now.borrow_mut() = Some(look));
+        theme
+    })
+    .unwrap_or(std::ptr::null())
+}
+/// The themes in use and what the candidate window takes from them, as lines of text. Valid until the next call
+/// on this thread.
+#[no_mangle]
+pub extern "C" fn kakiume_theme_report() -> *const c_char {
+    let report = catch_unwind(theme::report).unwrap_or_default();
+    THEME_REPORT.with(|kept| {
+        *kept.borrow_mut() = CString::new(report).unwrap_or_default();
+        kept.borrow().as_ptr()
+    })
 }
 /// 1 while `kakiume_mode_label` says why a mode could not be entered rather than a
 /// mode's name.
