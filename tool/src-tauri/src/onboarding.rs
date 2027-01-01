@@ -83,7 +83,7 @@ fn prepare(folder: &Path) -> Result<(), String> {
     write_if_missing(
         &settings,
         &format!(
-            "// Kakiume の設定。書き方: https://github.com/3pino/kakiume/blob/master/docs/configuration.md\n{{\n  \"romaji\": {},\n  \"symbols\": {}\n}}\n",
+            "// Kakiume の設定。書き方: https://github.com/3pino/kakiume/blob/master/docs/configuration.md\n// 手引き（AI にも）: kakiume-dict guide\n{{\n  \"romaji\": {},\n  \"symbols\": {}\n}}\n",
             quoted(&names[0]),
             quoted(&names[1]),
         ),

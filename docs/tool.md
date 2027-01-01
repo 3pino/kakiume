@@ -47,6 +47,15 @@ Kakiume で使うテーマ（このアプリの選択、なければ全アプリ
 - 書体はインストールされているフォントだけを使う（`@font-face` は読まない）。影はテーマで変わらない。
 - Linux で導入後にアイコンが変わらないときは、ツールを再起動する。アイコンの作成方法は [開発用の手順](../development/build.md#ツール)。
 
+候補窓の画像と、使っている値は `kakiume-preview` で確認できる。
+
+```sh
+kakiume-preview -o light.png          # ダークは --dark
+kakiume-preview --values              # 部分ごとの変数と色。default はテーマなしと同じ
+```
+
+`kakiume-preview` と `kakiume-dict` は、`.deb` では `/usr/bin`、`tar.gz` では `~/.local/bin`、Windows ではインストール先や zip の `x64\`。AI に依頼する場合は、`kakiume-dict guide` を読むように伝える。
+
 ## 設定ページと版
 
 設定ページには、明暗とテーマ、ファイルの場所（設定ファイル・学習履歴・ユーザー辞書・辞書）、設定フォルダと settings.jsonc を開くボタン、`keyevent` のスクリプトとその[誤り](keyevent.md#誤りの確認)（指定しているとき）、「アプリについて」のバージョンの行と「診断ログ」の行（[debugging.md](debugging.md)）。

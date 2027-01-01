@@ -23,6 +23,20 @@ const APP: &str = "kakiume";
 const TOKENS: &str = include_str!("theme_tokens.css");
 /// The window's background as designed, under colours which let it show through.
 const DESIGNED_BACK: [u32; 2] = [0xfff1f2, 0x1f1617];
+/// Each part of the window, as `report` names it, and the token it takes in light and in dark, in the order of
+/// [`KakiumeSharedColors`]. The colours are the tokens a menu of the screen uses; in light the window lies on
+/// `--bg`, one step below the dark one.
+const PARTS: [(&str, [&str; 2]); 9] = [
+    ("window background", ["--bg", "--surface"]),
+    ("header background", ["--surface", "--surface-2"]),
+    ("border", ["--border", "--border"]),
+    ("text", ["--text", "--text"]),
+    ("keys, notes, count", ["--text-muted", "--text-muted"]),
+    ("mode name, selection bar", ["--accent", "--accent"]),
+    ("selected row", ["--accent-soft", "--accent-soft"]),
+    ("errors, delete", ["--danger", "--danger"]),
+    ("Enter and Y keys", ["--surface-2", "--border"]),
+];
 /// Set in a colour which the theme gives.
 const GIVEN: u32 = 0x0100_0000;
 
@@ -41,6 +55,13 @@ pub struct KakiumeSharedColors {
     pub key: u32,
 }
 
+impl KakiumeSharedColors {
+    fn list(self) -> [u32; 9] {
+        let Self { back, band, border, text, muted, accent, soft, danger, key } = self;
+        [back, band, border, text, muted, accent, soft, danger, key]
+    }
+}
+
 #[repr(C)]
 pub struct KakiumeSharedTheme {
     pub light: KakiumeSharedColors,
@@ -56,7 +77,7 @@ pub struct KakiumeSharedTheme {
 pub(crate) struct Look {
     theme: KakiumeSharedTheme,
     /// What `theme.font` points to.
-    _font: CString,
+    font: CString,
 }
 // SAFETY: nothing changes after `Look::new`; the pointer leads into the value itself.
 unsafe impl Send for Look {}
@@ -72,7 +93,7 @@ impl Look {
             radius_small: light.radius_small.or(dark.radius_small).unwrap_or(-1),
             font: font.as_ptr(),
         };
-        Self { theme, _font: font }
+        Self { theme, font }
     }
 
     pub(crate) fn none() -> Arc<Self> {
@@ -499,37 +520,84 @@ impl Values {
     }
 }
 
-/// The window's colours are the tokens a menu of the screen uses; in light it lies on `--bg`, one step
-/// below the dark one.
 fn values(sheet: &[Rule], dark: bool) -> Values {
     let variables = Variables::new(sheet, dark);
-    let pick = |light: &'static str, in_dark: &'static str| variables.color(if dark { in_dark } else { light });
+    let [back, band, border, text, muted, accent, mut soft, danger, key] =
+        PARTS.map(|(_, tokens)| variables.color(tokens[usize::from(dark)]));
     let designed_back = Color::hex(DESIGNED_BACK[usize::from(dark)]);
-    let back = pick("--bg", "--surface").map(|color| color.over(designed_back));
+    let back = back.map(|color| color.over(designed_back));
     let under = back.unwrap_or(designed_back);
     let given = |color: Option<Color>| color.map_or(0, |color| GIVEN | color.over(under).rgb());
-    let accent = variables.color("--accent");
-    let soft = if variables.of.get("--accent-soft").is_some_and(|value| value.1) {
-        variables.color("--accent-soft")
-    } else {
-        accent.map(|color| Color { a: color.a * if dark { 0.18 } else { 0.14 }, ..color })
-    };
+    // One which no theme declares follows the accent.
+    if !variables.of.get("--accent-soft").is_some_and(|value| value.1) {
+        soft = accent.map(|color| Color { a: color.a * if dark { 0.18 } else { 0.14 }, ..color });
+    }
     Values {
         colors: KakiumeSharedColors {
             back: given(back),
-            band: given(pick("--surface", "--surface-2")),
-            border: given(variables.color("--border")),
-            text: given(variables.color("--text")),
-            muted: given(variables.color("--text-muted")),
+            band: given(band),
+            border: given(border),
+            text: given(text),
+            muted: given(muted),
             accent: given(accent),
             soft: given(soft),
-            danger: given(variables.color("--danger")),
-            key: given(pick("--surface-2", "--border")),
+            danger: given(danger),
+            key: given(key),
         },
         font: variables.font(),
         radius: variables.length("--radius"),
         radius_small: variables.length("--radius-sm"),
     }
+}
+
+/// The themes in use and what the window takes from them, part by part, as `kakiume-preview --values` prints it.
+pub(crate) fn report() -> String {
+    match app_paths::WorksHome::resolve() {
+        Ok(works) => report_of(&works.shared()),
+        Err(error) => format!("cannot find the shared folder: {error}\n"),
+    }
+}
+
+fn report_of(shared: &Path) -> String {
+    let names: Vec<String> = applied(shared)
+        .into_iter()
+        .map(|name| {
+            let there = shared.join("themes").join(format!("{name}.css")).is_file();
+            if there { name } else { format!("{name} (no file)") }
+        })
+        .collect();
+    let look = load(shared);
+    let theme = &look.theme;
+    let mut out = format!("shared folder: {}\n", shared.display());
+    let broken = fs::read(shared.join("settings.jsonc")).ok().and_then(|bytes| parse_jsonc(&bytes, "settings.jsonc").err());
+    if let Some(error) = broken {
+        out += &format!("{error}\n");
+    }
+    if names.is_empty() {
+        out += "themes in use: none (turn them on in settings.jsonc of the shared folder: {\"themes\": [\"<name>\"]})\n";
+    } else {
+        out += &format!("themes in use: {}\n", names.join(", "));
+    }
+    let colour = |value: u32| match value {
+        0 => "default".to_owned(),
+        value => format!("#{:06x}", value & 0xff_ffff),
+    };
+    let mut line = |part: &str, light: &str, dark: &str, token: &str| {
+        out += &format!("{part:<26}{light:<9}{dark:<9}{token}\n");
+    };
+    line("", "light", "dark", "variable (light, dark)");
+    for ((part, [light, dark]), (in_light, in_dark)) in PARTS.iter().zip(theme.light.list().into_iter().zip(theme.dark.list())) {
+        let token = if light == dark { (*light).to_owned() } else { format!("{light}, {dark}") };
+        line(part, &colour(in_light), &colour(in_dark), &token);
+    }
+    let pixels = |value: i32| if value < 0 { "default".to_owned() } else { format!("{value}px") };
+    line("window corners", &pixels(theme.radius), "", "--radius");
+    line("row and key corners", &pixels(theme.radius_small), "", "--radius-sm");
+    let font = look.font.to_string_lossy();
+    out += &format!("{:<26}{:<18}--font\n", "font", if font.is_empty() { "default" } else { &font });
+    out += "\ndefault: as designed, because the themes do not change it or their value cannot be read.\n";
+    out += "--accent-soft follows --accent unless a theme sets it.\n";
+    out
 }
 
 /// A number with an optional unit, or a `calc()` of them; `unit` gives each its value.

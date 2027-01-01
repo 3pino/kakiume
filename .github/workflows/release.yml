@@ -123,6 +123,8 @@ jobs:
           test -f "$RUNNER_TEMP/deb/usr/lib/x86_64-linux-gnu/fcitx5/kakiume.so"
           test -f "$RUNNER_TEMP/deb/usr/share/fcitx5/addon/kakiume.conf"
           "$RUNNER_TEMP/deb/usr/bin/kakiume-dict" --help > /dev/null || true
+          # .deb はコアを multiarch のフォルダに置く。プレビューがそこから読み込めることを確認する
+          "$RUNNER_TEMP/deb/usr/bin/kakiume-preview" --values
       - name: 下書きのリリースへ載せる（タグのとき）
         if: github.ref_type == 'tag'
         env:
@@ -159,7 +161,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory x64 | Out-Null
-          foreach ($f in 'kakiume_tsf.dll', 'kakiume_core.dll', 'kakiume-dict.exe') { Copy-Item "build/windows-x64/$f" x64 }
+          foreach ($f in 'kakiume_tsf.dll', 'kakiume_core.dll', 'kakiume-dict.exe', 'kakiume-preview.exe') { Copy-Item "build/windows-x64/$f" x64 }
       - uses: actions/upload-artifact@v7
         with:
           name: windows-x64
@@ -244,7 +246,7 @@ jobs:
           $x64Key = "HKCU:\Software\Classes\CLSID\$clsid\InprocServer32"
           $x86Key = "HKCU:\Software\Classes\WOW6432Node\CLSID\$clsid\InprocServer32"
           Start-Process -FilePath (Resolve-Path $setup) -ArgumentList '/S' -Wait
-          foreach ($f in 'kakiume-tool.exe', 'register.ps1', 'x64\kakiume_tsf.dll', 'x86\kakiume_tsf.dll') {
+          foreach ($f in 'kakiume-tool.exe', 'register.ps1', 'x64\kakiume_tsf.dll', 'x64\kakiume-preview.exe', 'x86\kakiume_tsf.dll') {
             if (-not (Test-Path (Join-Path $dir $f))) { throw "入っていません: $f" }
           }
           foreach ($key in $x64Key, $x86Key) {
@@ -253,6 +255,10 @@ jobs:
             Write-Host "registered: $key -> $dll"
           }
           if (-not (Test-Path "$env:LOCALAPPDATA\kakiume\releases")) { throw 'releases がありません' }
+          # IME が開くツールの隣に、プレビューがある
+          $preview = Join-Path (Split-Path (Get-ItemProperty $x64Key).'(default)') 'kakiume-preview.exe'
+          & $preview --values
+          if ($LASTEXITCODE -ne 0) { throw "プレビューが動きません: $preview" }
           # もう一度入れる（登録済みの上へ。更新と同じ）。開いているアプリが読み込んでいる版のフォルダには、ツールが残る
           $old = (Get-ItemProperty $x64Key).'(default)'
           $held = [System.Runtime.InteropServices.NativeLibrary]::Load($old)

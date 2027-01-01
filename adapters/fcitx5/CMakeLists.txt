@@ -55,8 +55,19 @@ set(KAKIUME_TOOL "${KAKIUME_ROOT}/tool/src-tauri/target/release/kakiume-tool" CA
 # found from the addon's own location, else this prefix.
 target_compile_definitions(kakiume PRIVATE KAKIUME_TOOL_PATH="${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/kakiume-tool")
 
+# kakiume-preview: the candidate window with the shared theme, drawn into a picture (preview.cpp).
+add_executable(kakiume_preview preview.cpp)
+# Installed in bin, the core next to the addon: lib/fcitx5, or Debian's multiarch folder (scripts/stage-deb.sh).
+set_target_properties(kakiume_preview PROPERTIES OUTPUT_NAME kakiume-preview BUILD_RPATH "${KAKIUME_CORE_DIR}"
+  INSTALL_RPATH "\$ORIGIN/../lib/fcitx5;\$ORIGIN/../lib/${CMAKE_LIBRARY_ARCHITECTURE}/fcitx5")
+target_include_directories(kakiume_preview PRIVATE "${KAKIUME_ROOT}/include")
+target_link_libraries(kakiume_preview PRIVATE PkgConfig::CANDIDATE_WINDOW "${KAKIUME_CORE}")
+
 # Headless tests (in-process fcitx5 instance); they do not touch the running fcitx5.
 enable_testing()
+# The preview's pictures and values follow the theme; it writes candidates-preview.png into the build folder.
+add_test(NAME kakiume_preview
+  COMMAND sh "${KAKIUME_ROOT}/tests/preview.sh" "$<TARGET_FILE:kakiume_preview>" "${CMAKE_CURRENT_BINARY_DIR}")
 add_executable(fcitx5_key_mapping_test "${KAKIUME_ROOT}/tests/fcitx5_key_mapping.cpp")
 target_include_directories(fcitx5_key_mapping_test PRIVATE "${KAKIUME_ROOT}/include" "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(fcitx5_key_mapping_test PRIVATE Fcitx5::Core Fcitx5::Utils)
@@ -115,6 +126,7 @@ install(CODE "
   file(WRITE \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/share/applications/kakiume-tool.desktop\" \"\${desktop}\")
 ")
 install(FILES "${KAKIUME_CORE}" DESTINATION lib/fcitx5)
+install(TARGETS kakiume_preview RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 # The dictionary builder (`cargo build --release` of the core makes it next to the library).
 if(EXISTS "${KAKIUME_CORE_DIR}/kakiume-dict")
   install(PROGRAMS "${KAKIUME_CORE_DIR}/kakiume-dict" DESTINATION ${CMAKE_INSTALL_BINDIR})
