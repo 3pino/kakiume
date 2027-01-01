@@ -3,7 +3,6 @@
 //! tells whether fcitx5 still runs from before an update. What the tool saves needs none of this: the input method
 //! reads it again by itself.
 
-/// What a reload did.
 #[derive(serde::Serialize, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))] // only Linux restarts anything
@@ -14,7 +13,6 @@ pub enum Reloaded {
     Manual,
 }
 
-/// Why a reload failed.
 #[derive(PartialEq, Eq, Debug)]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))] // only Linux restarts anything
 pub enum Failure {

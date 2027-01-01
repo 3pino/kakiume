@@ -90,7 +90,6 @@ if ($NoTool) {
     Write-Host "Built: $out (without kakiume-tool)"
     return
 }
-# History and user dictionary editor, started from the taskbar menu.
 # The pages are built first (Node.js and npm are needed); cargo embeds tool/dist in the executable.
 Push-Location (Join-Path $root 'tool')
 try {

@@ -921,8 +921,7 @@ fn kana_scripts_chosen_while_typing_are_learned_like_manual_picks() {
     assert_eq!(bonus(&store, "はし", "hashi"), None);
 }
 
-// Text typed in a kana script (the Muhenkan key held), like the keyevent.lua
-// that holds Escape for katakana.
+// Text typed in a kana script (the Muhenkan key held).
 fn script_context(store: &Arc<Store>) -> KakiumeContext {
     let mut settings = config::test_settings().unwrap();
     let mut dict = dictionary();

@@ -65,7 +65,6 @@ const compared = (o: ConversionOptions) => ({
 
 const snapshot = (o: ConversionOptions | null): string => JSON.stringify(o && compared(o));
 
-/** The settings of `draft` that differ from `from` */
 function changedOptions(draft: ConversionOptions, from: ConversionOptions): Partial<ConversionOptions> {
   const before = compared(from);
   const after = compared(draft);

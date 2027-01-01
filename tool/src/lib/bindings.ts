@@ -35,13 +35,11 @@ const LABELS: Record<string, string> = {
   mode_off: 'モードの終了',
 };
 
-// `candidate_1`〜`candidate_10`
 function placeLabel(name: string): string | undefined {
   const found = /^candidate_([1-9]|10)$/.exec(name);
   return found ? `${found[1]} 番目の候補` : undefined;
 }
 
-// `mode:名前`・`mode_once:名前`
 function modeLabel(name: string): string | undefined {
   const found = /^(mode|mode_once):(.+)$/.exec(name);
   if (!found) return undefined;

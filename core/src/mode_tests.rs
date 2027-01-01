@@ -199,7 +199,6 @@ fn modes_without_an_assignment_change_nothing() {
     }
 }
 
-// Example 1: from direct input, one α.
 #[test]
 fn a_one_commit_mode_from_direct_input() {
     let folder = Folder::new("");
@@ -373,7 +372,6 @@ fn a_mode_can_have_its_own_options() {
     assert_eq!(type_keys(&mut c, "M").commit, "∑");
 }
 
-// Example 2: a mode that stays on.
 #[test]
 fn a_mode_stays_until_it_is_left() {
     let folder = Folder::new("");

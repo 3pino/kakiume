@@ -95,7 +95,6 @@ pub(crate) struct Runtime {
     ignore: Option<Vec<u32>>,
     trigger_on_press: Option<bool>,
     name: String,
-    /// The latest callback error as one line for the screen (`take_problem`).
     problem: Option<String>,
 }
 fn argument(mut args: MultiValue) -> mlua::Result<Value> {

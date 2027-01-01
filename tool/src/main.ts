@@ -7,7 +7,6 @@ import { theme } from './lib/theme.svelte';
 import { sharedTheme } from './lib/sharedTheme';
 
 startDiagCapture();
-// kakiume-logo などの共通のアイコンを、名前で描けるようにする
 defineBrandIcons();
 // 描く前に明暗を当てる（一瞬だけ違う色が出ないように）
 theme.apply();

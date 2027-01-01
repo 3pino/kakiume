@@ -1,7 +1,7 @@
 <script lang="ts" generics="T">
   import type { Snippet } from 'svelte';
 
-  // 行の高さが一定のリスト。見えている行（と前後の少し）だけを描く（履歴・辞書は数千行になりうる）。
+  // 行の高さが一定のリスト。数千行になってもよいように、見えている行（と前後の少し）だけを描く。
   let {
     items,
     rowHeight,

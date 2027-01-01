@@ -41,7 +41,6 @@ class DictionaryStore {
   loaded = $state(false);
   filter = $state('');
   error = $state<string | null>(null);
-  /** 保存したあとなどの通知 */
   notice = $state('');
   /** 行（key）ごとの、保存できない理由 */
   problems = $state.raw<Map<number, string>>(new Map());
@@ -57,7 +56,6 @@ class DictionaryStore {
   private damaged = 0;
 
   dirty = $derived(snapshot(this.rows) !== this.saved);
-  /** 保存できない最初の行と理由 */
   firstProblem = $derived.by(() => {
     const at = this.rows.findIndex((r) => this.problems.has(r.key));
     return at < 0 ? null : `${at + 1} 行目: ${this.problems.get(this.rows[at].key)}`;

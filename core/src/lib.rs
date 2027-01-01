@@ -121,20 +121,19 @@ pub struct KakiumeContext {
     key_runtime: Option<keyscript::Runtime>,
     // Password or private field: commit without recording history.
     sensitive: bool,
-    /// A question the adapters show (`kakiume_notice`); it owns the next key.
+    /// A question waiting for an answer (`kakiume_notice`); it owns the next key.
     confirm: Option<composition::Confirm>,
     /// The clause (reading, surface) of the latest commit, until the next input
     /// starts or the field loses focus: `register_word` offers it.
     recent_commit: Option<(String, String)>,
-    /// A word to register (`register_word`), for the adapters to take with
-    /// `kakiume_take_registration`.
+    /// A word to register (`register_word`), until `kakiume_take_registration`
+    /// takes it.
     registration: Option<(String, String)>,
     registration_text: Option<(CString, CString)>,
     /// The settings as loaded; `settings` differs while a conversion mode is on.
     base_settings: Arc<Settings>,
     /// The settings are those of the default folder, and are read again when they change.
     follows_default: bool,
-    /// The dictionary mode that is on (modes.rs).
     mode: Option<modes::Active>,
     /// The rest of a reading that was committed automatically.
     swallow: Option<modes::Swallow>,
@@ -167,7 +166,6 @@ impl KakiumeContext {
         }
         Self::refresh_stores(&settings);
         let mut keyboard = keyboard::Keyboard::default();
-        // `"modifiers_policy": "pass"` in settings.jsonc: the policy modifiers_pass starts in effect.
         keyboard.hold_modifiers = !settings.modifiers_pass;
         Ok(Self {
             raw: Vec::new(),
@@ -200,7 +198,7 @@ impl KakiumeContext {
     fn with_settings(settings: Arc<Settings>) -> Self {
         Self::try_with_settings(settings).unwrap()
     }
-    /// Picks up history committed in other processes and words registered with the tool.
+    /// Picks up what other processes have committed or registered.
     fn refresh_stores(settings: &Settings) {
         if !settings.dictionary_ready() {
             return;
@@ -759,8 +757,8 @@ pub unsafe extern "C" fn kakiume_mode_label(context: *const KakiumeContext) -> *
         .filter(|mode| !mode.held || context.composing())
         .map_or(c"".as_ptr(), |mode| mode.label.as_ptr())
 }
-/// The mode that stays on until it is left (not a one-commit or held-key mode), for
-/// the adapters to give to a context that replaces this one; empty when there is none.
+/// The mode that stays on until it is left (not a one-commit or held-key mode), to
+/// give to a context that replaces this one; empty when there is none.
 /// Valid until the next call on this context.
 /// # Safety
 /// Context is null or a live context, without concurrent mutation.
@@ -810,8 +808,7 @@ pub unsafe extern "C" fn kakiume_set_mode(
     }))
     .unwrap_or(0)
 }
-/// The question waiting for an answer, for the adapters to show next to the
-/// caret; empty when there is none. The next key answers it: Enter or Y accept,
+/// The question waiting for an answer; empty when there is none. The next key answers it: Enter or Y accept,
 /// any other key declines. Valid until the next call on this context.
 /// # Safety
 /// Context is null or a live context, without concurrent mutation.
@@ -861,7 +858,7 @@ pub unsafe extern "C" fn kakiume_mode_failed(context: *const KakiumeContext) -> 
 /// A word the user asked to register (`register_word`): the reading and the
 /// surface to fill in, either of them possibly empty. Returns 1 once per
 /// request, 0 when there is none; the texts stay valid until the next call on
-/// this context. The adapters then open `kakiume-tool --register`.
+/// this context.
 /// # Safety
 /// Context is a live context without concurrent mutation; the out pointers
 /// are null or writable.
@@ -885,7 +882,7 @@ pub unsafe extern "C" fn kakiume_take_registration(
     context.registration_text = Some((word_reading, word_surface));
     1
 }
-/// Whether Japanese input is on (the adapters' あ/A indicator).
+/// Whether Japanese input is on.
 /// # Safety
 /// Context is null or a live context, without concurrent mutation.
 #[no_mangle]
@@ -912,9 +909,9 @@ pub unsafe extern "C" fn kakiume_learning_paused(context: *const KakiumeContext)
         None => 2,
     }
 }
-/// Pauses or resumes learning for every process sharing the history (the
-/// tray menu). Returns 1 on success, 0 when learning is disabled or the
-/// journal cannot be written (see `kakiume_last_error`).
+/// Pauses or resumes learning for every process sharing the history. Returns 1
+/// on success, 0 when learning is disabled or the journal cannot be written (see
+/// `kakiume_last_error`).
 /// # Safety
 /// Context is null or a live context, without concurrent mutation.
 #[no_mangle]
@@ -937,8 +934,8 @@ pub unsafe extern "C" fn kakiume_set_learning_paused(
         }
     }
 }
-/// Turns Japanese input on or off from outside the key bindings (the tray
-/// indicator). Turning it off commits the composition, like other IMEs.
+/// Turns Japanese input on or off from outside the key bindings. Turning it off
+/// commits the composition, like other IMEs.
 /// # Safety
 /// Context is null or an exclusively accessed live context; null returns null.
 #[no_mangle]

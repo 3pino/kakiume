@@ -1,7 +1,7 @@
 use super::*;
 use std::ffi::CStr;
 
-/// disnans' example theme (`shared/themes/さくら.css`): both schemes, in the three usual selectors.
+/// A theme with both schemes, in the three usual selectors.
 const SAKURA: &str = "
 /* さくら: :root { と書いた注釈 } と ' は読まない */
 :root {

@@ -63,7 +63,6 @@ impl Rule {
 }
 
 /// The cells of a rule line as written: the items of each field (cut at commas; escapes kept).
-/// The tool shows and edits them; `to_text` writes the line back.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Cells {
     pub keys: Vec<String>,
@@ -126,10 +125,8 @@ impl RomajiSection {
 /// Which file a document is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Kind {
-    /// `romaji.tsv`
     #[default]
     Romaji,
-    /// `final.tsv`
     Final,
 }
 
@@ -137,7 +134,7 @@ pub enum Kind {
 pub enum Line {
     Blank,
     /// A whole-line comment, as written (starts with `#`). In a `romaji.tsv` it is also the title of
-    /// the group of rules that follow it (the tool shows the groups).
+    /// the group of rules that follow it.
     Comment(String),
     /// The `[romaji]` heading (a romaji.tsv may have one; the rules do not depend on it).
     Heading,
@@ -156,7 +153,6 @@ pub struct Document {
 }
 
 impl Document {
-    /// The file text.
     pub fn to_text(&self) -> String {
         let mut out = String::new();
         for line in &self.lines {
@@ -321,7 +317,6 @@ fn setting_of(text: &str) -> Option<(String, String)> {
         .then(|| (name.to_owned(), value.to_owned()))
 }
 
-/// Converts the text of a `romaji.tsv` into Lua source.
 pub(crate) fn to_lua(source: &str, name: &str) -> Result<String, String> {
     parse(source, name)?.to_lua().map_err(|error| format!("{name}: {error}"))
 }
@@ -356,7 +351,6 @@ fn rules_of_line(line: &str, end: Option<&str>, tabs: usize) -> Result<(Cells, V
     if columns > 5 {
         return Err("a line has at most five columns: key, confirmed text, its reading, text to convert, input to keep".into());
     }
-    // After the columns: the options (@...).
     if let Some(field) = fields.iter().skip(columns).find(|field| !field.starts_with('@')) {
         return Err(format!(
             "unexpected {field}: after the output come the input to keep, then options that start with @"
@@ -544,8 +538,6 @@ fn rule_value(rule: &Rule) -> Result<String, String> {
 fn list(items: impl Iterator<Item = String>) -> String {
     format!("{{{}}}", items.collect::<Vec<_>>().join(", "))
 }
-
-// ---- notation of one field ----
 
 // Splits a line into fields at whitespace, except next to a comma (`KA, KI` is one field). A field that
 // starts with `#` begins a comment that runs to the end of the line (returned as written).
@@ -750,8 +742,6 @@ fn lua_string(text: &str) -> String {
     out
 }
 
-// ---- symbols.tsv ----
-
 /// Which section of `symbols.tsv` a line belongs to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SymbolSection {
@@ -771,13 +761,10 @@ impl SymbolSection {
     }
 }
 
-/// One line of `symbols.tsv`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SymbolLine {
     Blank,
-    /// A whole-line `#` comment.
     Comment(String),
-    /// The `[symbols]` heading.
     Heading,
     /// `[[candidates]]`, `[[autocursor]]`, or `[[pairs]]`.
     Section(SymbolSection),
@@ -847,7 +834,6 @@ impl SymbolsDocument {
     }
 }
 
-/// Formats one item of `symbols.tsv` for writing.
 pub fn escape_symbol(item: &str) -> String {
     let mut out = String::with_capacity(item.len());
     let mut chars = item.chars().peekable();
@@ -862,7 +848,6 @@ pub fn escape_symbol(item: &str) -> String {
     out
 }
 
-/// Reads a `symbols.tsv`.
 pub fn parse_symbols(source: &str, name: &str) -> Result<SymbolsDocument, String> {
     if source.len() > MAX_BYTES {
         return Err(format!("{name}: file exceeds 1 MiB"));
@@ -922,7 +907,6 @@ pub fn parse_symbols(source: &str, name: &str) -> Result<SymbolsDocument, String
     Ok(document)
 }
 
-/// Converts the text of a `symbols.tsv` into the Lua source that `config` reads.
 pub(crate) fn symbols_to_lua(source: &str, name: &str) -> Result<String, String> {
     Ok(parse_symbols(source, name)?.to_lua())
 }

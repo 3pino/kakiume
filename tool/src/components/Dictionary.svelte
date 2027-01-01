@@ -15,7 +15,6 @@
 
   let list: ReturnType<typeof VirtualList<Row>> | undefined = $state();
 
-  // Scroll to the new row and focus its reading field.
   async function add() {
     dictionary.add(posLabels()[0]);
     const key = dictionary.rows[dictionary.rows.length - 1].key;

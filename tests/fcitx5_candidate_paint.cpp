@@ -72,7 +72,7 @@ static cairo_surface_t* paint(const CandidateLayout& layout, bool dark, double s
     return image;
 }
 
-// What the core computes of disnans' example theme さくら (core/src/theme_tests.rs).
+// What the core computes of the theme in core/src/theme_tests.rs (SAKURA).
 static KakiumeSharedTheme sakura() {
     auto given = [](uint32_t color) { return KAKIUME_SHARED_COLOR | color; };
     KakiumeSharedTheme theme{};

@@ -99,7 +99,7 @@ local particle_exceptions = {
   ["ntk-n"] = {key = "Muhenkan"}, -- IME OFF
 }
 
--- ---- ここから下は表を読む処理 ----
+-- ここから下は表を読む処理
 
 -- 文字の並びは順不同なので、表のキーを並べ替えた形にそろえる（TK も KT も同じ）。
 local function sorted(s)

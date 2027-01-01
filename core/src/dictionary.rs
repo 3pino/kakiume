@@ -285,7 +285,6 @@ impl Dictionary {
         self.kanji.matches(self, text, spoken, surface)
     }
 
-    /// Calls `f` with the reading and surface of every word.
     pub(crate) fn for_each_surface(&self, mut f: impl FnMut(&str, &str)) {
         for (reading, words) in &self.words {
             for word in words {
@@ -1074,10 +1073,8 @@ impl Dictionary {
         Ok(())
     }
 
-    /// String-only view of the shared lattice search (also used by the CLI).
-    /// Zenz uses that same search with reading alignment and prefix constraints.
     /// Dictionary words of one reading: (surface, left ID, right ID, cost),
-    /// cheapest first. For inspecting a dictionary (`kakiume-dict words`).
+    /// cheapest first.
     pub fn words_of(&self, reading: &str) -> Vec<(String, usize, usize, i32)> {
         let mut words: Vec<_> = self
             .get_words(reading)
@@ -1110,6 +1107,7 @@ impl Dictionary {
         }
     }
 
+    /// String-only view of the shared lattice search.
     pub fn candidates(&self, reading: &str, limit: usize) -> Vec<String> {
         crate::search::candidates(self, reading, limit)
     }
@@ -2267,7 +2265,7 @@ mod tests {
 
     #[test]
     fn merge_calibrates_overlapping_and_disjoint_cost_scales_and_incompatible_ids() {
-        // 1. Overlapping linear cost scale (extra is half of base and uses a distinct matrix).
+        // 1. Overlapping linear cost scale (`scaled` is half of base and uses a distinct matrix).
         let mut base = mozc_test_base();
         let mut scaled = Dictionary {
             model: Model::Mozc,
@@ -2295,8 +2293,6 @@ mod tests {
                 cost,
             });
         }
-        // OLS slope = 10 -> clamped to 4.0? Wait: 4.0 max clamp! Check with 2x scale first:
-        // Actually adjust base/extra ratio within 4x (e.g. 2x + 500):
         scaled.words.values_mut().flatten().for_each(|w| w.cost *= 5); // [500..4000] = 0.5x base!
         base.merge(&scaled).unwrap();
         // 1250 * 2 = 2500 (same scale as base [1000..8000])
@@ -2319,8 +2315,8 @@ mod tests {
                 cost: 0,
             }],
         );
-        // Zero overlap with ("あ", "亜") because reading matches "あ", wait - "亜" != "唖"!
-        // Plus disjoint has flat cost 0 -> shifted to base median (4500) so "亜"(1000) still leads!
+        // No (reading, surface) overlaps, and the flat cost 0 is shifted to the base median (4500),
+        // so "亜"(1000) still leads.
         base2.merge(&disjoint).unwrap();
         assert_eq!(base2.candidates("あ", 5), vec!["亜", "唖", "あ"]);
         assert_eq!(base2.words_of("あ")[1], ("唖".into(), 1, 1, 4500));

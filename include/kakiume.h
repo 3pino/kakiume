@@ -91,7 +91,7 @@ typedef struct KakiumeResult {
     char **candidates;  /* alternatives for the focused segment, NULL if none */
     uintptr_t candidate_count;
     uintptr_t selected; /* index in candidates */
-    char *segment;      /* Reading boundary metadata; not shown by Windows candidate UI. */
+    char *segment;      /* Reading boundary metadata. */
     uintptr_t focus_start; /* UTF-8 byte offset of focused conversion text in preedit; 0 otherwise. */
     uintptr_t focus_len;   /* UTF-8 byte length; 0 outside conversion. */
     char *reading;         /* reading of the focused clause; empty outside conversion */
@@ -167,8 +167,7 @@ uint8_t kakiume_has_pending(const KakiumeContext *context);
  * Delivery obligations for already forwarded presses are retained. */
 void kakiume_suspend(KakiumeContext *context);
 /* Password/PIN/private field: while nonzero, commits do not record conversion
- * history. Adapters set it from the focused field (TSF input scope, fcitx5
- * Password/Sensitive capability). Default 0. */
+ * history. Default 0. */
 void kakiume_set_sensitive(KakiumeContext *context, uint8_t sensitive);
 /* The host committed the composition on its own (Windows applications whose IMM
  * layer takes Enter before the IME): learns it like an Enter commit and discards
@@ -219,10 +218,9 @@ uint8_t kakiume_set_mode(KakiumeContext *context, const char *name);
  * do not free them. Adapters then run `kakiume-tool --register --reading ...
  * --surface ...`. */
 uint8_t kakiume_take_registration(KakiumeContext *context, const char **reading, const char **surface);
-/* Japanese input on (1) or off (0): the adapters' あ/A indicator. A mode entered
- * while it was off keeps it off. */
+/* Japanese input on (1) or off (0). A mode entered while it was off keeps it off. */
 uint8_t kakiume_ime_enabled(const KakiumeContext *context);
-/* Switch from outside the key bindings (tray indicator). Turning input off
+/* Switch from outside the key bindings. Turning input off
  * commits the composition. Apply the result like a key result; NULL on error. */
 KakiumeResult *kakiume_set_ime_enabled(KakiumeContext *context, uint8_t enabled);
 /* Learning paused for every process sharing the history: 1 paused, 0 learning,

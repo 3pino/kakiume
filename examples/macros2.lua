@@ -13,7 +13,6 @@
 local mode_ja = "" -- この入力コンテキストの関数から参照・更新できる。
 
 -- F1 キーで速記モードに入るサンプル
--- history は要らなくなる。その機能はこのように自前で持たせられるようになるため。
 function keyevent()
   if context == "input" then
     if mode_ja == "" then

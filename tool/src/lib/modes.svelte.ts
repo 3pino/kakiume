@@ -65,7 +65,6 @@ class ModesStore {
   /** 開いているモード（名前） */
   opened = $state.raw<Set<string>>(new Set());
   bundled = $state.raw<BundledTable[]>([]);
-  /** モードに指定できる辞書と表 */
   files = $state.raw<string[]>([]);
 
   private checking = 0;
