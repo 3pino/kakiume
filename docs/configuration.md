@@ -17,7 +17,7 @@ kakiume-dict check --settings <settings.jsonc>      # 別のフォルダにコ�
 
 設定、文字変換表、記号、キーの割り当て、キー制御スクリプトを調べ、読み込めない所と動かない行を、ファイルと行番号で表示する。`settings.jsonc` の知らない項目名は警告し、誤りがあると終了コードは 1。
 
-`kakiume-dict commands` はキーに割り当てるコマンド名の一覧、`kakiume-dict guide` は設定とテーマの手引き（AI 向けにも）。
+`kakiume-dict commands` はキーに割り当てるコマンド名の一覧、`kakiume-dict default-bindings` は標準の割り当て（`bindings.tsv` の下地）、`kakiume-dict guide` は設定とテーマの手引き（AI 向けにも）。
 
 ## フォルダの中身
 

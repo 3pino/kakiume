@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 const USAGE: &str = "usage: kakiume-dict check [--settings <settings.jsonc>]
        kakiume-dict commands
+       kakiume-dict default-bindings
        kakiume-dict guide [<topic>]
        kakiume-dict compile <UTF-8 IPADIC directory> <output.kdict>
        kakiume-dict compile-mozc <Mozc dictionary_oss directory> [matching segmenter.dat] <output.kdict>
@@ -70,6 +71,8 @@ fn run() -> Result<(), String> {
         [_, "check"] => check(None)?,
         [_, "check", "--settings", path] => check(Some(path.into()))?,
         [_, "commands"] => println!("{}", kakiume_core::command_names().join("\n")),
+        // The starting text of a bindings.tsv: one replaces all assignments.
+        [_, "default-bindings"] => print!("{}", kakiume_core::default_bindings()),
         [_, "guide"] => guide(None)?,
         [_, "guide", topic] => guide(Some(topic))?,
         [_, "compile", source, target] => {

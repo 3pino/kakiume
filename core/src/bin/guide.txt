@@ -13,8 +13,9 @@ Files (~ is %USERPROFILE% on Windows)
 
 Settings and tables
   1. Edit the files. Kakiume takes them at the start of the next input; nothing needs a restart.
-     bindings.tsv replaces all key assignments: `kakiume-dict commands` lists the command names, and
-     `kakiume-dict guide keyevent` shows the standard assignments.
+     bindings.tsv replaces all key assignments, so a new one starts from `kakiume-dict default-bindings`
+     (the standard assignments as a bindings.tsv) and is named in settings.jsonc: "bindings": "user/bindings.tsv".
+     `kakiume-dict commands` lists the command names.
   2. Run `kakiume-dict check`. It reports what the input method cannot read or leaves out.
      To try changes without touching the user's settings, copy the kakiume folder and run
      `kakiume-dict check --settings <copy>/settings.jsonc`.
