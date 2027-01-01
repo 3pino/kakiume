@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { tooltip } from '@3pino/ui-kit-web/tooltip';
   import { getCurrentWebview } from '@tauri-apps/api/webview';
   import FilePlus from '@lucide/svelte/icons/file-plus';
   import FolderOpen from '@lucide/svelte/icons/folder-open';
@@ -276,7 +277,7 @@
                   variant="danger"
                   icon={Trash2}
                   label="削除"
-                  title="削除"
+                  {@attach tooltip('削除')}
                   disabled={!conversion.page?.editable || conversion.saving || !!conversion.installing}
                   onclick={() => conversion.stageCustomRemove(row.name, row.existsOnDisk)}
                 />

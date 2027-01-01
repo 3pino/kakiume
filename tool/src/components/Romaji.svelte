@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from 'svelte';
   import { visibleSlide } from '../lib/slide';
+  import { tooltip } from '@3pino/ui-kit-web/tooltip';
   import Check from '@lucide/svelte/icons/check';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import Table2 from '@lucide/svelte/icons/table-2';
@@ -842,7 +843,7 @@
     data-field="keys"
     data-index={index}
     aria-label={`キー: ${text || '未設定'}`}
-    title="Enter でキーを入力、Delete でこの項目を削除"
+    {@attach tooltip('Enter でキーを入力、Delete でこの項目を削除')}
     onclick={() => void select({ line: l.key, field: 'keys', index })}
     ondblclick={() => void begin({ line: l.key, field: 'keys', index })}
   >
@@ -856,7 +857,7 @@
         <kbd class="kbd key-chip">{showToken(token, romaji.names)}</kbd>
       {/each}
     {:else}
-      <kbd class="kbd key-chip key-unknown" title="読めないキー列">{text}</kbd>
+      <kbd class="kbd key-chip key-unknown" {@attach tooltip('読めないキー列')}>{text}</kbd>
     {/if}
   </div>
 {/snippet}
@@ -875,7 +876,7 @@
     value={valueOf(l, field, index)}
     placeholder={CELL_NAMES[field]}
     aria-label={CELL_NAMES[field]}
-    title={field === 'confirmed' || field === 'readings' ? CELL_NAMES[field] : undefined}
+    {@attach tooltip(field === 'confirmed' || field === 'readings' ? CELL_NAMES[field] : undefined)}
     autocomplete="off"
     spellcheck="false"
     onfocus={onInputFocus}
@@ -1161,7 +1162,7 @@
             ></textarea>
           {/if}
           <div class="tree-options">
-            <span class="tools-label" title={SHIFT_HINT}>Shift</span>
+            <span class="tools-label" {@attach tooltip(SHIFT_HINT)}>Shift</span>
             <SegmentedButton
               options={SHIFT_MODES}
               value={romaji.shiftMode}

@@ -1,5 +1,6 @@
 <script lang="ts">
   import KeyRecordDialog from '@3pino/app-kit-web/settings/KeyRecordDialog.svelte';
+  import { tooltip } from '@3pino/ui-kit-web/tooltip';
   import {
     appendKeys,
     KeyRecorder,
@@ -76,18 +77,18 @@
     {#if i > 0}
       {@const sep = keys.seps[i - 1]}
       {#if sep === ''}
-        <span class="capture-sep-plain" title={SEP_LABEL[sep]}>→</span>
+        <span class="capture-sep-plain" {@attach tooltip(SEP_LABEL[sep])}>→</span>
       {:else}
         <button
           type="button"
           class="capture-sep"
-          title={SEP_LABEL[sep]}
+          {@attach tooltip(SEP_LABEL[sep])}
           aria-label={`${keys.tokens[i - 1]}と${token}: ${SEP_LABEL[sep]}`}
           onclick={() => toggle(i - 1)}>{sep}</button
         >
       {/if}
     {/if}
-    <kbd class="kbd" title={token}>{showToken(token, names)}</kbd>
+    <kbd class="kbd" {@attach tooltip(token)}>{showToken(token, names)}</kbd>
   {/each}
   {#snippet extra()}
     {#if unwritable !== null}

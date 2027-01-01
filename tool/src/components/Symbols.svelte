@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { visibleSlide } from '../lib/slide';
+  import { tooltip } from '@3pino/ui-kit-web/tooltip';
   import Check from '@lucide/svelte/icons/check';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -394,7 +395,7 @@
                             <button
                               type="button"
                               class="sym-del"
-                              title="この項目を削除"
+                              {@attach tooltip('この項目を削除')}
                               aria-label="この項目を削除"
                               onclick={() => symbols.removeItem(line, idx)}
                             >
