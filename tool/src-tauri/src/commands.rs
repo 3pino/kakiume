@@ -217,7 +217,6 @@ impl Files {
         list
     }
 
-    /// The primary compiled dictionary now available from a precomputed list (`mozc.kdict` preferred).
     fn pick_primary(dicts: &[PathBuf]) -> Option<PathBuf> {
         dicts
             .iter()
@@ -309,7 +308,6 @@ pub fn table_choice(folder: &Path, name: &str) -> (PathBuf, String) {
     (path, setting)
 }
 
-/// Opens a text file with the desktop's default editor.
 pub fn open_text_file(path: &Path) -> Result<(), String> {
     let result = if cfg!(windows) {
         tauri_kit::session_end::spawn(std::process::Command::new("notepad.exe").arg(path))
@@ -318,8 +316,6 @@ pub fn open_text_file(path: &Path) -> Result<(), String> {
     };
     result.map(|_| ()).map_err(|error| format!("{}: {error}", path.display()))
 }
-
-// ---- start ----
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -387,8 +383,6 @@ pub fn start(files: State<Files>) -> Start {
         pos_labels: userdict::Pos::ALL.iter().map(|pos| pos.label()).collect(),
     }
 }
-
-// ---- the learning history ----
 
 #[derive(Serialize)]
 pub struct CommitPart {
@@ -495,8 +489,6 @@ pub fn history_clear(files: State<Files>) -> Result<(), String> {
 pub fn history_set_paused(files: State<Files>, paused: bool) -> Result<(), String> {
     history(&files)?.map_or(Ok(()), |store| store.set_paused(paused))
 }
-
-// ---- the user dictionary ----
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Word {
@@ -633,8 +625,6 @@ pub async fn dictionary_has_pos(files: State<'_, Files>) -> Result<Option<bool>,
     };
     Dictionary::compiled_has_pos(&path).map(Some)
 }
-
-// ---- the settings page ----
 
 pub(crate) fn open_path_in_os(path: &Path, text: bool) -> Result<(), String> {
     let result = if cfg!(windows) {

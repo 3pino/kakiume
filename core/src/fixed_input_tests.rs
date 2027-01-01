@@ -477,7 +477,7 @@ fn script_commands_convert_the_whole_input_while_typing() {
     text(&mut ctx, "kannai");
     assert_eq!(command(&mut ctx, Command::Katakana).preedit, "カンアイ");
     assert_eq!(ctx.segments.len(), 1);
-    // Once converting, a clause is rewritten on its own, as before.
+    // Once converting, a clause is rewritten on its own.
     let mut ctx = context();
     text(&mut ctx, "kannai");
     command(&mut ctx, Command::Convert);

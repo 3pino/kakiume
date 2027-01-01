@@ -387,11 +387,9 @@ impl Client {
         let mailbox = lock(&self.mailbox);
         mailbox.request.is_some() || mailbox.running || mailbox.result.is_some()
     }
-    /// An answer was used.
     pub fn applied(&mut self) {
         lock(&self.mailbox).counts.applied += 1;
     }
-    /// An answer was for another input than the one being typed, and is dropped.
     pub fn rejected(&mut self, settings: &Settings) {
         let first = {
             let mut mailbox = lock(&self.mailbox);

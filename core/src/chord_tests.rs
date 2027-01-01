@@ -261,8 +261,6 @@ fn chords_and_sequences_have_no_small_key_limit() {
     assert_eq!(c.preedit(), "あ");
 }
 
-// ---- trigger = "press"
-
 #[test]
 fn the_bundled_script_acts_when_a_plain_key_is_pressed() {
     let mut c = KakiumeContext::default();
@@ -315,7 +313,7 @@ fn a_held_repeatable_key_acts_once_when_pressed_and_then_repeats() {
     assert!(down(&mut c, config::BACKSPACE_KEY).consumed);
     up(&mut c, config::BACKSPACE_KEY);
     assert!(c.keyboard.forward.is_empty());
-    // A fresh press with nothing to delete is left to the application, as before:
+    // A fresh press with nothing to delete is left to the application:
     // the press waits, its repeat hands the key down, and the release hands it up.
     assert!(down(&mut c, config::BACKSPACE_KEY).consumed);
     assert!(c.keyboard.forward.is_empty());

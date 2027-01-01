@@ -50,7 +50,6 @@ pub(super) struct ConversionSegment {
     pub(super) candidates_ready: bool,
 }
 
-// A clause chosen among conversions, as opposed to the user's own spelling.
 /// A deletion of the latest learning, waiting for the user's answer.
 pub(super) struct Confirm {
     id: String,
@@ -59,6 +58,7 @@ pub(super) struct Confirm {
     pub(super) question: CString,
 }
 
+// A clause chosen among conversions, as opposed to the user's own spelling.
 fn learnable(segment: &ConversionSegment) -> bool {
     let plain = |run: &InputRun| !run.fixed && run.split && run.merge && run.alternatives.is_empty();
     !segment.fixed

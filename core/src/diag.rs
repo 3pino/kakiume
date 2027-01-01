@@ -1,8 +1,7 @@
 //! Always-on, size-bounded diagnostic log shared by all Kakiume processes.
 //!
-//! Storage, rotation and secret redaction are `diag-log`'s multi-process log (the report,
-//! preview and clearing are the tool's `tauri-plugin-diag`). Each process appends to its own
-//! file pair in `~/.3pino-works/kakiume/app/logs`, so Windows TSF host processes never contend.
+//! Storage, rotation and secret redaction are `diag-log`'s multi-process log. Each process
+//! appends to its own file pair in `~/.3pino-works/kakiume/app/logs`, so Windows TSF host processes never contend.
 //! Callers must never pass typed text, preedit, commits, candidates, dictionary words or
 //! error messages (they can quote any of these).
 
@@ -65,8 +64,7 @@ impl Backoff {
 }
 
 /// The folder inside the log folder for what conversion does (requests, loads, failures).
-/// Apart from the key log, which typing fills in about half an hour; the diagnostic report
-/// has a section of its own for it.
+/// Apart from the key log, which typing fills in about half an hour.
 pub const CONVERSION_DIR: &str = "conversion";
 static CONVERSION: Mutex<Option<(PathBuf, diag_log::MultiProcessLog)>> = Mutex::new(None);
 

@@ -96,7 +96,6 @@ struct ResultDeleter {
 };
 using ResultPtr = std::unique_ptr<KakiumeResult, ResultDeleter>;
 
-// What Kakiume's own window shows as a mode's name, or why a mode could not be entered.
 // The window as the shared theme has it.
 kakiume::CandidateView themed_view(const KakiumeContext* core) {
     kakiume::CandidateView view;
@@ -104,6 +103,7 @@ kakiume::CandidateView themed_view(const KakiumeContext* core) {
     return view;
 }
 
+// What Kakiume's own window shows as a mode's name, or why a mode could not be entered.
 kakiume::CandidateView label_view(const KakiumeContext* core) {
     kakiume::CandidateView view = themed_view(core);
     const char* label = core ? kakiume_mode_label(core) : nullptr;

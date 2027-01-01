@@ -39,14 +39,10 @@ class BindingsStore {
   notice = $state('');
   problem = $state<string | null>(null);
   closed = $state.raw<Set<BindingContext>>(new Set());
-  /** 使える割り当てのファイル */
   tables = $state.raw<BindingTable[]>([]);
-  /** コマンドの名前（ドキュメントの順） */
   commands = $state.raw<string[]>([]);
-  /** キーの名前（キーを押して入力するダイアログに渡す） */
   names = $state.raw<KeyName[]>([]);
 
-  /** ファイルに書かなくても効く番号キー */
   private standard: BindingLineText[] = [];
 
   private checking = 0;

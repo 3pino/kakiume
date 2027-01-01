@@ -77,8 +77,6 @@
     vertical: () => true,
   });
 
-  // The window frame (app-kit-web's startAppShell): no context menu or zoom, Ctrl+Shift+I (web inspector), and Alt+←
-  // and the back action leave a subpage
   const inSubPage = () =>
     (page === 'conversion' && conversionSub !== 'main') || (page === 'settings' && settingsSub !== 'main');
   function leaveSubPage(): boolean {
@@ -92,7 +90,6 @@
       depth: () => ui.shell.backDepth(inSubPage() ? 1 : 0),
       back: () => ui.shell.back(leaveSubPage),
     },
-    // 確認（診断ログの削除を含む）を開いている間の戻る操作は、確認だけを閉じる
     confirmLayer: {
       request: () => ui.shell.confirmReq,
       pushLayer: (close) => {
@@ -139,8 +136,6 @@
     }
   });
 
-  // Restarts an fcitx5 that runs from before an update: at the start and when the window gets the focus again (not in
-  // the word registration window)
   $effect(() => {
     if (!start || start.register) return;
     const check = () => void checkImeStale();
@@ -149,7 +144,6 @@
     return () => window.removeEventListener('focus', check);
   });
 
-  // keyevent.lua の誤りは、起動時と、ウィンドウにフォーカスが戻ったときに調べる（単語登録のウィンドウでは調べない）
   $effect(() => {
     if (!start || start.register) return;
     const check = () => void checkKeyScript(page === 'settings' ? null : () => (page = 'settings'));
@@ -158,7 +152,6 @@
     return () => window.removeEventListener('focus', check);
   });
 
-  // 未保存のユーザー辞書・ローマ字表の編集があるまま閉じようとしたら、確認する（単語登録のウィンドウには編集がない）
   onMount(() => {
     if (!isTauri()) return;
     let off: (() => void) | undefined;
@@ -183,7 +176,7 @@
     return () => off?.();
   });
 
-  // もう一度起動されたら（メニューなど）、既存のウィンドウが前に出て、求められたページに切り替わる
+  // もう一度起動されたら（メニューなど）、求められたページに切り替える
   onMount(() => {
     if (!isTauri()) return;
     let off: (() => void) | undefined;

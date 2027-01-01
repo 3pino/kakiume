@@ -741,7 +741,7 @@ fn links_in_the_folder_lead_to_the_same_files() {
     assert!(same(&new.join("inside.tsv"), &new.join("romaji.tsv")));
     assert!(same(&new.join("full.tsv"), &new.join("final.tsv")));
     assert_eq!(fs::read_link(new.join("inside.tsv")).unwrap(), Path::new("romaji.tsv"));
-    // A full path into the old folder now names the new one: the old link can be deleted some day.
+    // A full path into the old folder now names the new one, so it does not depend on the old link.
     assert_eq!(fs::read_link(new.join("full.tsv")).unwrap(), physical(&new).join("final.tsv"));
     assert_eq!(fs::read_to_string(new.join("outside.tsv")).unwrap(), "outside");
     assert!(same(&new.join("outside-folder"), &outside));

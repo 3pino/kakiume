@@ -163,7 +163,7 @@ export function formatRuleKeys(text: string, names: readonly KeyName[]): string 
   return keys.tokens.map((token) => showToken(token, names)).join('');
 }
 
-/** 文にするときのキー列（`Ctrl>K → Ctrl>S`）。打つ順の区切りは、Fixplor と同じ `→` */
+/** 文にするときのキー列（`Ctrl>K → Ctrl>S`） */
 export function formatKeys(text: string, names: readonly KeyName[]): string {
   const keys = parseKeys(text);
   if (!keys) return text;
@@ -172,7 +172,6 @@ export function formatKeys(text: string, names: readonly KeyName[]): string {
     .join(' → ');
 }
 
-/** 区切りの名前（ツールチップ） */
 export const SEP_LABEL: Record<Sep, string> = {
   '': '続けて押す',
   '+': '同時に押す（順不同）',
@@ -181,8 +180,6 @@ export const SEP_LABEL: Record<Sep, string> = {
 
 /** 記録した `>` は `+`（順不同）に切り替えられ、もう一度で戻る。続けて押す（`''`）は切り替わらない */
 export const toggleSep = (sep: Sep): Sep => (sep === '>' ? '+' : sep === '+' ? '>' : sep);
-
-// ---- キーボードのイベント ----
 
 export type KeyEventLike = { key: string; code: string };
 

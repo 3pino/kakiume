@@ -494,7 +494,7 @@ fn a_registered_symbol_word_replaces_a_run_of_symbols() {
     assert_eq!(shown, "⁉", "{candidates:?}");
     let (shown, _) = convert("!!");
     assert_eq!(shown, "‼");
-    // Words around the symbols are converted as before.
+    // Also after other words.
     let (shown, _) = convert("kakiume!?");
     assert!(shown.ends_with('⁉'), "{shown}");
     std::fs::remove_dir_all(dir).unwrap();

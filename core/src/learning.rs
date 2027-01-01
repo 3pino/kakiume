@@ -48,7 +48,6 @@ pub(crate) struct Learned {
     shape: Arc<OnceLock<Option<Shape>>>,
 }
 impl Learned {
-    /// Lattice node data, for a surface that is not one dictionary word.
     pub(crate) fn shape(&self, dict: &Dictionary, reading: &str, surface: &str) -> Option<Shape> {
         *self.shape.get_or_init(|| shape(dict, reading, surface))
     }
@@ -675,9 +674,8 @@ enum Line {
     Forget(String),
     /// The whole text of a record.
     Shown(String, Vec<Shown>),
-    /// Removes every contribution of these entries (the history editor).
+    /// Removes every contribution of these entries.
     Delete(String, Vec<Entry>),
-    /// Removes the whole history.
     Clear(String),
     /// Pauses (true) or resumes learning for every process.
     Pause(String, bool),
@@ -854,7 +852,6 @@ impl Store {
         })
     }
 
-    /// Does not learn readings shorter than `min_length` characters.
     #[must_use]
     pub fn with_min_length(mut self, min_length: usize) -> Self {
         self.min_length = min_length;

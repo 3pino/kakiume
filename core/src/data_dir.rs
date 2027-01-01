@@ -50,10 +50,8 @@ pub struct Places {
     overridden: bool,
 }
 
-/// How a move went.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// Nothing to move.
     Nothing,
     /// `~/.kakiume` is now a link to the new folder.
     Moved,

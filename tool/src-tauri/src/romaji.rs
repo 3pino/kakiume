@@ -154,7 +154,6 @@ pub fn romaji_stamp(files: State<Files>) -> Option<String> {
     files.romaji().map(|path| stamp(&path))
 }
 
-/// Opens the file with the desktop's default program.
 #[tauri::command]
 pub fn romaji_open(files: State<Files>) -> Result<(), String> {
     let path = files.romaji().ok_or(NO_TABLE)?;
@@ -256,7 +255,6 @@ fn kept(lines: &[LineText]) -> &[LineText] {
     }
 }
 
-/// The file text for these lines.
 fn text_of(lines: &[LineText]) -> String {
     let mut out = String::new();
     for line in lines {

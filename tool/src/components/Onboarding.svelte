@@ -14,7 +14,7 @@
   import { defaultToggle, DOWNLOADS, onboarding, type Download as Task } from '../lib/onboarding.svelte';
   import KeyCapture from './KeyCapture.svelte';
 
-  // 1 画面に 1 手順（Pinohub の初期設定と同じ形）。飛ばすと入力できなくなる手順に「スキップ」は無い
+  // 1 画面に 1 手順。飛ばすと入力できなくなる手順に「スキップ」は無い
   type StepId = 'welcome' | 'layout' | 'fcitx' | 'dictionary' | 'toggle' | 'try';
   type Step = { id: StepId; title: string; auto?: boolean };
 
@@ -82,7 +82,6 @@
     return () => clearInterval(timer);
   });
 
-  // ---- 切り替えキー ----
   let names = $state<KeyName[]>([]);
   let recording = $state(false);
   let toggleError = $state<string | null>(null);

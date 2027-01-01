@@ -1,5 +1,5 @@
 //! The key script (`keyevent.lua`) that `settings.jsonc` names: what keeps the input method from
-//! loading it, checked with the same Lua (kakiume_core). The tool has no editor for it.
+//! loading it, checked with the same Lua (kakiume_core).
 use crate::commands::{open_text_file, Files};
 use serde::Serialize;
 use std::path::Path;
@@ -64,7 +64,6 @@ pub fn keyevent_check(files: State<Files>) -> Option<KeyScript> {
     check(files.settings_path.as_deref()?)
 }
 
-/// Opens the script with the desktop's default program.
 #[tauri::command]
 pub fn keyevent_open(files: State<Files>) -> Result<(), String> {
     let found = files

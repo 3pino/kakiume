@@ -1,5 +1,5 @@
 // The unsaved edits kept across an update (app-kit-web's core/updateRestart). They are not written to the files: the
-// new version puts them back, still unsaved. App.svelte hands over what is on screen (the open page).
+// new version puts them back, still unsaved.
 import type { UpdateRestart } from '@3pino/app-kit-web/core/updateRestart';
 import { bindings } from './bindings.svelte';
 import { conversion } from './conversion.svelte';

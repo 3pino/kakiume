@@ -12,7 +12,7 @@ export type Line = LineText & { key: number; confirmed: string[]; readings: stri
  * older one saved: keep it readable */
 export type RomajiEdits = { lines: LineText[]; stamp: string };
 
-/** 規則のない行（空行・コメント） */
+/** 規則のない行 */
 const textLine = (kind: 'blank' | 'comment' | 'setting' | 'section', text = ''): LineText => ({
   kind,
   text,
@@ -172,7 +172,6 @@ class RomajiStore {
   private stamp = '';
   /** 編集中に、ファイルが外で変わった（読み直すと編集中の変更が消えるので、表示のみ） */
   external = $state(false);
-  /** 保存している間 */
   saving = $state(false);
   /** settings.jsonc に romaji の指定がない */
   disabled = $state(false);
@@ -184,7 +183,6 @@ class RomajiStore {
   problem = $state<string | null>(null);
   /** 閉じているまとまり（見出しの行の key。見出しのないまとまりは -1） */
   closed = $state.raw<Set<number>>(new Set());
-  /** キーの名前と、それが表す文字 */
   names = $state.raw<KeyName[]>([]);
   private checking = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -245,7 +243,7 @@ class RomajiStore {
   headingAt = $derived(this.lines.findIndex((l) => l.kind === 'heading'));
   /**
    * `[romaji]` より上はメモ（ファイルの説明）。コメントと空行だけのときだけメモとして扱う
-   * （規則があれば、これまでどおりグループの木に出す）
+   * （規則があれば、グループとして出す）
    */
   hasMemo = $derived(this.headingAt >= 0 && this.lines.slice(0, this.headingAt).every((l) => l.kind !== 'rules'));
   /** 入力中のメモ（末尾の空行を消さないため。読み直したら捨てる） */
@@ -329,7 +327,6 @@ class RomajiStore {
     );
   }
 
-  /** 使える文字変換表 */
   tables = $state.raw<RomajiTable[]>([]);
 
   /**
@@ -407,7 +404,6 @@ class RomajiStore {
     this.loaded = true;
   }
 
-  /** ファイルが、読み込んだあと外で変わっているか */
   async changedOutside(): Promise<boolean> {
     try {
       const now = await api.romajiStamp();
@@ -442,7 +438,6 @@ class RomajiStore {
     this.schedule();
   }
 
-  /** 見出しの文字を変えた */
   setTitle(l: Line, text: string): void {
     this.checkpoint(`title:${l.key}`);
     l.text = text.trim() === '' ? '#' : `# ${text}`;
@@ -550,7 +545,6 @@ class RomajiStore {
     return true;
   }
 
-  /** 行を消す */
   removeLine(l: Line): void {
     this.checkpoint();
     this.lines = this.lines.filter((other) => other !== l);

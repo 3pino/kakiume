@@ -28,8 +28,6 @@ const FOLDERS: [&str; 8] = [
 /// Files there which are read while the IME runs anyway.
 const FOLLOWED: [&str; 3] = ["learning.tsv", "mode_learning.tsv", "user_dictionary.tsv"];
 
-/// How often other settings took the place of those read before: the adapters then let the contexts in which
-/// nothing is typed follow too, so that none of them keeps a dictionary or a model which was replaced.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn generation() -> u64 {

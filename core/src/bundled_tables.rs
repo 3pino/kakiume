@@ -60,8 +60,8 @@ fn replace(path: &Path, text: &str) -> io::Result<()> {
     })
 }
 
-/// Brings the shipped tables beside `settings_path` up to date, so that an update is all it takes. The tool calls it at
-/// its start and after saving the modes. A table the user has changed, or has made a link, stays as it is.
+/// Brings the shipped tables beside `settings_path` up to date, so that an update is all it takes. A table the user
+/// has changed, or has made a link, stays as it is.
 pub fn update_bundled_tables(settings_path: &Path) -> io::Result<()> {
     let folder = settings_path.parent().unwrap_or(Path::new("."));
     // Once only: an old table the user puts back later stays.
@@ -210,7 +210,7 @@ mod tests {
         folder.update();
         assert_eq!(folder.get(GREEK_MATH), Some(own.clone()));
         assert!(!folder.merged(), "greek_math does not have the symbols of math");
-        // Once they are added (the tool's button), math is the old name.
+        // Once they are added, math is the old name.
         folder.put(GREEK_MATH, &format!("{own}{OLD_MATH}"));
         folder.update();
         assert!(folder.merged());

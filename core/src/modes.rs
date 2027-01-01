@@ -139,7 +139,6 @@ pub fn mode_name_problem(name: &str) -> Option<&'static str> {
     }
 }
 
-/// Reads `mode_options` and `modes` from the settings.
 pub fn modes_config(settings: &serde_json::Value) -> Result<ModesConfig, String> {
     use serde_json::Value as Json;
     let options = |value: &serde_json::Map<String, Json>,
@@ -294,7 +293,7 @@ pub(crate) struct TableInput {
 #[derive(Clone, Debug)]
 pub(crate) struct Active {
     pub(crate) name: String,
-    /// The name as the adapters show it.
+    /// The name as it is shown.
     pub(crate) label: CString,
     pub(crate) once: bool,
     /// Typed with a held key (`default {mode = ...}`): ends at the first thing typed without it.
@@ -783,7 +782,6 @@ impl KakiumeContext {
                 .is_some_and(|learning| !learning.paused())
     }
 
-    /// Records the words committed in the mode that is on.
     pub(crate) fn record_mode_words(&self, words: &[(String, String)]) {
         let (Some(mode), Some(store)) = (&self.mode, self.mode_store()) else {
             return;
@@ -976,7 +974,6 @@ impl KakiumeContext {
         }
     }
 
-    /// Forgets the reading typed in a table mode.
     pub(crate) fn discard_table_input(&mut self) {
         if let Some(table) = self.table_input_mut() {
             table.typed.clear();
@@ -1006,7 +1003,6 @@ impl KakiumeContext {
         }
     }
 
-    // The name the mode `name` goes by now.
     fn canonical_mode<'a>(&self, name: &'a str) -> &'a str {
         self.base_settings
             .modes

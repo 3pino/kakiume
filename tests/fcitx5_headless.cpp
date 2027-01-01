@@ -1,5 +1,5 @@
 // Runs the kakiume addon inside a real in-process fcitx5 Instance (testfrontend), with
-// a temporary HOME / fcitx config. The user's running fcitx5 and ~/.kakiume are untouched.
+// a temporary HOME / fcitx config. The user's running fcitx5 and data folder are untouched.
 //   env: KAKIUME_TEST_ADDON_DIR  directory containing kakiume.so (and libkakiume_core.so via rpath)
 //        KAKIUME_TEST_ROOT       repository root
 #undef NDEBUG

@@ -41,7 +41,7 @@ class Onboarding {
   private running = false;
   private listening = false;
 
-  /** ツールの起動時。初めての起動なら開く */
+  /** 初めての起動なら開く */
   async start(): Promise<void> {
     if ((await api.onboardingState()).first) await this.open('first');
   }
