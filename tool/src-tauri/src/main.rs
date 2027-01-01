@@ -15,6 +15,7 @@ mod keyevent;
 mod modes;
 mod onboarding;
 mod options;
+mod preview;
 mod romaji;
 mod symbols;
 
@@ -227,6 +228,7 @@ fn main() {
             onboarding::onboarding_toggle,
             onboarding::onboarding_finish,
             commands::open_settings,
+            preview::candidate_preview,
             // Ctrl+Shift+I: the web inspector (opens only; it closes from its own window)
             tauri_kit::commands::open_devtools,
             commands::quit,
