@@ -12,8 +12,8 @@ vulkan = ["zenz", "llama-cpp-2/vulkan"]
 
 [dependencies]
 # app-paths and diag-log have no Tauri dependency
-app-paths = { git = "https://github.com/3pino/tauri-kit", tag = "v0.25.4" }
-diag-log = { git = "https://github.com/3pino/tauri-kit", tag = "v0.25.4" }
+app-paths = { git = "https://github.com/3pino/tauri-kit", rev = "eb7700565317bc7c50996d5a5f2c6245d6863fb1" }
+diag-log = { git = "https://github.com/3pino/tauri-kit", rev = "eb7700565317bc7c50996d5a5f2c6245d6863fb1" }
 llama-cpp-2 = { version = "=0.1.160", default-features = false, optional = true }
 mlua = { version = "=0.12.0", features = ["lua54", "vendored"] }
 serde_json = { version = "1", features = ["preserve_order"] }

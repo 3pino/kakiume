@@ -1,10 +1,10 @@
 # 設定ファイル
 
-最終更新: v0.11.24-beta.3
+最終更新: v0.11.28
 
 Windows・Linux ともに、ユーザーのホームディレクトリにある `~/.3pino-works/kakiume/settings.jsonc` を読み込む。Windows の `~` は `%USERPROFILE%`、Linux では `$HOME`。同じ設定ファイル一式を両環境へコピーして利用できる。変更は次の入力の開始で反映する（下記「Windows と Linux の違い」）。
 
-`~/.kakiume` に設定がある場合は、インストール時か [Kakiume ツール](tool.md) の起動時に `~/.3pino-works/kakiume` へ移し、`~/.kakiume` はそこを指すリンクになる。移せない間は `~/.kakiume` をそのまま使う。移す前の設定と学習履歴のコピーは `~/.3pino-works/kakiume/app/local/` に残る。設定を他のデバイスと同期している場合は、同期するフォルダを `~/.3pino-works/kakiume` に変える。移した後に `~/.kakiume` が `settings.jsonc` の無いフォルダに置き換わった場合は、次の起動で学習履歴と登録語を取り込み、フォルダを `~/.3pino-works/kakiume/app/local/` に移してリンクに戻す。
+`~/.kakiume` に設定がある場合は、インストール時か [Kakiume ツール](tool.md) の起動時に `~/.3pino-works/kakiume` へ移し、`~/.kakiume` はそこを指すリンクになる。移せない間は `~/.kakiume` をそのまま使う。移す前の設定と学習履歴のコピーは `~/.3pino-works/kakiume/app/local/` に作り、移した後の Kakiume ツールの起動で削除する。移した先に無いファイルのコピーは残る。設定を他のデバイスと同期している場合は、同期するフォルダを `~/.3pino-works/kakiume` に変える。移した後に `~/.kakiume` が `settings.jsonc` の無いフォルダに置き換わった場合は、次の起動で学習履歴と登録語を取り込み、フォルダを `~/.3pino-works/kakiume/app/local/` に移してリンクに戻す。
 
 `settings.jsonc` は JSON にコメント（`//` と `/* */`）と、最後の項目の後ろのカンマを許した形式（JSONC）。キー制御スクリプト（[keyevent.md](keyevent.md)）だけが Lua で、`settings.jsonc` の `keyevent` で指定する。[Kakiume ツール](tool.md#ローマ字表)が書き換える（ローマ字表の選択）ときは、その項目の値だけを変え、コメントも他の項目もそのまま残る。
 

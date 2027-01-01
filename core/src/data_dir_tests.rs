@@ -306,6 +306,149 @@ fn everything_moves_and_both_paths_name_one_file() {
     assert_eq!(home.places().migrate(), Outcome::Nothing);
 }
 
+impl Home {
+    /// Moved by an earlier start, and into the layout
+    fn moved(name: &str) -> Self {
+        let home = Self::new(name);
+        home.install();
+        assert_eq!(home.places().migrate(), Outcome::Moved);
+        crate::layout_move::move_into_layout(|| false).unwrap();
+        home
+    }
+
+    fn copies(&self) -> Vec<PathBuf> {
+        crate::layout::places(&self.new_folder(), "local")
+            .into_iter()
+            .flat_map(|local| fs::read_dir(local).into_iter().flatten().flatten())
+            .map(|entry| entry.path())
+            .filter(|path| path.file_name().unwrap().to_string_lossy().starts_with("before-move-"))
+            .collect()
+    }
+
+    /// A start of the tool after the one which moved
+    fn remove_copies(&self) -> Result<app_paths::old::Removed, app_paths::old::Refused> {
+        self.places().remove_copies(earlier_move().unwrap(), &|_| None)
+    }
+}
+
+/// A link to a folder: a junction on Windows, which every user can make.
+fn link_folder(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    junction::create(target, link).unwrap();
+}
+
+#[test]
+fn the_start_after_the_move_removes_the_copies() {
+    let home = Home::new("cleanup");
+    home.install();
+    let earlier = earlier_move().unwrap();
+    assert_eq!(home.places().migrate(), Outcome::Moved);
+    crate::layout_move::move_into_layout(|| false).unwrap();
+    let done = home.places().remove_copies(earlier, &|_| None);
+    assert_eq!(done, Err(app_paths::old::Refused::NotMoved), "not in the run which moves");
+    let [copy] = home.copies().try_into().unwrap();
+
+    let done = home.remove_copies().unwrap();
+    assert_eq!((done.left, done.failed.len()), (0, 0), "{done:?}");
+    assert!(!copy.exists());
+    let new = home.new_folder();
+    assert!(links_to(&home.old(), &new), "the link stays");
+    assert_eq!(learned(&new.join("app")), BTreeSet::from(["はじめ".into()]));
+    assert_eq!(word(&new.join("user")), "とうろく");
+    // Nothing is left to do, also when an old version runs again
+    assert_eq!(home.remove_copies().unwrap(), Default::default());
+}
+
+#[test]
+fn a_copy_without_its_file_stays() {
+    let home = Home::moved("cleanup-alone");
+    let new = home.new_folder();
+    let [copy] = home.copies().try_into().unwrap();
+    fs::remove_file(new.join("user/final.tsv")).unwrap();
+    fs::write(new.join("user/romaji.tsv"), "").unwrap();
+    fs::write(new.join(SETTINGS), "{ broken").unwrap();
+    fs::write(new.join("user/user_dictionary.tsv"), b"\xff\xfe").unwrap();
+
+    let done = home.remove_copies().unwrap();
+    assert!(done.removed > 0 && done.failed.is_empty(), "{done:?}");
+    let left: BTreeSet<_> = contents_names(&copy);
+    let stays = ["final.tsv", "romaji.tsv", SETTINGS, "user_dictionary.tsv"];
+    assert_eq!(left, stays.into_iter().map(String::from).collect());
+}
+
+fn contents_names(folder: &Path) -> BTreeSet<String> {
+    scan(folder)
+        .unwrap()
+        .into_iter()
+        .filter(|(_, kind)| *kind == Kind::File)
+        .map(|(relative, _)| relative.to_string_lossy().replace('\\', "/"))
+        .collect()
+}
+
+#[test]
+fn no_copy_goes_while_the_unified_folder_is_replaced() {
+    let home = Home::moved("cleanup-replaced");
+    let env = |name: &str| (name == app_paths::HOME_ENV).then(|| "elsewhere".into());
+    let done = home.places().remove_copies(earlier_move().unwrap(), &env);
+    assert_eq!(done, Err(app_paths::old::Refused::Replaced));
+    let [copy] = home.copies().try_into().unwrap();
+    assert!(copy.join(SETTINGS).is_file());
+}
+
+#[test]
+fn nothing_behind_a_link_goes_with_the_copies() {
+    let home = Home::moved("cleanup-link");
+    let [copy] = home.copies().try_into().unwrap();
+    // The user's own, with names which the folder has
+    let mine = home.root.join("mine");
+    fs::create_dir(&mine).unwrap();
+    fs::write(mine.join("romaji.tsv"), "mine").unwrap();
+    link_folder(&mine, &copy.join("linked"));
+    // And a whole copy which is a link
+    let other = copy.with_file_name("before-move-1");
+    link_folder(&mine, &other);
+
+    let done = home.remove_copies().unwrap();
+    assert!(done.failed.is_empty(), "{done:?}");
+    assert!(mine.join("romaji.tsv").is_file());
+    assert!(is_link(&copy.join("linked")) && is_link(&other));
+    assert_eq!(contents_names(&mine), BTreeSet::from(["romaji.tsv".into()]));
+}
+
+#[test]
+fn a_copy_which_cannot_be_removed_goes_at_a_later_start() {
+    let home = Home::moved("cleanup-held");
+    let [copy] = home.copies().try_into().unwrap();
+    let held = copy.join("special-characters");
+    #[cfg(unix)]
+    let hold = |on: bool| {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if on { 0o500 } else { 0o700 };
+        fs::set_permissions(&held, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    #[cfg(unix)]
+    hold(true);
+    #[cfg(windows)]
+    let open = {
+        use std::os::windows::fs::OpenOptionsExt;
+        OpenOptions::new().read(true).share_mode(0).open(held.join("greek.tsv")).unwrap()
+    };
+    let done = home.remove_copies().unwrap();
+    assert_eq!(done.failed.len(), 1, "{done:?}");
+    assert!(held.join("greek.tsv").exists());
+    assert!(!copy.join(SETTINGS).exists());
+
+    #[cfg(unix)]
+    hold(false);
+    #[cfg(windows)]
+    drop(open);
+    let done = home.remove_copies().unwrap();
+    assert!(done.failed.is_empty(), "{done:?}");
+    assert!(!copy.exists());
+}
+
 #[test]
 fn old_and_new_processes_write_the_same_files() {
     let home = Home::new("processes");

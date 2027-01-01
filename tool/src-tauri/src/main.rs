@@ -103,7 +103,7 @@ fn main() {
     let register = options.register.is_some();
     // Before the settings are looked for. Not from the window the IME opens while the user types.
     if !register {
-        data_folder::migrate();
+        data_folder::migrate_at_start();
     }
     // The files of a first run, before the settings are read
     if !register && options.settings.is_none() {

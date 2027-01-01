@@ -1262,6 +1262,9 @@ fn keep_stamp(app: &AppPaths, before: Option<(Time, Time)>, settings: &Path) {
     }
 }
 
+mod cleanup;
+pub use cleanup::{earlier_move, remove_copies};
+
 #[cfg(test)]
 #[path = "data_dir_tests.rs"]
 mod tests;

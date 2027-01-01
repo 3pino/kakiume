@@ -41,6 +41,15 @@ pub fn migrate() -> Outcome {
     outcome
 }
 
+/// A start of the tool's window: the move, and then the removal of the copies which an earlier run's move made.
+pub fn migrate_at_start() {
+    let earlier = data_dir::earlier_move();
+    migrate();
+    if let Some(line) = data_dir::remove_copies(earlier) {
+        kakiume_core::diag::info(&line);
+    }
+}
+
 /// `kakiume-tool --migrate`: only the move.
 pub fn from_command_line() -> i32 {
     match migrate() {
