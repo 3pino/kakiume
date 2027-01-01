@@ -8,6 +8,7 @@
 pub use diag_log::Level;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -25,6 +26,14 @@ pub fn default_dir() -> Result<PathBuf, String> {
         Some(folder) => crate::layout::app_path(folder, "logs"),
         None => logs,
     })
+}
+
+static MUTED: AtomicBool = AtomicBool::new(false);
+
+/// Stops this process from writing the log, for one which only reads the user's files (`kakiume-dict check`, which
+/// may read a copy of them): what it meets is not what the input method met.
+pub fn mute() {
+    MUTED.store(true, Ordering::Relaxed);
 }
 
 // The writer and its folder, which may move while the process runs.
@@ -90,7 +99,7 @@ fn write(
     scope: &str,
     message: &str,
 ) {
-    if cfg!(test) && std::env::var_os(DIAG_DIR_ENV).is_none() {
+    if MUTED.load(Ordering::Relaxed) || (cfg!(test) && std::env::var_os(DIAG_DIR_ENV).is_none()) {
         return;
     }
     let (Ok(mut dir), Ok(mut writer), Ok(mut backoff)) = (default_dir(), log.lock(), BACKOFF.lock())
