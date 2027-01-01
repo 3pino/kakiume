@@ -17,6 +17,7 @@
   import ThemePage from '@3pino/app-kit-web/theme/ThemePage.svelte';
   import ThemeRow from '@3pino/app-kit-web/theme/ThemeRow.svelte';
   import { sharedTheme } from '../lib/sharedTheme';
+  import CandidatePreview from './CandidatePreview.svelte';
   import type { SettingBinding, SettingControl } from '@3pino/app-kit-web/settings';
   import { api, errorText, type Paths } from '../lib/api';
   import { keyScript, scriptProblem } from '../lib/keyScript.svelte';
@@ -87,7 +88,9 @@
     notify={(text, kind, action) => ui.toast(text, kind, action)}
   />
 {:else if subpage === 'theme'}
-  <ThemePage theme={sharedTheme} onback={() => (subpage = 'main')} />
+  <ThemePage theme={sharedTheme} onback={() => (subpage = 'main')}>
+    <CandidatePreview />
+  </ThemePage>
 {:else}
 <Page title="設定">
   <Section title="外観">

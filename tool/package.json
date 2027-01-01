@@ -15,7 +15,7 @@
     "bundle": "tauri build --no-bundle"
   },
   "dependencies": {
-    "@3pino/app-kit-web": "github:3pino/app-kit-web#v0.30.4",
+    "@3pino/app-kit-web": "github:3pino/app-kit-web#623257e404e22fc2d83cf2e11016dbc8f05ac570",
     "@3pino/design-system": "github:3pino/design-system#v0.12.2",
     "@3pino/ui-kit-web": "github:3pino/ui-kit-web#v0.8.9",
     "@lucide/svelte": "^1.53.0",
