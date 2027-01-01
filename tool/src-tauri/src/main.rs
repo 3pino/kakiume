@@ -15,6 +15,7 @@ mod keyevent;
 mod modes;
 mod onboarding;
 mod options;
+mod preview;
 mod romaji;
 mod symbols;
 
@@ -103,7 +104,7 @@ fn main() {
     let register = options.register.is_some();
     // Before the settings are looked for. Not from the window the IME opens while the user types.
     if !register {
-        data_folder::migrate();
+        data_folder::migrate_at_start();
     }
     // The files of a first run, before the settings are read
     if !register && options.settings.is_none() {
@@ -227,6 +228,7 @@ fn main() {
             onboarding::onboarding_toggle,
             onboarding::onboarding_finish,
             commands::open_settings,
+            preview::candidate_preview,
             // Ctrl+Shift+I: the web inspector (opens only; it closes from its own window)
             tauri_kit::commands::open_devtools,
             commands::quit,

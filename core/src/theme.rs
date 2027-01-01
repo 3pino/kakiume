@@ -574,7 +574,7 @@ fn report_of(shared: &Path) -> String {
         out += &format!("{error}\n");
     }
     if names.is_empty() {
-        out += "themes in use: none (turn them on in settings.jsonc of the shared folder: {\"themes\": [\"<name>\"]})\n";
+        out += "themes in use: none (`kakiume-dict guide` says how to turn one on)\n";
     } else {
         out += &format!("themes in use: {}\n", names.join(", "));
     }
