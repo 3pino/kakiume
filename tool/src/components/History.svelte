@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { tooltip } from '@3pino/ui-kit-web/tooltip';
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
   import Trash2 from '@lucide/svelte/icons/trash-2';
   import X from '@lucide/svelte/icons/x';
@@ -42,7 +43,7 @@
       <div class="page-tools">
         <TextInput class="filter" bind:value={history.filter} placeholder="絞り込み" aria-label="絞り込み" />
         <span class="grow"></span>
-        <label class="toggle-label" title="すべてのアプリで新しい学習を停止する。履歴は変換に使い続ける。">
+        <label class="toggle-label" {@attach tooltip('すべてのアプリで新しい学習を停止する。履歴は変換に使い続ける。')}>
           <Toggle label="学習を一時停止" checked={history.paused} onchange={(paused) => history.setPaused(paused)} />
           学習を一時停止
         </label>
@@ -61,7 +62,7 @@
             {#snippet row(commit)}
               <div class="table-row history-columns">
                 <IconButton label="この確定が教えた内容を削除" icon={X} iconSize={14} onclick={() => history.forget(commit.id)} />
-                <span class="cell-text selectable" title={details(commit)}
+                <span class="cell-text selectable" {@attach tooltip(details(commit))}
                   >{#each commit.parts as part}<span class:cell-manual={part.manual}>{part.surface}</span>{/each}</span
                 >
                 <span class="cell-text cell-muted selectable">{commit.reading}</span>

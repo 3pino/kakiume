@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { visibleSlide } from '../lib/slide';
+  import { tooltip } from '@3pino/ui-kit-web/tooltip';
   import Check from '@lucide/svelte/icons/check';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -286,7 +287,7 @@
                         role="button"
                         tabindex={bindings.disabled ? -1 : 0}
                         aria-label={`キー: ${line.keys || '未設定'}`}
-                        title={bindings.disabled ? undefined : 'クリックまたは Enter でキーを入力'}
+                        {@attach tooltip(bindings.disabled ? undefined : 'クリックまたは Enter でキーを入力')}
                         onclick={() => !bindings.disabled && (capture = { line, added: false })}
                         onkeydown={(e) => {
                           if (bindings.disabled || (e.key !== 'Enter' && e.key !== ' ')) return;
@@ -303,7 +304,7 @@
                             <kbd class="kbd key-chip">{showToken(token, bindings.names)}</kbd>
                           {/each}
                         {:else}
-                          <kbd class="kbd key-chip key-unknown" title="読めないキー列">{line.keys}</kbd>
+                          <kbd class="kbd key-chip key-unknown" {@attach tooltip('読めないキー列')}>{line.keys}</kbd>
                         {/if}
                       </div>
                       <select

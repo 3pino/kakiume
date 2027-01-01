@@ -1,6 +1,7 @@
 <script lang="ts">
   import Download from '@lucide/svelte/icons/download';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
+  import { tooltip } from '@3pino/ui-kit-web/tooltip';
   import Save from '@lucide/svelte/icons/save';
   import Trash2 from '@lucide/svelte/icons/trash-2';
   import Undo2 from '@lucide/svelte/icons/undo-2';
@@ -125,7 +126,7 @@
                 variant="danger"
                 icon={Trash2}
                 label="削除"
-                title="削除"
+                {@attach tooltip('削除')}
                 disabled={!conversion.page?.editable || !!conversion.installing || conversion.saving}
                 onclick={() => conversion.stageExtraAction(dict, 'remove')}
               />
