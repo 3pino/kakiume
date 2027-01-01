@@ -90,7 +90,7 @@ install(TARGETS kakiume LIBRARY DESTINATION lib/fcitx5)
 if(EXISTS "${KAKIUME_TOOL}")
   install(PROGRAMS "${KAKIUME_TOOL}" DESTINATION ${CMAKE_INSTALL_BINDIR})
 else()
-  message(WARNING "kakiume-tool not built (${KAKIUME_TOOL}); the status area menu will not open it")
+  message(WARNING "kakiume-tool not built (${KAKIUME_TOOL}); without it there is no setup, settings or word registration")
 endif()
 # Icons (made by `npm run icons` in tool/): the tool's app icon by the app id kakiume-tool (what KDE/GNOME
 # look up on Wayland through the .desktop file) and the line-art logos fcitx5 shows for the input method (adapters/fcitx5/icons, made by tool/scripts/make-ime-icons.mjs, which `npm run icons` runs too).

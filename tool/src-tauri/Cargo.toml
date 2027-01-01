@@ -3,7 +3,7 @@ name = "kakiume-tool"
 version = "0.11.28-beta.2"
 edition = "2021"
 license = "MIT"
-description = "History and user dictionary editor for kakiume"
+description = "Setup, settings, learning history and dictionaries of kakiume"
 publish = false
 
 # Built on its own (it needs webkit2gtk and the like), like core.
