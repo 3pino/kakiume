@@ -68,7 +68,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: candidate-window
-          path: build/windows-x64/candidates-*.bmp
+          path: build/windows-x64/candidates-*
           if-no-files-found: error
           retention-days: 14
 
@@ -91,6 +91,10 @@ jobs:
           cmake -S adapters/fcitx5 -B build/fcitx5
           cmake --build build/fcitx5
           ctest --test-dir build/fcitx5 --output-on-failure
+      # 導入した配置でも、kakiume-preview がコアを見つける
+      - run: |
+          cmake --install build/fcitx5 --prefix "$RUNNER_TEMP/installed"
+          "$RUNNER_TEMP/installed/bin/kakiume-preview" --values
       # 候補窓を描いた画像と、隔離した KWin で試すためのアドオン
       - uses: actions/upload-artifact@v7
         with:

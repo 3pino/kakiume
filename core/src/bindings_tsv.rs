@@ -161,6 +161,22 @@ pub(crate) fn check(source: &str, name: &str) -> Result<(), String> {
     read(source, name)?.problem.map_or(Ok(()), Err)
 }
 
+/// The lines whose command this version does not have, as (line, command). The input method goes on without them.
+pub(crate) fn unknown_commands(source: &str) -> Vec<(usize, String)> {
+    let lines = source.lines().enumerate().filter_map(|(index, line)| {
+        let line = line.strip_prefix('\u{feff}').unwrap_or(line).trim();
+        let line = match line.strip_prefix(LATER) {
+            Some(rest) => rest.trim(),
+            None if line.starts_with('#') => return None,
+            None => line,
+        };
+        // `None`: the line is well formed, but for a command which is not known.
+        matches!(columns(line), Ok(None))
+            .then(|| (index + 1, line.split_whitespace().nth(2).unwrap_or_default().to_owned()))
+    });
+    lines.collect()
+}
+
 /// The assignments the text itself makes.
 pub(crate) fn parse(source: &str, name: &str) -> Result<(Bindings, Sequences), String> {
     let table = read(source, name)?;

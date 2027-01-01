@@ -1,0 +1,38 @@
+Kakiume (a Japanese input method): how to change its settings and the look of its candidate window.
+The topics below are the user documentation (Japanese); a link to <topic>.md is `kakiume-dict guide <topic>`.
+
+Where the programs are
+  Linux:   kakiume-dict and kakiume-preview in /usr/bin (.deb) or ~/.local/bin (tar.gz)
+  Windows: C:\Program Files\kakiume-tool\x64\kakiume-dict.exe and kakiume-preview.exe (or x64\ of the zip)
+
+Files (~ is %USERPROFILE% on Windows)
+  ~/.3pino-works/kakiume/settings.jsonc      the settings; they name the files of user/
+  ~/.3pino-works/kakiume/user/               romaji.tsv, symbols.tsv, bindings.tsv, keyevent.lua
+  ~/.3pino-works/shared/themes/<name>.css    themes, shared by the 3pino Works apps
+  ~/.3pino-works/shared/settings.jsonc       which themes are on: {"themes": ["<name>"]}
+
+Settings and tables
+  1. Edit the files. Kakiume takes them at the start of the next input; nothing needs a restart.
+     bindings.tsv replaces all key assignments: `kakiume-dict commands` lists the command names, and
+     `kakiume-dict guide keyevent` shows the standard assignments.
+  2. Run `kakiume-dict check`. It reports what the input method cannot read or leaves out.
+     To try changes without touching the user's settings, copy the kakiume folder and run
+     `kakiume-dict check --settings <copy>/settings.jsonc`.
+
+The candidate window
+  It is drawn natively: there is no DOM or CSS to inspect. A theme changes its colours, corners and font.
+  1. `kakiume-preview --values` shows which theme variable each part takes, and what it gets now.
+     `default` means that the themes do not change it, or that their value cannot be read.
+  2. Write the variables in a theme file. `:root[data-app=kakiume]` is for Kakiume only; `light-dark()`
+     gives the two colour schemes:
+       :root[data-app=kakiume] { --accent: light-dark(#8a2be2, #c9a0ff); --radius: 4px; }
+     Turn the theme on in ~/.3pino-works/shared/settings.jsonc: {"themes": ["<name>"]}. In a file which is
+     there already, keep the rest, add the name at the end of "themes", and set "theme" (if present) to
+     that name too. When Kakiume has a choice of its own there (apps.kakiume, appThemes.kakiume), it
+     counts instead of "themes".
+  3. `kakiume-preview -o light.png` and `kakiume-preview --dark -o dark.png` draw the window with the code
+     the input method draws it with. Look at the pictures and at `--values` again.
+  To try a theme without changing the user's settings, set THREEPINO_WORKS_HOME to a folder of your own:
+  kakiume-preview then reads <folder>/shared.
+  Linux: Kakiume's own window is shown to Wayland applications on KDE Plasma; others show fcitx5's window,
+  which no theme changes (`kakiume-dict guide fcitx5`).

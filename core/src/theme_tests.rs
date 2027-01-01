@@ -100,6 +100,36 @@ fn a_theme_gives_its_colors_and_corners() {
 }
 
 #[test]
+fn the_report_names_what_each_part_takes() {
+    let shared = std::env::temp_dir().join(format!("kakiume-report-{}", std::process::id()));
+    fs::create_dir_all(shared.join("themes")).unwrap();
+    let part = |report: &str, name: &str| -> Vec<String> {
+        let line = report.lines().find(|line| line.starts_with(name)).unwrap();
+        line[name.len()..].split_whitespace().map(str::to_owned).collect()
+    };
+
+    let report = report_of(&shared);
+    assert!(report.contains("themes in use: none"), "{report}");
+    assert_eq!(part(&report, "window background"), ["default", "default", "--bg,", "--surface"]);
+
+    // A misspelled function: the value cannot be read, so the window stays as designed there.
+    let css = ":root[data-app] { --bg: lihgt-dark(#fff, #000); --accent: light-dark(#123456, #654321); --radius: 4px }";
+    fs::write(shared.join("themes/a.css"), css).unwrap();
+    fs::write(shared.join("settings.jsonc"), r#"{"themes":["a","gone"]}"#).unwrap();
+    let report = report_of(&shared);
+    assert!(report.contains("themes in use: a, gone (no file)"), "{report}");
+    assert_eq!(part(&report, "window background")[0], "default");
+    assert_eq!(part(&report, "mode name, selection bar"), ["#123456", "#654321", "--accent"]);
+    assert_eq!(part(&report, "window corners"), ["4px", "--radius"]);
+    assert_eq!(part(&report, "font"), ["default", "--font"]);
+
+    fs::write(shared.join("settings.jsonc"), "{ broken").unwrap();
+    let report = report_of(&shared);
+    assert!(report.contains("\nsettings.jsonc: "), "{report}");
+    let _ = fs::remove_dir_all(&shared);
+}
+
+#[test]
 fn root_alone_is_light_only_and_the_apps_selector_both() {
     let light = of(&[":root { --accent: #123456; }"]);
     assert_eq!(light.theme.light.accent, given(0x123456));

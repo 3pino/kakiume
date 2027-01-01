@@ -205,6 +205,11 @@ typedef struct KakiumeSharedTheme {
  * kakiume_context_create have one. The pointer is valid until the next call on this context;
  * NULL for a NULL context. */
 const KakiumeSharedTheme *kakiume_shared_theme(const KakiumeContext *context);
+/* For a program which draws the candidate window without a context (kakiume-preview): the shared theme as the
+ * files say now, and what the window takes from it as lines of UTF-8 text. Each is valid until the next call of
+ * the same function on this thread. */
+const KakiumeSharedTheme *kakiume_theme_now(void);
+const char *kakiume_theme_report(void);
 /* 1 while kakiume_mode_label says why a mode could not be entered, not a mode's name. */
 uint8_t kakiume_mode_failed(const KakiumeContext *context);
 /* The mode that stays on until it is left ("" for none, a one-commit mode or a

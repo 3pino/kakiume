@@ -42,6 +42,9 @@ if (-not $Unregister) {
     Copy-Item (Join-Path $source 'kakiume_core.dll') $release
     Copy-Item (Join-Path $source 'kakiume_tsf.dll') $release
     Copy-Tool $release
+    # The editor draws the candidate window with it. Only the 64-bit build has one: it loads the 64-bit core.
+    $preview = Join-Path $source 'kakiume-preview.exe'
+    if (Test-Path $preview) { Copy-Item $preview $release }
     $dll = Join-Path $release 'kakiume_tsf.dll'
     if ($Update) {
         $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($clsidKey, $true)
