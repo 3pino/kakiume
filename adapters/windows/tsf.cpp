@@ -687,7 +687,6 @@ public:
     // Shows the thread's input mode.
     void refresh_mode() {
         if (!mode_button_) return;
-        Session* current = focused_session();
         mode_button_->set_enabled(ime_on_);
     }
     Service() { InterlockedIncrement(&g_objects); }

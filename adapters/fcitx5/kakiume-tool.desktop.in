@@ -2,8 +2,8 @@
 Type=Application
 Name=Kakiume ツール
 Name[ja]=Kakiume ツール
-Comment=Edit the Kakiume learning history and user dictionary
-Comment[ja]=Kakiume の学習履歴・ユーザー辞書の編集
+Comment=Settings, learning history and dictionaries of Kakiume
+Comment[ja]=Kakiume の設定・学習履歴・辞書
 Exec=@TOOL@
 Icon=kakiume-tool
 Terminal=false
