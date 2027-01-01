@@ -46,6 +46,7 @@ fn check(settings: Option<PathBuf>) -> Result<(), String> {
         Some(path) => path,
         None => kakiume_core::default_path()?,
     };
+    kakiume_core::diag::mute();
     let report = kakiume_core::check_all(&settings);
     println!("settings: {}", settings.display());
     for (setting, file) in &report.files {
