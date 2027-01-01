@@ -15,7 +15,8 @@ Settings and tables
   1. Edit the files. Kakiume takes them at the start of the next input; nothing needs a restart.
      bindings.tsv replaces all key assignments, so a new one starts from `kakiume-dict default-bindings`
      (the standard assignments as a bindings.tsv) and is named in settings.jsonc: "bindings": "user/bindings.tsv".
-     `kakiume-dict commands` lists the command names.
+     `kakiume-dict commands` lists the command names; `mode:<name>` and `mode_once:<name>` enter a
+     dictionary mode (`kakiume-dict guide modes`).
   2. Run `kakiume-dict check`. It reports what the input method cannot read or leaves out.
      To try changes without touching the user's settings, copy the kakiume folder and run
      `kakiume-dict check --settings <copy>/settings.jsonc`.
@@ -28,14 +29,13 @@ The candidate window
      colour schemes:
        :root[data-app] { --accent: light-dark(#8a2be2, #c9a0ff); --radius: 4px; --radius-sm: 2px; }
   3. Turn it on for Kakiume only, so that the other apps stay as they are: in shared/settings.jsonc, keep
-     what is there ("themes" and "theme" are for all apps) and set these, with <name> last in each. Before
-     it come the themes Kakiume uses now (`--values` prints them, in the order they apply) and, in
-     "order", the names already there.
-       "appThemes": {"kakiume": [..., "<name>"]},
+     what is there ("themes" and "theme" are for all apps) and set
+       "appThemes": {"kakiume": [<themes Kakiume uses now>, "<name>"]},
        "apps": {"kakiume": "<name>"},
-       "order": [..., "<name>"]
-     Themes apply in the order of "order" (names not in it come after, sorted), and a later one wins.
-     apps.kakiume must be the last name of appThemes.kakiume.
+       "order": [<the names in "order" now>, <themes in use which are not in it>, "<name>"]
+     `--values` prints the themes in use, in the order they apply: list them in that order. apps.kakiume
+     must be the last name of appThemes.kakiume. Themes apply in the order of "order" (names not in it
+     come after, sorted) and a later one wins, so a theme in use which is left out of "order" wins.
   4. `kakiume-preview -o light.png` and `kakiume-preview --dark -o dark.png` draw the window with the code
      the input method draws it with. Look at the pictures and at `--values` again.
   To try a theme without changing the user's settings, set THREEPINO_WORKS_HOME to a folder of your own:

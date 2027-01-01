@@ -70,7 +70,7 @@ fn run() -> Result<(), String> {
         [_, "--help" | "-h" | "help"] => println!("{USAGE}"),
         [_, "check"] => check(None)?,
         [_, "check", "--settings", path] => check(Some(path.into()))?,
-        [_, "commands"] => println!("{}", kakiume_core::command_names().join("\n")),
+        [_, "commands"] => println!("{}\nmode:<name>\nmode_once:<name>", kakiume_core::command_names().join("\n")),
         // The starting text of a bindings.tsv: one replaces all assignments.
         [_, "default-bindings"] => print!("{}", kakiume_core::default_bindings()),
         [_, "guide"] => guide(None)?,
