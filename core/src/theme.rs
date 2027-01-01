@@ -52,7 +52,7 @@ pub struct KakiumeSharedTheme {
     pub font: *const c_char,
 }
 
-/// A theme as the adapters read it.
+/// A theme as read through the C API.
 pub(crate) struct Look {
     theme: KakiumeSharedTheme,
     /// What `theme.font` points to.
@@ -171,8 +171,6 @@ fn applied(shared: &Path) -> Vec<String> {
     ordered.extend(names);
     ordered
 }
-
-/* ---- the style sheets ---- */
 
 struct Rule {
     /// Only in dark (`true`) or light.
@@ -373,8 +371,6 @@ fn attribute(text: &str, dark: bool) -> Option<(bool, &str)> {
     Some((has.is_some_and(|has| value.is_none_or(|value| value == has)), after))
 }
 
-/* ---- the values ---- */
-
 /// The variables of the root element in light or dark, after the cascade.
 struct Variables<'a> {
     /// Value, and whether a theme declares it.
@@ -535,8 +531,6 @@ fn values(sheet: &[Rule], dark: bool) -> Values {
         radius_small: variables.length("--radius-sm"),
     }
 }
-
-/* ---- numbers and colours ---- */
 
 /// A number with an optional unit, or a `calc()` of them; `unit` gives each its value.
 fn number(text: &str, unit: &dyn Fn(f64, &str) -> Option<f64>) -> Option<f64> {

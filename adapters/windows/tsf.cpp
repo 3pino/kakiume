@@ -684,7 +684,7 @@ class Service final : public ITfTextInputProcessor, public ITfKeyEventSink, publ
     }
 
 public:
-    // Shows the focused session's input mode; a new session starts on.
+    // Shows the thread's input mode.
     void refresh_mode() {
         if (!mode_button_) return;
         Session* current = focused_session();

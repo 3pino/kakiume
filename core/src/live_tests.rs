@@ -525,8 +525,8 @@ fn convert_waits_for_the_exact_live_result_without_blocking_input() {
 }
 
 // Backspace inside a contracted sound (きゃ → き) rewrites the input, and twice it leaves two runs
-// that conversion joins again. The answers must still be taken: they were all dropped, so live
-// conversion stopped and Space did nothing until the input was cleared.
+// that conversion joins again. The answers must still be taken, or live conversion stops and Space
+// does nothing until the input is cleared.
 #[test]
 fn conversion_goes_on_after_backspaces_leave_the_input_in_two_runs() {
     let (mut ctx, _) = context(None, false);

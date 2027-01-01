@@ -6,8 +6,7 @@
   import { api, errorText, type Word } from '../lib/api';
   import { posLabels } from '../lib/start.svelte';
 
-  // IME の Ctrl+F7 で開く、語を 1 つだけ登録する小さなウィンドウ。
-  // 読みと表記（入力していたもの）が入った状態で出る。Enter で登録して閉じ、Esc で閉じる
+  // 語を 1 つだけ登録する小さなウィンドウ。Enter で登録して閉じ、Esc で閉じる
   let { reading, surface }: { reading: string; surface: string } = $props();
 
   // svelte-ignore state_referenced_locally

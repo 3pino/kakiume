@@ -298,7 +298,7 @@ describe('unsaved edits kept across an update', () => {
     expect(after.conversion.draft!.threads).toBe(4);
     // The next update keeps the same
     expect(await after.save()).toEqual(kept);
-    // The second opening reads the file, as before
+    // The second opening reads the file
     await after.dictionary.open();
     expect(after.dictionary.dirty).toBe(false);
   });

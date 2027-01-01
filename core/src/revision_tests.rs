@@ -70,7 +70,7 @@ fn a_longer_rule_never_replaces_a_rule_whose_keys_are_typed() {
     typed("THI", &["t", "ちょう", "ちょうい"], "ちょうい");
     // The same for a rule of the end of the input: it does not take TH back.
     typed("THN", &["t", "ちょう", "ちょうn"], "ちょうん");
-    // Input to keep and confirmed text work as before.
+    // Input to keep and confirmed text still combine with the next key.
     typed("KKA", &["k", "っk", "っか"], "っか");
     typed("CMU", &["c", "動k", "動く"], "動く");
 }

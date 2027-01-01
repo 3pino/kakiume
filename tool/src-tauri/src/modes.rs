@@ -351,7 +351,6 @@ pub fn modes_save(files: State<Files>, data: Modes) -> Result<(), String> {
     save(settings_path(&files)?, &data)
 }
 
-/// The bundled tables, for adding them as modes.
 #[tauri::command]
 pub fn modes_bundled() -> Vec<BundledTable> {
     default_mode_tables()
@@ -406,7 +405,6 @@ fn dictionaries_in(folder: &Path) -> Vec<String> {
     found
 }
 
-/// Opens a mode's table file with the OS's program.
 #[tauri::command]
 pub fn modes_open(files: State<Files>, name: String) -> Result<(), String> {
     let settings = settings_path(&files)?;

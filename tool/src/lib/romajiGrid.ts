@@ -19,19 +19,12 @@ export type CellRef = { line: number; field: CellField; index: number };
 
 export const cellId = (c: CellRef): string => `${c.line}:${c.field}:${c.index}`;
 
-/** メモの欄 */
 export const MEMO: CellRef = { line: 0, field: 'memo', index: 0 };
-/** グループの名前の欄 */
 export const titleRef = (group: number): CellRef => ({ line: group, field: 'title', index: 0 });
-/** 行末の「項目を足す」ボタン */
 export const addItemRef = (line: number): CellRef => ({ line, field: 'addItem', index: 0 });
-/** 行末の「確定文字を足す」ボタン */
 export const addConfirmedRef = (line: number): CellRef => ({ line, field: 'addConfirmed', index: 0 });
-/** 行末の「次の入力を足す」ボタン */
 export const addPendingRef = (line: number): CellRef => ({ line, field: 'addPending', index: 0 });
-/** グループ末尾の「行を追加」ボタン */
 export const addRuleRef = (group: number): CellRef => ({ line: group, field: 'addRule', index: 0 });
-/** 一覧末尾の「グループを追加」ボタン */
 export const ADD_GROUP: CellRef = { line: 0, field: 'addGroup', index: 0 };
 
 /** 1 行が持つセルの並び（画面の上から下の段ごと）: キー、開いていれば確定文字と読み、出力、開いていれば次の入力 */
@@ -78,8 +71,6 @@ export function step(rows: readonly (readonly CellRef[])[], at: CellRef, by: 1 |
   return all[Math.min(all.length - 1, Math.max(0, i + by))] ?? at;
 }
 
-// ---- 値 ----
-
 /** セルの文字（ファイルに書いたまま） */
 export const valueOf = (l: GridLine, field: Field, index: number): string => l[field][index] ?? '';
 
@@ -98,14 +89,10 @@ export function cellText(text: string): string {
   return out;
 }
 
-/** セルの文字を書き込む */
 export function setValue(l: GridLine, field: Field, index: number, text: string): void {
   l[field][index] = cellText(text.trim());
 }
 
-// ---- 項目 ----
-
-/** 項目（キーと、対の確定文字・読み・出力・次の入力）を最後に足す */
 export function addItem(l: GridLine): void {
   l.keys.push('');
   l.confirmed.push('');

@@ -20,7 +20,7 @@ function release(tag: string | null, status = 200) {
 describe('GitHub の Releases での版の確認', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  // opener:allow-open-url は、開ていい URL の範囲（scope）を付けないとどの URL も断られる（「アップデート」が効かなかった原因）
+  // opener:allow-open-url は、開いていい URL の範囲（scope）を付けないとどの URL も断られる
   it('リリースのページを開く権限が、その URL を含む範囲で与えられている', () => {
     const caps = JSON.parse(readFileSync('src-tauri/capabilities/default.json', 'utf8'));
     const open = caps.permissions.find((p: unknown) => typeof p === 'object' && (p as { identifier: string }).identifier === 'opener:allow-open-url');

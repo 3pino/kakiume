@@ -1,6 +1,4 @@
 // IME 固有のアイコン（fcitx5 のトレイ・状態表示エリア、Windows の言語バー）を作る。
-// アプリのアイコンとファビコンは、3pino Works 共通の make-app-icons が作る（npm run icons が、先にそれを動かす）。
-// あわせて、デスクトップだけのアプリなので、tauri icon が作る Android・iOS 用のアイコンを捨てる。
 // 使い方: npm run icons（make-app-icons → tauri icon → このスクリプト）
 // 必要なもの: inkscape（SVG を PNG にする）、npm install 済みの @3pino/ui-kit-web（モードのロゴの線）
 import { execFileSync } from 'node:child_process';
@@ -32,14 +30,13 @@ function oklchToHex(L, C, h) {
   return '#' + lin.map((v) => Math.round(gamma(v) * 255).toString(16).padStart(2, '0')).join('');
 }
 
-// Android・iOS 用（tauri icon が作るもの、make-app-icons が作るアダプティブアイコンの元と、tauri icon への指示）は使わない
+// デスクトップだけのアプリなので、Android・iOS 用（tauri icon が作るもの、make-app-icons が作るアダプティブアイコンの元と、tauri icon への指示）は捨てる
 const appIcons = join(tool, 'src-tauri', 'icons');
 for (const name of ['android', 'ios', 'icon-manifest.json']) rmSync(join(appIcons, name), { recursive: true, force: true });
 for (const name of ['app-icon-fg', 'app-icon-bg', 'app-icon-monochrome']) {
   for (const ext of ['svg', 'png']) rmSync(join(appIcons, `${name}.${ext}`), { force: true });
 }
 
-// icon.svg の線画の中身（<svg> の中の要素）
 const source = readFileSync(join(tool, '..', 'icon.svg'), 'utf8');
 const inner = source.replace(/^[\s\S]*?<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '').trim();
 

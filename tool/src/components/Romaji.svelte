@@ -77,7 +77,6 @@
     await romaji.select(name);
   }
 
-  /** 打っても使われない規則の警告 */
   function unusedWarning({ by, keys }: Unused): string {
     const shown = (key: string) => formatRuleKeys(key, romaji.names);
     return `${keys.map(shown).join('・')} は、${shown(by)} があるため使われません`;
@@ -100,7 +99,7 @@
     }
   });
 
-  // ---- グループと行の並べ替え: 押したまま縦に動かす（つまみは無い） ----
+  // グループと行の並べ替えは、押したまま縦に動かす（つまみは無い）。
   // グループは動かしている間すべて閉じ、周りのグループが滑って空きを作る。Esc でやめる
   type BlockSpan = { top: number; bottom: number };
   type GroupDrag = {
@@ -242,7 +241,6 @@
     groupSettling = false;
   }
 
-  // ---- 行の並べ替え ----
   type OpenGroupLayout = {
     group: Group;
     top: number;
@@ -488,7 +486,6 @@
     };
   });
 
-  // ウィンドウに戻ったとき、ファイルが外で変わっていれば取り込む
   const onFocus = () => void romaji.syncOutside();
 
   const refOf = (element: HTMLElement): CellRef => ({
@@ -527,8 +524,6 @@
     if (at.field === 'title' && element instanceof HTMLInputElement) element.select();
     element?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
-
-  // ---- 元に戻す・やり直す ----
 
   /** Ctrl+S（保存）、Ctrl+Z・Ctrl+Shift+Z・Ctrl+Y（メモやグループ名などの入力欄の中は、その欄の元に戻す） */
   function onKey(e: KeyboardEvent) {
@@ -612,9 +607,6 @@
     openConfirmed = new Set();
   }
 
-  // ---- 入力欄のセル（確定文字・読み・出力・次の入力）----
-
-  /** 入力欄の文字をセルに書く */
   function commit(input: HTMLInputElement) {
     const at = refOf(input) as CellRef & { field: Field };
     const l = lineOf(at.line);
@@ -780,8 +772,6 @@
       if (to.line !== at.line) void select(to);
     }
   }
-
-  // ---- 行・項目・グループ ----
 
   function addRule(group: Group) {
     if (isClosed(group.key)) romaji.toggle(group.key);

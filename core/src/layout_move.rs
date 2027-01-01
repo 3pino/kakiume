@@ -20,7 +20,6 @@ const OLD: &str = "app/old";
 /// The model Kakiume used to download.
 const OLD_MODEL: &str = "models/zenz-v3-small-Q5_K_M.gguf";
 
-/// What a move did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Moved {
     pub moved: usize,

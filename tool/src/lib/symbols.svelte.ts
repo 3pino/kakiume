@@ -61,7 +61,6 @@ class SymbolsStore {
   notice = $state('');
   problem = $state<string | null>(null);
   closed = $state.raw<Set<SymbolSection>>(new Set());
-  /** 使える記号表 */
   tables = $state.raw<SymbolTable[]>([]);
 
   private checking = 0;

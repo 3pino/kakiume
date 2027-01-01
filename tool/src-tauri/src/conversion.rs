@@ -1229,7 +1229,7 @@ fn sanitize_custom_name(raw: &str, extensions: &[&str]) -> Result<String, String
     Ok(trimmed.to_owned())
 }
 
-/// A file that can be added: the page takes `.tsv` only.
+/// A file that can be added: `.tsv` only.
 fn sanitize_custom_tsv_name(raw: &str) -> Result<String, String> {
     sanitize_custom_name(raw, &["tsv"])
 }

@@ -150,7 +150,6 @@
     void focusReading(modes.addRow(mode));
   }
 
-  // Enter は次の行へ。最後の行では行を足す
   function nextRow(e: KeyboardEvent, mode: EditMode, line: EditLine) {
     if (e.key !== 'Enter' || e.isComposing) return;
     e.preventDefault();

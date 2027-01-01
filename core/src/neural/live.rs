@@ -42,7 +42,6 @@ impl Memo {
     }
 }
 
-/// The last `count` characters of `text`.
 pub(super) fn tail(text: &str, count: usize) -> &str {
     let skip = text.chars().count().saturating_sub(count);
     text.char_indices()

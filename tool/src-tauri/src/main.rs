@@ -1,4 +1,4 @@
-//! kakiume tool: edits the conversion history and the user dictionary.
+//! kakiume tool: edits the files of the input method.
 //! Changes go to the same files the IME reads; running input sessions pick
 //! them up when a new session starts.
 // No console window in release builds on Windows.
@@ -154,7 +154,6 @@ fn main() {
         .with_window_drag_fix()
         .manage(Files::new(options))
         .plugin(tauri_plugin_diag::init(diag::config()))
-        // The theme shared by the apps
         .plugin(tauri_plugin_theme::init("kakiume"))
         // `3pino-works dev kakiume`. The endpoint belongs to the first process that opens it: the tool,
         // or a word registration window opened while the tool is not running.

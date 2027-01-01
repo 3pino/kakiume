@@ -1,4 +1,4 @@
-//! User dictionary: words the user registers (with the kakiume tool), kept in a
+//! User dictionary: words the user registers, kept in a
 //! TSV file next to settings.jsonc. Every process re-reads the file when a new
 //! input session starts and it has changed. The words join the dictionary
 //! lattice with the context IDs of their part of speech.
@@ -33,7 +33,6 @@ const PART_LAG: i32 = 1000;
 /// Marks where a registered word splits into its parts (reading and surface).
 pub const SPLIT: char = '|';
 
-/// Parts of speech of a user word.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Pos {
     Noun,

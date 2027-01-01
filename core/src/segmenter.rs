@@ -247,7 +247,6 @@ impl Segmenter {
             }
         }
 
-        // Compile boundary.def PREFIX and SUFFIX penalties.
         let mut prefix_rules: Vec<(Pattern, u16)> = Vec::new();
         let mut suffix_rules: Vec<(Pattern, u16)> = Vec::new();
         for line in boundary_def.lines() {

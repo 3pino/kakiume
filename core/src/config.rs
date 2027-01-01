@@ -1013,7 +1013,6 @@ impl Settings {
         // Otherwise none is in use: the new ones are loaded, and their words with them.
     }
 
-    // The store which holds the words of the same file already.
     fn keep_words(&mut self, old: &Settings) {
         if let (Some(new), Some(had)) = (&self.user_dictionary, &old.user_dictionary) {
             if new.same_as(had) {
@@ -1692,7 +1691,6 @@ fn blank_jsonc(text: &str) -> String {
     out.into_iter().collect()
 }
 
-/// The settings file's text as JSON (see `blank_jsonc`).
 pub(crate) fn parse_jsonc(source: &[u8], name: &str) -> Result<serde_json::Value, String> {
     let text = std::str::from_utf8(source).map_err(|_| format!("{name}: not UTF-8"))?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -1734,7 +1732,6 @@ fn top_level_value(blank: &[char], field: &str) -> (Option<(usize, usize)>, Opti
                     after += 1;
                 }
                 if depth == 1 && blank.get(after) == Some(&':') {
-                    // The value: up to the comma or the closing brace of the top level.
                     let mut value_start = after + 1;
                     while value_start < blank.len() && blank[value_start].is_whitespace() {
                         value_start += 1;
@@ -1791,7 +1788,6 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     })
 }
 
-/// The whole `settings.jsonc` as JSON, comments dropped (the diagnostic report).
 pub fn settings_value(path: &Path) -> Result<serde_json::Value, String> {
     let source = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     parse_jsonc(&source, &path.display().to_string())
@@ -1854,7 +1850,6 @@ fn set_setting_raw(path: &Path, field: &str, raw_value: &str) -> Result<(), Stri
         out.push_str(raw_value);
         out.extend(&chars[end..]);
     } else {
-        // A new field after the last one (or inside empty braces).
         let close = blank.iter().rposition(|c| *c == '}').ok_or_else(|| format!("{name}: expected a JSON object"))?;
         let key = serde_json::Value::String(field.to_owned()).to_string();
         match last_end {
@@ -2026,7 +2021,6 @@ fn read_text(path: &Path) -> Result<String, String> {
     String::from_utf8(source).map_err(|_| format!("{name}: not UTF-8"))
 }
 
-// The character table: a `romaji.tsv` (see romaji_tsv.rs).
 fn execute_romaji(path: &Path) -> Result<Lua, String> {
     let name = path.display().to_string();
     if !is_tsv(path) {
@@ -2063,7 +2057,6 @@ fn load_bindings(
     Ok((table.bindings, table.sequences))
 }
 
-// `symbols.tsv`: candidates, autocursor rules, and pair combinations.
 fn load_symbols(path: &Path, result: &mut Settings) -> Result<(), String> {
     let name = path.display().to_string();
     if !is_tsv(path) {
@@ -2805,7 +2798,6 @@ fn user_dictionary_options(
     Ok(enabled.then_some((path, zenz_margin)))
 }
 
-/// Files the kakiume tool edits, as configured by a settings.jsonc.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PersonalFiles {
     /// Conversion history journal, unless learning is disabled.
@@ -2816,13 +2808,9 @@ pub struct PersonalFiles {
     pub dictionary: Option<PathBuf>,
     /// All active dictionaries discovered in `dictionaries/` and configured in settings.jsonc.
     pub dictionaries: Vec<PathBuf>,
-    /// The character table (`romaji.tsv`).
     pub romaji: Option<PathBuf>,
-    /// The symbol and bracket groups (`symbols.tsv`), if configured.
     pub symbols: Option<PathBuf>,
-    /// The rules for the end of the input (`final.tsv`), if configured.
     pub final_rules: Option<PathBuf>,
-    /// The key assignments (`bindings.tsv`), if configured.
     pub bindings: Option<PathBuf>,
 }
 
@@ -2831,20 +2819,19 @@ pub fn check_settings(path: &Path) -> Result<(), String> {
     load_light(path, true).map(|_| ())
 }
 
-/// Checks the text of a `romaji.tsv` the way loading it would (the tool checks while it edits).
+/// Checks the text of a `romaji.tsv` the way loading it would.
 pub fn check_romaji(source: &str, name: &str) -> Result<(), String> {
     let lua = execute_source(crate::romaji_tsv::to_lua(source, name)?.as_bytes(), name)?;
     apply_romaji(&mut defaults()?, &returned_table(&lua)?, name)
 }
 
-/// Checks the text of a `symbols.tsv` the way loading it would (the tool checks while it edits).
+/// Checks the text of a `symbols.tsv` the way loading it would.
 pub fn check_symbols(source: &str, name: &str) -> Result<(), String> {
     let lua = execute_source(crate::romaji_tsv::symbols_to_lua(source, name)?.as_bytes(), name)?;
     parse_symbol_groups(&returned_table(&lua)?, name).map(|_| ())
 }
 
-/// Checks the text of a `bindings.tsv` the tool is about to save (it checks while it edits, too):
-/// loading it must work, and every assignment in it.
+/// Checks the text of a `bindings.tsv` before it is saved: loading it must work, and every assignment in it.
 pub fn check_bindings(source: &str, name: &str) -> Result<(), String> {
     crate::bindings_tsv::check(source, name)
 }
@@ -2884,7 +2871,6 @@ pub fn check_key_script(settings: &Path) -> Result<Option<KeyScriptCheck>, Strin
     Ok(Some(KeyScriptCheck { path, error }))
 }
 
-/// The bundled standard `examples/bindings.tsv` text.
 pub fn default_bindings() -> &'static str {
     DEFAULT_BINDINGS
 }
@@ -2899,7 +2885,6 @@ pub fn command_names() -> Vec<&'static str> {
     Command::ALL.iter().map(|(_, name)| *name).collect()
 }
 
-/// The bundled standard `examples/symbols.tsv` text.
 pub fn default_symbols() -> &'static str {
     DEFAULT_SYMBOLS
 }
@@ -3032,7 +3017,6 @@ fn normalized_rel(path: &str) -> String {
     path.replace('\\', "/")
 }
 
-/// Returns the configured `kakiume-binary` dictionary `path` strings in `settings.jsonc`.
 pub fn configured_binary_dictionaries(path: &Path) -> Result<Vec<String>, String> {
     Ok(read_dictionary_entries(path)?
         .iter()
@@ -3074,7 +3058,6 @@ pub fn add_binary_dictionary(path: &Path, setting: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Removes matching `kakiume-binary` entries from `dictionaries` in `settings.jsonc`.
 pub fn remove_binary_dictionary(path: &Path, setting: &str) -> Result<(), String> {
     if !path.exists() {
         return Ok(());
@@ -3120,7 +3103,6 @@ fn entry_matches_disabled(candidate: &Path, base: &Path, item: &str) -> bool {
             && fs::canonicalize(&want).is_ok_and(|want| fs::canonicalize(candidate).is_ok_and(|real| real == want)))
 }
 
-/// Returns whether a dictionary `candidate` path is listed in `disabled_dictionaries`.
 pub fn dictionary_is_disabled(candidate: &Path, base: &Path, disabled: &[String]) -> bool {
     disabled
         .iter()
@@ -3138,7 +3120,6 @@ fn disabled_key(setting: &str) -> String {
         .to_owned()
 }
 
-/// Returns the list of disabled dictionary filenames/paths from `settings.jsonc`.
 pub fn disabled_dictionaries(path: &Path) -> Result<Vec<String>, String> {
     if !path.exists() {
         return Ok(Vec::new());
@@ -3160,7 +3141,6 @@ pub fn disabled_dictionaries(path: &Path) -> Result<Vec<String>, String> {
     }
 }
 
-/// Enables or disables a dictionary in `settings.jsonc` via `disabled_dictionaries`.
 pub fn set_dictionary_enabled(path: &Path, setting: &str, enabled: bool) -> Result<(), String> {
     if !path.exists() {
         return Err(format!("{}: settings.jsonc does not exist", path.display()));
@@ -4032,7 +4012,6 @@ mod tests {
         let dir = env::temp_dir().join(format!("kakiume-conv-cfg-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("settings.jsonc");
-        // Missing file returns defaults.
         let missing = conversion_settings(&path).unwrap();
         assert_eq!(missing.backend, "zenz");
         assert_eq!(missing.model, "");

@@ -24,8 +24,7 @@ pub(crate) struct Table {
     pub sequences: Sequences,
     /// The lines which do nothing: a command this version does not have, or a `#+` line it cannot take.
     pub ignored: Vec<usize>,
-    /// What is wrong with the first `#+` line which cannot be taken. Loading goes on; the tool, which
-    /// writes such lines, does not save it.
+    /// What is wrong with the first `#+` line which cannot be taken. Loading goes on; `check` refuses it.
     pub problem: Option<String>,
     /// The places of `candidate_n` the text says something about in `conversion`.
     places: HashSet<u8>,
@@ -157,7 +156,7 @@ pub(crate) fn load(source: &str, name: &str) -> Result<Table, String> {
     Ok(table)
 }
 
-/// What the tool saves: every assignment of the text must be one which works.
+/// For text about to be saved: every assignment of it must be one which works.
 pub(crate) fn check(source: &str, name: &str) -> Result<(), String> {
     read(source, name)?.problem.map_or(Ok(()), Err)
 }

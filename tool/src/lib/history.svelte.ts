@@ -45,7 +45,7 @@ class HistoryStore {
 
 export const history = new HistoryStore();
 
-/** 表記に載せる、学習した中身（文節・単語・直前の文節との組） */
+/** 学習した中身（文節・単語・直前の文節との組） */
 export function details(commit: Commit): string {
   return commit.entries
     .map((entry) => {

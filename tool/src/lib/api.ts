@@ -1,4 +1,4 @@
-// Rust 側（src-tauri/src/commands.rs）の呼び出し。ファイルを読み書きするのは Rust だけ。
+// ファイルを読み書きするのは Rust だけ。
 import { invoke } from '@tauri-apps/api/core';
 
 export type Page = 'history' | 'dictionary' | 'romaji' | 'symbols' | 'bindings' | 'modes' | 'conversion' | 'settings';
@@ -25,7 +25,6 @@ export type Start = {
 
 export type Layout = 'romaji' | 'kana';
 
-/** 初期設定の状態（src-tauri/src/onboarding.rs） */
 export type OnboardingState = {
   /** 初期設定が終わっていない: 自分で開き、ファイルを書く */
   first: boolean;
@@ -40,7 +39,6 @@ export type OnboardingState = {
   toggle: string | null;
 };
 
-/** 入力方式の状態（src-tauri/src/ime_setup.rs） */
 export type Ime = {
   added: boolean;
   /** KDE（Wayland）で Fcitx 5 が無効 */
@@ -227,7 +225,6 @@ export const api = {
   romajiSave: (lines: LineText[]) => invoke<void>('romaji_save', { lines }),
   /** いまのファイルの更新の印（読み込んだときの `stamp` と違えば、外で変わっている）。指定がなければ null */
   romajiStamp: () => invoke<string | null>('romaji_stamp'),
-  /** ファイルを、OS の既定のプログラムで開く */
   romajiOpen: () => invoke<void>('romaji_open'),
   /** 使える文字変換表（設定フォルダの .tsv で、表として読めるもの） */
   romajiTables: () => invoke<RomajiTable[]>('romaji_tables'),
@@ -247,7 +244,6 @@ export const api = {
   symbolsEnable: () => invoke<void>('symbols_enable'),
   /** settings.jsonc に bindings がなければ（標準の割り当てを使っているので）null */
   bindingsLoad: () => invoke<BindingsFile | null>('bindings_load'),
-  /** 標準の割り当て（ファイルを使わないとき、見せるもの） */
   bindingsDefault: () => invoke<BindingLineText[]>('bindings_default'),
   /** ファイルに書かなくても効く番号キー（`standard` の行） */
   bindingsStandard: () => invoke<BindingLineText[]>('bindings_standard'),
@@ -272,7 +268,6 @@ export const api = {
   /** 保存できない理由（できるなら null） */
   modesCheck: (data: ModesData) => invoke<string | null>('modes_check', { data }),
   modesSave: (data: ModesData) => invoke<void>('modes_save', { data }),
-  /** 付属の表 */
   modesBundled: () => invoke<BundledTable[]>('modes_bundled'),
   /** 設定フォルダの、モードに指定できる辞書と表 */
   modesFiles: () => invoke<string[]>('modes_files'),

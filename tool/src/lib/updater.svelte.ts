@@ -46,7 +46,7 @@ export function githubUpdateBackend(): UpdateBackend {
       return {
         version,
         body: latest.body,
-        // 自動では入れない（上の理由）。画面の「アップデート」はリリースのページを開く（下の updater.install）
+        // 画面の「アップデート」はリリースのページを開く（下の updater.install）
         async downloadAndInstall() {
           throw new Error('Kakiume は自動では入れ替えません');
         },
@@ -84,13 +84,13 @@ export function tauriUpdateBackend(): UpdateBackend {
   };
 }
 
-/** アプリから入れ替える（Windows はインストーラー、Linux は .deb。disnans と同じ）。.deb でなく install.sh で入れた Linux は、アップデーターが対応する版を見つけられないので、手で入れ替える */
+/** アプリから入れ替える（Windows はインストーラー、Linux は .deb）。.deb でなく install.sh で入れた Linux は、アップデーターが対応する版を見つけられないので、手で入れ替える */
 const selfUpdate = osName() === 'windows' || osName() === 'linux';
 
 const core = new Updater(selfUpdate ? tauriUpdateBackend() : githubUpdateBackend(), isTauri(), { confirm: ui.confirm });
 
 /**
- * 設定の部品（UpdateSettings）と裏の確認（updateWatch）が使うインターフェース。Updater と同じ形。
+ * Updater と同じ形のインターフェース。
  * 「アップデート」を押したとき、Windows・Linux は入れ替える。その他の OS はリリースのページを開く。
  */
 export const updater = {

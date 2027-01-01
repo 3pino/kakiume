@@ -1,6 +1,6 @@
 //! What 初期設定 does so that Kakiume can be typed with: adds it to the input methods (Windows: the Japanese language
 //! and the profile; Linux: fcitx5's group, and the 半角/全角 key that fcitx5 would take for itself), and on KDE makes
-//! fcitx5 the virtual keyboard. Only ever on request: the pages call it in a first run, or when a button is pressed.
+//! fcitx5 the virtual keyboard. Only ever on request (a first run, or a button).
 
 #[derive(serde::Serialize, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "camelCase")]

@@ -36,7 +36,6 @@ pub struct CommandName {
     name: String,
 }
 
-/// Starts an assignment which versions before 0.11.27 skip as a comment (docs/keyevent.md).
 const LATER: &str = "#+";
 
 fn candidate_place(command: &str) -> bool {
