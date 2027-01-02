@@ -3,32 +3,34 @@
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { onDestroy } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
   import { sharedTheme } from '../lib/sharedTheme';
 
-  // 候補窓は WebView の外に描くので、テーマを反映した画像を入力方式の描画で作る（kakiume-preview）。
-  let pictures = $state<string[]>([]);
+  // 候補ウィンドウは WebView の外に描くので、テーマを反映した画像を入力方式の描画で作る（kakiume-preview）。
+  let picture = $state<string>();
   let failed = $state(false);
 
-  // テーマの選択かファイルが変わるたびに作り直す。画面の明暗ではなく OS に従う窓なので、両方を出す。
+  // テーマの選択かファイルが変わるたびに作り直す
   const applied = $derived(JSON.stringify(sharedTheme.state?.css ?? null));
+  // 候補ウィンドウの明暗は、ツールの画面の選択ではなく OS に従う
+  const dark = new MediaQuery('prefers-color-scheme: dark');
   // 次の画像ができるまでは、前の画像を出しておく
-  let shown: string[] = [];
-  function show(urls: string[]) {
-    shown.forEach((url) => URL.revokeObjectURL(url));
-    shown = pictures = urls;
+  let shown: string | undefined;
+  function show(url: string | undefined) {
+    if (shown) URL.revokeObjectURL(shown);
+    shown = picture = url;
   }
-  onDestroy(() => show([]));
+  onDestroy(() => show(undefined));
 
   $effect(() => {
     void applied;
     let stale = false;
-    Promise.all([false, true].map((dark) => invoke<ArrayBuffer>('candidate_preview', { dark })))
-      .then((drawn) => {
+    invoke<ArrayBuffer>('candidate_preview', { dark: dark.current })
+      .then((png) => {
         if (stale) return;
         failed = false;
         // 空は、kakiume-preview の無い版
-        const pngs = drawn.filter((png) => png.byteLength > 0);
-        show(pngs.map((png) => URL.createObjectURL(new Blob([png], { type: 'image/png' }))));
+        show(png.byteLength > 0 ? URL.createObjectURL(new Blob([png], { type: 'image/png' })) : undefined);
       })
       .catch((error) => {
         console.warn('[preview]', error);
@@ -41,12 +43,10 @@
 </script>
 
 {#if failed}
-  <StatusLine kind="error">候補窓の画像を作成できません</StatusLine>
-{:else if pictures.length > 0}
-  <Section title="候補窓">
-    {#each pictures as picture (picture)}
-      <img srcset="{picture} 2x" alt="候補窓" />
-    {/each}
+  <StatusLine kind="error">候補ウィンドウの画像を作成できません</StatusLine>
+{:else if picture}
+  <Section title="候補ウィンドウ">
+    <img srcset="{picture} 2x" alt="候補ウィンドウ" />
   </Section>
 {/if}
 

@@ -1,6 +1,6 @@
 # Kakiume ツール（学習履歴・ユーザー辞書・ローマ字表・記号入力・キー割り当ての編集）
 
-最終更新: v0.11.28-beta.2
+最終更新: v0.11.29-beta.2
 
 Kakiume ツールは学習履歴・ユーザー辞書・文字変換表・記号・キー割り当て・変換設定を編集する GUI。WindowsとLinuxで使える。IMEとは直接通信せず、IMEと同じファイル（`learning.tsv`・`user_dictionary.tsv`・`romaji.tsv` など）を読み書きする。変更は、各アプリの次の入力の開始で反映する。
 
@@ -35,19 +35,28 @@ Pinohub の `3pino-works dev kakiume` で、起動中のツールの画面の撮
 ## 明暗・テーマ・アイコン
 
 - 明暗は「設定」ページで 自動（システムに合わせる）・ライト・ダーク から選択する（Disnans と同じ）。選んだ明暗はツールの WebView に保存され、単語登録のウィンドウにも効く。
-- テーマは全アプリ共通の CSS ファイル（[テーマの作り方](https://github.com/3pino/works/blob/main/docs/themes.md)）。[候補窓](#候補窓のテーマ)にも書体・色・角の丸みが反映される。
+- テーマは全アプリ共通の CSS ファイル（[テーマの作り方](https://github.com/3pino/works/blob/main/docs/themes.md)）。[候補ウィンドウ](#候補ウィンドウのテーマ)にも書体・色・角の丸みが反映される。
 
-### 候補窓のテーマ
+### 候補ウィンドウのテーマ
 
-Kakiume で使うテーマ（このアプリの選択、なければ全アプリの選択）を、候補窓（Windows と、Linux の Kakiume が描く窓）にも反映する。ツールを起動していなくても、次に入力を始めるときから変わる。
+Kakiume で使うテーマ（このアプリの選択、なければ全アプリの選択）を、候補ウィンドウ（Windows と、Linux の Kakiume が描くウィンドウ）にも反映する。ツールを起動していなくても、次に入力を始めるときから変わる。
 
+候補ウィンドウだけを変えるには、次のように書く。ツールの画面と他のアプリは変わらない。
+
+```css
+:root[data-app='kakiume'] [data-part='candidate-window'] {
+  --accent: light-dark(#555555, #bbbbbb);
+}
+```
+
+- 候補ウィンドウでは、この指定がアプリ全体の指定（`:root[data-app]` など）より優先される。テーマごとの変わる範囲は、`kakiume-dict check` で確認できる。
 - 反映するのは `--font`、`--bg`・`--surface`・`--surface-2`・`--border`・`--text`・`--text-muted`・`--accent`・`--accent-soft`・`--danger`、`--radius`・`--radius-sm`（`--hue` などから計算される色を含む）。テーマが変えない値は、テーマなしの見た目のまま。
-- 読むのは `:root` / `html`（`[data-app]`・`[data-theme]`・`:not()`）の変数と `@media (prefers-color-scheme: …)`。値は `var()`・`calc()`・`light-dark()`・`color-mix()` と、16進・`rgb()`・`hsl()`・`oklab()`・`oklch()`・基本の色名を計算する。計算できない値は、その値だけテーマなしと同じ。
+- 読むのは `:root` / `html`（`[data-app]`・`[data-theme]`・`:not()`）とその下の `[data-part='candidate-window']` の変数、`@media (prefers-color-scheme: …)`。値は `var()`・`calc()`・`light-dark()`・`color-mix()` と、16進・`rgb()`・`hsl()`・`oklab()`・`oklch()`・基本の色名を計算する。計算できない値は、その値だけテーマなしと同じ。
 - 明暗は OS の設定に合わせる（ツールの「明暗」の選択は使わない）。
 - 書体はインストールされているフォントだけを使う（`@font-face` は読まない）。影はテーマで変わらない。
 - Linux で導入後にアイコンが変わらないときは、ツールを再起動する。アイコンの作成方法は [開発用の手順](../development/build.md#ツール)。
 
-ツールのテーマの画面には、候補窓の画像がライトとダークで出る。`kakiume-preview` でも、画像と使っている値を確認できる。
+ツールのテーマの画面には、候補ウィンドウの画像が OS の今の明暗で出る。`kakiume-preview` でも、画像と使っている値を確認できる。
 
 ```sh
 kakiume-preview -o light.png          # ダークは --dark

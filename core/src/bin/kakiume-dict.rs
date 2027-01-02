@@ -52,6 +52,9 @@ fn check(settings: Option<PathBuf>) -> Result<(), String> {
     for (setting, file) in &report.files {
         println!("  {setting:<9}{}", file.display());
     }
+    for theme in kakiume_core::theme_reaches() {
+        println!("theme {theme}");
+    }
     for warning in &report.warnings {
         println!("warning: {warning}");
     }

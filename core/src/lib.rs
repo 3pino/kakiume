@@ -38,7 +38,7 @@ pub use check::{check_all, CheckReport};
 pub use dictionary::Dictionary;
 pub use keyboard::ForwardEvent;
 pub use keyscript::ScriptError;
-pub use theme::{KakiumeSharedColors, KakiumeSharedTheme};
+pub use theme::{reaches as theme_reaches, KakiumeSharedColors, KakiumeSharedTheme};
 pub use modes::{
     default_mode_tables, mode_name_problem, modes_config, parse_mode_table, CaseRule, ModeEntry,
     ModeOptions, ModesConfig, MODE_TABLE_DIR,
