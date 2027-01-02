@@ -24,8 +24,15 @@ const APP: &str = "kakiume";
 /// The window's `data-part`. No element of the tool's screen has it, so what a theme sets there stays in the window.
 const PART: &str = "candidate-window";
 const TOKENS: &str = include_str!("theme_tokens.css");
-/// The window's background as designed, under colours which let it show through.
-const DESIGNED_BACK: [u32; 2] = [0xfff1f2, 0x1f1617];
+/// The window's colours as designed, in light and in dark, in the order of [`KakiumeSharedColors`]: those of the
+/// adapters' candidate_paint.h and candidate_layout.h. A test holds them to the first of these.
+const DESIGNED: [[u32; 9]; 2] = [
+    [0xfff1f2, 0xf5e7e8, 0xd4c7c8, 0x211819, 0x665a5b, 0x863749, 0xeed7da, 0x972526, 0xe8dadb],
+    [0x1f1617, 0x2b2122, 0x3a3031, 0xf2e4e5, 0xa79b9c, 0xef869a, 0x442a2f, 0xfb8179, 0x3a3031],
+];
+/// The corners as designed: of the window, and of rows and keys.
+const DESIGNED_CORNERS: [&str; 2] = ["8px", "4px, 6px"];
+const DESIGNED_FONT: &str = if cfg!(windows) { "Yu Gothic UI" } else { "sans-serif" };
 /// Each part of the window, as `report` names it, and the token it takes in light and in dark, in the order of
 /// [`KakiumeSharedColors`]. The colours are the tokens a menu of the screen uses; in light the window lies on
 /// `--bg`, one step below the dark one.
@@ -148,11 +155,25 @@ fn stamp(shared: &Path) -> Stamp {
 }
 
 fn load(shared: &Path) -> Look {
-    let themes: Vec<String> = applied(shared)
+    look(&files(shared))
+}
+
+/// The CSS of the themes Kakiume shows, in the order they apply.
+fn files(shared: &Path) -> Vec<String> {
+    applied(shared)
         .iter()
         .filter_map(|name| fs::read_to_string(shared.join("themes").join(format!("{name}.css"))).ok())
-        .collect();
-    look(&themes)
+        .collect()
+}
+
+/// The rules of the tokens and then of `themes`.
+fn sheet(themes: &[String]) -> Vec<Rule> {
+    let mut sheet = Vec::new();
+    rules(&without_comments(TOKENS), None, false, &mut sheet);
+    for css in themes {
+        rules(&without_comments(css), None, true, &mut sheet);
+    }
+    sheet
 }
 
 /// The look of `themes`' CSS, in the order they apply.
@@ -160,12 +181,9 @@ fn look(themes: &[String]) -> Look {
     if themes.is_empty() {
         return Look::new(Values::default(), Values::default());
     }
-    let mut sheet = Vec::new();
-    rules(&without_comments(TOKENS), None, false, &mut sheet);
-    let designed = [values(&sheet, false), values(&sheet, true)];
-    for css in themes {
-        rules(&without_comments(css), None, true, &mut sheet);
-    }
+    let tokens = sheet(&[]);
+    let designed = [values(&tokens, false), values(&tokens, true)];
+    let sheet = sheet(themes);
     let [light, dark] = [false, true].map(|dark| values(&sheet, dark).without(&designed[usize::from(dark)]));
     Look::new(light, dark)
 }
@@ -181,24 +199,7 @@ fn applied(shared: &Path) -> Vec<String> {
     let Some(settings) = shared_settings(shared) else {
         return Vec::new();
     };
-    let strings = |value: Option<&Value>| -> Vec<String> {
-        let list = value.and_then(Value::as_array).into_iter().flatten();
-        list.filter_map(Value::as_str).map(str::to_owned).collect()
-    };
-    // A version which chooses one theme writes only `theme` / `apps.<id>`: when that no longer matches its
-    // list, it chose since.
-    let chosen = |list: Option<&Value>, last: Option<&str>| -> Vec<String> {
-        let names = list.map(|list| strings(Some(list)));
-        match (names, last) {
-            (Some(names), None) => names,
-            (Some(names), Some(last)) if names.last().map_or("", String::as_str) == last => names,
-            (_, last) => last.map(str::to_owned).into_iter().collect(),
-        }
-    };
-    let own = settings["apps"][APP]
-        .as_str()
-        .map(|last| chosen(settings["appThemes"].get(APP), Some(last)));
-    let names = own.unwrap_or_else(|| chosen(settings.get("themes"), settings["theme"].as_str()));
+    let names = own_list(&settings, APP).unwrap_or_else(|| all_list(&settings));
     let mut names: BTreeSet<String> = names
         .into_iter()
         .filter(|name| !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\']))
@@ -206,6 +207,52 @@ fn applied(shared: &Path) -> Vec<String> {
     let mut ordered: Vec<String> = strings(settings.get("order")).iter().filter_map(|name| names.take(name)).collect();
     ordered.extend(names);
     ordered
+}
+
+fn strings(value: Option<&Value>) -> Vec<String> {
+    let list = value.and_then(Value::as_array).into_iter().flatten();
+    list.filter_map(Value::as_str).map(str::to_owned).collect()
+}
+
+/// A version which chooses one theme writes only `theme` / `apps.<id>`: when that no longer matches its list, it
+/// chose since.
+fn chosen(list: Option<&Value>, last: Option<&str>) -> Vec<String> {
+    let names = list.map(|list| strings(Some(list)));
+    match (names, last) {
+        (Some(names), None) => names,
+        (Some(names), Some(last)) if names.last().map_or("", String::as_str) == last => names,
+        (_, last) => last.map(str::to_owned).into_iter().collect(),
+    }
+}
+
+/// The list of all apps.
+fn all_list(settings: &Value) -> Vec<String> {
+    chosen(settings.get("themes"), settings["theme"].as_str())
+}
+
+/// The list of an app which does not follow the one for all apps.
+fn own_list(settings: &Value, app: &str) -> Option<Vec<String>> {
+    let last = settings["apps"][app].as_str()?;
+    Some(chosen(settings["appThemes"].get(app), Some(last)))
+}
+
+/// Which apps the settings have the theme on for.
+fn on_for(settings: &Value, theme: &str) -> String {
+    let theme = theme.to_owned();
+    let all = all_list(settings).contains(&theme);
+    // The apps with a list of their own which say otherwise than the list for all apps
+    let otherwise: Vec<&str> = settings["apps"]
+        .as_object()
+        .into_iter()
+        .flat_map(|apps| apps.keys())
+        .filter(|app| own_list(settings, app).is_some_and(|names| names.contains(&theme) != all))
+        .map(String::as_str)
+        .collect();
+    match (all, otherwise.is_empty()) {
+        (true, true) => "all apps".to_owned(),
+        (true, false) => format!("all apps except {}", otherwise.join(", ")),
+        (false, _) => otherwise.join(", "),
+    }
 }
 
 struct Rule {
@@ -572,7 +619,7 @@ fn values(sheet: &[Rule], dark: bool) -> Values {
     let variables = Variables::new(sheet, dark);
     let [back, band, border, text, muted, accent, mut soft, danger, key] =
         PARTS.map(|(_, tokens)| variables.color(tokens[usize::from(dark)]));
-    let designed_back = Color::hex(DESIGNED_BACK[usize::from(dark)]);
+    let designed_back = Color::hex(DESIGNED[usize::from(dark)][0]);
     let back = back.map(|color| color.over(designed_back));
     let under = back.unwrap_or(designed_back);
     let given = |color: Option<Color>| color.map_or(0, |color| GIVEN | color.over(under).rgb());
@@ -607,44 +654,59 @@ pub(crate) fn report() -> String {
 }
 
 fn report_of(shared: &Path) -> String {
-    let names: Vec<String> = applied(shared)
-        .into_iter()
-        .map(|name| {
-            let there = shared.join("themes").join(format!("{name}.css")).is_file();
-            if there { name } else { format!("{name} (no file)") }
-        })
-        .collect();
-    let look = load(shared);
+    let themes = files(shared);
+    let look = look(&themes);
     let theme = &look.theme;
+    // What can be computed of each, to tell an unreadable value from one no theme changes
+    let sheet = sheet(&themes);
+    let computed = [values(&sheet, false), values(&sheet, true)];
     let mut out = format!("shared folder: {}\n", shared.display());
     let broken = fs::read(shared.join("settings.jsonc")).ok().and_then(|bytes| parse_jsonc(&bytes, "settings.jsonc").err());
     if let Some(error) = broken {
         out += &format!("{error}\n");
     }
-    if names.is_empty() {
-        let guide = crate::invoked::runnable("`3pino-works kakiume guide`");
+    let reaches = reaches_of(shared);
+    if reaches.is_empty() {
+        let guide = crate::invoked::runnable("`3pino-works kakiume guide theme`");
         out += &format!("themes in use: none ({guide} says how to turn one on)\n");
     } else {
-        out += &format!("themes in use: {}\n", names.join(", "));
+        out += &format!("themes in use, in the order they apply:\n  {}\n", reaches.join("\n  "));
     }
-    let colour = |value: u32| match value {
-        0 => "default".to_owned(),
-        value => format!("#{:06x}", value & 0xff_ffff),
+    // What a part shows, and where that comes from
+    let shows = |given: Option<String>, designed: &str, computed: bool| match given {
+        Some(value) => format!("{value} theme"),
+        None if computed => format!("{designed} default"),
+        None => format!("{designed} unreadable"),
     };
+    let hex = |colour: u32| format!("#{:06x}", colour & 0xff_ffff);
     let mut line = |part: &str, light: &str, dark: &str, token: &str| {
-        out += &format!("{part:<26}{light:<9}{dark:<9}{token}\n");
+        out += &format!("{part:<26}{light:<20}{dark:<20}{token}\n");
     };
     line("", "light", "dark", "variable (light, dark)");
-    for ((part, [light, dark]), (in_light, in_dark)) in PARTS.iter().zip(theme.light.list().into_iter().zip(theme.dark.list())) {
-        let token = if light == dark { (*light).to_owned() } else { format!("{light}, {dark}") };
-        line(part, &colour(in_light), &colour(in_dark), &token);
+    let window = [theme.light.list(), theme.dark.list()];
+    for (at, (part, tokens)) in PARTS.iter().enumerate() {
+        let [light, dark] = [0, 1].map(|scheme| {
+            let given = window[scheme][at];
+            let computed = computed[scheme].colors.list()[at] != 0;
+            shows((given != 0).then(|| hex(given)), &hex(DESIGNED[scheme][at]), computed)
+        });
+        let [in_light, in_dark] = tokens;
+        let token = if in_light == in_dark { (*in_light).to_owned() } else { format!("{in_light}, {in_dark}") };
+        line(part, &light, &dark, &token);
     }
-    let pixels = |value: i32| if value < 0 { "default".to_owned() } else { format!("{value}px") };
-    line("window corners", &pixels(theme.radius), "", "--radius");
-    line("row and key corners", &pixels(theme.radius_small), "", "--radius-sm");
+    let corners = [
+        ("window corners", theme.radius, computed.each_ref().map(|values| values.radius), "--radius"),
+        ("row and key corners", theme.radius_small, computed.each_ref().map(|values| values.radius_small), "--radius-sm"),
+    ];
+    for ((part, given, computed, token), designed) in corners.into_iter().zip(DESIGNED_CORNERS) {
+        let given = (given >= 0).then(|| format!("{given}px"));
+        line(part, &shows(given, designed, computed.iter().any(Option::is_some)), "", token);
+    }
     let font = look.font.to_string_lossy();
-    out += &format!("{:<26}{:<18}--font\n", "font", if font.is_empty() { "default" } else { &font });
-    out += "\ndefault: as designed, because the themes do not change it or their value cannot be read.\n";
+    let given = (!font.is_empty()).then(|| font.to_string());
+    line("font", &shows(given, DESIGNED_FONT, computed.iter().any(|values| values.font.is_some())), "", "--font");
+    out += "\ntheme: a theme gives it. default: as designed, the themes do not change it.\n";
+    out += "unreadable: a theme sets a value which Kakiume cannot compute, so it is as designed.\n";
     out += "--accent-soft follows --accent unless a theme sets it.\n";
     out
 }
@@ -719,6 +781,7 @@ fn reaches_of(shared: &Path) -> Vec<String> {
         if on_elsewhere(&settings, &name) && found.iter().any(|selector| on_others(selector)) {
             shows.push("other apps");
         }
+        let name = format!("{name} (on for: {})", on_for(&settings, &name));
         match shows[..] {
             [] => format!("{name}: changes nothing in Kakiume"),
             ["the candidate window"] => format!("{name}: changes the candidate window only"),

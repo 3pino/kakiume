@@ -17,10 +17,11 @@ std::string usage() {
     const bool pinohub = kakiume_pinohub_commands() != 0;
     const std::string program = pinohub ? "3pino-works kakiume preview" : "kakiume-preview";
     const std::string guide = pinohub ? "3pino-works kakiume guide" : "kakiume-dict guide";
-    return "usage: " + program + " [--values] [-o <PNG>] [--dark]\n"
-        "  -o <PNG>  draw sample candidate windows with the shared theme\n"
-        "  --dark    draw them as in the dark colour scheme\n"
-        "  --values  print the theme variable and the colour of each part of the window\n"
+    return "usage: " + program + " [--values] [-o <PNG> [--dark]] [--dark-out <PNG>]\n"
+        "  -o <PNG>          draw sample candidate windows with the shared theme\n"
+        "  --dark            draw them as in the dark colour scheme\n"
+        "  --dark-out <PNG>  also draw them in the dark colour scheme, into this file\n"
+        "  --values          print the colour and the theme variable of each part of the window\n"
         "Guide for AI and scripts: " + guide + "\n";
 }
 
@@ -117,6 +118,7 @@ bool draw(const wchar_t* path, bool dark) {
 
 int wmain(int argc, wchar_t** argv) {
     const wchar_t* out = nullptr;
+    const wchar_t* dark_out = nullptr;
     bool dark = false, values = false;
     for (int i = 1; i < argc; ++i) {
         const std::wstring arg = argv[i];
@@ -127,12 +129,13 @@ int wmain(int argc, wchar_t** argv) {
         if (arg == L"--dark") dark = true;
         else if (arg == L"--values") values = true;
         else if (arg == L"-o" && i + 1 < argc) out = argv[++i];
+        else if (arg == L"--dark-out" && i + 1 < argc) dark_out = argv[++i];
         else {
             std::fputs(usage().c_str(), stderr);
             return 2;
         }
     }
-    if (!out && !values) {
+    if (!out && !dark_out && !values) {
         std::fputs(usage().c_str(), stderr);
         return 2;
     }
@@ -143,9 +146,11 @@ int wmain(int argc, wchar_t** argv) {
         std::fflush(stdout);
         SetConsoleOutputCP(page);
     }
-    if (out && !draw(out, dark)) {
-        std::fwprintf(stderr, L"%ls: cannot be written\n", out);
-        return 1;
+    for (const auto& [path, as_dark] : {std::pair{out, dark}, std::pair{dark_out, true}}) {
+        if (path && !draw(path, as_dark)) {
+            std::fwprintf(stderr, L"%ls: cannot be written\n", path);
+            return 1;
+        }
     }
     return 0;
 }

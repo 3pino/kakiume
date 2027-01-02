@@ -58,8 +58,8 @@ Kakiume で使うテーマ（このアプリの選択、なければ全アプリ
 ツールのテーマの画面には、候補ウィンドウの画像が OS の今の明暗で出る。`3pino-works kakiume preview` でも、画像と使っている値を確認できる。
 
 ```sh
-3pino-works kakiume preview -o light.png          # ダークは --dark
-3pino-works kakiume preview --values              # 部分ごとの変数と色。default はテーマなしと同じ
+3pino-works kakiume preview -o light.png --dark-out dark.png    # ライトとダークの画像
+3pino-works kakiume preview --values                            # 部分ごとの色と変数、テーマの値かどうか
 ```
 
 AI に依頼する場合は、`3pino-works kakiume guide` を読むように伝える。`3pino-works kakiume` が無い場合は、[設定の確認](configuration.md#設定の確認)。

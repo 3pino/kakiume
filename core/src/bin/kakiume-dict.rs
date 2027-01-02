@@ -25,6 +25,8 @@ const TOPICS: [(&str, &str); 12] = topics!(
     "fcitx5", "debugging"
 );
 const GUIDE: &str = include_str!("guide.txt");
+/// `guide theme`: the one topic which is no document of docs/.
+const THEME_GUIDE: &str = include_str!("guide_theme.txt");
 /// `{programs}` of the guide, where `3pino-works` does not run the programs.
 const PROGRAMS: &str = "Where the programs are
   Linux:   kakiume-dict and kakiume-preview in /usr/bin (.deb) or ~/.local/bin (tar.gz)
@@ -34,7 +36,7 @@ const PROGRAMS: &str = "Where the programs are
 
 /// What `guide` prints; `pinohub` says whether `3pino-works` runs the programs.
 fn guide_text(topic: Option<&str>, pinohub: bool) -> Result<String, String> {
-    let names: Vec<&str> = TOPICS.iter().map(|(name, _)| *name).collect();
+    let names: Vec<&str> = std::iter::once("theme").chain(TOPICS.iter().map(|(name, _)| *name)).collect();
     let named = |text: &str| if pinohub { text.to_owned() } else { kakiume_core::own_names(text) };
     Ok(match topic {
         None => {
@@ -43,6 +45,7 @@ fn guide_text(topic: Option<&str>, pinohub: bool) -> Result<String, String> {
             let topics = named("Topics (3pino-works kakiume guide <topic>)");
             format!("{text}\n{topics}: {}", names.join(", "))
         }
+        Some("theme") => named(THEME_GUIDE),
         Some(topic) => {
             let (_, text) = TOPICS
                 .iter()
@@ -167,11 +170,16 @@ mod tests {
     fn the_guide_names_the_programs_as_they_can_be_run() {
         let pinohub = guide_text(None, true).unwrap();
         assert!(!pinohub.contains("Where the programs are") && !pinohub.contains("{programs}"), "{pinohub}");
-        for command in ["check", "preview --values", "preview -o light.png", "guide <topic>"] {
+        for command in ["check", "guide theme", "guide <topic>"] {
             let command = format!("3pino-works kakiume {command}");
             assert!(pinohub.contains(&command), "{command}");
         }
-        let topics = TOPICS.iter().map(|(name, _)| Some(*name));
+        let theme = guide_text(Some("theme"), true).unwrap();
+        for command in ["kakiume preview --values", "kakiume preview -o light.png --dark-out dark.png", "kakiume check"] {
+            assert!(theme.contains(&format!("3pino-works {command}")), "{command}");
+        }
+        assert!(theme.contains("3pino-works theme on <name> --app kakiume") && !theme.contains("appThemes"), "{theme}");
+        let topics = std::iter::once("theme").chain(TOPICS.iter().map(|(name, _)| *name)).map(Some);
         for topic in std::iter::once(None).chain(topics) {
             let text = guide_text(topic, true).unwrap();
             // The programs' own names are for the line which says what to run without Pinohub
