@@ -1,21 +1,34 @@
-//! The names of the programs in what they print.
+//! The names of the programs in what they print. The texts are written as `3pino-works` runs the programs, which is
+//! the one name that works in every terminal (on Windows they are on no `PATH`). A device whose `3pino-works` does not
+//! run them, with an older Pinohub or none, is told the programs' own names, so that what it is told to run can be run.
 
-/// Set by Pinohub's `3pino-works kakiume` for the program it runs. Without it (an older Pinohub, or none) the
-/// programs name themselves, so that what they tell to run can always be run.
-pub fn through_pinohub() -> bool {
-    std::env::var_os("THREEPINO_WORKS_CLI").is_some()
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+
+/// Whether `3pino-works kakiume` is there. Starts that program to ask, so not for the input method's own process.
+pub fn pinohub_commands() -> bool {
+    static THERE: OnceLock<bool> = OnceLock::new();
+    *THERE.get_or_init(|| {
+        Command::new("3pino-works")
+            .args(["help", "kakiume"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    })
 }
 
-/// `text` with the programs named as `3pino-works` runs them.
-pub fn pinohub_names(text: &str) -> String {
-    text.replace("kakiume-preview", "3pino-works kakiume preview").replace("kakiume-dict", "3pino-works kakiume")
+/// `text` with the programs' own names.
+pub fn own_names(text: &str) -> String {
+    text.replace("3pino-works kakiume preview", "kakiume-preview").replace("3pino-works kakiume", "kakiume-dict")
 }
 
-/// `text` with the programs named as the user ran them.
-pub fn as_invoked(text: &str) -> String {
-    if through_pinohub() {
-        pinohub_names(text)
-    } else {
+/// `text`, written for `3pino-works kakiume`, as this device can run it.
+pub fn runnable(text: &str) -> String {
+    if pinohub_commands() {
         text.to_owned()
+    } else {
+        own_names(text)
     }
 }

@@ -37,7 +37,7 @@ pub use config::{
 pub use bundled_tables::{math_is_greek_math, update_bundled_tables};
 pub use check::{check_all, CheckReport};
 pub use dictionary::Dictionary;
-pub use invoked::{as_invoked, pinohub_names, through_pinohub};
+pub use invoked::{own_names, pinohub_commands, runnable};
 pub use keyboard::ForwardEvent;
 pub use keyscript::ScriptError;
 pub use theme::{reaches as theme_reaches, KakiumeSharedColors, KakiumeSharedTheme};
@@ -876,6 +876,12 @@ pub extern "C" fn kakiume_theme_report() -> *const c_char {
         *kept.borrow_mut() = CString::new(report).unwrap_or_default();
         kept.borrow().as_ptr()
     })
+}
+/// 1 when `3pino-works` runs Kakiume's commands here, for the names `kakiume-preview` prints. Starts a program, so
+/// not for the input method's own process.
+#[no_mangle]
+pub extern "C" fn kakiume_pinohub_commands() -> u8 {
+    u8::from(catch_unwind(pinohub_commands).unwrap_or(false))
 }
 /// 1 while `kakiume_mode_label` says why a mode could not be entered rather than a
 /// mode's name.

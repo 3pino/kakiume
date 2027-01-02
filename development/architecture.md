@@ -82,6 +82,8 @@ zenz とは「学習が下書きを作り、zenz が検証する」分担にす�
 
 ツールの更新では、`tauri-plugin-update-restart` が保存して終了し、新しい版で戻す。残すのは、開いているページと、表・変換の未保存の編集（[`tool/src/lib/updateRestore.ts`](../tool/src/lib/updateRestore.ts)）。未保存の状態を足すときは、ここに登録する。保存した内容は新しい版が読むので、形は古い内容を読める変更のみにする。ダウンロードは中止して一時ファイルを削除する（[`tool/src-tauri/src/conversion.rs`](../tool/src-tauri/src/conversion.rs)）。単語登録のウィンドウは別のプロセスで、このプラグインを登録しない（保存した内容を受け取らず、Pinohub への応答もしない）。Linux は、fcitx5 を再起動してからツールを再起動する（[`tool/src/lib/updater.svelte.ts`](../tool/src/lib/updater.svelte.ts) の `afterInstall`）。
 
+ツールのコマンドラインは `kakiume-tool [--page history|dictionary|romaji|symbols|bindings|modes|conversion|settings] [--settings <settings.jsonc>]`、単語登録のウィンドウは `kakiume-tool --register [--reading <ひらがな>] [--surface <表記>] [--settings <settings.jsonc>]`。メニューとアダプタがこれで起動する。起動済みのときは、開いているウィンドウを `--page` のページに切り替え、`--settings` は最初の起動のものを使う。
+
 `tool/` の編集ツールはコアを Rust ライブラリとして使う独立した実行ファイル（Tauri。画面は Svelte と 3pino の ui-kit-web・design-system）で、IMEとは通信しない。`config::personal_files` で settings.jsonc からファイルの場所だけを読む（辞書・モデルは読み込まない）。Windows は TSF の入力モード言語バー項目（`adapters/windows/language_bar.h`）、fcitx5 は状態表示エリアの項目から起動し、どちらも `kakiume_ime_enabled` / `kakiume_set_ime_enabled` で あ/A の表示と切り替えを行う。
 
 ### 設定フォルダの配置

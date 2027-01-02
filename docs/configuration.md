@@ -11,13 +11,15 @@ Windows・Linux ともに、ユーザーのホームディレクトリにある 
 ## 設定の確認
 
 ```sh
-kakiume-dict check                                  # ~/.3pino-works/kakiume/settings.jsonc
-kakiume-dict check --settings <settings.jsonc>      # 別のフォルダにコピーした設定
+3pino-works kakiume check                                  # ~/.3pino-works/kakiume/settings.jsonc
+3pino-works kakiume check --settings <settings.jsonc>      # 別のフォルダにコピーした設定
 ```
 
 設定、文字変換表、記号、キーの割り当て、キー制御スクリプトを調べ、読み込めない所と動かない行を、ファイルと行番号で表示する。`settings.jsonc` の知らない項目名は警告し、誤りがあると終了コードは 1。
 
-`kakiume-dict commands` はキーに割り当てるコマンド名の一覧、`kakiume-dict default-bindings` は標準の割り当て（`bindings.tsv` の下地）、`kakiume-dict guide` は設定とテーマの手引き（AI 向けにも）。
+`3pino-works kakiume commands` はキーに割り当てるコマンド名の一覧、`3pino-works kakiume default-bindings` は標準の割り当て（`bindings.tsv` の下地）、`3pino-works kakiume guide` は設定とテーマの手引き（AI 向けにも）。
+
+`3pino-works` は [Pinohub](https://github.com/3pino/pinohub) のコマンド。Pinohub が無いときは、`kakiume-dict` を直に使う（`.deb` では `/usr/bin`、`tar.gz` では `~/.local/bin`、Windows ではインストール先や zip の `x64\`）。
 
 ## フォルダの中身
 
@@ -60,7 +62,6 @@ Linux では、Kakiume を導入・更新した後に fcitx5 を再起動する�
 
 - **KDE Plasma (Wayland)**: fcitx5 は KWin が起動して入力メソッドとして接続する（`kwinrc` の `[Wayland] InputMethod=fcitx5-wayland-launcher`）。`fcitx5 -r` や手動起動した fcitx5 は KWin と接続されず、**どのアプリでも日本語が入力できなくなる**。再起動は「システム設定 → キーボード → 仮想キーボード」で一度「なし」にして適用し、もう一度 Fcitx 5 を選んで適用する。または再ログインする。
 - **それ以外（X11・GNOME など）**: fcitx5 を再起動する（`fcitx5 -rd`）。`fcitx5-remote -r` は fcitx5 自体の設定を読み直すのみで、Kakiume は入れ替わらない。
-- どちらも、`kakiume-tool --reload-ime`（[tool.md](tool.md)）でも再起動できる。
 - fcitx5 が更新前の版のまま動いていると、[Kakiume ツール](tool.md#設定ページと版)が再起動する。
 
 どちらの OS でも、構文エラー・ファイルの不在は起動時に通知する。起動後に読めない内容になった場合は、前の内容のまま入力できる。
@@ -113,7 +114,7 @@ bindings（キーの割り当て）は `bindings.tsv` に書く。標準値・�
 
 （`settings.jsonc` と同じフォルダの `app/dictionaries/` 内に `.kdict` を、また `user/custom-dictionaries/` 内に `.tsv`（2列の `読み\t表記`、3列以上のユーザー辞書形式、5列の Mozc TSV 形式、UTF-8）か `.kdict` を置くと自動ですべて読み込む。`mozc.kdict` があれば先頭の土台になり、残りはファイル名順に統合する。特定の辞書を一時的に無効化したい場合は `"disabled_dictionaries": ["ut-neologd.kdict", "custom-dictionaries/my.tsv"]` のようにファイル名または相対パスを指定する。`dictionaries` 配列は `mecab-ipadic` やフォルダ外の辞書を追加で指定したいときに使う。）
 
-- `kakiume-binary` は後述の `kakiume-dict` や Kakiume ツールで生成する移植可能なバージョン付きバイナリ。`app/dictionaries/` 内の `.kdict` や `dictionaries` 配列に複数ある場合は先頭を基準にして順番に統合する（後続の辞書は重複語をもとにコスト尺度を自動調整する。Mozc OSS辞書とIPADICは異なる品詞体系だが名詞IDなどへフォールバックして統合でき、Mozc OSSモデルどうしの併用を推奨）。`mecab-ipadic` を指定すると起動時にCSVを直接読み込む。IPADICの入力はディレクトリ内の `*.csv`（13列）と `matrix.def`。**CSVはUTF-8が必要**。`examples/ipadic-mini/` は接続確認用の極小CSV。ライブ結果を引き継ぐ場合は辞書経路から文節を区切る（`docs/zenz.md`）。辞書なしでもかな候補を表示する。コスト順のため、頻度・文脈を反映した自然な順位はまだ保証されない。読みと同じひらがなの表記も他の経路と同じコスト順で並ぶ（「そもそも」「やはり」のように、ひらがなが最も低コストならそれが第1候補）。辞書の経路として現れない場合だけ末尾に付ける。
+- `kakiume-binary` は後述の `3pino-works kakiume` や Kakiume ツールで生成する移植可能なバージョン付きバイナリ。`app/dictionaries/` 内の `.kdict` や `dictionaries` 配列に複数ある場合は先頭を基準にして順番に統合する（後続の辞書は重複語をもとにコスト尺度を自動調整する。Mozc OSS辞書とIPADICは異なる品詞体系だが名詞IDなどへフォールバックして統合でき、Mozc OSSモデルどうしの併用を推奨）。`mecab-ipadic` を指定すると起動時にCSVを直接読み込む。IPADICの入力はディレクトリ内の `*.csv`（13列）と `matrix.def`。**CSVはUTF-8が必要**。`examples/ipadic-mini/` は接続確認用の極小CSV。ライブ結果を引き継ぐ場合は辞書経路から文節を区切る（`docs/zenz.md`）。辞書なしでもかな候補を表示する。コスト順のため、頻度・文脈を反映した自然な順位はまだ保証されない。読みと同じひらがなの表記も他の経路と同じコスト順で並ぶ（「そもそも」「やはり」のように、ひらがなが最も低コストならそれが第1候補）。辞書の経路として現れない場合だけ末尾に付ける。
 - `dictionaries`、`disabled_dictionaries`、`conversion`、`learning`、`user_dictionary`、`appearance` は **`settings.jsonc` の直下**に指定する。`romaji.tsv` に書いても反映されない。色は `#RRGGBB`。色を省略するとOS標準色を使う。下線は色と独立して指定でき、色を無視するアプリでも対応していれば下線を表示する。OS／入力先アプリが表示属性を無視・簡略化する場合があり、すべてのアプリで同じ見た目になる保証はない。fcitx5アダプタは色・下線種別を適用しない（[fcitx5.md](fcitx5.md)）。
 
 ### 下線
@@ -195,7 +196,7 @@ WindowsはTSFの `lsStyle`（実線・点線・波線）と `fBoldLine`（太さ
 
 （すべて省略可。`path` は `settings.jsonc` からの相対パス・絶対パス・`~/...`。`zenz_margin` は、zenz が登録語を書き換えるのに必要な確信度の差（0〜100）。）
 
-- 品詞は `名詞`・`名詞サ変`（「勉強」「設定」のように「する」が付く名詞）・`固有名詞`・`人名`・`地名`・`短縮よみ`。`名詞サ変` は、品詞表が `名詞サ変` の追加前に作られた辞書では普通の名詞として扱う（`kakiume-dict add-pos` で作り直すと本来の接続になる）。辞書の品詞表から接続IDを決めるため、品詞表の無い古い `.kdict` では使われない（`kakiume-dict add-pos` で追加する。[tool.md](tool.md#辞書の品詞表)）。
+- 品詞は `名詞`・`名詞サ変`（「勉強」「設定」のように「する」が付く名詞）・`固有名詞`・`人名`・`地名`・`短縮よみ`。`名詞サ変` は、品詞表が `名詞サ変` の追加前に作られた辞書では普通の名詞として扱う（`3pino-works kakiume add-pos` で作り直すと本来の接続になる）。辞書の品詞表から接続IDを決めるため、品詞表の無い古い `.kdict` では使われない（`3pino-works kakiume add-pos` で追加する。[tool.md](tool.md#辞書の品詞表)）。
 - 登録した語は、zenz の確信度の差が `zenz_margin`（既定 10）に届かないと書き換えられない。zenz は登録語を知らず、珍しい語では下書きが正しくても差が 8 前後になるため、`conversion.margin` や学習の保護（`learning.zenz_margin`、既定 2）より高くしてある。値の意味は [zenz.md](zenz.md) の `margin`。小さくすると zenz の判断が通りやすくなり、大きくすると登録語が固定される。
 - 読み・表記に `|` を入れて語を前半と後半に分けられる（例: `でんし|きゅういん` / `電子|求引`）。後半は、前半が直前の文節に確定しているときだけ先頭に出る。各部分は、その読みの候補にも辞書の最良の語の次に加わる。書かなくても辞書の語で自動的に分ける。詳細は [tool.md](tool.md#ユーザー辞書)。
 - ファイルが変わると、各アプリで新しい入力セッションを始めたときに読み直す。読めない行は読み飛ばす（入力は止めない）。
@@ -205,21 +206,19 @@ WindowsはTSFの `lsStyle`（実線・点線・波線）と `fBoldLine`（太さ
 
 Mozc OSSの `src/data/dictionary_oss/`（`dictionary00.txt`～`dictionary09.txt`、`id.def`、`connection_single_column.txt`）を入手した場合は、**同じ版のファイルを揃えて**コンパイルできる。Mozc OSSはGoogle日本語入力の非公開辞書とは異なり、語彙の多くはIPADIC由来。UT辞書・医歯薬・各種IMEテキスト辞書など Mozc 互換の TSV（5列の `読み\t左ID\t右ID\tコスト\t表記`、または 3〜4列の `読み\t表記\t品詞[\tコメント]`）は、`app/dictionaries/mozc.kdict` または Mozc OSS ディレクトリを基準にして `compile-tsv` で `.kdict` へ変換し、`~/.3pino-works/kakiume/app/dictionaries/` へ置くと自動で併用できる（SudachiDict 形式や n-gram には対応していない）。
 
-`kakiume-dict` は配布物に含まれる。`.deb` では `/usr/bin`、`tar.gz` では `~/.local/bin`、Windows ではインストール先や zip 内の `x64\kakiume-dict.exe`。
-
 ```sh
 mkdir -p ~/.3pino-works/kakiume/app/dictionaries
-kakiume-dict compile-mozc /path/to/mozc/src/data/dictionary_oss ~/.3pino-works/kakiume/app/dictionaries/mozc.kdict
+3pino-works kakiume compile-mozc /path/to/mozc/src/data/dictionary_oss ~/.3pino-works/kakiume/app/dictionaries/mozc.kdict
 # 追加の Mozc 互換 TSV（UT辞書や IME ユーザー辞書 TSV）を .kdict へ変換:
-kakiume-dict compile-tsv ~/.3pino-works/kakiume/app/dictionaries/mozc.kdict ~/.3pino-works/kakiume/app/dictionaries/ut.kdict /path/to/mozcdic-ut.txt
+3pino-works kakiume compile-tsv ~/.3pino-works/kakiume/app/dictionaries/mozc.kdict ~/.3pino-works/kakiume/app/dictionaries/ut.kdict /path/to/mozcdic-ut.txt
 # 境界モデルがある場合は辞書と同じ id.def 由来の segmenter.dat を間に指定する:
-kakiume-dict compile-mozc /path/to/mozc/src/data/dictionary_oss /path/to/segmenter.dat ~/.3pino-works/kakiume/app/dictionaries/mozc.kdict
-kakiume-dict query ~/.3pino-works/kakiume/app/dictionaries/mozc.kdict きょうはいいてんきですね
+3pino-works kakiume compile-mozc /path/to/mozc/src/data/dictionary_oss /path/to/segmenter.dat ~/.3pino-works/kakiume/app/dictionaries/mozc.kdict
+3pino-works kakiume query ~/.3pino-works/kakiume/app/dictionaries/mozc.kdict きょうはいいてんきですね
 # 読みの3文字目の後に境界を固定して検索:
-kakiume-dict query-boundary ~/.3pino-works/kakiume/app/dictionaries/mozc.kdict きょうはいいてんきですね 3
+3pino-works kakiume query-boundary ~/.3pino-works/kakiume/app/dictionaries/mozc.kdict きょうはいいてんきですね 3
 ```
 
-`segmenter.dat` は [JapaneseKeyboard](https://github.com/KazumaProject/JapaneseKeyboard) がMozcの `boundary.def` / `segmenter.def` と `id.def` から生成している MSGM v1形式。**辞書の `id.def` と生成元の `id.def` が一致することを確認する**（サイズだけでは判別できない）。同梱すると境界フラグに応じて単語の接頭・接尾ペナルティを加える。全文変換の候補列挙は前向きDP＋後ろ向きA*で行い、かな候補を最後に残す。Spaceで最新のライブ結果の区切りを引き継ぎ、未到着なら結果を待って文節編集へ入る。`Shift>Left` でフォーカス中の文節を1文字縮めて右側を別文節に分割し、`Shift>Right` で右隣の文節から1文字取り込む（1文字文節を取り込むと結合）。読みと固定表記の対応が不明な内部では分割せず、対応の取れるまとまりを移動する。`Left` / `Right` は文節間のフォーカス移動。Space / ↑ / ↓ は**フォーカス中の文節の候補だけ**を選ぶ。`Henkan` は同文節をカタカナ候補に切り替え、Enterで全文を確定する。候補ウィンドウはフォーカス中の文節の候補だけを表示する。未確定文字列では対象文節に `appearance.converting`、それ以外の文節に `appearance.preedit` の色を使う（入力先アプリがTSFの表示属性に対応する場合）。変更していない文節の選択は維持し、拡縮した文節は再検索する。Escapeで全文を変換前に戻す。境界をまたぐ辞書語は使わない。辞書に一致する固定語を含む範囲では通常文節間も接続コストとMozc境界ペナルティを含めて評価する。それ以外は各文節の独立検索で、文節間の連接コストは共有しない。文節境界は Mozc の許可フラグで厳密には制限しない。ライブ結果の辞書経路から自動分割する。既存の辞書（v1〜v3）も読み込める。現在の形式（v4）はユーザー辞書用の品詞表を含む。古い辞書には `kakiume-dict add-pos` で追加できる（[tool.md](tool.md#辞書の品詞表)）。`settings.jsonc` の `dictionaries` を `[{"format": "kakiume-binary", "path": "dictionaries/mozc.kdict"}]` に変更する。Windowsでも `kakiume-dict.exe compile-mozc <Mozc辞書フォルダ> [segmenter.dat] <出力.kdict>` が使える。元データと参照実装のライセンス表記を確認し、生成ファイルと共に管理すること。
+`segmenter.dat` は [JapaneseKeyboard](https://github.com/KazumaProject/JapaneseKeyboard) がMozcの `boundary.def` / `segmenter.def` と `id.def` から生成している MSGM v1形式。**辞書の `id.def` と生成元の `id.def` が一致することを確認する**（サイズだけでは判別できない）。同梱すると境界フラグに応じて単語の接頭・接尾ペナルティを加える。全文変換の候補列挙は前向きDP＋後ろ向きA*で行い、かな候補を最後に残す。Spaceで最新のライブ結果の区切りを引き継ぎ、未到着なら結果を待って文節編集へ入る。`Shift>Left` でフォーカス中の文節を1文字縮めて右側を別文節に分割し、`Shift>Right` で右隣の文節から1文字取り込む（1文字文節を取り込むと結合）。読みと固定表記の対応が不明な内部では分割せず、対応の取れるまとまりを移動する。`Left` / `Right` は文節間のフォーカス移動。Space / ↑ / ↓ は**フォーカス中の文節の候補だけ**を選ぶ。`Henkan` は同文節をカタカナ候補に切り替え、Enterで全文を確定する。候補ウィンドウはフォーカス中の文節の候補だけを表示する。未確定文字列では対象文節に `appearance.converting`、それ以外の文節に `appearance.preedit` の色を使う（入力先アプリがTSFの表示属性に対応する場合）。変更していない文節の選択は維持し、拡縮した文節は再検索する。Escapeで全文を変換前に戻す。境界をまたぐ辞書語は使わない。辞書に一致する固定語を含む範囲では通常文節間も接続コストとMozc境界ペナルティを含めて評価する。それ以外は各文節の独立検索で、文節間の連接コストは共有しない。文節境界は Mozc の許可フラグで厳密には制限しない。ライブ結果の辞書経路から自動分割する。既存の辞書（v1〜v3）も読み込める。現在の形式（v4）はユーザー辞書用の品詞表を含む。古い辞書には `3pino-works kakiume add-pos` で追加できる（[tool.md](tool.md#辞書の品詞表)）。`settings.jsonc` の `dictionaries` を `[{"format": "kakiume-binary", "path": "dictionaries/mozc.kdict"}]` に変更する。Windowsでも `3pino-works kakiume compile-mozc <Mozc辞書フォルダ> [segmenter.dat] <出力.kdict>` が使える。元データと参照実装のライセンス表記を確認し、生成ファイルと共に管理すること。
 
 IPADICを使う場合、元データがEUC-JPなら**各CSVのみ** UTF-8へ変換し、`matrix.def` はそのままコピーする。Linuxの例（ライセンス条件を確認して入手したIPADICのディレクトリを `$src` に指定）:
 
@@ -228,8 +227,8 @@ src=/path/to/ipadic
 mkdir -p ~/.3pino-works/kakiume/user/ipadic-utf8 ~/.3pino-works/kakiume/app/dictionaries
 cp "$src/matrix.def" ~/.3pino-works/kakiume/user/ipadic-utf8/
 for f in "$src"/*.csv; do iconv -f EUC-JP -t UTF-8 "$f" > ~/.3pino-works/kakiume/user/ipadic-utf8/"$(basename "$f")"; done
-kakiume-dict compile ~/.3pino-works/kakiume/user/ipadic-utf8 ~/.3pino-works/kakiume/app/dictionaries/ipadic.kdict
-kakiume-dict query ~/.3pino-works/kakiume/app/dictionaries/ipadic.kdict わたしはがくせいです
+3pino-works kakiume compile ~/.3pino-works/kakiume/user/ipadic-utf8 ~/.3pino-works/kakiume/app/dictionaries/ipadic.kdict
+3pino-works kakiume query ~/.3pino-works/kakiume/app/dictionaries/ipadic.kdict わたしはがくせいです
 ```
 
-Windowsでは `kakiume-dict.exe compile <UTF-8 CSVフォルダ> <出力.kdict>` を使用できる。生成した `.kdict` は同じ形式でWindows/Ubuntuの双方から読み込める。`settings.jsonc` の `dictionaries` を上記の `kakiume-binary` 指定に変更する。辞書ファイルと元辞書のライセンス表記は自身で管理すること（辞書はリポジトリに同梱しない）。破損・未対応バージョンのバイナリはエラーとして拒否する。
+Windowsでは `3pino-works kakiume compile <UTF-8 CSVフォルダ> <出力.kdict>` を使用できる。生成した `.kdict` は同じ形式でWindows/Ubuntuの双方から読み込める。`settings.jsonc` の `dictionaries` を上記の `kakiume-binary` 指定に変更する。辞書ファイルと元辞書のライセンス表記は自身で管理すること（辞書はリポジトリに同梱しない）。破損・未対応バージョンのバイナリはエラーとして拒否する。

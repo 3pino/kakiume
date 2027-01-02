@@ -12,9 +12,9 @@
 
 namespace {
 
-// Pinohub's `3pino-works kakiume preview` sets THREEPINO_WORKS_CLI for this program (core/src/invoked.rs).
+// Named as it can be run here (core/src/invoked.rs).
 std::string usage() {
-    const bool pinohub = GetEnvironmentVariableW(L"THREEPINO_WORKS_CLI", nullptr, 0) != 0;
+    const bool pinohub = kakiume_pinohub_commands() != 0;
     const std::string program = pinohub ? "3pino-works kakiume preview" : "kakiume-preview";
     const std::string guide = pinohub ? "3pino-works kakiume guide" : "kakiume-dict guide";
     return "usage: " + program + " [--values] [-o <PNG>] [--dark]\n"

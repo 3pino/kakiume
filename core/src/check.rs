@@ -70,7 +70,7 @@ pub fn check_all(settings: &Path) -> CheckReport {
         let file = path.display().to_string();
         let mut found: Vec<String> = check(&source, &file).err().into_iter().collect();
         if setting == "bindings" {
-            let lists = crate::invoked::as_invoked("`kakiume-dict commands`");
+            let lists = crate::invoked::runnable("`3pino-works kakiume commands`");
             found.extend(crate::bindings_tsv::unknown_commands(&source).into_iter().map(|(line, command)| {
                 format!("{file}:{line}: unknown command {command:?} ({lists} lists them)")
             }));

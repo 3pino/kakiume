@@ -3,7 +3,6 @@
 #include "candidate_paint.h"
 
 #include <cstdio>
-#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -11,9 +10,9 @@ using namespace kakiume;
 
 namespace {
 
-// Pinohub's `3pino-works kakiume preview` sets THREEPINO_WORKS_CLI for this program (core/src/invoked.rs).
+// Named as it can be run here (core/src/invoked.rs).
 std::string usage() {
-    const bool pinohub = std::getenv("THREEPINO_WORKS_CLI") != nullptr;
+    const bool pinohub = kakiume_pinohub_commands() != 0;
     const std::string program = pinohub ? "3pino-works kakiume preview" : "kakiume-preview";
     const std::string guide = pinohub ? "3pino-works kakiume guide" : "kakiume-dict guide";
     return "usage: " + program + " [--values] [-o <PNG>] [--dark]\n"

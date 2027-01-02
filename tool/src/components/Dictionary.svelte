@@ -80,7 +80,7 @@
     <div class="page-notes">
       {#if dictionary.hasPos === false}
         <StatusLine kind="error">
-          辞書に品詞表がないため、登録した語は変換に使われません。kakiume-dict add-pos で追加してください（docs/tool.md）。
+          辞書に品詞表がないため、登録した語は変換に使われません。追加の手順は「3pino-works kakiume guide tool」で表示できます。
         </StatusLine>
       {/if}
       {#if dictionary.firstProblem}

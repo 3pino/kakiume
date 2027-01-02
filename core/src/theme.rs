@@ -622,7 +622,7 @@ fn report_of(shared: &Path) -> String {
         out += &format!("{error}\n");
     }
     if names.is_empty() {
-        let guide = crate::invoked::as_invoked("`kakiume-dict guide`");
+        let guide = crate::invoked::runnable("`3pino-works kakiume guide`");
         out += &format!("themes in use: none ({guide} says how to turn one on)\n");
     } else {
         out += &format!("themes in use: {}\n", names.join(", "));
