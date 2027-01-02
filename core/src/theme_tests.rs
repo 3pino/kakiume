@@ -48,20 +48,12 @@ fn given(rgb: u32) -> u32 {
     GIVEN | rgb
 }
 
-fn is_designed(look: &Look) -> bool {
-    look.theme.light == KakiumeSharedColors::default()
-        && look.theme.dark == KakiumeSharedColors::default()
-        && look.theme.radius == -1
-        && look.theme.radius_small == -1
-        && font(look).is_empty()
-}
-
 #[test]
 fn without_a_theme_nothing_is_given() {
-    assert!(is_designed(&of(&[])));
-    assert!(is_designed(&of(&["", "/* nothing */ :root[data-app] { }"])));
+    assert!(of(&[]).is_designed());
+    assert!(of(&["", "/* nothing */ :root[data-app] { }"]).is_designed());
     // What leaves the values as they are is not given either.
-    assert!(is_designed(&of(&[":root[data-app] { --hue: 8; --radius: 10px; }"])));
+    assert!(of(&[":root[data-app] { --hue: 8; --radius: 10px; }"]).is_designed());
 }
 
 #[test]
@@ -215,7 +207,7 @@ fn the_themes_of_kakiume_or_of_all_apps_apply_in_the_list_order() {
     write("themes/b.css", ":root[data-app] { --accent: #00bb00 }");
 
     assert!(applied(&shared).is_empty());
-    assert!(is_designed(&load(&shared)));
+    assert!(load(&shared).is_designed());
     write("settings.jsonc", "// mine\n{ \"themes\": [\"a\", \"b\"], \"theme\": \"b\", \"order\": [\"b\", \"a\"], }");
     assert_eq!(applied(&shared), ["b", "a"]);
     assert_eq!(load(&shared).theme.light.accent, given(0xaa0000));
@@ -225,8 +217,82 @@ fn the_themes_of_kakiume_or_of_all_apps_apply_in_the_list_order() {
     assert_eq!(load(&shared).theme.light.accent, given(0x00bb00));
     // Off for Kakiume
     write("settings.jsonc", r#"{"themes":["a"],"theme":"a","apps":{"kakiume":""},"appThemes":{"kakiume":[]}}"#);
-    assert!(is_designed(&load(&shared)));
+    assert!(load(&shared).is_designed());
     write("settings.jsonc", "{ broken");
-    assert!(is_designed(&load(&shared)));
+    assert!(load(&shared).is_designed());
+    let _ = fs::remove_dir_all(&shared);
+}
+
+#[test]
+fn the_window_part_is_for_the_window_alone() {
+    let window = of(&[":root[data-app=\"kakiume\"] [data-part=\"candidate-window\"] { --accent: light-dark(#123456, #654321); }"]);
+    assert_eq!(window.theme.light.accent, given(0x123456));
+    assert_eq!(window.theme.dark.accent, given(0x654321));
+
+    // What is said for the window wins there, whatever comes later or says `!important` of the root element
+    let both = of(&[
+        "[data-part=candidate-window] { --accent: #010203 }",
+        ":root[data-app] { --accent: #040506 !important; --radius: 4px }",
+    ]);
+    assert_eq!(both.theme.light.accent, given(0x010203));
+    assert_eq!(both.theme.radius, 4);
+
+    // A variable others follow changes them there as it does for the root element
+    let grey = of(&[":root[data-app] [data-part='candidate-window'] { --chroma: 0; --chroma-accent: 0; }"]);
+    assert_eq!(grey.theme.light, of(&[":root[data-app] { --chroma: 0; --chroma-accent: 0; }"]).theme.light);
+    assert_ne!(grey.theme.light.back, 0);
+
+    let dark = of(&[":root[data-theme='dark'] [data-part='candidate-window'] { --accent: #123456 }"]);
+    assert_eq!((dark.theme.light.accent, dark.theme.dark.accent), (0, given(0x123456)));
+
+    // Another app's, another part, and what is not the part itself
+    for css in [
+        ":root[data-app='disnans'] [data-part='candidate-window'] { --accent: red }",
+        "[data-part='sidebar'] { --accent: red }",
+        ":root[data-part='candidate-window'] { --accent: red }",
+        "[data-part='candidate-window'] .row { --accent: red }",
+    ] {
+        assert!(of(&[css]).is_designed(), "{css}");
+    }
+}
+
+#[test]
+fn the_check_says_what_each_theme_changes() {
+    let shared = std::env::temp_dir().join(format!("kakiume-reach-{}", std::process::id()));
+    fs::create_dir_all(shared.join("themes")).unwrap();
+    let write = |name: &str, text: &str| fs::write(shared.join(name), text).unwrap();
+    write("themes/window.css", ":root[data-app=kakiume] [data-part=candidate-window] { --accent: #111111 }");
+    write("themes/kakiume.css", ":root[data-app='kakiume'] { --accent: #222222 }");
+    write("themes/every.css", "@media (prefers-color-scheme: dark) { :root[data-app] { --accent: #333333 } }");
+    write("themes/screen.css", ":root[data-app='kakiume'] .btn { color: red }");
+    write("themes/other.css", ":root[data-app='disnans'] { --accent: #444444 }");
+
+    write(
+        "settings.jsonc",
+        r#"{"apps":{"kakiume":"gone"},"appThemes":{"kakiume":["window","kakiume","every","screen","other","gone"]},
+            "order":["window","kakiume","every","screen","other","gone"]}"#,
+    );
+    assert_eq!(
+        reaches_of(&shared),
+        [
+            "window: changes the candidate window only",
+            "kakiume: changes the candidate window and the Kakiume tool",
+            "every: changes the candidate window and the Kakiume tool",
+            "screen: changes the Kakiume tool",
+            "other: changes nothing in Kakiume",
+            "gone: no file",
+        ]
+    );
+    // On for all apps, what is not for Kakiume alone shows in the other apps too
+    write("settings.jsonc", r#"{"themes":["window","kakiume","every","other"],"order":["window","kakiume","every","other"]}"#);
+    assert_eq!(
+        reaches_of(&shared),
+        [
+            "window: changes the candidate window only",
+            "kakiume: changes the candidate window and the Kakiume tool",
+            "every: changes the candidate window, the Kakiume tool and other apps",
+            "other: changes other apps",
+        ]
+    );
     let _ = fs::remove_dir_all(&shared);
 }

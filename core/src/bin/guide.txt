@@ -23,11 +23,24 @@ Settings and tables
 
 The candidate window
   It is drawn natively: there is no DOM or CSS to inspect. A theme changes its colours, corners and font.
+  First see what the user asked to change, and write the theme for that:
+  - The candidate window only. Nothing else changes, the screen of the Kakiume tool included:
+      :root[data-app="kakiume"] [data-part="candidate-window"] {
+        --accent: light-dark(#8a2be2, #c9a0ff);
+        --radius: 4px;
+      }
+  - Kakiume as a whole, the candidate window and the screen of the Kakiume tool:
+      :root[data-app="kakiume"] { --accent: light-dark(#8a2be2, #c9a0ff); }
+    (Without "kakiume", `:root[data-app]` is for every app which has the theme on.)
+  What is said for the candidate window wins there over what is said for Kakiume as a whole, and it takes the
+  same variables: `--chroma: 0; --chroma-accent: 0;` makes grey what no theme gives a colour of its own.
+  `light-dark()` gives the two colour schemes.
+
   1. `kakiume-preview --values` shows which theme variable each part takes, and what it gets now.
      `default` means that the themes do not change it, or that their value cannot be read.
-  2. Write the variables in a new theme file, shared/themes/<name>.css. `light-dark()` gives the two
-     colour schemes:
-       :root[data-app] { --accent: light-dark(#8a2be2, #c9a0ff); --radius: 4px; --radius-sm: 2px; }
+  2. Write a new theme file, shared/themes/<name>.css. To make a theme which is there change the window only,
+     add ` [data-part="candidate-window"]` after each of its `:root…` selectors; when other apps have it on,
+     write a new theme instead.
   3. Turn it on for Kakiume only, so that the other apps stay as they are: in shared/settings.jsonc, keep
      what is there ("themes" and "theme" are for all apps) and set
        "appThemes": {"kakiume": [<themes Kakiume uses now>, "<name>"]},
@@ -38,6 +51,8 @@ The candidate window
      come after, sorted) and a later one wins, so a theme in use which is left out of "order" wins.
   4. `kakiume-preview -o light.png` and `kakiume-preview --dark -o dark.png` draw the window with the code
      the input method draws it with. Look at the pictures and at `--values` again.
+  5. `kakiume-dict check` says what each theme changes: the candidate window only, or also the Kakiume tool and
+     other apps. Tell the user what it says.
   To try a theme without changing the user's settings, set THREEPINO_WORKS_HOME to a folder of your own:
   kakiume-preview then reads <folder>/shared.
   Linux: Kakiume's own window is shown to Wayland applications on KDE Plasma; others show fcitx5's window,

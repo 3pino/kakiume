@@ -146,14 +146,14 @@ C ABI に `kakiume_poll` / `kakiume_has_pending` / `kakiume_suspend` を追加�
 
 ## fcitx5 アダプタ
 
-`adapters/fcitx5/`（C++20）は、fcitx5 のキー・プリエディット・候補窓とコア（`libkakiume_core.so`）の間の変換を行う。
+`adapters/fcitx5/`（C++20）は、fcitx5 のキー・プリエディット・候補ウィンドウとコア（`libkakiume_core.so`）の間の変換を行う。
 
 - 押下・解放を `kakiume_handle_physical_key` へ渡す。物理トークンは X キーコード。キーシンボルを[キー名](../docs/key-names.md)のコードへ変換し（英字は大文字、記号は配列解決後の文字、円記号は `Yen`）、変換できないキー（デッドキー・CapsLock 等）はアプリに任せる。
 - コアが消費したキーのみ fcitx5 へ「処理済み」を返す。解放まで保留した押下は、`kakiume_take_forward_event` の再送を `forwardKey` でアプリへ返す（fcitx5 は再送を IME へ再配送しない）。
 - 確定文字列は `commitString`、未確定文字列は `clientPreedit`（非対応クライアントでは UI 側 preedit）。フォーカス文節は `HighLight`＋`Underline`、他は `Underline`。preedit のカーソルは変換中はフォーカス文節の先頭、入力中は末尾に置く。
 - 候補はフォーカス文節の候補を10件ずつ表示し、選択位置はコアの値に合わせる。
-- 候補窓は fcitx5 の `InputPanel` に入れる。frontend が `wayland` で接続に `zwp_input_panel_v1`（KWin）がある入力欄は、`setCustomInputPanelCallback` で Kakiume の窓（`candidate_window.h`）が描き、ほかは fcitx5 の窓が表示する。窓は fcitx5 の wayland モジュールの接続に置く。その接続では fcitx5 がポインタの入った surface の user data を自分の物として読むため、窓はポインタを受けず、surface に listener を付けない。
-- 候補窓に反映する共通のテーマは、コア（`core/src/theme.rs`）が `~/.3pino-works/shared` を入力の開始時に読み、`kakiume_shared_theme` で渡す（Windows の窓も同じ）。テーマの変数の初期値は `theme_tokens.css`（design-system の `tokens.css` の写し）。
+- 候補ウィンドウは fcitx5 の `InputPanel` に入れる。frontend が `wayland` で接続に `zwp_input_panel_v1`（KWin）がある入力欄は、`setCustomInputPanelCallback` で Kakiume の窓（`candidate_window.h`）が描き、ほかは fcitx5 の窓が表示する。窓は fcitx5 の wayland モジュールの接続に置く。その接続では fcitx5 がポインタの入った surface の user data を自分の物として読むため、窓はポインタを受けず、surface に listener を付けない。
+- 候補ウィンドウに反映する共通のテーマは、コア（`core/src/theme.rs`）が `~/.3pino-works/shared` を入力の開始時に読み、`kakiume_shared_theme` で渡す（Windows の窓も同じ）。テーマの変数の初期値は `theme_tokens.css`（design-system の `tokens.css` の写し）。
 - `kakiume_has_pending` が真の間、イベントループのタイマーで16msごとに `kakiume_poll` を呼び、フォーカス中のコンテキストのみ更新する。
 - 入力コンテキストごとにコアのコンテキストを持つ。zenz のワーカーとモデルは、常駐コンテキストを1つ保持して共有する。
 - `reset`（フォーカス喪失・入力メソッド切替）は、未確定があればコアのコンテキストを作り直して破棄する。なければ保留中の物理キーを取り消して `kakiume_suspend` する。IME のオン／オフ状態は作り直したコンテキストへ引き継ぐ。新しい入力コンテキストはオフで始まる。
@@ -208,4 +208,4 @@ TSFやfcitx5と共通コアを接続する実装資料。Lua設定を編集す�
 
 `TEXT` は復号済み文字の入力 API であり、bindings照合はせず、IMEオン・修飾なしの場合にだけフックとkeyeventへ渡す。Space等の編集操作は物理APIで渡す。未完・未認識のローマ字は表示に残し、`n` の確定・`kk` の促音はromaji表で処理する。標準Backspaceは元の入力を削除し、OR範囲は不可分として丸ごと消す。
 
-Windows TSF アダプタは `adapters/windows/` にある。コアの標準経路は、事前コンパイル済み辞書の読みラティスを zenz で評価・修正するライブ変換。キー操作は `bindings.tsv` のコンテキスト別bindingsとLua制御スクリプトの関数で定義する。Windowsには候補ポップアップ・TSF表示属性・非同期更新・キー再送がある。変換履歴の学習は下記「変換履歴の学習」。ライブプレビューを引き継ぐ場合は辞書経路から文節を自動生成する。IPADIC CSVまたはMozc OSSテキスト辞書＋接続行列から作るバージョン付きポータブル辞書のCLIを追加し、両OSのコアから読み込める。複数の辞書は先頭を基準にコスト尺度を調整して統合する。Mozcモデルには互換 segmenter.dat を任意で同梱でき、境界フラグに応じた接頭・接尾ペナルティを全文候補のコストへ加える。`core/src/search.rs` は読みのラティスを構築し、前向きViterbi（位置ごとに上位64ノードへ枝刈り）と後ろ向きA*で異なる全文候補を列挙する。未知文字ノードは辞書語と並列に追加。CLI の `query-boundary` は指定位置をまたぐノードを除外し、Mozc境界データがあれば許可される品詞遷移だけを残す。IMEの文節編集では複数の読み区間ごとに独立した検索を行い、文節ごとの候補・選択・フォーカスを Rust コアが保持する。Rust の結果にはフォーカス中の文節のUTF-8バイト範囲を付け、Windows TSF はその部分だけ変換中の表示属性、それ以外は入力中の表示属性を付ける。文節間のコスト共有は既知の固定語を含む文脈範囲でのみ行う。一般の独立文節間の辞書コスト共有は未実装。ライブプレビュー経路の境界は編集用文節へ引き継ぐ。取消後の再変換には同じ入力の編集済み境界を復元し、ライブ変換も再開する。候補窓はフォーカス評価の終了後に表示し、公開済みの候補列を再評価で差し替えない。
+Windows TSF アダプタは `adapters/windows/` にある。コアの標準経路は、事前コンパイル済み辞書の読みラティスを zenz で評価・修正するライブ変換。キー操作は `bindings.tsv` のコンテキスト別bindingsとLua制御スクリプトの関数で定義する。Windowsには候補ポップアップ・TSF表示属性・非同期更新・キー再送がある。変換履歴の学習は下記「変換履歴の学習」。ライブプレビューを引き継ぐ場合は辞書経路から文節を自動生成する。IPADIC CSVまたはMozc OSSテキスト辞書＋接続行列から作るバージョン付きポータブル辞書のCLIを追加し、両OSのコアから読み込める。複数の辞書は先頭を基準にコスト尺度を調整して統合する。Mozcモデルには互換 segmenter.dat を任意で同梱でき、境界フラグに応じた接頭・接尾ペナルティを全文候補のコストへ加える。`core/src/search.rs` は読みのラティスを構築し、前向きViterbi（位置ごとに上位64ノードへ枝刈り）と後ろ向きA*で異なる全文候補を列挙する。未知文字ノードは辞書語と並列に追加。CLI の `query-boundary` は指定位置をまたぐノードを除外し、Mozc境界データがあれば許可される品詞遷移だけを残す。IMEの文節編集では複数の読み区間ごとに独立した検索を行い、文節ごとの候補・選択・フォーカスを Rust コアが保持する。Rust の結果にはフォーカス中の文節のUTF-8バイト範囲を付け、Windows TSF はその部分だけ変換中の表示属性、それ以外は入力中の表示属性を付ける。文節間のコスト共有は既知の固定語を含む文脈範囲でのみ行う。一般の独立文節間の辞書コスト共有は未実装。ライブプレビュー経路の境界は編集用文節へ引き継ぐ。取消後の再変換には同じ入力の編集済み境界を復元し、ライブ変換も再開する。候補ウィンドウはフォーカス評価の終了後に表示し、公開済みの候補列を再評価で差し替えない。

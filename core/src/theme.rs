@@ -8,7 +8,8 @@
 //!
 //! Of CSS, this reads what sets variables of the root element: `:root` and `html` with `[data-app]`,
 //! `[data-theme]` and `:not(…)` of them, `@media (prefers-color-scheme: …)`, `var()`, `calc()`, `light-dark()`,
-//! `color-mix()` and the usual colour notations.
+//! `color-mix()` and the usual colour notations. And what sets them for the window alone: a rule of
+//! `[data-part="candidate-window"]`, also below such a selector of the root element.
 
 use crate::config::parse_jsonc;
 use crate::reload::{add_stamp, Stamp};
@@ -20,6 +21,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 const APP: &str = "kakiume";
+/// The window's `data-part`. No element of the tool's screen has it, so what a theme sets there stays in the window.
+const PART: &str = "candidate-window";
 const TOKENS: &str = include_str!("theme_tokens.css");
 /// The window's background as designed, under colours which let it show through.
 const DESIGNED_BACK: [u32; 2] = [0xfff1f2, 0x1f1617];
@@ -103,6 +106,16 @@ impl Look {
     pub(crate) fn theme(&self) -> &KakiumeSharedTheme {
         &self.theme
     }
+
+    /// Whether the window looks as designed.
+    fn is_designed(&self) -> bool {
+        let theme = &self.theme;
+        theme.light == KakiumeSharedColors::default()
+            && theme.dark == KakiumeSharedColors::default()
+            && theme.radius == -1
+            && theme.radius_small == -1
+            && self.font.is_empty()
+    }
 }
 
 /// The theme as the files say now; computed again only when they have changed.
@@ -157,13 +170,15 @@ fn look(themes: &[String]) -> Look {
     Look::new(light, dark)
 }
 
+fn shared_settings(shared: &Path) -> Option<Value> {
+    let bytes = fs::read(shared.join("settings.jsonc")).ok()?;
+    parse_jsonc(&bytes, "settings.jsonc").ok()
+}
+
 /// The names of the themes Kakiume shows, in the order they apply, as the screen's theme store chooses them
 /// (tauri-kit `crates/theme`): Kakiume's own, else those of all apps.
 fn applied(shared: &Path) -> Vec<String> {
-    let Some(settings) = fs::read(shared.join("settings.jsonc"))
-        .ok()
-        .and_then(|bytes| parse_jsonc(&bytes, "settings.jsonc").ok())
-    else {
+    let Some(settings) = shared_settings(shared) else {
         return Vec::new();
     };
     let strings = |value: Option<&Value>| -> Vec<String> {
@@ -274,9 +289,10 @@ fn without_comments(css: &str) -> String {
     out
 }
 
-fn rules(css: &str, dark: Option<bool>, theme: bool, out: &mut Vec<Rule>) {
+/// Each block of `css`, which has no comments, with what precedes it.
+fn blocks(css: &str) -> Vec<(&str, &str)> {
     let bytes = css.as_bytes();
-    let (mut start, mut i) = (0, 0);
+    let (mut out, mut start, mut i) = (Vec::new(), 0, 0);
     while i < bytes.len() {
         match bytes[i] {
             b'"' | b'\'' | b'(' | b'[' => i = skip(bytes, i),
@@ -287,25 +303,30 @@ fn rules(css: &str, dark: Option<bool>, theme: bool, out: &mut Vec<Rule>) {
             }
             b'{' => {
                 let end = skip(bytes, i);
-                let prelude = css[start..i].trim();
                 let closed = bytes[end - 1] == b'}' && end > i + 1;
-                let body = &css[i + 1..if closed { end - 1 } else { end }];
-                if let Some(query) = prelude.strip_prefix("@media") {
-                    if let Some(scheme) = scheme_of(query) {
-                        rules(body, Some(scheme), theme, out);
-                    }
-                } else if !prelude.starts_with('@') {
-                    out.push(Rule {
-                        dark,
-                        selectors: split_outside(prelude, |c| c == b',').iter().map(|s| s.trim().to_owned()).collect(),
-                        declarations: declarations(body),
-                        theme,
-                    });
-                }
+                out.push((css[start..i].trim(), &css[i + 1..if closed { end - 1 } else { end }]));
                 i = end;
                 start = i;
             }
             _ => i += 1,
+        }
+    }
+    out
+}
+
+fn rules(css: &str, dark: Option<bool>, theme: bool, out: &mut Vec<Rule>) {
+    for (prelude, body) in blocks(css) {
+        if let Some(query) = prelude.strip_prefix("@media") {
+            if let Some(scheme) = scheme_of(query) {
+                rules(body, Some(scheme), theme, out);
+            }
+        } else if !prelude.starts_with('@') {
+            out.push(Rule {
+                dark,
+                selectors: split_outside(prelude, |c| c == b',').iter().map(|s| s.trim().to_owned()).collect(),
+                declarations: declarations(body),
+                theme,
+            });
         }
     }
 }
@@ -357,14 +378,14 @@ fn specificity(selector: &str, dark: bool) -> Option<u32> {
             rest = after;
         } else if let Some(inner) = rest.strip_prefix(":not(") {
             let end = inner.find(')')?;
-            let (matches, after) = attribute(inner[..end].trim(), dark)?;
-            if matches || !after.is_empty() {
+            let (name, value, after) = attribute(inner[..end].trim())?;
+            if root_has(name, value, dark) || !after.is_empty() {
                 return None;
             }
             rest = &inner[end + 1..];
         } else {
-            let (matches, after) = attribute(rest, dark)?;
-            if !matches {
+            let (name, value, after) = attribute(rest)?;
+            if !root_has(name, value, dark) {
                 return None;
             }
             rest = after;
@@ -374,25 +395,46 @@ fn specificity(selector: &str, dark: bool) -> Option<u32> {
     Some(total)
 }
 
-/// `[name]` or `[name=value]` at the start of `text`: whether the root element has it, and what follows.
-fn attribute(text: &str, dark: bool) -> Option<(bool, &str)> {
+/// `[name]` or `[name=value]` at the start of `text`, and what follows it.
+fn attribute(text: &str) -> Option<(&str, Option<&str>, &str)> {
     let (inside, after) = text.strip_prefix('[')?.split_once(']')?;
     let (name, value) = match inside.split_once('=') {
         Some((name, value)) => (name.trim(), Some(value.trim().trim_matches(['\'', '"']))),
         None => (inside.trim(), None),
     };
-    if name.ends_with(['~', '|', '^', '$', '*']) {
-        return None;
-    }
+    (!name.ends_with(['~', '|', '^', '$', '*'])).then_some((name, value, after))
+}
+
+/// Whether the root element of Kakiume's screen in light or dark has the attribute.
+fn root_has(name: &str, value: Option<&str>, dark: bool) -> bool {
     let has = match name {
         "data-app" => Some(APP),
         "data-theme" => Some(if dark { "dark" } else { "light" }),
         _ => None,
     };
-    Some((has.is_some_and(|has| value.is_none_or(|value| value == has)), after))
+    has.is_some_and(|has| value.is_none_or(|value| value == has))
 }
 
-/// The variables of the root element in light or dark, after the cascade.
+/// The compound selectors and combinators of `selector`.
+fn words(selector: &str) -> Vec<&str> {
+    split_outside(selector, |c| c.is_ascii_whitespace()).into_iter().filter(|word| !word.is_empty()).collect()
+}
+
+fn is_window(word: &str) -> bool {
+    attribute(word) == Some(("data-part", Some(PART), ""))
+}
+
+/// How specific `selector` is when it matches the window in light or dark.
+fn window_specificity(selector: &str, dark: bool) -> Option<u32> {
+    let (root, window) = match words(selector)[..] {
+        [window] => (0, window),
+        [root, window] => (specificity(root, dark)?, window),
+        _ => return None,
+    };
+    is_window(window).then_some(root + 100)
+}
+
+/// The variables the window takes in light or dark, after the cascade.
 struct Variables<'a> {
     /// Value, and whether a theme declares it.
     of: HashMap<&'a str, (&'a str, bool)>,
@@ -401,13 +443,19 @@ struct Variables<'a> {
 
 impl<'a> Variables<'a> {
     fn new(sheet: &'a [Rule], dark: bool) -> Self {
-        let mut winners: HashMap<&str, ((bool, u32), &str, bool)> = HashMap::new();
+        let mut winners: HashMap<&str, ((bool, bool, u32), &str, bool)> = HashMap::new();
         for rule in sheet.iter().filter(|rule| rule.dark.is_none_or(|of| of == dark)) {
-            let Some(specificity) = rule.selectors.iter().filter_map(|s| specificity(s, dark)).max() else {
+            let matched = rule.selectors.iter().filter_map(|selector| {
+                let window = window_specificity(selector, dark).map(|of| (true, of));
+                window.or_else(|| specificity(selector, dark).map(|of| (false, of)))
+            });
+            let Some((window, specificity)) = matched.max() else {
                 continue;
             };
             for (name, value, important) in &rule.declarations {
-                let weight = (*important, specificity);
+                // What is said for the window wins there over anything said for the root element, as an element's
+                // own declaration does over an inherited one
+                let weight = (window, *important, specificity);
                 // Of equal weight, the later one.
                 if winners.get(name.as_str()).is_none_or(|winner| winner.0 <= weight) {
                     winners.insert(name, (weight, value, rule.theme));
@@ -598,6 +646,86 @@ fn report_of(shared: &Path) -> String {
     out += "\ndefault: as designed, because the themes do not change it or their value cannot be read.\n";
     out += "--accent-soft follows --accent unless a theme sets it.\n";
     out
+}
+
+/// The selectors of the rules of `css` which declare something, also of those inside other blocks.
+fn selectors<'a>(css: &'a str, out: &mut Vec<&'a str>) {
+    for (prelude, body) in blocks(css) {
+        if !prelude.starts_with('@') {
+            if !body.trim().is_empty() {
+                out.extend(split_outside(prelude, |c| c == b',').into_iter().map(str::trim));
+            }
+        } else if ["@media", "@supports", "@layer", "@container"].iter().any(|at| prelude.starts_with(at)) {
+            selectors(body, out);
+        }
+    }
+}
+
+/// The app `selector` is for alone, as its `[data-app=…]` names it.
+fn only_app(selector: &str) -> Option<&str> {
+    let at = selector.find("[data-app")?;
+    if selector[..at].ends_with(":not(") {
+        return None;
+    }
+    attribute(&selector[at..])?.1
+}
+
+/// Whether a rule of `selector` can show on the screen of the Kakiume tool.
+fn on_tool(selector: &str) -> bool {
+    match words(selector)[..] {
+        [root] if root.starts_with(":root") || root.starts_with("html") => {
+            [false, true].into_iter().any(|dark| specificity(root, dark).is_some())
+        }
+        ref words => !words.iter().any(|word| is_window(word)) && only_app(selector).is_none_or(|app| app == APP),
+    }
+}
+
+/// Whether a rule of `selector` can show in another app.
+fn on_others(selector: &str) -> bool {
+    !words(selector).iter().any(|word| is_window(word)) && only_app(selector) != Some(APP)
+}
+
+/// Whether the settings have the theme on for an app other than Kakiume.
+fn on_elsewhere(settings: &Value, theme: &str) -> bool {
+    let has = |value: &Value| value == theme || value.as_array().is_some_and(|list| list.iter().any(|v| v == theme));
+    ["themes", "theme"].iter().any(|key| has(&settings[*key]))
+        || ["appThemes", "apps"].iter().any(|key| {
+            settings[*key].as_object().is_some_and(|apps| apps.iter().any(|(app, of)| app != APP && has(of)))
+        })
+}
+
+/// For each theme Kakiume has on, what it changes, as `kakiume-dict check` prints it.
+pub fn reaches() -> Vec<String> {
+    app_paths::WorksHome::resolve().map_or_else(|_| Vec::new(), |works| reaches_of(&works.shared()))
+}
+
+fn reaches_of(shared: &Path) -> Vec<String> {
+    let settings = shared_settings(shared).unwrap_or_default();
+    let reach = |name: String| {
+        let Ok(css) = fs::read_to_string(shared.join("themes").join(format!("{name}.css"))) else {
+            return format!("{name}: no file");
+        };
+        let css = without_comments(&css);
+        let mut found = Vec::new();
+        selectors(&css, &mut found);
+        let mut shows = Vec::new();
+        if !look(std::slice::from_ref(&css)).is_designed() {
+            shows.push("the candidate window");
+        }
+        if found.iter().any(|selector| on_tool(selector)) {
+            shows.push("the Kakiume tool");
+        }
+        if on_elsewhere(&settings, &name) && found.iter().any(|selector| on_others(selector)) {
+            shows.push("other apps");
+        }
+        match shows[..] {
+            [] => format!("{name}: changes nothing in Kakiume"),
+            ["the candidate window"] => format!("{name}: changes the candidate window only"),
+            [one] => format!("{name}: changes {one}"),
+            [ref first @ .., last] => format!("{name}: changes {} and {last}", first.join(", ")),
+        }
+    };
+    applied(shared).into_iter().map(reach).collect()
 }
 
 /// A number with an optional unit, or a `calc()` of them; `unit` gives each its value.
