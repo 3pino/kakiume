@@ -1,6 +1,6 @@
 [package]
 name = "kakiume-tool"
-version = "0.11.29-beta.2"
+version = "0.11.29"
 edition = "2021"
 license = "MIT"
 description = "Setup, settings, learning history and dictionaries of kakiume"
