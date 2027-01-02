@@ -37,7 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: create
-        uses: 3pino/works/.github/actions/release-create@v0.29.9
+        uses: 3pino/works/.github/actions/release-create@v0.29.10
         with:
           app: kakiume
           body: |-
@@ -370,7 +370,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: 3pino/works/.github/actions/release-publish@v0.29.9
+      - uses: 3pino/works/.github/actions/release-publish@v0.29.10
         with:
           app: kakiume
           version: ${{ needs.create-release.outputs.version }}
