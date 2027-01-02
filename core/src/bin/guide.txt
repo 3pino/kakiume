@@ -5,7 +5,7 @@ The topics below are the user documentation (Japanese); a link to <topic>.md is 
   ~/.3pino-works/kakiume/settings.jsonc      the settings; they name the files of user/
   ~/.3pino-works/kakiume/user/               romaji.tsv, symbols.tsv, bindings.tsv, keyevent.lua
   ~/.3pino-works/shared/themes/<name>.css    themes, shared by the 3pino Works apps
-  ~/.3pino-works/shared/settings.jsonc       which themes are on: {"themes": ["<name>"]}
+  ~/.3pino-works/shared/settings.jsonc       which themes are on (see `3pino-works kakiume guide theme`)
 
 Settings and tables
   1. Edit the files. Kakiume takes them at the start of the next input; nothing needs a restart.
@@ -18,38 +18,5 @@ Settings and tables
      `3pino-works kakiume check --settings <copy>/settings.jsonc`.
 
 The candidate window
-  It is drawn natively: there is no DOM or CSS to inspect. A theme changes its colours, corners and font.
-  First see what the user asked to change, and write the theme for that:
-  - The candidate window only. Nothing else changes, the screen of the Kakiume tool included:
-      :root[data-app="kakiume"] [data-part="candidate-window"] {
-        --accent: light-dark(#8a2be2, #c9a0ff);
-        --radius: 4px;
-      }
-  - Kakiume as a whole, the candidate window and the screen of the Kakiume tool:
-      :root[data-app="kakiume"] { --accent: light-dark(#8a2be2, #c9a0ff); }
-    (Without "kakiume", `:root[data-app]` is for every app which has the theme on.)
-  What is said for the candidate window wins there over what is said for Kakiume as a whole, and it takes the
-  same variables: `--chroma: 0; --chroma-accent: 0;` makes grey what no theme gives a colour of its own.
-  `light-dark()` gives the two colour schemes.
-
-  1. `3pino-works kakiume preview --values` shows which theme variable each part takes, and what it gets now.
-     `default` means that the themes do not change it, or that their value cannot be read.
-  2. Write a new theme file, shared/themes/<name>.css. To make a theme which is there change the window only,
-     add ` [data-part="candidate-window"]` after each of its `:root…` selectors; when other apps have it on,
-     write a new theme instead.
-  3. Turn it on for Kakiume only, so that the other apps stay as they are: in shared/settings.jsonc, keep
-     what is there ("themes" and "theme" are for all apps) and set
-       "appThemes": {"kakiume": [<themes Kakiume uses now>, "<name>"]},
-       "apps": {"kakiume": "<name>"},
-       "order": [<the names in "order" now>, <themes in use which are not in it>, "<name>"]
-     `--values` prints the themes in use, in the order they apply: list them in that order. apps.kakiume
-     must be the last name of appThemes.kakiume. Themes apply in the order of "order" (names not in it
-     come after, sorted) and a later one wins, so a theme in use which is left out of "order" wins.
-  4. `3pino-works kakiume preview -o light.png` and `3pino-works kakiume preview --dark -o dark.png` draw the
-     window with the code the input method draws it with. Look at the pictures and at `--values` again.
-  5. `3pino-works kakiume check` says what each theme changes: the candidate window only, or also the Kakiume
-     tool and other apps. Tell the user what it says.
-  To try a theme without changing the user's settings, set THREEPINO_WORKS_HOME to a folder of your own:
-  `3pino-works kakiume preview` then reads <folder>/shared.
-  Linux: Kakiume's own window is shown to Wayland applications on KDE Plasma; others show fcitx5's window,
-  which no theme changes (`3pino-works kakiume guide fcitx5`).
+  A theme changes its colours, corners and font. Read `3pino-works kakiume guide theme` before writing one or
+  turning one on.

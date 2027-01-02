@@ -92,28 +92,42 @@ fn a_theme_gives_its_colors_and_corners() {
 }
 
 #[test]
+fn the_designed_colours_are_those_of_the_window() {
+    let painter = include_str!("../../adapters/fcitx5/candidate_paint.h");
+    for colours in DESIGNED {
+        let list = colours.map(|colour| format!("{colour:#08x}")).join(", ");
+        assert!(painter.contains(&format!("{{{list}}}")), "{list}");
+    }
+}
+
+#[test]
 fn the_report_names_what_each_part_takes() {
     let shared = std::env::temp_dir().join(format!("kakiume-report-{}", std::process::id()));
     fs::create_dir_all(shared.join("themes")).unwrap();
-    let part = |report: &str, name: &str| -> Vec<String> {
+    let part = |report: &str, name: &str| -> String {
         let line = report.lines().find(|line| line.starts_with(name)).unwrap();
-        line[name.len()..].split_whitespace().map(str::to_owned).collect()
+        line[name.len()..].split_whitespace().collect::<Vec<_>>().join(" ")
     };
 
     let report = report_of(&shared);
     assert!(report.contains("themes in use: none"), "{report}");
-    assert_eq!(part(&report, "window background"), ["default", "default", "--bg,", "--surface"]);
+    assert_eq!(part(&report, "window background"), "#fff1f2 default #1f1617 default --bg, --surface");
+    assert_eq!(part(&report, "window corners"), "8px default --radius");
 
-    // A misspelled function: the value cannot be read, so the window stays as designed there.
-    let css = ":root[data-app] { --bg: lihgt-dark(#fff, #000); --accent: light-dark(#123456, #654321); --radius: 4px }";
+    // A misspelled function and an unknown unit: the values cannot be read, so the window stays as designed there.
+    let css = ":root[data-app] { --bg: lihgt-dark(#fff, #000); --accent: light-dark(#123456, #654321); --radius: 4px;
+        --radius-sm: 50% }";
     fs::write(shared.join("themes/a.css"), css).unwrap();
     fs::write(shared.join("settings.jsonc"), r#"{"themes":["a","gone"]}"#).unwrap();
     let report = report_of(&shared);
-    assert!(report.contains("themes in use: a, gone (no file)"), "{report}");
-    assert_eq!(part(&report, "window background")[0], "default");
-    assert_eq!(part(&report, "mode name, selection bar"), ["#123456", "#654321", "--accent"]);
-    assert_eq!(part(&report, "window corners"), ["4px", "--radius"]);
-    assert_eq!(part(&report, "font"), ["default", "--font"]);
+    let themes = "\n  a (on for: all apps): changes the candidate window, the Kakiume tool and other apps\n  gone: no file\n";
+    assert!(report.contains(themes), "{report}");
+    // --bg is the light window's background, --surface the dark one's
+    assert_eq!(part(&report, "window background"), "#fff1f2 unreadable #1f1617 default --bg, --surface");
+    assert_eq!(part(&report, "mode name, selection bar"), "#123456 theme #654321 theme --accent");
+    assert_eq!(part(&report, "window corners"), "4px theme --radius");
+    assert_eq!(part(&report, "row and key corners"), "4px, 6px unreadable --radius-sm");
+    assert!(part(&report, "font").ends_with(" default --font"), "{report}");
 
     fs::write(shared.join("settings.jsonc"), "{ broken").unwrap();
     let report = report_of(&shared);
@@ -275,23 +289,27 @@ fn the_check_says_what_each_theme_changes() {
     assert_eq!(
         reaches_of(&shared),
         [
-            "window: changes the candidate window only",
-            "kakiume: changes the candidate window and the Kakiume tool",
-            "every: changes the candidate window and the Kakiume tool",
-            "screen: changes the Kakiume tool",
-            "other: changes nothing in Kakiume",
+            "window (on for: kakiume): changes the candidate window only",
+            "kakiume (on for: kakiume): changes the candidate window and the Kakiume tool",
+            "every (on for: kakiume): changes the candidate window and the Kakiume tool",
+            "screen (on for: kakiume): changes the Kakiume tool",
+            "other (on for: kakiume): changes nothing in Kakiume",
             "gone: no file",
         ]
     );
     // On for all apps, what is not for Kakiume alone shows in the other apps too
-    write("settings.jsonc", r#"{"themes":["window","kakiume","every","other"],"order":["window","kakiume","every","other"]}"#);
+    write(
+        "settings.jsonc",
+        r#"{"themes":["window","kakiume","every","other"],"order":["window","kakiume","every","other"],
+            "apps":{"disnans":"kakiume","hastrok":""},"appThemes":{"disnans":["window","kakiume"],"hastrok":[]}}"#,
+    );
     assert_eq!(
         reaches_of(&shared),
         [
-            "window: changes the candidate window only",
-            "kakiume: changes the candidate window and the Kakiume tool",
-            "every: changes the candidate window, the Kakiume tool and other apps",
-            "other: changes other apps",
+            "window (on for: all apps except hastrok): changes the candidate window only",
+            "kakiume (on for: all apps except hastrok): changes the candidate window and the Kakiume tool",
+            "every (on for: all apps except disnans, hastrok): changes the candidate window, the Kakiume tool and other apps",
+            "other (on for: all apps except disnans, hastrok): changes other apps",
         ]
     );
     let _ = fs::remove_dir_all(&shared);

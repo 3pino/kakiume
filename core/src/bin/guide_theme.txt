@@ -1,0 +1,38 @@
+Kakiume: how to change the look of its candidate window with a theme.
+
+The window is drawn natively: there is no DOM or CSS to inspect. A theme changes its colours, corners and font.
+
+First see what the user asked to change, and write the theme for that:
+- The candidate window only. Nothing else changes, the screen of the Kakiume tool included:
+    :root[data-app="kakiume"] [data-part="candidate-window"] {
+      --accent: light-dark(#8a2be2, #c9a0ff);
+      --radius: 4px;
+    }
+- Kakiume as a whole, the candidate window and the screen of the Kakiume tool:
+    :root[data-app="kakiume"] { --accent: light-dark(#8a2be2, #c9a0ff); }
+  (Without "kakiume", `:root[data-app]` is for every app which has the theme on.)
+What is said for the candidate window wins there over what is said for Kakiume as a whole, and it takes the
+same variables: `--chroma: 0; --chroma-accent: 0;` makes grey what no theme gives a colour of its own.
+`light-dark()` gives the two colour schemes.
+
+Steps
+1. `3pino-works kakiume preview --values` shows the themes in use and, for each part of the window, the colour
+   it has now and the variable it takes. `theme` after a value: a theme gives it. `default`: the themes do not
+   change it. `unreadable`: a theme sets a value which Kakiume cannot compute.
+2. Write a new theme file, ~/.3pino-works/shared/themes/<name>.css. To make a theme which is there change the
+   window only, add ` [data-part="candidate-window"]` after each of its `:root…` selectors; when other apps have
+   it on, write a new theme instead.
+3. Turn it on for Kakiume only, so that the other apps stay as they are:
+   `3pino-works theme on <name> --app kakiume`. Tell the user the notes it prints.
+   (Without Pinohub, the user turns it on in the テーマ page of the Kakiume tool.)
+4. `3pino-works kakiume preview -o light.png --dark-out dark.png` draws the window in both colour schemes with
+   the code the input method draws it with. Look at the pictures and at `--values` again.
+5. `3pino-works kakiume check` says for each theme which apps have it on and what it changes: the candidate
+   window only, or also the Kakiume tool and other apps. Tell the user what it says.
+6. To see that the screen of the Kakiume tool is as it was: with the tool open,
+   `3pino-works dev kakiume screenshot tool.png`.
+
+To try a theme without changing the user's settings, set THREEPINO_WORKS_HOME to a folder of your own:
+the commands above then read and write <folder>/shared.
+Linux: Kakiume's own window is shown to Wayland applications on KDE Plasma; others show fcitx5's window,
+which no theme changes (`3pino-works kakiume guide fcitx5`).
