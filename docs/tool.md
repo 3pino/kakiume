@@ -8,10 +8,9 @@ Kakiume ツールは学習履歴・ユーザー辞書・文字変換表・記号
 
 - Windows: タスクバーの入力インジケーター（あ/A）を右クリックし、「学習履歴...」「ユーザー辞書...」「設定...」を選ぶ（[windows.md](windows.md#入力モードの表示とメニュー)）。
 - fcitx5: アプリランチャー・メニューの「Kakiume ツール」（右クリックで「学習履歴...」「ユーザー辞書...」「ローマ字表...」「記号入力...」「キー割り当て...」「モード...」「設定...」）から開く（[fcitx5.md](fcitx5.md#入力モードの表示とメニュー)）。
-- ツールは 1 つしか開かない。起動済みのときにもう一度起動すると（メニュー・コマンドライン）、新しいウィンドウは作らず、開いているウィンドウを前に出して、求めたページ（`--page`）に切り替える。`--settings` は最初の起動のものを使う。単語登録のウィンドウはこれとは別で、ツールとは独立して開く。
+- ツールは 1 つしか開かない。起動済みのときにもう一度開くと、新しいウィンドウは作らず、開いているウィンドウを前に出して、選んだページに切り替える。単語登録のウィンドウはこれとは別で、ツールとは独立して開く。
 - キー: 入力中・文節編集中・確定の直後に `Ctrl>F7`（`register_word`）で、語を登録する小さなウィンドウが開く（下記「ユーザー辞書」）。
-- コマンドライン: `kakiume-tool [--page history|dictionary|romaji|symbols|bindings|modes|conversion|settings] [--settings <settings.jsonc>]`。設定ファイルの既定は `~/.3pino-works/kakiume/settings.jsonc`（[configuration.md](configuration.md)）。ツールは設定からファイルの場所だけを読み、辞書やモデルは読み込まない。単語登録のウィンドウは `kakiume-tool --register [--reading <ひらがな>] [--surface <表記>] [--settings <settings.jsonc>]`。
-- `kakiume-tool --reload-ime`: ウィンドウを出さずに fcitx5 を再起動する。Pinohub が Kakiume を入れたあとに実行する。終了コードは、再起動した（または fcitx5 が動いていない）が 0、手での再起動が必要が 3、失敗が 1・4（仮想キーボードがオンに戻らない）・5（fcitx5 が起動しない）。Windows は常に 3（入力先のアプリの再起動）。このオプションが無い版は、使い方を出して 2 で終わる。
+- 設定ファイルの既定は `~/.3pino-works/kakiume/settings.jsonc`（[configuration.md](configuration.md)）。ツールは設定からファイルの場所だけを読み、辞書やモデルは読み込まない。
 
 日本語の表示にはOSのフォントを使う（Windows: Yu Gothic UI／Meiryo、Linux: Noto Sans JP など）。
 
@@ -49,21 +48,21 @@ Kakiume で使うテーマ（このアプリの選択、なければ全アプリ
 }
 ```
 
-- 候補ウィンドウでは、この指定がアプリ全体の指定（`:root[data-app]` など）より優先される。テーマごとの変わる範囲は、`kakiume-dict check` で確認できる。
+- 候補ウィンドウでは、この指定がアプリ全体の指定（`:root[data-app]` など）より優先される。テーマごとの変わる範囲は、`3pino-works kakiume check` で確認できる。
 - 反映するのは `--font`、`--bg`・`--surface`・`--surface-2`・`--border`・`--text`・`--text-muted`・`--accent`・`--accent-soft`・`--danger`、`--radius`・`--radius-sm`（`--hue` などから計算される色を含む）。テーマが変えない値は、テーマなしの見た目のまま。
 - 読むのは `:root` / `html`（`[data-app]`・`[data-theme]`・`:not()`）とその下の `[data-part='candidate-window']` の変数、`@media (prefers-color-scheme: …)`。値は `var()`・`calc()`・`light-dark()`・`color-mix()` と、16進・`rgb()`・`hsl()`・`oklab()`・`oklch()`・基本の色名を計算する。計算できない値は、その値だけテーマなしと同じ。
 - 明暗は OS の設定に合わせる（ツールの「明暗」の選択は使わない）。
 - 書体はインストールされているフォントだけを使う（`@font-face` は読まない）。影はテーマで変わらない。
 - Linux で導入後にアイコンが変わらないときは、ツールを再起動する。アイコンの作成方法は [開発用の手順](../development/build.md#ツール)。
 
-ツールのテーマの画面には、候補ウィンドウの画像が OS の今の明暗で出る。`kakiume-preview` でも、画像と使っている値を確認できる。
+ツールのテーマの画面には、候補ウィンドウの画像が OS の今の明暗で出る。`3pino-works kakiume preview` でも、画像と使っている値を確認できる。
 
 ```sh
-kakiume-preview -o light.png          # ダークは --dark
-kakiume-preview --values              # 部分ごとの変数と色。default はテーマなしと同じ
+3pino-works kakiume preview -o light.png          # ダークは --dark
+3pino-works kakiume preview --values              # 部分ごとの変数と色。default はテーマなしと同じ
 ```
 
-`kakiume-preview` と `kakiume-dict` は、`.deb` では `/usr/bin`、`tar.gz` では `~/.local/bin`、Windows ではインストール先や zip の `x64\`。AI に依頼する場合は、`kakiume-dict guide` を読むように伝える。
+AI に依頼する場合は、`3pino-works kakiume guide` を読むように伝える。`3pino-works kakiume` が無い場合は、[設定の確認](configuration.md#設定の確認)。
 
 ## 設定ページと版
 
@@ -123,13 +122,13 @@ Kakiume は IME 本体（コア・アドオン）とツールで 1 つの版で�
 
 ### 辞書の品詞表
 
-登録語に品詞の接続IDを付けるため、`kakiume-binary` 辞書には品詞表が必要。`kakiume-dict compile`／`compile-mozc` で作った辞書には品詞表が入る（形式 v4）。それより前に作った辞書には無いので、ツールのユーザー辞書の画面に警告が出て、登録語は変換に使われない。作り直すか、品詞表だけを追加する。
+登録語に品詞の接続IDを付けるため、`kakiume-binary` 辞書には品詞表が必要。`3pino-works kakiume compile`／`compile-mozc` で作った辞書には品詞表が入る（形式 v4）。それより前に作った辞書には無いので、ツールのユーザー辞書の画面に警告が出て、登録語は変換に使われない。作り直すか、品詞表だけを追加する。
 
 ```sh
 # Mozc: 辞書を作ったときと同じ版の id.def を指定する
-kakiume-dict add-pos ~/.3pino-works/kakiume/app/dictionaries/mozc.kdict /path/to/mozc/src/data/dictionary_oss/id.def ~/.3pino-works/kakiume/app/dictionaries/mozc.kdict
+3pino-works kakiume add-pos ~/.3pino-works/kakiume/app/dictionaries/mozc.kdict /path/to/mozc/src/data/dictionary_oss/id.def ~/.3pino-works/kakiume/app/dictionaries/mozc.kdict
 # IPADIC: UTF-8 CSV のフォルダを指定する
-kakiume-dict add-pos ~/.3pino-works/kakiume/app/dictionaries/ipadic.kdict /path/to/ipadic-utf8 ~/.3pino-works/kakiume/app/dictionaries/ipadic.kdict
+3pino-works kakiume add-pos ~/.3pino-works/kakiume/app/dictionaries/ipadic.kdict /path/to/ipadic-utf8 ~/.3pino-works/kakiume/app/dictionaries/ipadic.kdict
 ```
 
 `add-pos` は id.def の行数（または IPADIC の接続行列の大きさ）が辞書と一致しない場合は失敗する。変換結果は変わらない（品詞表を足すだけ）。IPADIC の CSV を直接読む `mecab-ipadic` 形式では、読み込み時に品詞表を作る。

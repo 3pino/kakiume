@@ -210,6 +210,8 @@ const KakiumeSharedTheme *kakiume_shared_theme(const KakiumeContext *context);
  * the same function on this thread. */
 const KakiumeSharedTheme *kakiume_theme_now(void);
 const char *kakiume_theme_report(void);
+/* 1 when `3pino-works kakiume` is there, for the names kakiume-preview prints. Starts a program. */
+uint8_t kakiume_pinohub_commands(void);
 /* 1 while kakiume_mode_label says why a mode could not be entered, not a mode's name. */
 uint8_t kakiume_mode_failed(const KakiumeContext *context);
 /* The mode that stays on until it is left ("" for none, a one-commit mode or a

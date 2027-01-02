@@ -12,12 +12,17 @@
 
 namespace {
 
-constexpr const char* kUsage =
-    "usage: kakiume-preview [--values] [-o <PNG>] [--dark]\n"
-    "  -o <PNG>  draw sample candidate windows with the shared theme\n"
-    "  --dark    draw them as in the dark colour scheme\n"
-    "  --values  print the theme variable and the colour of each part of the window\n"
-    "Guide for AI and scripts: kakiume-dict guide\n";
+// Named as it can be run here (core/src/invoked.rs).
+std::string usage() {
+    const bool pinohub = kakiume_pinohub_commands() != 0;
+    const std::string program = pinohub ? "3pino-works kakiume preview" : "kakiume-preview";
+    const std::string guide = pinohub ? "3pino-works kakiume guide" : "kakiume-dict guide";
+    return "usage: " + program + " [--values] [-o <PNG>] [--dark]\n"
+        "  -o <PNG>  draw sample candidate windows with the shared theme\n"
+        "  --dark    draw them as in the dark colour scheme\n"
+        "  --values  print the theme variable and the colour of each part of the window\n"
+        "Guide for AI and scripts: " + guide + "\n";
+}
 
 // A list with every part a list has (a count, keys, notes, a selected row), a mode's list and a question.
 std::vector<KakiumeCandidateView> samples() {
@@ -116,19 +121,19 @@ int wmain(int argc, wchar_t** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::wstring arg = argv[i];
         if (arg == L"-h" || arg == L"--help") {
-            std::fputs(kUsage, stdout);
+            std::fputs(usage().c_str(), stdout);
             return 0;
         }
         if (arg == L"--dark") dark = true;
         else if (arg == L"--values") values = true;
         else if (arg == L"-o" && i + 1 < argc) out = argv[++i];
         else {
-            std::fputs(kUsage, stderr);
+            std::fputs(usage().c_str(), stderr);
             return 2;
         }
     }
     if (!out && !values) {
-        std::fputs(kUsage, stderr);
+        std::fputs(usage().c_str(), stderr);
         return 2;
     }
     if (values) {

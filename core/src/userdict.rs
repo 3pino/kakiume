@@ -449,7 +449,7 @@ impl Words {
         }
         let warning = missing.then(|| {
             "user dictionary: the dictionary has no part-of-speech table for some words; \
-             add it with `kakiume-dict add-pos` (docs/tool.md)"
+             add it with `3pino-works kakiume add-pos` (docs/tool.md)"
                 .to_owned()
         });
         (words, warning)

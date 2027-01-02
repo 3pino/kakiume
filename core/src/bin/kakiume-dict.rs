@@ -1,18 +1,18 @@
 use kakiume_core::Dictionary;
 use std::path::{Path, PathBuf};
 
-const USAGE: &str = "usage: kakiume-dict check [--settings <settings.jsonc>]
-       kakiume-dict commands
-       kakiume-dict default-bindings
-       kakiume-dict guide [<topic>]
-       kakiume-dict compile <UTF-8 IPADIC directory> <output.kdict>
-       kakiume-dict compile-mozc <Mozc dictionary_oss directory> [matching segmenter.dat] <output.kdict>
-       kakiume-dict compile-tsv <base.kdict | Mozc dictionary_oss directory> <output.kdict> <tsv>...
-       kakiume-dict add-pos <dictionary.kdict> <Mozc id.def | UTF-8 IPADIC directory> <output.kdict>
-       kakiume-dict query <dictionary.kdict> <hiragana reading>
-       kakiume-dict words <dictionary.kdict> <hiragana reading>
-       kakiume-dict query-boundary <dictionary.kdict> <hiragana reading> <split character offset>
-Guide for AI and scripts: kakiume-dict guide";
+const USAGE: &str = "usage: 3pino-works kakiume check [--settings <settings.jsonc>]
+       3pino-works kakiume commands
+       3pino-works kakiume default-bindings
+       3pino-works kakiume guide [<topic>]
+       3pino-works kakiume compile <UTF-8 IPADIC directory> <output.kdict>
+       3pino-works kakiume compile-mozc <Mozc dictionary_oss directory> [matching segmenter.dat] <output.kdict>
+       3pino-works kakiume compile-tsv <base.kdict | Mozc dictionary_oss directory> <output.kdict> <tsv>...
+       3pino-works kakiume add-pos <dictionary.kdict> <Mozc id.def | UTF-8 IPADIC directory> <output.kdict>
+       3pino-works kakiume query <dictionary.kdict> <hiragana reading>
+       3pino-works kakiume words <dictionary.kdict> <hiragana reading>
+       3pino-works kakiume query-boundary <dictionary.kdict> <hiragana reading> <split character offset>
+Guide for AI and scripts: 3pino-works kakiume guide";
 
 /// docs/<topic>.md, as `guide <topic>` prints it. A test holds the list to the folder.
 macro_rules! topics {
@@ -25,19 +25,36 @@ const TOPICS: [(&str, &str); 12] = topics!(
     "fcitx5", "debugging"
 );
 const GUIDE: &str = include_str!("guide.txt");
+/// `{programs}` of the guide, where `3pino-works` does not run the programs.
+const PROGRAMS: &str = "Where the programs are
+  Linux:   kakiume-dict and kakiume-preview in /usr/bin (.deb) or ~/.local/bin (tar.gz)
+  Windows: C:\\Program Files\\kakiume-tool\\x64\\kakiume-dict.exe and kakiume-preview.exe (or x64\\ of the zip)
 
-fn guide(topic: Option<&str>) -> Result<(), String> {
+";
+
+/// What `guide` prints; `pinohub` says whether `3pino-works` runs the programs.
+fn guide_text(topic: Option<&str>, pinohub: bool) -> Result<String, String> {
     let names: Vec<&str> = TOPICS.iter().map(|(name, _)| *name).collect();
-    match topic {
-        None => println!("{GUIDE}\nTopics (kakiume-dict guide <topic>): {}", names.join(", ")),
+    let named = |text: &str| if pinohub { text.to_owned() } else { kakiume_core::own_names(text) };
+    Ok(match topic {
+        None => {
+            let programs = if pinohub { "" } else { PROGRAMS };
+            let text = named(GUIDE).replace("{programs}", programs);
+            let topics = named("Topics (3pino-works kakiume guide <topic>)");
+            format!("{text}\n{topics}: {}", names.join(", "))
+        }
         Some(topic) => {
             let (_, text) = TOPICS
                 .iter()
                 .find(|(name, _)| *name == topic)
                 .ok_or_else(|| format!("no topic {topic:?}; topics: {}", names.join(", ")))?;
-            println!("{text}");
+            named(text)
         }
-    }
+    })
+}
+
+fn guide(topic: Option<&str>) -> Result<(), String> {
+    println!("{}", guide_text(topic, kakiume_core::pinohub_commands())?);
     Ok(())
 }
 
@@ -71,7 +88,7 @@ fn check(settings: Option<PathBuf>) -> Result<(), String> {
 fn run() -> Result<(), String> {
     let args: Vec<_> = std::env::args().collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        [_, "--help" | "-h" | "help"] => println!("{USAGE}"),
+        [_, "--help" | "-h" | "help"] => println!("{}", kakiume_core::runnable(USAGE)),
         [_, "check"] => check(None)?,
         [_, "check", "--settings", path] => check(Some(path.into()))?,
         [_, "commands"] => println!("{}\nmode:<name>\nmode_once:<name>", kakiume_core::command_names().join("\n")),
@@ -135,7 +152,7 @@ fn run() -> Result<(), String> {
                 println!("{}. {candidate}", i + 1);
             }
         }
-        _ => return Err(USAGE.into()),
+        _ => return Err(kakiume_core::runnable(USAGE)),
     }
     Ok(())
 }
@@ -143,6 +160,30 @@ fn run() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every command of the guide and its topics is written as `3pino-works` runs it, and is given by the programs'
+    /// own names where `3pino-works` does not.
+    #[test]
+    fn the_guide_names_the_programs_as_they_can_be_run() {
+        let pinohub = guide_text(None, true).unwrap();
+        assert!(!pinohub.contains("Where the programs are") && !pinohub.contains("{programs}"), "{pinohub}");
+        for command in ["check", "preview --values", "preview -o light.png", "guide <topic>"] {
+            let command = format!("3pino-works kakiume {command}");
+            assert!(pinohub.contains(&command), "{command}");
+        }
+        let topics = TOPICS.iter().map(|(name, _)| Some(*name));
+        for topic in std::iter::once(None).chain(topics) {
+            let text = guide_text(topic, true).unwrap();
+            // The programs' own names are for the line which says what to run without Pinohub
+            for line in text.lines().filter(|line| line.contains("kakiume-dict") || line.contains("kakiume-preview")) {
+                assert!(line.contains("Pinohub"), "{topic:?}: {line}");
+            }
+            assert!(!guide_text(topic, false).unwrap().contains("3pino-works kakiume"), "{topic:?}");
+        }
+        let own = guide_text(None, false).unwrap();
+        assert!(own.contains("Where the programs are") && own.contains("`kakiume-dict check`"), "{own}");
+        assert!(!own.contains("{programs}"), "{own}");
+    }
 
     #[test]
     fn every_document_is_a_topic() {

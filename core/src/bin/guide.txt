@@ -1,11 +1,7 @@
 Kakiume (a Japanese input method): how to change its settings and the look of its candidate window.
-The topics below are the user documentation (Japanese); a link to <topic>.md is `kakiume-dict guide <topic>`.
+The topics below are the user documentation (Japanese); a link to <topic>.md is `3pino-works kakiume guide <topic>`.
 
-Where the programs are
-  Linux:   kakiume-dict and kakiume-preview in /usr/bin (.deb) or ~/.local/bin (tar.gz)
-  Windows: C:\Program Files\kakiume-tool\x64\kakiume-dict.exe and kakiume-preview.exe (or x64\ of the zip)
-
-Files (~ is %USERPROFILE% on Windows)
+{programs}Files (~ is %USERPROFILE% on Windows)
   ~/.3pino-works/kakiume/settings.jsonc      the settings; they name the files of user/
   ~/.3pino-works/kakiume/user/               romaji.tsv, symbols.tsv, bindings.tsv, keyevent.lua
   ~/.3pino-works/shared/themes/<name>.css    themes, shared by the 3pino Works apps
@@ -13,13 +9,13 @@ Files (~ is %USERPROFILE% on Windows)
 
 Settings and tables
   1. Edit the files. Kakiume takes them at the start of the next input; nothing needs a restart.
-     bindings.tsv replaces all key assignments, so a new one starts from `kakiume-dict default-bindings`
+     bindings.tsv replaces all key assignments, so a new one starts from `3pino-works kakiume default-bindings`
      (the standard assignments as a bindings.tsv) and is named in settings.jsonc: "bindings": "user/bindings.tsv".
-     `kakiume-dict commands` lists the command names; `mode:<name>` and `mode_once:<name>` enter a
-     dictionary mode (`kakiume-dict guide modes`).
-  2. Run `kakiume-dict check`. It reports what the input method cannot read or leaves out.
+     `3pino-works kakiume commands` lists the command names; `mode:<name>` and `mode_once:<name>` enter a
+     dictionary mode (`3pino-works kakiume guide modes`).
+  2. Run `3pino-works kakiume check`. It reports what the input method cannot read or leaves out.
      To try changes without touching the user's settings, copy the kakiume folder and run
-     `kakiume-dict check --settings <copy>/settings.jsonc`.
+     `3pino-works kakiume check --settings <copy>/settings.jsonc`.
 
 The candidate window
   It is drawn natively: there is no DOM or CSS to inspect. A theme changes its colours, corners and font.
@@ -36,7 +32,7 @@ The candidate window
   same variables: `--chroma: 0; --chroma-accent: 0;` makes grey what no theme gives a colour of its own.
   `light-dark()` gives the two colour schemes.
 
-  1. `kakiume-preview --values` shows which theme variable each part takes, and what it gets now.
+  1. `3pino-works kakiume preview --values` shows which theme variable each part takes, and what it gets now.
      `default` means that the themes do not change it, or that their value cannot be read.
   2. Write a new theme file, shared/themes/<name>.css. To make a theme which is there change the window only,
      add ` [data-part="candidate-window"]` after each of its `:root…` selectors; when other apps have it on,
@@ -49,11 +45,11 @@ The candidate window
      `--values` prints the themes in use, in the order they apply: list them in that order. apps.kakiume
      must be the last name of appThemes.kakiume. Themes apply in the order of "order" (names not in it
      come after, sorted) and a later one wins, so a theme in use which is left out of "order" wins.
-  4. `kakiume-preview -o light.png` and `kakiume-preview --dark -o dark.png` draw the window with the code
-     the input method draws it with. Look at the pictures and at `--values` again.
-  5. `kakiume-dict check` says what each theme changes: the candidate window only, or also the Kakiume tool and
-     other apps. Tell the user what it says.
+  4. `3pino-works kakiume preview -o light.png` and `3pino-works kakiume preview --dark -o dark.png` draw the
+     window with the code the input method draws it with. Look at the pictures and at `--values` again.
+  5. `3pino-works kakiume check` says what each theme changes: the candidate window only, or also the Kakiume
+     tool and other apps. Tell the user what it says.
   To try a theme without changing the user's settings, set THREEPINO_WORKS_HOME to a folder of your own:
-  kakiume-preview then reads <folder>/shared.
+  `3pino-works kakiume preview` then reads <folder>/shared.
   Linux: Kakiume's own window is shown to Wayland applications on KDE Plasma; others show fcitx5's window,
-  which no theme changes (`kakiume-dict guide fcitx5`).
+  which no theme changes (`3pino-works kakiume guide fcitx5`).
