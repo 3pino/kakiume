@@ -1,11 +1,7 @@
 Kakiume (a Japanese input method): how to change its settings and the look of its candidate window.
 The topics below are the user documentation (Japanese); a link to <topic>.md is `kakiume-dict guide <topic>`.
 
-Where the programs are
-  Linux:   kakiume-dict and kakiume-preview in /usr/bin (.deb) or ~/.local/bin (tar.gz)
-  Windows: C:\Program Files\kakiume-tool\x64\kakiume-dict.exe and kakiume-preview.exe (or x64\ of the zip)
-
-Files (~ is %USERPROFILE% on Windows)
+{programs}Files (~ is %USERPROFILE% on Windows)
   ~/.3pino-works/kakiume/settings.jsonc      the settings; they name the files of user/
   ~/.3pino-works/kakiume/user/               romaji.tsv, symbols.tsv, bindings.tsv, keyevent.lua
   ~/.3pino-works/shared/themes/<name>.css    themes, shared by the 3pino Works apps

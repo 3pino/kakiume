@@ -25,19 +25,39 @@ const TOPICS: [(&str, &str); 12] = topics!(
     "fcitx5", "debugging"
 );
 const GUIDE: &str = include_str!("guide.txt");
+/// `{programs}` of the guide, for who runs the programs by these names.
+const PROGRAMS: &str = "Where the programs are
+  Linux:   kakiume-dict and kakiume-preview in /usr/bin (.deb) or ~/.local/bin (tar.gz)
+  Windows: C:\\Program Files\\kakiume-tool\\x64\\kakiume-dict.exe and kakiume-preview.exe (or x64\\ of the zip)
 
-fn guide(topic: Option<&str>) -> Result<(), String> {
+";
+
+/// What `guide` prints; `pinohub` is for `3pino-works kakiume guide`.
+fn guide_text(topic: Option<&str>, pinohub: bool) -> Result<String, String> {
     let names: Vec<&str> = TOPICS.iter().map(|(name, _)| *name).collect();
-    match topic {
-        None => println!("{GUIDE}\nTopics (kakiume-dict guide <topic>): {}", names.join(", ")),
+    let named = |text: &str| if pinohub { kakiume_core::pinohub_names(text) } else { text.to_owned() };
+    Ok(match topic {
+        None => {
+            let programs = if pinohub { "" } else { PROGRAMS };
+            let text = named(GUIDE).replace("{programs}", programs);
+            let topics = named("Topics (kakiume-dict guide <topic>)");
+            format!("{text}\n{topics}: {}", names.join(", "))
+        }
         Some(topic) => {
             let (_, text) = TOPICS
                 .iter()
                 .find(|(name, _)| *name == topic)
                 .ok_or_else(|| format!("no topic {topic:?}; topics: {}", names.join(", ")))?;
-            println!("{text}");
+            // The documents are also read without Pinohub, and name the programs themselves
+            let note = "Run the `kakiume-dict` of this text as `3pino-works kakiume`, and `kakiume-preview` as \
+                        `3pino-works kakiume preview`.\n\n";
+            format!("{}{text}", if pinohub { note } else { "" })
         }
-    }
+    })
+}
+
+fn guide(topic: Option<&str>) -> Result<(), String> {
+    println!("{}", guide_text(topic, kakiume_core::through_pinohub())?);
     Ok(())
 }
 
@@ -71,7 +91,7 @@ fn check(settings: Option<PathBuf>) -> Result<(), String> {
 fn run() -> Result<(), String> {
     let args: Vec<_> = std::env::args().collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        [_, "--help" | "-h" | "help"] => println!("{USAGE}"),
+        [_, "--help" | "-h" | "help"] => println!("{}", kakiume_core::as_invoked(USAGE)),
         [_, "check"] => check(None)?,
         [_, "check", "--settings", path] => check(Some(path.into()))?,
         [_, "commands"] => println!("{}\nmode:<name>\nmode_once:<name>", kakiume_core::command_names().join("\n")),
@@ -135,7 +155,7 @@ fn run() -> Result<(), String> {
                 println!("{}. {candidate}", i + 1);
             }
         }
-        _ => return Err(USAGE.into()),
+        _ => return Err(kakiume_core::as_invoked(USAGE)),
     }
     Ok(())
 }
@@ -143,6 +163,26 @@ fn run() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Through Pinohub the commands of the guide are `3pino-works kakiume …`; else the programs' own names, which
+    /// an older Pinohub, or none, can run.
+    #[test]
+    fn the_guide_names_the_programs_as_it_was_reached() {
+        let own = guide_text(None, false).unwrap();
+        assert!(own.contains("Where the programs are") && own.contains("`kakiume-dict check`"), "{own}");
+        assert!(!own.contains("3pino-works kakiume") && !own.contains("{programs}"), "{own}");
+
+        let pinohub = guide_text(None, true).unwrap();
+        assert!(!pinohub.contains("kakiume-dict") && !pinohub.contains("kakiume-preview"), "{pinohub}");
+        assert!(!pinohub.contains("Where the programs are") && !pinohub.contains("{programs}"), "{pinohub}");
+        for command in ["check", "preview --values", "preview -o light.png", "guide <topic>"] {
+            let command = format!("3pino-works kakiume {command}");
+            assert!(pinohub.contains(&command), "{command}");
+        }
+
+        assert!(!guide_text(Some("tool"), false).unwrap().contains("3pino-works kakiume preview`"));
+        assert!(guide_text(Some("tool"), true).unwrap().starts_with("Run the `kakiume-dict`"));
+    }
 
     #[test]
     fn every_document_is_a_topic() {

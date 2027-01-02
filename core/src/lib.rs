@@ -8,6 +8,7 @@ pub mod data_dir;
 pub mod diag;
 mod dictionary;
 mod input;
+mod invoked;
 mod kanji;
 mod keyboard;
 pub mod layout;
@@ -36,6 +37,7 @@ pub use config::{
 pub use bundled_tables::{math_is_greek_math, update_bundled_tables};
 pub use check::{check_all, CheckReport};
 pub use dictionary::Dictionary;
+pub use invoked::{as_invoked, pinohub_names, through_pinohub};
 pub use keyboard::ForwardEvent;
 pub use keyscript::ScriptError;
 pub use theme::{reaches as theme_reaches, KakiumeSharedColors, KakiumeSharedTheme};
