@@ -170,6 +170,8 @@ mod tests {
     fn the_guide_names_the_programs_as_they_can_be_run() {
         let pinohub = guide_text(None, true).unwrap();
         assert!(!pinohub.contains("Where the programs are") && !pinohub.contains("{programs}"), "{pinohub}");
+        // Which themes are on is written by a command, not by hand
+        assert!(!pinohub.contains(r#"{"themes""#), "{pinohub}");
         for command in ["check", "guide theme", "guide <topic>"] {
             let command = format!("3pino-works kakiume {command}");
             assert!(pinohub.contains(&command), "{command}");

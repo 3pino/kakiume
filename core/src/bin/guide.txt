@@ -5,7 +5,7 @@ The topics below are the user documentation (Japanese); a link to <topic>.md is 
   ~/.3pino-works/kakiume/settings.jsonc      the settings; they name the files of user/
   ~/.3pino-works/kakiume/user/               romaji.tsv, symbols.tsv, bindings.tsv, keyevent.lua
   ~/.3pino-works/shared/themes/<name>.css    themes, shared by the 3pino Works apps
-  ~/.3pino-works/shared/settings.jsonc       which themes are on: {"themes": ["<name>"]}
+  ~/.3pino-works/shared/settings.jsonc       which themes are on (see `3pino-works kakiume guide theme`)
 
 Settings and tables
   1. Edit the files. Kakiume takes them at the start of the next input; nothing needs a restart.
