@@ -9,13 +9,16 @@ use std::sync::OnceLock;
 pub fn pinohub_commands() -> bool {
     static THERE: OnceLock<bool> = OnceLock::new();
     *THERE.get_or_init(|| {
-        Command::new("3pino-works")
-            .args(["help", "kakiume"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
+        let mut command = Command::new("3pino-works");
+        command.args(["help", "kakiume"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        // The Kakiume tool has no console, and one would open for this
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        command.status().is_ok_and(|status| status.success())
     })
 }
 

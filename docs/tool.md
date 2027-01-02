@@ -62,7 +62,7 @@ Kakiume で使うテーマ（このアプリの選択、なければ全アプリ
 3pino-works kakiume preview --values              # 部分ごとの変数と色。default はテーマなしと同じ
 ```
 
-AI に依頼する場合は、`3pino-works kakiume guide` を読むように伝える。Pinohub が無いときのコマンドは[設定の確認](configuration.md#設定の確認)。
+AI に依頼する場合は、`3pino-works kakiume guide` を読むように伝える。`3pino-works kakiume` が無い場合は、[設定の確認](configuration.md#設定の確認)。
 
 ## 設定ページと版
 

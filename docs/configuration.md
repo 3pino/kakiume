@@ -19,7 +19,7 @@ Windows・Linux ともに、ユーザーのホームディレクトリにある 
 
 `3pino-works kakiume commands` はキーに割り当てるコマンド名の一覧、`3pino-works kakiume default-bindings` は標準の割り当て（`bindings.tsv` の下地）、`3pino-works kakiume guide` は設定とテーマの手引き（AI 向けにも）。
 
-`3pino-works` は [Pinohub](https://github.com/3pino/pinohub) のコマンド。Pinohub が無いときは、`kakiume-dict` を直に使う（`.deb` では `/usr/bin`、`tar.gz` では `~/.local/bin`、Windows ではインストール先や zip の `x64\`）。
+`3pino-works kakiume` は [Pinohub](https://github.com/3pino/pinohub) v0.3.29 以降のコマンド。それが無いときは、`kakiume-dict` を直に使う（`.deb` では `/usr/bin`、`tar.gz` では `~/.local/bin`、Windows ではインストール先や zip の `x64\`）。
 
 ## フォルダの中身
 
